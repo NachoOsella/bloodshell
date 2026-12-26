@@ -26,6 +26,23 @@ mostrar: `power.on("error", function(mensaje) ... end)`.
 Campos `available`, `profile` y `profiles` (lista de nombres). `power.set_profile(nombre)`. Evento
 `"error"`. Usa el nombre nuevo del servicio y, si no está, `net.hadess.PowerProfiles`.
 
+## media (MPRIS)
+
+`media.players` es una lista. Cada uno tiene:
+
+| Campo | Qué es |
+| --- | --- |
+| `id`, `name` | Lo que piden los métodos, y el nombre completo en el bus |
+| `identity`, `desktop_entry` | Nombre para mostrar y archivo `.desktop` |
+| `title`, `artist`, `album`, `art` | `artist` junta a todos con comas; `art` es una dirección |
+| `status`, `rate`, `shuffle`, `loop` | `Playing`, `Paused` o `Stopped`; `None`, `Track` o `Playlist` |
+| `length`, `position`, `position_at` | Segundos; `position` es la que tenía en `position_at` |
+| `can_play`, `can_next`, `can_previous`, `can_seek`, `can_shuffle`, `can_loop` | Qué acepta |
+
+`play_pause(id)`, `stop(id)`, `next(id)`, `previous(id)`, `seek(id, segundos)`, `set_shuffle(id, b)`,
+`set_loop(id, modo)`. `media.position(player)` da la posición de ahora; en una vista avanza cada segundo
+mientras suena. `playerctld` también aparece en la lista, repitiendo a otro.
+
 ## Pruebas
 
 `tests/dbus.sh` levanta los dos buses y un programa falso por servicio, y prueba en los dos sentidos, con

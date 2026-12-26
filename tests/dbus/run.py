@@ -104,8 +104,23 @@ def test_power():
     field("lo cambia otro programa", "power", "profile", "power-saver")
 
 
-def notes(method, *args, ok=True):
-    return sh("gdbus", "call", "--session", *NOTIFY[:-1], NOTIFY[-1] + method, "--", *args, ok=ok)
+def test_media():
+    fake("p = Player('uno'); q = Player('dos.instance7', PlaybackStatus='Playing')", "session")
+    list_ = field("dos reproductores", "media", "players", lambda v: len(v) == 2)
+    one = next(p for p in list_ if p["id"] == "uno")
+    want = dict(name="org.mpris.MediaPlayer2.uno", identity="Uno", title="Canción ñ", artist="Ana, Beto", album="Disco", length=200, status="Paused", position=42, loop="None", can_next=True, can_previous=False)
+    check("datos de la pista", lambda: {k: one[k] for k in want}, want)
+    one = lambda k: next(p for p in get("media", "players") if p["id"] == "uno")[k]
+    ipc("call", "media", "play_pause", "uno")
+    check("empieza a sonar", lambda: one("status"), "Playing")
+    ipc("call", "media", "seek", "uno", "#90.5")
+    check("salta", lambda: fake("calls[-1]", "session"), "('SetPosition', '/pista/1', 90500000)")
+    fake("p.Seeked(dbus.Int64(7000000))", "session")
+    check("avisa que saltó", lambda: one("position"), 7)
+    ipc("call", "media", "set_loop", "uno", "Track")
+    check("repite", lambda: one("loop"), "Track")
+    fake("p.bus.close(); q.bus.close()", "session")
+    field("se cierran", "media", "players", [])
 
 
 def rubbish(path):
@@ -158,7 +173,7 @@ def start_fakes():
     fakes.stdout.readline()
 
 
-TESTS = [test_battery, test_power, test_restart]
+TESTS = [test_battery, test_power, test_media, test_restart]
 
 try:
     os.environ["DBUS_SYSTEM_BUS_ADDRESS"], system_daemon = bus("system")

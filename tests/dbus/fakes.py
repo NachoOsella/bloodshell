@@ -123,6 +123,36 @@ def start_ppd(name="org.freedesktop.UPower.PowerProfiles"):
     system.request_name(name)
 
 
+# ------------------------------------------------------------------ reproductores
+MP = "org.mpris.MediaPlayer2"
+
+
+class Player(Obj):
+    def __init__(self, name, **props):
+        self.bus = dbus.bus.BusConnection(os.environ["DBUS_SESSION_BUS_ADDRESS"])
+        meta = sv({"mpris:trackid": dbus.ObjectPath("/pista/1"), "xesam:title": "Canción ñ", "xesam:artist": dbus.Array(["Ana", "Beto"], signature="s"), "xesam:album": "Disco", "mpris:artUrl": "file:///x.png", "mpris:length": dbus.Int64(200_000_000)})
+        face = dict(PlaybackStatus="Paused", Metadata=meta, Position=dbus.Int64(42_000_000), Rate=D(1), CanGoNext=True, CanGoPrevious=False, CanPlay=True, CanPause=True, CanSeek=True, CanControl=True, Shuffle=False, LoopStatus="None")
+        super().__init__(self.bus, "/org/mpris/MediaPlayer2", {MP: {"Identity": name.title(), "DesktopEntry": name}, MP + ".Player": {**face, **props}})
+        self.bus.request_name(MP + "." + name)
+
+    @dbus.service.method(MP + ".Player")
+    def PlayPause(self):
+        calls.append("PlayPause")
+        self.put(MP + ".Player", "PlaybackStatus", "Playing" if self.faces[MP + ".Player"]["PlaybackStatus"] == "Paused" else "Paused")
+
+    @dbus.service.method(MP + ".Player")
+    def Next(self):
+        calls.append("Next")
+
+    @dbus.service.method(MP + ".Player", in_signature="ox")
+    def SetPosition(self, track, at):
+        calls.append(("SetPosition", str(track), int(at)))
+
+    @dbus.service.signal(MP + ".Player", signature="x")
+    def Seeked(self, at):
+        pass
+
+
 # ------------------------------------------------------------------ manejo desde la prueba
 class Fake(dbus.service.Object):
     @dbus.service.method("test.Fake", in_signature="s", out_signature="s")

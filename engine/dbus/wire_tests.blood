@@ -1,12 +1,12 @@
 namespace bs.dbus.tests
 
 priv fn sample() -> bs.dbus.Msg {
-    let icon: bs.dbus.Val = .Struct([.Num { code: 'i', bits: 18446744073709551614 }, .Num { code: 'b', bits: 1 }, .Bytes([1, 2, 3])])
+    let icon: bs.dbus.Val = .Struct([.Num { code: 'i', bits: 18446744073709551614 }, bs.dbus.b(true), .Bytes([1, 2, 3])])
     let nested: bs.dbus.Val = .Array { sig: "{ua{sv}}", items: [.Entry([bs.dbus.u(7), bs.dbus.dict([("a", .Num { code: 'd', bits: (-1.5f64).to_bits() }), ("b", .Array { sig: "s", items: [bs.dbus.s("x"), bs.dbus.s("ñandú")] })])])] }
     bs.dbus.Msg {
         kind: bs.dbus.CALL, serial: 9, path: "/a/b", iface: "x.y", member: "Do", dest: "org.x", sender: ":1.2",
         body: [
-            bs.dbus.s("hola"), .Num { code: 'y', bits: 255 }, .Num { code: 'q', bits: 65535 }, .Num { code: 'x', bits: 9223372036854775809 }, .Num { code: 't', bits: 18446744073709551615 },
+            bs.dbus.s("hola"), .Num { code: 'y', bits: 255 }, .Num { code: 'q', bits: 65535 }, bs.dbus.x(-9223372036854775807), .Num { code: 't', bits: 18446744073709551615 },
             .Num { code: 'n', bits: 18446744073709551615 }, icon, nested, bs.dbus.variant(bs.dbus.variant(bs.dbus.o("/"))), .Array { sig: "(tt)", items: [] }, .Text { code: 'g', text: "a{sv}" },
         ],
     }
@@ -58,7 +58,7 @@ test "largos mentirosos, firmas rotas y anidado sin fin se rechazan" {
     // Un variant que contiene un variant, muchas veces: "1 v 0" repetido.
     let deep: Vec<u8> = []
     for _k in 0..80 { deep.push_bytes([1u8, 'v', 0]) }
-    let head = bs.dbus.Msg { kind: bs.dbus.SIGNAL, serial: 1, path: "/", iface: "a.b", member: "C", body: [bs.dbus.variant(.Num { code: 'b', bits: 1 })] }
+    let head = bs.dbus.Msg { kind: bs.dbus.SIGNAL, serial: 1, path: "/", iface: "a.b", member: "C", body: [bs.dbus.variant(bs.dbus.b(true))] }
     let raw = bs.dbus.encode(head, false)
     let base = raw.view_of()[0..raw.len() - 8].to_vec()
     assert bs.dbus.parse(raw)?.body[0].yes()

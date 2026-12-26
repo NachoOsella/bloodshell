@@ -8,17 +8,18 @@ pub struct Desk {
     priv on: Vec<str>
     priv battery: bs.battery.Battery
     priv power: bs.power.Power
+    priv media: bs.media.Media
 }
 
 pub fn Desk.new() -> Desk {
     Desk {
         system: bs.dbus.Bus.new(.SystemBus), session: bs.dbus.Bus.new(.SessionBus), on: [],
-        battery: bs.battery.Battery.new(), power: bs.power.Power.new(),
+        battery: bs.battery.Battery.new(), power: bs.power.Power.new(), media: bs.media.Media.new(),
     }
 }
 
 priv const SYSTEM: [str; 2] = ["battery", "power"]
-priv const SESSION: [str; 0] = []
+priv const SESSION: [str; 1] = ["media"]
 
 priv fn on_system(name: str) -> bool {
     for x in SYSTEM { if x == name { return true } }
@@ -55,6 +56,7 @@ priv fn Desk.up(mut d: Desk, mut l: bs.poll.Loop, name: str) needs { bs.native.S
     match name {
         "battery" => d.battery.up(mut d.system, mut l),
         "power" => d.power.up(mut d.system, mut l),
+        "media" => d.media.up(mut d.session, mut l),
         _ => {},
     }
 }
@@ -63,6 +65,7 @@ priv fn Desk.down(mut d: Desk, mut l: bs.poll.Loop, name: str, mut news: bs.valu
     match name {
         "battery" => d.battery.down(mut d.system, mut l),
         "power" => d.power.down(mut d.system, mut l),
+        "media" => d.media.down(mut d.session, mut l),
         _ => {},
     }
 }
@@ -71,6 +74,7 @@ priv fn Desk.lost(mut d: Desk, name: str, mut news: bs.value.News) needs { bs.na
     match name {
         "battery" => d.battery.reset(),
         "power" => d.power.reset(),
+        "media" => d.media.reset(),
         _ => {},
     }
     d.publish(name, mut news)
@@ -79,6 +83,7 @@ priv fn Desk.publish(d: Desk, name: str, mut news: bs.value.News) needs { bs.nat
     match name {
         "battery" => d.battery.publish(mut news),
         "power" => d.power.publish(mut news),
+        "media" => d.media.publish(mut news),
         _ => {},
     }
 }
@@ -104,6 +109,7 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
             match ask.who {
                 .Battery => d.battery.reply(mut d.system, mut l, ask, g.msg, mut news),
                 .Power => d.power.reply(mut d.system, mut l, ask, g.msg, mut news),
+                .Media => d.media.reply(mut d.session, mut l, ask, g.msg, mut news),
                 _ => {},
             }
             continue
@@ -117,6 +123,7 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
             match name {
                 "battery" => d.battery.signal(mut d.system, mut l, g.msg, mut news),
                 "power" => d.power.signal(mut d.system, mut l, g.msg, mut news),
+                "media" => d.media.signal(mut d.session, mut l, g.msg, mut news),
                 _ => {},
             }
         }
@@ -134,6 +141,7 @@ priv const UNKNOWN: str = "org.freedesktop.DBus.Error.UnknownMethod"
 pub fn Desk.call(mut d: Desk, mut l: bs.poll.Loop, service: str, method: str, args: [lua.Value], mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     match service {
         "power" => if method == "set_profile" { d.power.choose(mut d.system, mut l, bs.convert.text_at(args, 0)) },
+        "media" => d.media.call(mut d.session, mut l, method, args, mut news),
         _ => {},
     }
 }

@@ -20,7 +20,9 @@ pub enum Val {
 
 pub fn s(v: str) -> Val { .Text { code: 's', text: v.clone() } }
 pub fn o(v: str) -> Val { .Text { code: 'o', text: v.clone() } }
+pub fn b(v: bool) -> Val { .Num { code: 'b', bits: if v { 1 } else { 0 } } }
 pub fn u(v: u32) -> Val { .Num { code: 'u', bits: v.to_u64() } }
+pub fn x(v: i64) -> Val { .Num { code: 'x', bits: signed(v) } }
 pub fn variant(move v: Val) -> Val {
     let inner: Vec<Val> = []
     inner.push(move v)
@@ -33,7 +35,7 @@ pub fn dict(move fields: Vec<(str, Val)>) -> Val {
     .Array { sig: "{sv}", items }
 }
 
-
+priv fn signed(v: i64) -> u64 { if v >= 0 { v.to_u64() } else { std.u64.MAX - (-(v + 1)).to_u64() } }
 priv fn unsigned(v: u64) -> i64 { if v <= 9223372036854775807 { v.to_i64() } else { -((std.u64.MAX - v).to_i64()) - 1 } }
 
 /// El tipo de un valor, como se escribe en una firma.
