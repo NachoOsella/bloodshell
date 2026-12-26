@@ -53,7 +53,7 @@ pub fn App.hide(mut a: App, id: str) needs { bs.native.Wl, std.sys.Clock } {
             w.closing = true
             w.leave_by = now + 600.0
             w.dirty = true
-            if w.surface == 0 || w.w == 0 || !a.outputs.any({ o => o.name == w.monitor }) || !w.tree.leave() { a.gone.push(id.clone()) }
+            if w.surface == 0 || w.w == 0 || !w.app && !a.outputs.any({ o => o.name == w.monitor }) || !w.tree.leave() { a.gone.push(id.clone()) }
         }
     }
     a.sweep()
@@ -97,7 +97,7 @@ pub fn App.parents(a: App, i: u64) -> Vec<u64> {
         if !a.windows[at].popup { break }
         let name = bs.convert.field_text(a.windows[at].spec, "parent")
         let monitor = a.windows[at].monitor.clone()
-        let .Some(up) = a.windows.find_index({ p => p.monitor == monitor && bs.convert.field_text(p.spec, "name") == name }) else { break }
+        let .Some(up) = a.windows.find_index({ p => (p.app || p.monitor == monitor) && bs.convert.field_text(p.spec, "name") == name }) else { break }
         if up == i || out.contains(up) { break }
         out.push(up)
         at = up
@@ -191,20 +191,23 @@ test "a menu lines up with the edge asked for and grows away from it" {
 
 /// Where a menu hangs: beside the `anchor_to` node of the `parent` window.
 priv fn App.popup_spec(a: App, w: bs.window.Window) -> Option<(u32, bs.native.PopupSpec)> {
-    let want = "${bs.convert.field_text(w.spec, "parent")}@${w.monitor}"
+    let name = bs.convert.field_text(w.spec, "parent")
+    let want = "$name@${w.monitor}"
     let key = bs.convert.field_text(w.spec, "anchor_to")
     for p in a.windows {
         if p.surface == 0 || p.w == 0 || p.closing { continue }
-        if bs.convert.field_text(p.spec, "name") == bs.convert.field_text(w.spec, "parent") && p.monitor == w.monitor || p.id == want {
+        if bs.convert.field_text(p.spec, "name") == name && (p.app || p.monitor == w.monitor) || p.id == want {
             let side = side_of(w, p)
             let beside = side == "left" || side == "right"
             let box = p.tree.find(key) ?? bs.tree.Box { x: if beside { 0.0 } else { p.w.to_f32() * 0.5 }, y: if beside { p.h.to_f32() * 0.5 } else { 0.0 }, w: 1.0, h: 1.0 }
             let at = bs.native.PopupSpec {
                 ax: std.num.max(box.x, 0.0).to_i32(), ay: std.num.max(box.y, 0.0).to_i32(), aw: std.num.max(box.w, 1.0).to_i32(), ah: std.num.max(box.h, 1.0).to_i32(),
                 w: w.ask_w, h: w.ask_h,
+                // Over a normal window the compositor itself reports the click outside.
+                grab: if p.app && bs.convert.field_true(w.spec, "keyboard") { 1 } else { 0 },
             }
             // The box covers the thickness of the bar: the menu always opens flush against its edge.
-            if beside {
+            if p.app {} else if beside {
                 at.ax = 0
                 at.aw = p.w
             } else {
@@ -215,6 +218,61 @@ priv fn App.popup_spec(a: App, w: bs.window.Window) -> Option<(u32, bs.native.Po
         }
     }
     .None
+}
+
+/// Creates a normal window. Its first size is the one the config asks for or the one of its content.
+priv fn App.open_app(mut a: App, i: u64) needs { bs.native.Wl } {
+    let spec = a.windows[i].spec.clone()
+    let limits: [f32; 4] = [
+        bs.convert.field_num(spec, "min_width", 0.0), bs.convert.field_num(spec, "min_height", 0.0),
+        bs.convert.field_num(spec, "max_width", 0.0), bs.convert.field_num(spec, "max_height", 0.0),
+    ]
+    let id = bs.native.Wl.surf_app([limits[0].to_i32(), limits[1].to_i32(), limits[2].to_i32(), limits[3].to_i32()])
+    a.windows[i].surface = id
+    if id == 0 { return }
+    bs.native.Wl.keyboard_enable()
+    let app = bs.convert.field_text(spec, "app_id")
+    bs.native.Wl.surf_app_text(id, 0, bs.convert.field_text(spec, "title"))
+    bs.native.Wl.surf_app_text(id, 1, if app.len() > 0 { app } else { "bloodshell" })
+    if bs.convert.field_true(spec, "maximized") { bs.native.Wl.surf_app_ask(id, 0, 1) }
+    if bs.convert.field_true(spec, "fullscreen") { bs.native.Wl.surf_app_ask(id, 1, 1) }
+    let up = bs.convert.field_text(spec, "parent")
+    if up.len() > 0 { for w in a.windows { if w.app && w.surface != 0 && bs.convert.field_text(w.spec, "name") == up { bs.native.Wl.surf_app_ask(id, 5, w.surface.to_i32()) } } }
+    bs.native.Wl.surf_commit(id, 0)
+    if a.awake { a.keep_awake() }
+}
+
+/// What the config asks of one of its normal windows.
+pub fn App.app_ask(mut a: App, e: lua.Value) needs { bs.native.Wl } {
+    let id = bs.convert.field_text(e, "window")
+    let what = bs.convert.field_text(e, "what")
+    let on: i32 = if bs.convert.field_true(e, "value") { 1 } else { 0 }
+    for w in a.windows {
+        if w.id != id || w.surface == 0 { continue }
+        match what {
+            "title" => bs.native.Wl.surf_app_text(w.surface, 0, bs.convert.field_text(e, "value")),
+            "maximized" => bs.native.Wl.surf_app_ask(w.surface, 0, on),
+            "fullscreen" => bs.native.Wl.surf_app_ask(w.surface, 1, on),
+            "minimize" => bs.native.Wl.surf_app_ask(w.surface, 2, 0),
+            "move" => bs.native.Wl.surf_app_ask(w.surface, 3, 0),
+            "resize" => bs.native.Wl.surf_app_ask(w.surface, 4, match bs.convert.field_text(e, "value") {
+                "top" => 1i32, "bottom" => 2, "left" => 4, "top_left" => 5, "bottom_left" => 6, "right" => 8, "top_right" => 9, _ => 10,
+            }),
+            _ => {},
+        }
+        // The compositor takes the pointer: the release will not arrive.
+        if what == "move" || what == "resize" { a.input.drag = 0 }
+    }
+}
+
+/// Tells Lua how the compositor left a normal window.
+pub fn App.app_configured(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let .Some(i) = a.windows.find_index({ w => w.app && w.surface == ev.id }) else { return }
+    let w = a.windows[i]
+    let _ = a.call("__app", [bs.value.s(w.id), bs.value.obj([
+        ("focused", .Bool(ev.c & 1 != 0)), ("maximized", .Bool(ev.c & 2 != 0)), ("fullscreen", .Bool(ev.c & 4 != 0)),
+        ("width", .Num(w.w.to_f64())), ("height", .Num(w.h.to_f64())),
+    ])])
 }
 
 /// Measures what changed and creates or resizes the surfaces that are needed.
@@ -229,6 +287,8 @@ pub fn App.arrange(mut a: App, now_ms: f64) needs { bs.native.Wl, bs.native.Type
             .Nothing => {},
             .Open => if a.windows[i].typed.is_some() {
                 a.windows[i].surface = bs.native.Wl.surf_lock(a.output_id(a.windows[i].monitor))
+            } else if a.windows[i].app {
+                a.open_app(i)
             } else if a.windows[i].popup {
                 let .Some((parent, spec)) = a.popup_spec(a.windows[i]) else { continue }
                 a.windows[i].surface = bs.native.Wl.surf_popup(parent, spec)

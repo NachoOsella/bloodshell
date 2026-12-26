@@ -22,6 +22,7 @@
 #include "gen/viewporter.h"
 #include "gen/ext-background-effect-v1.h"
 #include "gen/wlr-layer-shell-unstable-v1.h"
+#include "gen/xdg-decoration-unstable-v1.h"
 #include "gen/xdg-output-unstable-v1.h"
 #include "gen/xdg-shell.h"
 #include "wl.h"
@@ -29,7 +30,7 @@
 enum {
     EV_OUTPUT = 1,     // id, a=width, b=height (logical), c=whole scale, text=name
     EV_OUTPUT_GONE,    // id
-    EV_CONFIGURE,      // id=surface, a=width, b=height (logical)
+    EV_CONFIGURE,      // id=surface, a=width, b=height (logical), c=state of a normal window
     EV_CLOSED,         // id=surface
     EV_SCALE,          // id=surface, a=scale*120
     EV_FRAME,          // id=surface, a=milliseconds
@@ -85,6 +86,9 @@ typedef struct {
     struct zwlr_layer_surface_v1 *layer;
     struct xdg_surface *xdg;
     struct xdg_popup *popup;
+    struct xdg_toplevel *top;
+    struct zxdg_toplevel_decoration_v1 *border;
+    int32_t state;  // of a normal window: 1 focused, 2 maximized, 4 full screen
     struct wp_viewport *viewport;
     struct wp_fractional_scale_v1 *frac;
     struct wl_callback *frame;
@@ -104,6 +108,7 @@ static struct wl_pointer *pointer;
 static struct wl_keyboard *keyboard;
 static struct zwlr_layer_shell_v1 *layer_shell;
 static struct xdg_wm_base *wm_base;
+static struct zxdg_decoration_manager_v1 *border_mgr;
 static struct zxdg_output_manager_v1 *output_mgr;
 static struct wp_viewporter *viewporter;
 static struct wp_fractional_scale_manager_v1 *frac_mgr;
@@ -390,6 +395,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (IS(wl_shm)) shm = BIND(wl_shm, 1);
     else if (IS(zwlr_layer_shell_v1)) layer_shell = BIND(zwlr_layer_shell_v1, 4);
     else if (IS(xdg_wm_base)) { wm_base = BIND(xdg_wm_base, 3); xdg_wm_base_add_listener(wm_base, &wm_listener, NULL); }
+    else if (IS(zxdg_decoration_manager_v1)) border_mgr = BIND(zxdg_decoration_manager_v1, 1);
     else if (IS(zxdg_output_manager_v1) && v >= 3) { output_mgr = BIND(zxdg_output_manager_v1, 3); for (int i = 1; i < MAX_OUTPUTS; i++) watch_logical(&outputs[i]); }
     else if (IS(wp_viewporter)) viewporter = BIND(wp_viewporter, 1);
     else if (IS(wp_fractional_scale_manager_v1)) frac_mgr = BIND(wp_fractional_scale_manager_v1, 1);
@@ -558,7 +564,7 @@ static void xdg_configure(void *d, struct xdg_surface *x, uint32_t serial) {
     xdg_surface_ack_configure(x, serial);
     Surface *s = &surfaces[(uintptr_t)d];
     Slot *e = push(EV_CONFIGURE, (uint32_t)(uintptr_t)d);
-    e->ev.a = s->pw; e->ev.b = s->ph;
+    e->ev.a = s->pw; e->ev.b = s->ph; e->ev.c = s->state;
 }
 static const struct xdg_surface_listener xdg_listener = {xdg_configure};
 static void popup_configure(void *d, struct xdg_popup *p, int32_t x, int32_t y, int32_t w, int32_t h) {
@@ -607,6 +613,56 @@ int bs_surf_popup_move(uint32_t id, const PopupSpec *p) {
     return 1;
 }
 
+// --- normal windows ---
+static void top_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *states) {
+    Surface *s = &surfaces[(uintptr_t)d];
+    s->pw = w; s->ph = h; s->state = 0;
+    uint32_t *v;
+    wl_array_for_each(v, states)
+        s->state |= *v == XDG_TOPLEVEL_STATE_ACTIVATED ? 1 : *v == XDG_TOPLEVEL_STATE_MAXIMIZED ? 2 : *v == XDG_TOPLEVEL_STATE_FULLSCREEN ? 4 : 0;
+}
+static void top_close(void *d, struct xdg_toplevel *t) { push(EV_CLOSED, (uint32_t)(uintptr_t)d); }
+static const struct xdg_toplevel_listener top_listener = {.configure = top_configure, .close = top_close};
+// Minimum and maximum size, 0 if there is none. It is not seen until bs_surf_commit: before that go its texts.
+uint32_t bs_surf_app(const int32_t *limits, size_t n) {
+    uint32_t id = wm_base && n >= 4 ? surface_new() : 0;
+    if (!id) return 0;
+    Surface *s = &surfaces[id];
+    s->xdg = xdg_wm_base_get_xdg_surface(wm_base, s->surf);
+    xdg_surface_add_listener(s->xdg, &xdg_listener, (void *)(uintptr_t)id);
+    s->top = xdg_surface_get_toplevel(s->xdg);
+    xdg_toplevel_add_listener(s->top, &top_listener, (void *)(uintptr_t)id);
+    xdg_toplevel_set_min_size(s->top, limits[0], limits[1]);
+    xdg_toplevel_set_max_size(s->top, limits[2], limits[3]);
+    if (border_mgr) {
+        s->border = zxdg_decoration_manager_v1_get_toplevel_decoration(border_mgr, s->top);
+        zxdg_toplevel_decoration_v1_set_mode(s->border, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    }
+    return id;
+}
+// `which`: 0 title, 1 the program it says it is.
+void bs_surf_app_text(uint32_t id, int32_t which, const uint8_t *text, size_t n) {
+    char t[512];
+    if (!surfaces[id].top) return;
+    if (n > sizeof t - 1) n = sizeof t - 1;
+    memcpy(t, text, n); t[n] = 0;
+    if (which == 0) xdg_toplevel_set_title(surfaces[id].top, t); else xdg_toplevel_set_app_id(surfaces[id].top, t);
+}
+// `what`: 0 maximized, 1 full screen, 2 minimize, 3 move with the pointer, 4 resize from the edge `arg` (as
+// xdg_toplevel numbers them), 5 it belongs to the window `arg`.
+void bs_surf_app_ask(uint32_t id, int32_t what, int32_t arg) {
+    struct xdg_toplevel *t = surfaces[id].top;
+    if (!t) return;
+    switch (what) {
+        case 0: if (arg) xdg_toplevel_set_maximized(t); else xdg_toplevel_unset_maximized(t); break;
+        case 1: if (arg) xdg_toplevel_set_fullscreen(t, NULL); else xdg_toplevel_unset_fullscreen(t); break;
+        case 2: xdg_toplevel_set_minimized(t); break;
+        case 3: if (seat) xdg_toplevel_move(t, seat, input_serial); break;
+        case 4: if (seat) xdg_toplevel_resize(t, seat, input_serial, (uint32_t)arg); break;
+        case 5: if (arg > 0 && arg < MAX_SURFACES) xdg_toplevel_set_parent(t, surfaces[arg].top); break;
+    }
+}
+
 // --- session lock ---
 static void lock_locked(void *d, struct ext_session_lock_v1 *l) {
     lock_held = 1;
@@ -652,6 +708,8 @@ void bs_surf_free(uint32_t id) {
     if (s->viewport) wp_viewport_destroy(s->viewport);
     if (s->effect) ext_background_effect_surface_v1_destroy(s->effect);
     if (s->popup) xdg_popup_destroy(s->popup);
+    if (s->border) zxdg_toplevel_decoration_v1_destroy(s->border);
+    if (s->top) xdg_toplevel_destroy(s->top);
     if (s->xdg) xdg_surface_destroy(s->xdg);
     if (s->layer) zwlr_layer_surface_v1_destroy(s->layer);
     if (s->lock) ext_session_lock_surface_v1_destroy(s->lock);

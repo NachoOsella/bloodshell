@@ -253,7 +253,7 @@ priv fn App.press(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.
     let on_key = bs.convert.field_num(a.windows[i].spec, "on_key", 0.0).to_u32()
     if on_key != 0 {
         a.dispatch(on_key, [bs.value.s(name), bs.value.s(text)])
-    } else if name == "Escape" {
+    } else if name == "Escape" && !a.windows[i].app {
         a.dismiss(i)
     }
 }
@@ -275,7 +275,7 @@ pub fn App.dismiss(mut a: App, i: u64) needs { bs.native.Wl, std.sys.Clock, std.
 /// The compositor closed a menu, or there was a click outside.
 pub fn App.closed(mut a: App, surface: u32) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let .Some(i) = a.at_surface(surface) else { return }
-    if a.windows[i].popup { a.dismiss(i) } else { a.windows[i].w = 0 }
+    if a.windows[i].popup || a.windows[i].app { a.dismiss(i) } else { a.windows[i].w = 0 }
 }
 
 /// A click outside the keyboard menus.

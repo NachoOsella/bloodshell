@@ -460,6 +460,37 @@ function overlay(spec)
   return declare("window", spec)
 end
 
+-- app_window { name, title, width, height, view = f(self), ... }: a normal window, that the compositor places and
+-- decorates like any program's. It returns `self`: how it is now, and what can be asked of it. Without `visible`,
+-- it starts closed and self:show() opens it.
+local app_methods, app_states = {}, {}
+function app_window(spec)
+  local now = state { focused = false, maximized = false, fullscreen = false, width = 0, height = 0, open = false }
+  local self = setmetatable({}, { __index = function(_, k) return app_methods[k] or now[k] end,
+    __newindex = function(_, k) error("app_window." .. tostring(k) .. " is read-only", 2) end })
+  if spec.visible == nil then
+    local asked = spec.on_close
+    spec.visible = function() return now.open end
+    spec.on_close = function() now.open = false; if asked then asked() end end
+  end
+  local view = spec.view
+  spec.view = function() return view(self) end
+  declare("app", spec)
+  app_states[self], app_states[spec.index .. "@"] = spec, now
+  if type(spec.title) == "function" then watch(spec.title, function(t) effect { op = "app", window = spec.index .. "@", what = "title", value = t } end) end
+  return self
+end
+local function ask_app(self, what, value) effect { op = "app", window = app_states[self].index .. "@", what = what, value = value } end
+function app_methods:show() app_states[app_states[self].index .. "@"].open = true end
+function app_methods:hide() app_states[app_states[self].index .. "@"].open = false end
+function app_methods:set_maximized(on) ask_app(self, "maximized", on and true or false) end
+function app_methods:set_fullscreen(on) ask_app(self, "fullscreen", on and true or false) end
+function app_methods:minimize() ask_app(self, "minimize") end
+-- They follow the pointer until it is released: they go inside `on_drag`.
+function app_methods:move() ask_app(self, "move") end
+function app_methods:resize(edge) ask_app(self, "resize", edge) end
+function __app(id, values) for k, v in pairs(values) do app_states[id][k] = v end end
+
 -- Width and height of an image file, or 0, 0 if it cannot be read.
 local sizes = {}
 function image_size(path)
@@ -528,7 +559,9 @@ local PLAIN = { string = true, number = true, boolean = true }
 local function sync_windows()
   local want = {}
   for _, spec in ipairs(declared) do
-    for i, m in ipairs(screens) do
+    -- A normal window belongs to no monitor.
+    if spec.kind == "app" then want[spec.index .. "@"] = { spec = spec, monitor = { name = "" } } end
+    for i, m in ipairs(spec.kind == "app" and {} or screens) do
       if spec.each == "monitor" or spec.monitor == m.name or not spec.monitor and i == 1 then
         want[(spec.kind == "lock" and "!lock" or spec.index) .. "@" .. m.name] = { spec = spec, monitor = m }
       end
@@ -574,7 +607,7 @@ local function open_spec(s)
   local e = { op = "show", window = s.id, monitor = s.monitor.name }
   for k, v in pairs(s.spec) do
     if PLAIN[type(v)] then e[k] = v
-    elseif (k == "width" or k == "height" or k == "anchor_to" or k == "keyboard") and type(v) == "function" then e[k] = v(s.monitor)
+    elseif (k == "width" or k == "height" or k == "anchor_to" or k == "keyboard" or k == "title") and type(v) == "function" then e[k] = v(s.monitor)
     elseif k == "anchor" or k == "margin" then e[k] = v
     elseif (k == "on_close" or k == "on_key") and v then
       s[k] = s[k] or handler(v)

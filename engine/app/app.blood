@@ -179,6 +179,7 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
     match bs.convert.field_text(e, "op") {
         "show" => a.show(e),
         "hide" => a.hide(bs.convert.field_text(e, "window")),
+        "app" => a.app_ask(e),
         "timer" => {
             let ns = (std.num.max(bs.convert.field_num(e, "ms", 0.0), 1.0).to_f64() * 1.0e6).to_u64()
             let every = if bs.convert.field_true(e, "again") { ns } else { 0 }
@@ -354,7 +355,13 @@ priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, bs.nati
             a.outputs.retain { o => o.id != id }
             a.outputs_changed = true
         },
-        bs.native.EV_CONFIGURE => for w in mut a.windows { if w.surface == ev.id { w.configure(ev.a, ev.b) } },
+        bs.native.EV_CONFIGURE => {
+            for w in mut a.windows {
+                // Zero leaves it up to the window.
+                if w.surface == ev.id { w.configure(if ev.a > 0 { ev.a } else { w.ask_w }, if ev.b > 0 { ev.b } else { w.ask_h }) }
+            }
+            a.app_configured(ev)
+        },
         bs.native.EV_SCALE => for w in mut a.windows { if w.surface == ev.id { w.rescale(ev.a) } },
         bs.native.EV_FRAME => {
             a.framed = true

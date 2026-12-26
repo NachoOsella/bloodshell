@@ -25,6 +25,8 @@ pub struct Window {
     /// 0 while it does not exist for the compositor. It is created only once its size is known.
     pub surface: u32 = 0
     pub popup: bool = false
+    /// A normal window, like the ones of any program.
+    pub app: bool = false
     /// Sizes the config asked for, or `bs.tree.AUTO` if they come from the content.
     pub want_w: f32 = bs.tree.AUTO
     pub want_h: f32 = bs.tree.AUTO
@@ -85,14 +87,14 @@ priv fn size(spec: lua.Value, name: str) -> f32 {
 
 pub fn Window.new(id: str, spec: lua.Value) -> Window {
     Window {
-        id: id.clone(), spec: spec.clone(), monitor: bs.convert.field_text(spec, "monitor"), popup: bs.convert.field_text(spec, "kind") == "popup",
+        id: id.clone(), spec: spec.clone(), monitor: bs.convert.field_text(spec, "monitor"), popup: bs.convert.field_text(spec, "kind") == "popup", app: bs.convert.field_text(spec, "kind") == "app",
         want_w: size(spec, "width"), want_h: size(spec, "height"), dirty: true,
     }
 }
 /// Readable name: "bar@eDP-1".
 pub fn Window.label(w: Window) -> str {
     let name = bs.convert.field_text(w.spec, "name")
-    if name.len() > 0 { "$name@${w.monitor}" } else { w.id.clone() }
+    if name.len() == 0 { w.id.clone() } else if w.app { name } else { "$name@${w.monitor}" }
 }
 pub fn Window.factor(w: Window) -> f32 { w.scale.to_f32() / 120.0 }
 
@@ -201,7 +203,8 @@ pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text
         w.sent_h = w.ask_h
         return .Open
     }
-    if w.resizing || w.w == 0 { return .Nothing }
+    // The size of a normal window belongs to the compositor and to whoever drags its edges.
+    if w.resizing || w.w == 0 || w.app { return .Nothing }
     // If the compositor already answered another size to this same request, it is not pushed again.
     if (w.ask_w != w.sent_w || w.ask_h != w.sent_h) && (w.want_h < 0.0 && !w.spans(3) && w.ask_h != w.h || w.want_w < 0.0 && !w.spans(12) && w.ask_w != w.w) {
         w.sent_w = w.ask_w

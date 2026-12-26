@@ -64,8 +64,11 @@ specs |= set(re.findall(r"\bspec\.(\w+)", stack + declared)) - {"index", "kind"}
 screen = read("engine/app/app.blood")
 screen = set(re.findall(r'\("(\w+)", ', screen[screen.index("pub fn monitors("):screen.index("pub fn App.output_id")]))
 compare("windows.md, monitors", listed(sections("windows")["monitors"]), screen)
-compare("windows.md", listed(read("docs/api/windows.md").replace(sections("windows")["monitors"], "")), specs)
-compare("windows.md", set(sections("windows")) - {"Properties of all of them"}, {"window", "popup", "overlay", "toast_stack", "monitors"})
+given = sections("windows")["app_window"].split("What it returns")[1]
+now = re.search(r"local now = state \{(.*?)\}", lua)[1]
+compare("windows.md, app_window", listed(given), set(re.findall(r"(\w+) =", now)) | set(re.findall(r"^function app_methods:(\w+)", lua, re.M)))
+compare("windows.md", listed(read("docs/api/windows.md").replace(sections("windows")["monitors"], "").replace(given, "")), specs)
+compare("windows.md", set(sections("windows")) - {"Properties of all of them"}, {"window", "popup", "overlay", "app_window", "toast_stack", "monitors"})
 
 # ---------------------------------------------------------------- services
 def table(text):

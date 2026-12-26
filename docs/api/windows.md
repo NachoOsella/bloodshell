@@ -79,6 +79,44 @@ popup {
 | `on_close` | A click outside happened, or Escape if there is no `on_key`. Closing it is up to the config: change what `visible` reads. |
 | `on_key` | As in `window`. With it, you also have to handle Escape. |
 
+## `app_window`
+
+A normal window, like the one of any program: the compositor places it, gives it a border and lists it among the
+others. It is the one for settings, a welcome screen or a small tool. It belongs to no monitor.
+
+```lua
+settings = app_window {
+  name = "settings", title = "Settings", width = 520, height = 360, min_width = 300,
+  view = function(self)
+    return col { bg = "#282828", pad = 16, gap = 8,
+      text { "Settings", weight = "bold" },
+      button { text = self.maximized and "Restore" or "Maximize", on_click = function() self:set_maximized(not self.maximized) end } }
+  end,
+}
+ipc.on("shell", "settings", function() settings:show() end)
+```
+
+| | |
+| --- | --- |
+| `title`, `app_id` | What it is called, which can be a function, and what program it says it is, for the compositor's rules: `"bloodshell"`. |
+| `width`, `height` | The size it opens with. Without them, that of its content. Afterwards whoever drags its edges decides. |
+| `min_width`, `min_height`, `max_width`, `max_height` | How far it can be resized. |
+| `maximized`, `fullscreen` | It opens that way. |
+| `parent` | The `name` of another one it belongs to: it stays on top of it, as a question does. |
+| `visible`, `on_close` | As in a menu. Without `visible` it starts closed, and it opens and closes with the functions below. |
+| `on_key` | As in any window. Escape does not close it. |
+
+What it returns, which is also what `view` receives, tells how it is now and lets you change it:
+
+| | |
+| --- | --- |
+| `open`, `focused`, `maximized`, `fullscreen`, `width`, `height` | A view that reads them runs again when they change. |
+| `show()`, `hide()` | |
+| `set_maximized(on)`, `set_fullscreen(on)`, `minimize()` | A request: the compositor may ignore it. |
+| `move()`, `resize(edge)` | The window follows the pointer until it is released: for your own title bar, inside `on_drag`. The edge is `"left"`, `"bottom_right"` and so on. |
+
+Menus can hang from it with `parent`.
+
 ## `toast_stack`
 
 A stack of toasts: they slide in, out and rearrange with animation. It accepts what `window` accepts, and `visible`

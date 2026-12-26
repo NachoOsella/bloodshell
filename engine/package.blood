@@ -32,6 +32,7 @@ Package {
                 "csrc/gen/wlr-layer-shell-unstable-v1.c",
                 "csrc/gen/wlr-data-control-unstable-v1.c",
                 "csrc/gen/wlr-screencopy-unstable-v1.c",
+                "csrc/gen/xdg-decoration-unstable-v1.c",
                 "csrc/gen/xdg-output-unstable-v1.c",
                 "csrc/gen/xdg-shell.c",
             ]
