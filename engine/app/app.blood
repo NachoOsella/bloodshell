@@ -308,7 +308,6 @@ priv fn App.flush(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock
         if a.news.is_empty() { break }
     }
     for p in std.mem.replace(mut a.rt.ctx.problems, []) { log(p) }
-    a.rt.tidy()
 }
 
 /// Ends the program. With the session locked it stays: without it nobody could unlock.
@@ -467,6 +466,8 @@ priv fn App.draw(mut a: App) needs { bs.native.Wl, bs.native.Type, std.sys.Clock
     let now = std.sys.Clock.now().to_f64() / 1.0e6
     for w in mut a.windows { if w.resume_at > 0.0 && now >= w.resume_at { w.dirty = true } }
     a.arrange(now)
+    // A window that was just created goes out now: the compositor answers it while the others are drawn.
+    let _ = bs.native.Wl.flush()
     let expired: Vec<u32> = []
     for w in mut a.windows {
         w.draw(mut a.fonts, mut a.pictures, mut a.painter, now)
@@ -645,6 +646,9 @@ pub fn run(dir: str, drawing: Drawing) -> u8 needs { bs.native.Wl, bs.native.Typ
         let sent = bs.native.Wl.flush()
         if sent < 0 { break }
         if sent > 0 { a.again = true }
+        // Collecting takes about as long as opening a menu: it waits until what changed is on its way to the screen,
+        // and until a new window shows its first frame.
+        a.rt.tidy(a.windows.any({ w => w.surface != 0 && w.stats.frames == 0 }))
         let nap: Option<u64> = if a.again { .Some(0) } else { a.sleep() }
         a.again = false
         for w in a.poll.wait(nap)? { a.wake(w) }

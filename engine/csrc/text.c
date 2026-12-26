@@ -8,8 +8,82 @@
 #include <fontconfig/fontconfig.h>
 #include <hb-ft.h>
 #include <hb.h>
+#include <dlfcn.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
+
+// The three libraries are opened with dlopen the first time a font is needed. Linked in, they brought fourteen more
+// along, and `bloodshell ipc`, which a keyboard shortcut runs and never draws, spent most of its time loading them.
+#define FONTCONFIG(X) \
+    X(FcCharSetAddChar) X(FcCharSetCreate) X(FcCharSetDestroy) X(FcCharSetHasChar) X(FcConfigSubstitute) \
+    X(FcDefaultSubstitute) X(FcFontMatch) X(FcPatternAddBool) X(FcPatternAddCharSet) X(FcPatternAddInteger) \
+    X(FcPatternAddString) X(FcPatternCreate) X(FcPatternDestroy) X(FcPatternGetBool) X(FcPatternGetCharSet) \
+    X(FcPatternGetInteger) X(FcPatternGetString) X(FcWeightFromOpenType)
+#define FREETYPE(X) \
+    X(FT_Get_Char_Index) X(FT_Init_FreeType) X(FT_Load_Glyph) X(FT_MulFix) X(FT_New_Face) \
+    X(FT_Outline_Embolden) X(FT_Outline_Translate) X(FT_Render_Glyph) X(FT_Select_Size) X(FT_Set_Char_Size)
+#define HARFBUZZ(X) \
+    X(hb_buffer_add_utf8) X(hb_buffer_clear_contents) X(hb_buffer_create) X(hb_buffer_get_glyph_infos) \
+    X(hb_buffer_get_glyph_positions) X(hb_buffer_guess_segment_properties) X(hb_ft_font_changed) \
+    X(hb_ft_font_create_referenced) X(hb_ft_font_set_load_flags) X(hb_shape)
+#define POINTER(f) static __typeof__(f) *p_##f;
+FONTCONFIG(POINTER) FREETYPE(POINTER) HARFBUZZ(POINTER)
+
+static int load(void) {
+    static int tried;
+    if (tried++) return -1;
+    void *lib;
+    const char *name;
+#define OPEN(so) if (!(lib = dlopen(name = so, RTLD_NOW | RTLD_LOCAL))) goto missing;
+#define FIND(f) if (!(p_##f = (__typeof__(f) *)dlsym(lib, #f))) { name = #f; goto missing; }
+    OPEN("libfontconfig.so.1") FONTCONFIG(FIND)
+    OPEN("libfreetype.so.6") FREETYPE(FIND)
+    OPEN("libharfbuzz.so.0") HARFBUZZ(FIND)
+    return 0;
+missing:
+    fprintf(stderr, "bloodshell: there is no text: %s is missing\n", name);
+    return -1;
+}
+
+#define FcCharSetAddChar p_FcCharSetAddChar
+#define FcCharSetCreate p_FcCharSetCreate
+#define FcCharSetDestroy p_FcCharSetDestroy
+#define FcCharSetHasChar p_FcCharSetHasChar
+#define FcConfigSubstitute p_FcConfigSubstitute
+#define FcDefaultSubstitute p_FcDefaultSubstitute
+#define FcFontMatch p_FcFontMatch
+#define FcPatternAddBool p_FcPatternAddBool
+#define FcPatternAddCharSet p_FcPatternAddCharSet
+#define FcPatternAddInteger p_FcPatternAddInteger
+#define FcPatternAddString p_FcPatternAddString
+#define FcPatternCreate p_FcPatternCreate
+#define FcPatternDestroy p_FcPatternDestroy
+#define FcPatternGetBool p_FcPatternGetBool
+#define FcPatternGetCharSet p_FcPatternGetCharSet
+#define FcPatternGetInteger p_FcPatternGetInteger
+#define FcPatternGetString p_FcPatternGetString
+#define FcWeightFromOpenType p_FcWeightFromOpenType
+#define FT_Get_Char_Index p_FT_Get_Char_Index
+#define FT_Init_FreeType p_FT_Init_FreeType
+#define FT_Load_Glyph p_FT_Load_Glyph
+#define FT_MulFix p_FT_MulFix
+#define FT_New_Face p_FT_New_Face
+#define FT_Outline_Embolden p_FT_Outline_Embolden
+#define FT_Outline_Translate p_FT_Outline_Translate
+#define FT_Render_Glyph p_FT_Render_Glyph
+#define FT_Select_Size p_FT_Select_Size
+#define FT_Set_Char_Size p_FT_Set_Char_Size
+#define hb_buffer_add_utf8 p_hb_buffer_add_utf8
+#define hb_buffer_clear_contents p_hb_buffer_clear_contents
+#define hb_buffer_create p_hb_buffer_create
+#define hb_buffer_get_glyph_infos p_hb_buffer_get_glyph_infos
+#define hb_buffer_get_glyph_positions p_hb_buffer_get_glyph_positions
+#define hb_buffer_guess_segment_properties p_hb_buffer_guess_segment_properties
+#define hb_ft_font_changed p_hb_ft_font_changed
+#define hb_ft_font_create_referenced p_hb_ft_font_create_referenced
+#define hb_ft_font_set_load_flags p_hb_ft_font_set_load_flags
+#define hb_shape p_hb_shape
 
 #define MAX_FONTS 48
 typedef struct { FT_Face face; hb_font_t *hb; int32_t size; int embolden; float shrink; char path[512]; int index; } Font;
@@ -46,7 +120,7 @@ int32_t bs_font_open(const uint8_t *family, size_t n, int32_t weight, int32_t it
     char name[256];
     if (n > 255) n = 255;
     memcpy(name, family, n); name[n] = 0;
-    if (!ft && FT_Init_FreeType(&ft)) return -1;
+    if (!ft && (load() || FT_Init_FreeType(&ft))) { ft = NULL; return -1; }
     FcPattern *p = FcPatternCreate();
     int fc_weight = FcWeightFromOpenType(weight);
     FcPatternAddString(p, FC_FAMILY, (FcChar8 *)name);
