@@ -17,6 +17,10 @@ def counters():
     return dict(zip(("frames", "pixels", "layouts", "unchanged"), map(int, line.split()[1:5])))
 
 
+def direct_bar(stats):
+    return any(line.startswith("direct: bar@") for line in stats.splitlines())
+
+
 def instructions(shell, seconds):
     """Count user instructions in the shell, including its rendering threads."""
     stat = subprocess.run(["perf", "stat", "--no-big-num", "-x,", "-p", str(shell.proc.pid),
@@ -48,6 +52,8 @@ def run(args, mouse, name, build, binary, index):
         row.update({k: v - start[k] for k, v in counters().items()})
         if scenario != "idle" and (not row["frames"] or not row["pixels"] or not row.get("changed", True)):
             sys.exit(f"{name} {build}: no visible activity during {scenario}")
+        if args.gpu_only:
+            row["direct"] = direct_bar(stats)
         f.emit(scenario, name=name, build=build, run=index, seconds=seconds, driver=driver, **row)
 
     def sweep(i):
@@ -76,8 +82,10 @@ def run(args, mouse, name, build, binary, index):
                 sample(f"hz{hz}", lambda: changing(changes))
         if args.workspace_perf and index == 0:
             f.emit("reaction", name=name, build=build, run=index, driver=driver, ms=f.reaction(shell))
-        if name == "bloodshell-gpu" and "drawing: GPU" not in subprocess.check_output([f.BS, "stats"], text=True):
-            sys.exit(f"{build} lost the GPU during the sample")
+        if name == "bloodshell-gpu":
+            end = subprocess.check_output([f.BS, "stats"], text=True)
+            if "drawing: GPU" not in end or direct_bar(end) != direct_bar(stats):
+                sys.exit(f"{build} changed drawing paths during the run")
     finally:
         if hasattr(shell, "proc"):
             m.stop(shell.proc)
@@ -91,24 +99,33 @@ def main():
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--seconds", type=float, default=4)
     parser.add_argument("--core", type=int, help="pin the shell and its children to this CPU")
-    parser.add_argument("--workspace-perf", action="store_true",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--gpu-only", action="store_true", help="measure the bar and compositor together under --gpu")
+    parser.add_argument("--reference", help="include an older binary in the --gpu-only rotation")
+    mode.add_argument("--workspace-perf", action="store_true",
                         help="only measure GPU workspace instruction counts and first visible change (needs perf)")
     args = parser.parse_args()
     if args.seconds < 2 or args.rounds < 1:
         parser.error("use at least two seconds and one round")
     builds = [("before", args.before), ("after", args.after)]
+    if args.reference:
+        if not args.gpu_only:
+            parser.error("--reference requires --gpu-only")
+        builds.insert(0, ("reference", args.reference))
     digests = {}
     for label, binary in builds:
         with open(binary, "rb") as src:
             digests[label] = hashlib.file_digest(src, "sha256").hexdigest()
-    f.emit("workspaces" if args.workspace_perf else "bar", binaries=digests, scale=f.SCALE, mode=[f.MODE_W, f.MODE_H], rounds=args.rounds,
+    suite = "workspaces" if args.workspace_perf else "gpu-bar" if args.gpu_only else "bar"
+    f.emit(suite, binaries=digests, scale=f.SCALE, mode=[f.MODE_W, f.MODE_H], rounds=args.rounds,
            compositor=os.environ.get("BENCH_COMPOSITOR", "sway"), core=args.core)
-    names = ["bloodshell-gpu"] if args.workspace_perf else ["bloodshell-gpu", "bloodshell"]
+    names = ["bloodshell-gpu"] if suite != "bar" else ["bloodshell-gpu", "bloodshell"]
     mouse = f.Pointer()
     try:
         for i in range(args.rounds):
             for name in names:
-                for label, binary in (builds[::-1] if i % 2 else builds):
+                start = i % len(builds)
+                for label, binary in builds[start:] + builds[:start]:
                     run(args, mouse, name, label, binary, i)
     finally:
         mouse.p.stdin.close()

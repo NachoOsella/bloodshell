@@ -1,9 +1,47 @@
 # Benchmarks
 
-The [everyday bar](#everyday-bar) compares two builds of bloodshell. The separate
+The [everyday bar](#everyday-bar) compares recent builds of bloodshell. The separate
 [Quickshell comparison](#quickshell-comparison) below uses bloodshell at `30688f0` and its own Hyprland measurements.
 
 ## Everyday bar
+
+### GPU load of the bar and compositor
+
+On December 26, 2026 we rotated three `--gpu` builds through the same five activities.
+The reference is `c27eb0c`, the previous build is `220202b` and the new renderer is `586ced6`.
+Each binary ran once in each position. The [raw samples](../bench/results/bar/2026-12-26-direct.jsonl)
+include the driver, buffer path, memory, frame counts and DRM counters for both processes.
+
+The new build [paints the bar on the CPU](decisions.md#thin-bars-can-share-linear-gpu-buffers-with-the-compositor)
+and shares linear dma-bufs with Sway. This avoids submitting a separate GL job for each small update.
+The GPU still composites the bar. The combined columns sum the two readings **within each sample**
+before taking the median. GPU figures sum DRM engine busy percentages, a measure of work attributed
+to these clients. They do not measure watts or whole-device utilization. CPU is a percentage of one core.
+
+Each cell shows reference → before → after. All loads are percentages.
+
+| Activity | Bar GPU | Compositor GPU | Combined GPU | Bar CPU | Combined CPU | Frames |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idle | 0.000 → 0.000 → 0.000 | 0.000 → 0.000 → 0.000 | 0.000 → 0.000 → 0.000 | 0.041 → 0.051 → 0.031 | 0.041 → 0.051 → 0.031 | 0 → 0 → 0 |
+| Pointer | 0.412 → 0.426 → 0.000 | 0.656 → 0.668 → 0.678 | 1.068 → 1.094 → 0.678 | 2.053 → 2.281 → 1.668 | 6.304 → 6.579 → 5.487 | 109 → 107 → 107 |
+| Music | 0.016 → 0.016 → 0.000 | 0.015 → 0.016 → 0.020 | 0.030 → 0.032 → 0.020 | 0.180 → 0.171 → 0.160 | 0.271 → 0.256 → 0.277 | 4 → 4 → 5 |
+| 10 changes/s | 0.747 → 0.761 → 0.000 | 0.682 → 0.712 → 0.726 | 1.430 → 1.473 → 0.726 | 4.838 → 3.322 → 2.819 | 7.087 → 6.169 → 6.352 | 187 → 186 → 184 |
+| 60 changes/s | 0.768 → 0.755 → 0.000 | 0.686 → 0.690 → 0.709 | 1.454 → 1.444 → 0.709 | 9.803 → 6.649 → 7.339 | 11.417 → 8.851 → 10.101 | 188 → 188 → 186 |
+
+**Combined GPU load fell in all four active scenarios** against both earlier versions. Compared with
+`220202b`, the median fell by about 51% at both workspace rates and 38% for pointer movement and music.
+The absolute difference during playback was small (0.012 percentage points). All builds stayed idle
+without repainting. The new renderer used direct buffers in all 15 samples.
+
+The tradeoff was higher CPU use in some scenarios. At 60 workspace changes/s the bar and compositor
+together rose from 8.85% to 10.10% of one core. At 10 changes/s they rose from 6.17% to 6.35%.
+The new build submitted two fewer frames in three seconds at both rates. The frame scheduler and
+animation durations are unchanged. The pointer test used less CPU and submitted the same number of frames.
+
+Each sample lasted three seconds after warmup. The shell and its children ran on core 2 of an Intel Core
+Ultra 9 288V with Intel Arc graphics. Headless Sway 1.12 used GLES2 at 1920×1200 and scale 1.25.
+DotFiles-V4 at `929caf7` ran against [simulated services and workspace events](../bench/world).
+These results apply to the bar. Windows that still use GL and other drivers can behave differently.
 
 ### Workspace changes with GPU drawing
 
@@ -120,8 +158,17 @@ BENCH_GPU=1 bench/lib/session.sh 1.25 bench/world/run.sh python3 bench/bar.py \
 python3 bench/bar_report.py build/bar.jsonl
 ```
 
+To include compositor GPU load, run the GPU mode on its own. Omit `--reference build/reference`
+for a two-build comparison. Check the `direct` field in the JSON to see which path the bar used.
+
+```sh
+BENCH_GPU=1 bench/lib/session.sh 1.25 bench/world/run.sh python3 bench/bar.py \
+  ~/DotFiles-V4 build/before build/bloodshell --reference build/reference --gpu-only --core 2 --seconds 3 > build/direct.jsonl
+python3 bench/bar_report.py build/direct.jsonl
+```
+
 To collect the separate workspace measurements, install `perf` and Pillow and use a CPU on which the
-current user can count instructions. The same report command accepts both output formats.
+current user can count instructions. The same report command accepts all three output formats.
 
 ```sh
 BENCH_GPU=1 bench/lib/session.sh 1.25 bench/world/run.sh python3 bench/bar.py \

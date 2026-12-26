@@ -5,6 +5,31 @@ from collections import defaultdict
 SCENARIOS = {"idle": "Idle", "hover": "Pointer", "music": "Music", "hz10": "10 changes/s", "hz60": "60 changes/s"}
 
 
+def gpu_bar(meta, rows):
+    builds = list(meta["binaries"])
+    print("Each cell shows " + " → ".join(builds) + ". All loads are percentages.\n")
+    print("| Activity | Bar GPU | Compositor GPU | Combined GPU | Bar CPU | Combined CPU | Frames |")
+    print("| --- |" + " ---: |" * 6)
+    for key, label in SCENARIOS.items():
+        cells = [[] for _ in range(6)]
+        for build in builds:
+            sample = [r for r in rows if r["build"] == build and r["scenario"] == key]
+            if sorted(r["run"] for r in sample) != list(range(meta["rounds"])):
+                sys.exit(f"incomplete results for {build} {key}")
+            readings = []
+            for r in sample:
+                cards = [r["card"], r["compositor_card"]]
+                if any(not card or not card.keys() - {"closed"} or card.get("closed") for card in cards):
+                    sys.exit(f"missing or incomplete DRM counters for {build} {key}")
+                bar, compositor = [sum(v for k, v in card.items() if k != "closed") for card in cards]
+                readings.append((bar, compositor, bar + compositor, r["cpu_pct"],
+                                 r["cpu_pct"] + r["compositor_pct"], r["frames"]))
+            for i, values in enumerate(zip(*readings)):
+                value = statistics.median(values)
+                cells[i].append(f"{value:g}" if i == 5 else f"{value:.3f}")
+        print("| " + label + " | " + " | ".join(" → ".join(c) for c in cells) + " |")
+
+
 def workspaces(meta, rows):
     print("| GPU drawing | Before | After |")
     print("| --- | ---: | ---: |")
@@ -29,6 +54,8 @@ def report(path):
         meta, *rows = map(json.loads, src)
     if meta["scenario"] == "workspaces":
         return workspaces(meta, rows)
+    if meta["scenario"] == "gpu-bar":
+        return gpu_bar(meta, rows)
     if meta["scenario"] != "bar":
         sys.exit("expected the output of bench/bar.py")
     runs = list(range(meta["rounds"]))

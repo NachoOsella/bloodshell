@@ -22,15 +22,32 @@ previous one. It costs one more buffer of memory per window.
 
 ## Drawing with the graphics card is an option, not the default
 
-`bloodshell run --gpu` draws the same list with OpenGL ES, and nothing of it is loaded without the flag. On an
-Intel Arc, idle memory goes from 20.6 to 50.7 MB and startup from 50 to 83 ms. With small changes it saves no CPU. With large
-animated surfaces it takes 12 to 20% off the bar and Hyprland together, and the card works more:
-[the numbers](benchmarks.md#conclusion).
+`bloodshell run --gpu` loads OpenGL ES. The original [Intel Arc measurements](benchmarks.md#conclusion) showed
+idle memory going from 20.6 to 50.7 MB and startup from 50 to 83 ms. For large animated surfaces it saved
+12 to 20% of the CPU used by the shell and Hyprland together and increased GPU use.
 
 When the first draw is an opaque rectangle covering the damage, both painters can skip clearing it.
 If it covers the entire buffer, the compositor also gets the opaque region in surface coordinates.
 A rounded, clipped or translucent background still needs a clear wherever it leaves pixels uncovered.
 The EGL context, viewport and size uniform stay in place between draws on the same surface.
+
+## Thin bars can share linear GPU buffers with the compositor
+
+Even a small hover animation can submit a GPU job every refresh. For simple layer surfaces with a short edge
+of at most 128 device pixels, an aspect ratio of at least 4:1 and at most 524,288 pixels, the CPU painter can
+copy just the stale rectangles into a linear dma-buf. The compositor reads that buffer as a texture. The size
+limit bounds the canvas and three buffers to 8 MiB of pixels before stride padding. See the
+[everyday bar measurements](benchmarks.md#everyday-bar) for the cost on both sides.
+
+Each buffer must be released by Wayland and its read fences must clear before the CPU writes to it.
+A failed allocation, import or synchronization triggers a full OpenGL repaint. A graph or canvas also moves
+the surface to OpenGL. It stays there until its buffers are replaced on resize, rescale or reopening.
+Popups, app windows and lock surfaces always use OpenGL in GPU mode.
+
+To check buffer lifetime on a machine supporting the direct path, run
+`BLOODSHELL_ARGS=--gpu BENCH_GPU=1 bench/lib/session.sh 1.25 tests/open-close.sh 60 bar-monitor`.
+The separate `monitor` test also opens GL popups. Its descriptor count varied between samples on both
+the old and new builds on Intel Arc, so it cannot isolate changes in the bar's own buffers.
 
 ## Graphs with `--gpu`
 
