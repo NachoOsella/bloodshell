@@ -1,38 +1,38 @@
-# Servicios
+# Services
 
-Lo que pasa en la computadora, como tablas que se leen. Los servicios no se prenden a mano:
+What happens on the computer, as tables you read. Services are not switched on by hand:
 
-- Leer un campo en una vista o en un `watch` arranca el servicio y suscribe la vista. Cuando nadie lo lee, se
-  detiene. Leerlo en otro lado, como un `on_click`, da el último valor y no arranca nada.
-- `keep()` lo deja siempre prendido. Tener un `on` también.
-- Los pedidos no devuelven nada: el resultado se ve cuando cambia el campo.
-- `on("error", f)` avisa de un pedido que falló, con un texto para mostrar. Cada página dice qué
-  servicios lo tienen.
-- Los campos son de solo lectura.
+- Reading a field in a view or in a `watch` starts the service and subscribes the view. When nobody reads it, it
+  stops. Reading it somewhere else, such as an `on_click`, gives the last value and starts nothing.
+- `keep()` keeps it always on. So does having an `on` handler.
+- Requests return nothing: the result shows up when the field changes.
+- `on("error", f)` reports a request that failed, with a text to show. Each page says which services have it.
+- Fields are read-only.
 
 ```lua
 network.on("error", function(message) print(message) end)
 battery.keep()
 watch(function() return battery.percent < 10 and not battery.charging end, function(low)
-  if low then exec({ "notify-send", "Queda poca batería" }) end
+  if low then exec({ "notify-send", "Battery is low" }) end
 end)
 ```
 
-| Página | Servicios |
+| Page | Services |
 | --- | --- |
-| [Sistema](system.md) | `system`, `brightness`, `battery`, `power` |
-| [Sonido](sound.md) | `audio`, `media` |
-| [Red](network.md) | `network`, `bluetooth` |
-| [Programas](programs.md) | `apps`, `clipboard`, `notifications`, `tray` |
+| [System](system.md) | `system`, `brightness`, `battery`, `power` |
+| [Sound](sound.md) | `audio`, `media` |
+| [Network](network.md) | `network`, `bluetooth` |
+| [Programs](programs.md) | `apps`, `clipboard`, `notifications`, `tray` |
 | [Compositor](compositor.md) | `wm`, `windows`, `hypr` |
-| [Permisos](permissions.md) | `polkit` |
+| [Permissions](permissions.md) | `polkit` |
 
-## Los que van por D-Bus
+## Services on D-Bus
 
-`battery`, `power`, `media`, `network`, `bluetooth`, `notifications` y `tray` se enteran de los cambios por
-avisos, sin consultar cada tanto. Hay una sola conexión por bus. Si el bus se cae o manda algo mal formado,
-se cierra, los campos vuelven a su valor vacío y se reintenta a 1, 2, 4… hasta 60 segundos.
+`battery`, `power`, `media`, `network`, `bluetooth`, `notifications` and `tray` learn about changes through
+signals, without polling every so often. There is a single connection per bus. If the bus goes down or sends
+something malformed, the connection closes, the fields go back to their empty value, and it retries after 1, 2,
+4… up to 60 seconds.
 
-Los buses salen de `DBUS_SESSION_BUS_ADDRESS` y `DBUS_SYSTEM_BUS_ADDRESS`: para probar sin tocar los propios
-alcanza con apuntarlas a otro. `tests/dbus/run.sh` hace eso, con un programa falso por servicio. La de `polkit` tapa su ayudante
-adentro de un espacio de montaje propio: el sistema no se entera.
+The buses come from `DBUS_SESSION_BUS_ADDRESS` and `DBUS_SYSTEM_BUS_ADDRESS`: to test without touching your own,
+it is enough to point them at another one. `tests/dbus/run.sh` does that, with a fake program per service. The one
+for `polkit` hides its helper inside its own mount namespace: the system does not notice.

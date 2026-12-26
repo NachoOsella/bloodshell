@@ -1,24 +1,24 @@
-# Base
+# Basics
 
-## Procesos
+## Processes
 
 ```lua
-exec("notify-send Hola")
+exec("notify-send Hello")
 exec({ "date", "+%s" }, function(out, code, err) print(out, code) end)
 local job = spawn { cmd = { "cat" }, stdin = true, on_line = function(line) print(line) end }
-job:write("hola\n")
+job:write("hello\n")
 job:close()
 ```
 
 | | |
 | --- | --- |
-| `exec(orden, f)` | La orden es una lista de argumentos o una línea de shell. Con `f(salida, código, errores)` espera a que termine; sin ella, la larga y sigue. |
-| `spawn { cmd, on_line, on_exit, input, stdin }` | `on_line(línea)` a medida que escribe; `on_exit(salida, código, errores)` al final. `input` es texto que se le manda; con `stdin = true` la entrada queda abierta. Devuelve algo con `write(texto)`, `close()` y `signal(número)`. |
+| `exec(command, f)` | The command is a list of arguments or a shell line. With `f(output, code, errors)` it waits until the command ends; without it, the command is started and left to run. |
+| `spawn { cmd, on_line, on_exit, input, stdin }` | `on_line(line)` as it writes; `on_exit(output, code, errors)` at the end. `input` is text sent to it; with `stdin = true` the input stays open. Returns something with `write(text)`, `close()` and `signal(number)`. |
 
-## Tiempo
+## Time
 
 ```lua
-local again = timer { every = 5000, run = function() print("cada 5 segundos") end }
+local again = timer { every = 5000, run = function() print("every 5 seconds") end }
 timer(12000, function() again:stop() end)
 animate { from = 0, to = 100, ms = 300, step = function(v) print(v) end }
 window { name = "clock", view = function() return text { time.format("%H:%M") } end }
@@ -26,55 +26,55 @@ window { name = "clock", view = function() return text { time.format("%H:%M") } 
 
 | | |
 | --- | --- |
-| `timer(ms, f)` | Una vez. `timer { every = ms, run = f }` se repite. Tiene `stop()`. |
-| `animate { from, to, ms, ease, step, done }` | Llama a `step(valor)` una vez por cuadro. Tiene `stop()`. Para mover un nodo alcanza con su propiedad `animate`. |
-| `time.format(formato, segundos)` | Sin `segundos`, la hora de ahora: en una vista se actualiza sola, por segundo si el formato los muestra y si no por minuto. |
-| `time.date(segundos)` | `{ year, month, day, hour, min, sec, weekday, yday }`. `weekday` va de 1, lunes, a 7. En una vista se actualiza por minuto. |
-| `time.now()` | Segundos desde 1970, con decimales. |
-| `time.epoch(año, mes, día, hora, minuto)` | Los segundos de una fecha local. |
+| `timer(ms, f)` | Once. `timer { every = ms, run = f }` repeats. Has `stop()`. |
+| `animate { from, to, ms, ease, step, done }` | Calls `step(value)` once per frame. Has `stop()`. To move a node, its `animate` property is enough. |
+| `time.format(format, seconds)` | Without `seconds`, the current time: in a view it updates itself, every second if the format shows them, and otherwise every minute. |
+| `time.date(seconds)` | `{ year, month, day, hour, min, sec, weekday, yday }`. `weekday` goes from 1, Monday, to 7. In a view it updates every minute. |
+| `time.now()` | Seconds since 1970, with decimals. |
+| `time.epoch(year, month, day, hour, minute)` | The seconds of a local date. |
 
-`time.format` entiende `%H %M %S %I %p %d %e %m %y %Y %F %T %V`, sin cero adelante `%-H %-I %-d %-m`, y los
-nombres en inglés `%a %A %b %B`. Para nombrar días y meses en otro idioma está `time.date`.
+`time.format` understands `%H %M %S %I %p %d %e %m %y %Y %F %T %V`, without a leading zero `%-H %-I %-d %-m`, and
+the English names `%a %A %b %B`. To name days and months in another language, use `time.date`.
 
-## Archivos
+## Files
 
 ```lua
-file.write(env.XDG_RUNTIME_DIR .. "/nota.txt", "hola")
+file.write(env.XDG_RUNTIME_DIR .. "/note.txt", "hello")
 file.read("/etc/hostname", function(content) print(content) end)
-local note = file.watch(env.XDG_RUNTIME_DIR .. "/nota.txt", function(content) print(content) end)
+local note = file.watch(env.XDG_RUNTIME_DIR .. "/note.txt", function(content) print(content) end)
 note.stop()
 ```
 
 | | |
 | --- | --- |
-| `file.read(ruta, f)` | `f(texto)`, o `nil` si no se puede leer. |
-| `file.write(ruta, texto)` | Lo reemplaza entero. |
-| `file.watch(ruta, f)` | `f(texto)` ahora y cada vez que cambia. Devuelve algo con `stop()`. |
+| `file.read(path, f)` | `f(text)`, or `nil` if it cannot be read. |
+| `file.write(path, text)` | Replaces the whole file. |
+| `file.watch(path, f)` | `f(text)` now and every time it changes. Returns something with `stop()`. |
 
-## Órdenes desde afuera
+## Commands from outside
 
 ```lua
-ipc.on("menu", "toggle", function(name) return "abierto: " .. (name or "ninguno") end)
+ipc.on("menu", "toggle", function(name) return "open: " .. (name or "none") end)
 ```
 
 | | |
 | --- | --- |
-| `ipc.on(grupo, función, f)` | La llama `bloodshell ipc call menu toggle red`. Los argumentos llegan como texto y lo que devuelve se imprime. Sirve para los atajos de teclado del compositor. |
+| `ipc.on(group, command, f)` | Called by `bloodshell ipc call menu toggle red`. Arguments arrive as text, and what it returns is printed. Used for the compositor's keyboard shortcuts. |
 
-## Lo demás
+## Everything else
 
 ```lua
 local w, h = image_size("/usr/share/pixmaps/debian-logo.png")
 print(env.HOME, w, h, json.decode('{ "a": [1, 2] }').a[1])
-capture("eDP-1", env.XDG_RUNTIME_DIR .. "/pantalla.ppm", function(ok) print(ok) end)
+capture("eDP-1", env.XDG_RUNTIME_DIR .. "/screenshot.ppm", function(ok) print(ok) end)
 idle_inhibit(false)
 ```
 
 | | |
 | --- | --- |
-| `env.HOME` | Las variables de entorno. `nil` la que falte. |
-| `json.decode(texto)` | `nil` si está mal escrito. |
-| `image_size(ruta)` | Ancho y alto, o 0, 0. |
-| `capture(monitor, ruta, f)` | Guarda en PPM lo que se ve en un monitor y avisa con `f(ok)`. |
-| `idle_inhibit(sí)` | Mientras esté en `true` la pantalla no se apaga ni se bloquea sola. Necesita una ventana abierta. |
-| `require(módulo)` | Otro archivo de la config: [cómo se buscan](../api.md). |
+| `env.HOME` | Environment variables. `nil` for any that is missing. |
+| `json.decode(text)` | `nil` if it is malformed. |
+| `image_size(path)` | Width and height, or 0, 0. |
+| `capture(monitor, path, f)` | Saves what is shown on a monitor as PPM and reports with `f(ok)`. |
+| `idle_inhibit(on)` | While it is `true`, the screen does not turn off or lock by itself. Needs an open window. |
+| `require(module)` | Another file of the config: [how they are searched](../api.md). |

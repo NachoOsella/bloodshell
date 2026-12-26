@@ -1,40 +1,40 @@
 # Widgets
 
-Todos aceptan además las propiedades de [cualquier nodo](nodes.md).
+All of them also accept the properties of [any node](nodes.md).
 
-## `row`, `col` y `stack`
+## `row`, `col` and `stack`
 
-En fila, en columna y uno encima del otro.
+In a row, in a column, and one on top of the other.
 
 ```lua
-col { gap = 4, row { gap = 8, text { "a" }, text { "b" } }, stack { row { h = 20, bg = "#333333" }, text { "encima" } } }
+col { gap = 4, row { gap = 8, text { "a" }, text { "b" } }, stack { row { h = 20, bg = "#333333" }, text { "on top" } } }
 ```
 
 ## `grid`
 
 ```lua
-grid { cols = 7, gap = 2, text { "L" }, text { "M" }, text { "M" } }
+grid { cols = 7, gap = 2, text { "M" }, text { "T" }, text { "W" } }
 ```
 
 | | |
 | --- | --- |
-| `cols` | Cuántas columnas, todas del mismo ancho. |
+| `cols` | How many columns, all the same width. |
 
 ## `bar_layout`
 
-Tres partes, con la del medio centrada de verdad mientras los lados lo dejen.
+Three parts, with the middle one truly centered as long as the sides allow it.
 
 ```lua
-bar_layout { h = 30, bg = "#1d2021", left = text { "izquierda" }, center = text { "centro" }, right = row { text { "derecha" } } }
+bar_layout { h = 30, bg = "#1d2021", left = text { "left" }, center = text { "center" }, right = row { text { "right" } } }
 ```
 
 | | |
 | --- | --- |
-| `left`, `center`, `right` | Un nodo cada una. Puede faltar cualquiera. |
+| `left`, `center`, `right` | One node each. Any of them can be missing. |
 
 ## `spacer`
 
-`spacer()` ocupa lo que sobra; `spacer(8)` mide eso.
+`spacer()` takes up whatever is left over; `spacer(8)` takes exactly that much.
 
 ```lua
 row { w = 200, text { "a" }, spacer(), text { "b" }, spacer(8), text { "c" } }
@@ -42,27 +42,27 @@ row { w = 200, text { "a" }, spacer(), text { "b" }, spacer(8), text { "c" } }
 
 ## `text`
 
-`text { "hola" }`. Un renglón que se corta con puntos suspensivos si no entra.
+`text { "hello" }`. One line, cut off with an ellipsis if it does not fit.
 
 ```lua
-text { "<b>Título</b> y texto", markup = true, lines = 3, size = 13, weight = 500, color = "#ebdbb2", max_w = 240 }
+text { "<b>Title</b> and text", markup = true, lines = 3, size = 13, weight = 500, color = "#ebdbb2", max_w = 240 }
 ```
 
 | | |
 | --- | --- |
-| `text` | El texto, si no va como hijo. |
-| `font`, `size`, `weight`, `italic` | Letra. `weight` va de 100 a 900. |
-| `text_align` | `start`, `center` o `end`. |
-| `lines` | Hasta cuántos renglones usa: 1. |
-| `elide` | `false` lo corta sin puntos suspensivos. |
-| `markup` | Entiende `<b>`, `<i>`, `<br>` y entidades; las demás marcas se sacan. |
-| `reserve` | Aparta el ancho de este texto, para que los vecinos no se muevan: `reserve = "100%"`. |
-| `tnum` | Los números miden todos lo mismo. Ya viene puesto. |
-| `leading`, `tracking` | Alto de renglón, en veces el de la letra, y espacio entre letras en píxeles. |
+| `text` | The text, if it is not given as a child. |
+| `font`, `size`, `weight`, `italic` | Font. `weight` goes from 100 to 900. |
+| `text_align` | `start`, `center` or `end`. |
+| `lines` | How many lines it uses at most: 1. |
+| `elide` | `false` cuts it off without an ellipsis. |
+| `markup` | Understands `<b>`, `<i>`, `<br>` and entities; other tags are stripped. |
+| `reserve` | Reserves this text's width, so the neighbors do not move: `reserve = "100%"`. |
+| `tnum` | Numbers all take the same width. It is on by default. |
+| `leading`, `tracking` | Line height, in multiples of the font size, and space between letters in pixels. |
 
 ## `icon`
 
-Un símbolo de una fuente de íconos, centrado en un cuadrado para que no mueva a los vecinos. Es un `text`.
+A symbol from an icon font, centered in a square so it does not move its neighbors. It is a `text`.
 
 ```lua
 icon { "󰥔", size = 16, font = "Symbols Nerd Font" }
@@ -70,7 +70,8 @@ icon { "󰥔", size = 16, font = "Symbols Nerd Font" }
 
 ## `image`
 
-PNG, JPEG, WebP, GIF, SVG y el PPM que escribe `capture`. Con una sola medida, la otra sale de la proporción.
+PNG, JPEG, WebP, GIF, SVG and the PPM that `capture` writes. With only one size, the other comes from the aspect
+ratio.
 
 ```lua
 image { src = "/usr/share/pixmaps/debian-logo.png", w = 24, h = 24, radius = 4 }
@@ -78,25 +79,25 @@ image { src = "/usr/share/pixmaps/debian-logo.png", w = 24, h = 24, radius = 4 }
 
 | | |
 | --- | --- |
-| `src` | Una ruta, `file://` o el `"mem:..."` que dan los servicios. Para un ícono por su nombre: `apps.icon("firefox")`. |
-| `fit` | `"cover"` llena el lugar y recorta lo que sobra. Si no, entra entera. |
+| `src` | A path, a `file://` URL, or the `"mem:..."` that services provide. For an icon by name: `apps.icon("firefox")`. |
+| `fit` | `"cover"` fills the space and crops what is left over. Otherwise the whole image fits. |
 
 ## `button`
 
-Una fila centrada, con el puntero de la mano. Para el resto es un `row`.
+A centered row, with the hand pointer. Otherwise it behaves like a `row`.
 
 ```lua
-button { text = "Aceptar", h = 26, pad_x = 10, radius = 6, bg = "#32302f", hover_bg = "#45403d", on_click = function() print("sí") end }
+button { text = "OK", h = 26, pad_x = 10, radius = 6, bg = "#32302f", hover_bg = "#45403d", on_click = function() print("yes") end }
 ```
 
 | | |
 | --- | --- |
-| `text` | Lo que dice. También puede llevar hijos. |
-| `color`, `font`, `size`, `weight` | Letra de ese texto. |
+| `text` | What it says. It can also have children. |
+| `color`, `font`, `size`, `weight` | Font of that text. |
 
 ## `slider`
 
-De 0 a 1. Atiende arrastre y rueda. Los hijos van encima del relleno.
+From 0 to 1. Handles dragging and the mouse wheel. Children go on top of the fill.
 
 ```lua
 slider { value = audio.volume, on_change = audio.set_volume, w = 160, h = 10, radius = 5, color = "#a9b665", track = "#3c3836" }
@@ -104,13 +105,13 @@ slider { value = audio.volume, on_change = audio.set_volume, w = 160, h = 10, ra
 
 | | |
 | --- | --- |
-| `value` | Dónde está. No se mueve solo: la config tiene que cambiarlo en `on_change`. |
-| `on_change`, `on_done` | `f(valor)` mientras se mueve, y al soltarlo. |
-| `step` | Cuánto cambia con cada paso de la rueda: 0.05. |
-| `snap` | Redondea a múltiplos de este valor. |
-| `color`, `track` | Relleno y fondo. |
-| `knob`, `knob_color` | Ancho y color de una perilla al final del relleno. |
-| `fill_animate` | Milisegundos que tarda en moverse el relleno. |
+| `value` | Where it is. It does not move by itself: the config has to change it in `on_change`. |
+| `on_change`, `on_done` | `f(value)` while it moves, and when it is released. |
+| `step` | How much it changes with each wheel step: 0.05. |
+| `snap` | Rounds to multiples of this value. |
+| `color`, `track` | Fill and background. |
+| `knob`, `knob_color` | Width and color of a knob at the end of the fill. |
+| `fill_animate` | Milliseconds the fill takes to move. |
 
 ## `switch`
 
@@ -120,31 +121,31 @@ switch { on = bluetooth.enabled, on_toggle = bluetooth.set_enabled, color = "#a9
 
 | | |
 | --- | --- |
-| `on` | Si está prendido. |
-| `on_toggle` | `f(nuevo)`. |
-| `color`, `track`, `knob_color` | Prendido, apagado y perilla. |
+| `on` | Whether it is on. |
+| `on_toggle` | `f(new)`. |
+| `color`, `track`, `knob_color` | On color, off track and knob color. |
 
 ## `input`
 
-Un campo de un renglón. Entiende lo habitual: `ctrl+a`, `ctrl+c`, `ctrl+v`, `ctrl+w`, flechas, Inicio y Fin. Su
-ventana necesita `keyboard`.
+A single-line field. It understands the usual keys: `ctrl+a`, `ctrl+c`, `ctrl+v`, `ctrl+w`, arrows, Home and End.
+Its window needs `keyboard`.
 
 ```lua
-input { placeholder = "Buscar", focus = true, w = 200, h = 32, pad_x = 10, bg = "#282828", on_submit = function(t) print(t) end }
+input { placeholder = "Search", focus = true, w = 200, h = 32, pad_x = 10, bg = "#282828", on_submit = function(t) print(t) end }
 ```
 
 | | |
 | --- | --- |
-| `text` | Lo que tiene escrito. Si se da, manda la config: hay que actualizarlo en `on_change`. |
-| `placeholder`, `placeholder_color` | Lo que se ve vacío. |
-| `password` | Muestra puntos y no deja copiar. |
-| `focus` | Toma el teclado al aparecer. |
-| `on_change`, `on_submit` | `f(texto)` con cada cambio, y con Enter. |
-| `selection_color` | Fondo del texto seleccionado. |
+| `text` | What it has written. If given, the config is in charge: update it in `on_change`. |
+| `placeholder`, `placeholder_color` | What is shown when it is empty. |
+| `password` | Shows dots and does not allow copying. |
+| `focus` | Takes the keyboard when it appears. |
+| `on_change`, `on_submit` | `f(text)` on each change, and on Enter. |
+| `selection_color` | Background of the selected text. |
 
 ## `meter`
 
-Una barra de progreso.
+A bar gauge.
 
 ```lua
 meter { value = battery.percent / 100, w = 80, h = 6, radius = 3, color = "#a9b665", track = "#3c3836" }
@@ -152,9 +153,9 @@ meter { value = battery.percent / 100, w = 80, h = 6, radius = 3, color = "#a9b6
 
 | | |
 | --- | --- |
-| `value` | De 0 a 1. |
-| `color`, `track` | Relleno y fondo. |
-| `vertical` | De pie. |
+| `value` | From 0 to 1. |
+| `color`, `track` | Fill and background. |
+| `vertical` | Upright. |
 
 ## `graph`
 
@@ -164,12 +165,12 @@ graph { points = { 0.1, 0.4, 0.3, 0.8, 0.6 }, w = 120, h = 30, color = "#7daea3"
 
 | | |
 | --- | --- |
-| `points` | Alturas de 0 a 1, repartidas a lo ancho. |
-| `color`, `fill` | Línea, y relleno por debajo. |
+| `points` | Heights from 0 to 1, spread across the width. |
+| `color`, `fill` | Line, and fill below it. |
 
 ## `canvas`
 
-Formas sueltas, en píxeles desde su esquina. Necesita medida.
+Loose shapes, in pixels from its corner. Needs a size.
 
 ```lua
 canvas { w = 40, h = 40, draw = {
@@ -179,25 +180,25 @@ canvas { w = 40, h = 40, draw = {
 
 | | |
 | --- | --- |
-| `draw` | La lista de formas, en orden: `{ "line", x1, y1, x2, y2, color, grosor }`, `{ "rect", x, y, ancho, alto, color, radio }`, `{ "circle", x, y, radio, color }` y `{ "arc", x, y, radio, desde, hasta, color, grosor }`. Los arcos van de 0 a 1 vuelta, desde arriba y como el reloj. |
+| `draw` | The list of shapes, in order: `{ "line", x1, y1, x2, y2, color, thickness }`, `{ "rect", x, y, width, height, color, radius }`, `{ "circle", x, y, radius, color }` and `{ "arc", x, y, radius, from, to, color, thickness }`. Arcs go from 0 to 1 turn, starting at the top and clockwise. |
 
 ## `scroll`
 
-Contenido más alto que su lugar, que se mueve con la rueda. Necesita `h` o `max_h`.
+Content taller than its space, which moves with the wheel. Needs `h` or `max_h`.
 
 ```lua
-scroll { h = 40, text { "uno" }, text { "dos" }, text { "tres" }, text { "cuatro" } }
+scroll { h = 40, text { "one" }, text { "two" }, text { "three" }, text { "four" } }
 ```
 
 | | |
 | --- | --- |
-| `on_scroll` | `f(y)`: hasta dónde bajó, en píxeles. |
-| `scroll_step` | Llama a `on_scroll` recién al cruzar un múltiplo de esta medida. |
-| `reveal` | `{ y, alto }`: cuando cambia, se corre lo justo para que ese tramo quede a la vista. |
+| `on_scroll` | `f(y)`: how far it has scrolled, in pixels. |
+| `scroll_step` | Only calls `on_scroll` when it crosses a multiple of this size. |
+| `reveal` | `{ y, height }`: when it changes, it scrolls just enough for that stretch to be in view. |
 
 ## `list`
 
-Para listas largas: arma solo las filas que se ven.
+For long lists: it builds only the rows that are visible.
 
 ```lua
 list { items = apps.list, row = 32, h = 320, selected = 1, render = function(app, i) return row { h = 32, text { app.name } } end }
@@ -205,10 +206,10 @@ list { items = apps.list, row = 32, h = 320, selected = 1, render = function(app
 
 | | |
 | --- | --- |
-| `items` | La lista. Si los elementos tienen `key` o `id`, cada fila conserva su lugar. |
-| `render` | `f(elemento, i)` arma una fila. |
-| `row` | Alto de cada fila, o `f(elemento, i)` si no son iguales. |
-| `h` | Alto máximo; con pocas filas mide menos. |
-| `gap` | Espacio entre filas. |
-| `selected` | El número de la elegida, que se mantiene a la vista. |
-| `w`, `grow` | Ancho. Las demás propiedades de los nodos no las toma: van en lo que la rodea. |
+| `items` | The list. If the items have `key` or `id`, each row keeps its place. |
+| `render` | `f(item, i)` builds a row. |
+| `row` | Height of each row, or `f(item, i)` if they are not all the same. |
+| `h` | Maximum height; with few rows it measures less. |
+| `gap` | Space between rows. |
+| `selected` | The number of the chosen one, which is kept in view. |
+| `w`, `grow` | Width. It does not take the other node properties: they go on whatever surrounds it. |

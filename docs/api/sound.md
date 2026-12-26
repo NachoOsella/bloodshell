@@ -1,14 +1,14 @@
-# Sonido
+# Sound
 
-Cómo se usan todos: [servicios](services.md).
+How to use all of them: [services](services.md).
 
 ## `audio`
 
-PipeWire, con los volúmenes de 0 a 1,5 en la escala de `wpctl` y de los controles.
+PipeWire, with volumes from 0 to 1.5 on the scale of `wpctl` and of the controls.
 
 ```lua
 button {
-  text = audio.muted and "Mudo" or "Vol " .. math.floor(audio.volume * 100 + 0.5) .. "%",
+  text = audio.muted and "Muted" or "Vol " .. math.floor(audio.volume * 100 + 0.5) .. "%",
   on_click = function() audio.set_muted(not audio.muted) end,
   on_wheel = function(steps) audio.set_volume(audio.volume - steps * 0.05) end,
 }
@@ -16,29 +16,29 @@ button {
 
 | | |
 | --- | --- |
-| `available` | `false` si PipeWire no está. Se conecta solo cuando aparece. |
-| `volume`, `muted` | De la salida predeterminada. |
-| `mic_volume`, `mic_muted` | Del micrófono predeterminado. |
-| `sink`, `source` | `id` de esos dos nodos, o `nil`. |
-| `nodes` | `{ id, kind, name, description, nick, app, volume, muted, virtual }`. `kind` es `sink`, `source`, `stream` (un programa que suena), `capture` (uno que graba) o `video` (pantalla o cámara compartida). |
-| `error` | Por qué falló el último pedido. |
-| `set_volume(v)`, `set_muted(sí)` | La salida predeterminada. |
-| `set_mic_volume(v)`, `set_mic_muted(sí)` | El micrófono predeterminado. |
-| `set_node_volume(id, v)`, `set_node_muted(id, sí)` | Cualquier nodo. |
-| `set_default(id)` | Lo elige como salida o micrófono. |
+| `available` | `false` if PipeWire is not running. It connects by itself when it appears. |
+| `volume`, `muted` | Of the default output. |
+| `mic_volume`, `mic_muted` | Of the default microphone. |
+| `sink`, `source` | The `id` of those two nodes, or `nil`. |
+| `nodes` | `{ id, kind, name, description, nick, app, volume, muted, virtual }`. `kind` is `sink`, `source`, `stream` (a program that is playing sound), `capture` (one that records) or `video` (a shared screen or camera). |
+| `error` | Why the last request failed. |
+| `set_volume(v)`, `set_muted(on)` | The default output. |
+| `set_mic_volume(v)`, `set_mic_muted(on)` | The default microphone. |
+| `set_node_volume(id, v)`, `set_node_muted(id, on)` | Any node. |
+| `set_default(id)` | Sets it as the default output or microphone. |
 
-Los pedidos los hace `wpctl`, que viene con WirePlumber.
+Requests are made by `wpctl`, which comes with WirePlumber.
 
 ## `media`
 
-Los reproductores que hablan MPRIS.
+Players that speak MPRIS.
 
 ```lua
 window {
   name = "player",
   view = function()
     local p = media.players[1]
-    if not p then return text { "Silencio" } end
+    if not p then return text { "Nothing playing" } end
     return button { text = p.artist .. " - " .. p.title, on_click = function() media.play_pause(p.id) end }
   end,
 }
@@ -46,17 +46,17 @@ window {
 
 | | |
 | --- | --- |
-| `players` | La lista de reproductores. `playerctld` también aparece, repitiendo a otro. |
-| `position(reproductor)` | Los segundos por donde va; en una vista avanza sola mientras suena. |
+| `players` | The list of players. `playerctld` also appears, repeating another one. |
+| `position(player)` | The seconds it is at; in a view it moves on by itself while playing. |
 | `play_pause(id)`, `stop(id)`, `next(id)`, `previous(id)` | |
-| `seek(id, segundos)` | Va a ese lugar. |
-| `set_shuffle(id, sí)`, `set_loop(id, modo)` | El modo es `None`, `Track` o `Playlist`. |
+| `seek(id, seconds)` | Jumps to that position. |
+| `set_shuffle(id, on)`, `set_loop(id, mode)` | The mode is `None`, `Track` or `Playlist`. |
 
-Cada reproductor tiene:
+Each player has:
 
-- `id`, lo que piden los métodos, y `name`, su nombre en el bus;
-- `identity` y `desktop_entry`: nombre para mostrar y archivo `.desktop`;
-- `title`, `artist` (todos, con comas), `album` y `art`, una dirección para `image`;
-- `status` (`Playing`, `Paused` o `Stopped`), `rate`, `shuffle` y `loop`;
-- `length` y `position`, en segundos; la segunda es la que tenía en `position_at`;
-- `can_play`, `can_next`, `can_previous`, `can_seek`, `can_shuffle` y `can_loop`: qué acepta.
+- `id`, what the methods take, and `name`, its name on the bus;
+- `identity` and `desktop_entry`: display name and `.desktop` file;
+- `title`, `artist` (all of them, comma-separated), `album` and `art`, an address for `image`;
+- `status` (`Playing`, `Paused` or `Stopped`), `rate`, `shuffle` and `loop`;
+- `length` and `position`, in seconds; the second is the one it had at `position_at`;
+- `can_play`, `can_next`, `can_previous`, `can_seek`, `can_shuffle` and `can_loop`: what it accepts.

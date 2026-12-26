@@ -1,6 +1,6 @@
-# Sistema
+# System
 
-Cómo se usan todos: [servicios](services.md).
+How to use all of them: [services](services.md).
 
 ## `system`
 
@@ -15,24 +15,24 @@ window {
 }
 ```
 
-Cada parte se mide por separado y solo mientras alguien la lee. Tamaños en bytes.
+Each part is measured separately, and only while someone reads it. Sizes in bytes.
 
-| Campo | Qué es | Parte, y cada cuánto |
+| Field | What it is | Part, and how often |
 | --- | --- | --- |
-| `cpu`, `cores`, `cpu_history` | De 0 a 100: el total, la lista por núcleo y las últimas 60 medidas del total | `cpu`, 2 s |
+| `cpu`, `cores`, `cpu_history` | From 0 to 100: the total, the list per core, and the last 60 readings of the total | `cpu`, 2 s |
 | `load` | `{ 1 min, 5 min, 15 min }` | `load`, 2 s |
-| `memory` | `{ used, total, ratio, swap_used, swap_total }` | `memory`, 10 s, o 2 s si además se lee `load` |
-| `uptime` | Segundos | `uptime`, 1 min |
-| `kernel` | La versión | `kernel`, una vez |
-| `sensors` | `{ cpu, nvme, board, wifi, mhz }`, en °C y MHz. Falta el que la máquina no tenga | `sensors`, 2 s |
-| `disk` | `{ used, total }` de `/` | `disk`, 4 s |
-| `processes` | `{ pid, name, cpu, memory }`, con `cpu` en % de toda la máquina y ordenados por eso. Los 30 que más memoria usan y, de los demás, los 30 que más CPU | `processes`, 4 s |
+| `memory` | `{ used, total, ratio, swap_used, swap_total }` | `memory`, 10 s, or 2 s if `load` is also read |
+| `uptime` | Seconds | `uptime`, 1 min |
+| `kernel` | The version | `kernel`, once |
+| `sensors` | `{ cpu, nvme, board, wifi, mhz }`, in °C and MHz. The ones the machine does not have are missing | `sensors`, 2 s |
+| `disk` | `{ used, total }` of `/` | `disk`, 4 s |
+| `processes` | `{ pid, name, cpu, memory }`, with `cpu` as a percent of the whole machine, sorted by it. The 30 that use the most memory and, of the rest, the 30 that use the most CPU | `processes`, 4 s |
 
-| Pedido | |
+| Request | |
 | --- | --- |
-| `top_memory(f)` | Suma el PSS de los procesos por programa y llama a `f` con los diez mayores: `{ name, memory }`. |
+| `top_memory(f)` | Adds up the PSS of the processes per program and calls `f` with the ten largest: `{ name, memory }`. |
 
-`system.keep("cpu")` deja prendida una parte, por ejemplo para que el gráfico tenga historia al abrir el menú.
+`system.keep("cpu")` keeps a part on, for example so the graph has history when the menu opens.
 
 ## `brightness`
 
@@ -42,31 +42,31 @@ slider { value = brightness.percent / 100, w = 120, on_change = function(v) brig
 
 | | |
 | --- | --- |
-| `available`, `percent` | Hay control de brillo, y cuánto, de 0 a 100. |
-| `error` | Por qué no se pudo cumplir el último pedido. |
-| `set(porcentaje)` | De 1 a 100. Escribe directo si hay permiso y si no usa `brightnessctl`. |
+| `available`, `percent` | Whether there is brightness control, and its level from 0 to 100. |
+| `error` | Why the last request could not be fulfilled. |
+| `set(percent)` | From 1 to 100. Writes directly if there is permission, and otherwise uses `brightnessctl`. |
 
 ## `battery`
 
-Por UPower.
+Through UPower.
 
 ```lua
-text { battery.available and battery.percent .. "%" or "Enchufada", color = battery.percent < 15 and "#ea6962" or "#d4be98" }
+text { battery.available and battery.percent .. "%" or "Plugged in", color = battery.percent < 15 and "#ea6962" or "#d4be98" }
 ```
 
 | | |
 | --- | --- |
-| `available`, `percent` | Hay batería, y su carga de 0 a 100. |
-| `state` | `unknown`, `charging`, `discharging`, `empty`, `full`, `pending-charge` o `pending-discharge`. |
-| `charging`, `full`, `plugged`, `on_battery` | Verdadero o falso. |
-| `to_full`, `to_empty` | Segundos que faltan; 0 si no se sabe. |
-| `rate`, `energy`, `capacity` | W, Wh y Wh con la carga completa. |
-| `health` | De 0 a 100 respecto de la capacidad de fábrica; -1 si no se sabe. |
-| `devices` | Periféricos con batería: `{ name, percent, kind }`, con `kind` como `mouse` o `headset`. |
+| `available`, `percent` | Whether there is a battery, and its charge from 0 to 100. |
+| `state` | `unknown`, `charging`, `discharging`, `empty`, `full`, `pending-charge` or `pending-discharge`. |
+| `charging`, `full`, `plugged`, `on_battery` | True or false. |
+| `to_full`, `to_empty` | Seconds left; 0 if unknown. |
+| `rate`, `energy`, `capacity` | W, Wh, and Wh at full charge. |
+| `health` | From 0 to 100 relative to the factory capacity; -1 if unknown. |
+| `devices` | Peripherals with a battery: `{ name, percent, kind }`, with `kind` such as `mouse` or `headset`. |
 
 ## `power`
 
-Los perfiles de power-profiles-daemon.
+The profiles from power-profiles-daemon.
 
 ```lua
 button { text = power.profile, on_click = function() power.set_profile("balanced") end }
@@ -74,6 +74,6 @@ button { text = power.profile, on_click = function() power.set_profile("balanced
 
 | | |
 | --- | --- |
-| `available`, `profile`, `profiles` | Si está, el perfil en uso y la lista de nombres. |
-| `set_profile(nombre)` | |
+| `available`, `profile`, `profiles` | Whether it is available, the profile in use, and the list of names. |
+| `set_profile(name)` | |
 | `on("error", f)` | |

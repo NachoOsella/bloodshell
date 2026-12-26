@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Compara docs/api/ con el motor: todo lo que figura existe y todo lo que existe figura.
+"""Compares docs/api/ with the engine: everything listed exists, and everything that exists is listed.
 
-Los nombres salen de la primera columna de las tablas de cada página, y del otro lado de prelude.lua,
-convert.blood y los servicios. Los ejemplos se corren con `bloodshell check`, si está compilado."""
+The names come from the first column of each page's tables, and from the other side: prelude.lua,
+convert.blood and the services. The examples run with `bloodshell check`, if it is built."""
 import os, pathlib, re, subprocess, sys, tempfile
 
 root = pathlib.Path(__file__).resolve().parent.parent
@@ -12,12 +12,12 @@ problems = []
 
 
 def compare(where, documented, real, optional=frozenset()):
-    problems.extend(f"{where}: `{n}` no existe" for n in sorted(documented - real - optional))
-    problems.extend(f"{where}: falta `{n}`" for n in sorted(real - documented))
+    problems.extend(f"{where}: `{n}` does not exist" for n in sorted(documented - real - optional))
+    problems.extend(f"{where}: `{n}` is missing" for n in sorted(real - documented))
 
 
 def sections(page):
-    """{título: texto} de una página; los títulos con varios nombres se reparten."""
+    """{title: text} for a page; titles with several names are split between them."""
     out = {}
     for part in re.split(r"^## ", read(f"docs/api/{page}.md"), flags=re.M)[1:]:
         title, _, body = part.partition("\n")
@@ -27,7 +27,7 @@ def sections(page):
 
 
 def listed(text):
-    """Los nombres de la primera columna: `gap`, `set_volume(v)`, `on("error", f)` da on.error."""
+    """The names in the first column: `gap`, `set_volume(v)`, `on("error", f)` gives on.error."""
     out = set()
     for cell in re.findall(r"^\| (`.*?) \|", re.sub(r"```.*?```", "", text, flags=re.S), re.M):
         for code in re.findall(r"`([^`]+)`", cell):
@@ -36,13 +36,13 @@ def listed(text):
     return out
 
 
-# ---------------------------------------------------------------- nodos y widgets
+# ---------------------------------------------------------------- nodes and widgets
 body = convert[convert.index("priv fn set("):convert.index("pub fn num_at")]
 props = {n for names in re.findall(r'^        ((?:"\w+"(?: \| )?)+) =>', body, re.M) for n in re.findall(r"\w+", names)} - {"t", "id"}
 widgets = sections("widgets")
 common = listed(read("docs/api/nodes.md"))
 compare("nodes.md", common, set(), props)
-compare("nodes.md y widgets.md", common.union(*map(listed, widgets.values())) & props, props)
+compare("nodes.md and widgets.md", common.union(*map(listed, widgets.values())) & props, props)
 kinds = set(re.findall(r'^        "(\w+)" => \.Some', convert, re.M)) - {"bar"}
 own = {}
 for name, code in re.findall(r"^(?:function (?=\w+\(n\))|(?=list = ))(\w+)(.*?)^end", lua, re.M | re.S):
@@ -50,21 +50,21 @@ for name, code in re.findall(r"^(?:function (?=\w+\(n\))|(?=list = ))(\w+)(.*?)^
 compare("widgets.md", set(widgets), kinds | set(own) | {"spacer"})
 for name, text in widgets.items():
     names = own.get(name, set())
-    # `list` es un componente: no acepta más propiedades que las suyas.
+    # `list` is a component: it accepts no properties other than its own.
     compare(f"widgets.md, {name}", listed(text), names - (set() if name == "list" else props), names | (set() if name == "list" else props))
 
-# ---------------------------------------------------------------- ventanas
+# ---------------------------------------------------------------- windows
 app = "".join(read(f"engine/app/{f}.blood") for f in ("window", "windows", "input"))
 specs = set(re.findall(r'\b(?:field\w*|size)\([\w.\[\]]*spec, "(\w+)"', app)) - {"window", "kind"}
 stack = lua[lua.index("function toast_stack"):lua.index("local PLAIN")]
 declared = lua[lua.index("local function sync_windows"):lua.index("-- vueltas")]
 specs |= set(re.findall(r"\bspec\.(\w+)", stack + declared)) - {"index", "kind"} | {"anchor"}
 compare("windows.md", listed(read("docs/api/windows.md")), specs)
-compare("windows.md", set(sections("windows")) - {"Propiedades de todas"}, {"window", "popup", "overlay", "toast_stack"})
+compare("windows.md", set(sections("windows")) - {"Properties of all of them"}, {"window", "popup", "overlay", "toast_stack"})
 
-# ---------------------------------------------------------------- servicios
+# ---------------------------------------------------------------- services
 def table(text):
-    """{campo: valor} del primer nivel de una tabla de Lua que empieza en `text`."""
+    """{field: value} of the first level of a Lua table that starts at `text`."""
     out, depth, start = {}, 0, 1
     for i, c in enumerate(text):
         depth += (c == "{") - (c == "}")
@@ -99,31 +99,31 @@ for path in (root / "engine/svc").glob("*.blood"):
         inner[name] = inner.get(name, set()) | set(re.findall(r'\("(\w+)", (?:\.Num|\.Bool|bs\.value|get\(|if |ws\b|workspace)', code))
     for name, event in re.findall(r'news\.emit\("(\w+)", "(\w+)"', code):
         real[name].add("on." + event)
-# Los que no tienen valor inicial porque pueden faltar.
+# Those without an initial value, because they can be missing.
 real["audio"] |= {"sink", "source"}
 real["hypr"] |= {"submap"}
 real["polkit"] |= {"request"}
 found = {}
 for page in ("system", "sound", "network", "programs", "compositor", "permissions", "lock"):
     for name, text in sections(page).items():
-        # Las páginas de un solo servicio tienen además secciones de texto.
+        # The single-service pages also have text sections.
         if page not in ("permissions", "lock") or name in real:
             found[name] = text
 compare("services", set(found), set(real))
 for name in set(found) & set(real):
     names = listed(found[name]) - {"on"}
     compare(name, names, real[name])
-    # Los campos de adentro, como los de cada elemento de una lista, alcanza con que se nombren.
+    # The inner fields, such as those of each item in a list, only need to be named.
     words = set(re.findall(r"\w+", re.sub(r"```.*?```", "", found[name], flags=re.S)))
-    problems.extend(f"{name}: falta el campo `{n}`" for n in sorted(inner.get(name, set()) - words))
+    problems.extend(f"{name}: the field `{n}` is missing" for n in sorted(inner.get(name, set()) - words))
 
-# ---------------------------------------------------------------- funciones sueltas
+# ---------------------------------------------------------------- standalone functions
 functions = set(re.findall(r"^function ([a-z]\w*(?:\.\w+)?)\(", lua, re.M)) | {"json.decode"}
 functions -= {n for n in functions if n.split(".")[0] in {"methods_of"}} | {"same"} | set(widgets) | set(sections("windows"))
 documented = listed(read("docs/api/state.md")) | listed(read("docs/api/basics.md"))
 compare("state.md and basics.md", documented, functions | {"component", "env.HOME"})
 
-# ---------------------------------------------------------------- ejemplos
+# ---------------------------------------------------------------- examples
 binary = root / "build/bloodshell"
 pages = sorted((root / "docs").rglob("*.md"))
 blocks = [(p, b) for p in pages for b in re.findall(r"```lua\n(.*?)```", p.read_text(), re.S)]
@@ -132,17 +132,17 @@ for path, text in code:
     clean = re.sub(r'--.*|"(?:\\.|[^"\\])*"', '""', text)
     for name, member in re.findall(rf"(?<![\w.])({'|'.join(real)})\.(\w+)", clean):
         if member not in real[name] | {"on", "keep"} and not re.search(rf"\blocal (?:\w+, )*{name}\b", clean):
-            problems.append(f"{path.relative_to(root)}: `{name}.{member}` no existe")
+            problems.append(f"{path.relative_to(root)}: `{name}.{member}` does not exist")
 if binary.exists():
     for path, text in blocks:
-        # Un nodo suelto va adentro de una ventana.
+        # A bare node goes inside a window.
         if re.match(r"\w+", text)[0] in widgets:
             text = f'window {{ name = "x", view = function(monitor) return {text}\nend }}'
         with tempfile.TemporaryDirectory() as folder:
             (pathlib.Path(folder) / "init.lua").write_text(text)
             run = subprocess.run([binary, "check", folder], capture_output=True, text=True, env={**os.environ, "XDG_RUNTIME_DIR": folder})
         if run.returncode:
-            problems.append(f"{path.relative_to(root)}: un ejemplo falla: {run.stderr.strip()}\n{text}")
+            problems.append(f"{path.relative_to(root)}: an example fails: {run.stderr.strip()}\n{text}")
 
-print("\n".join(problems) or f"ok: docs/api y {len(blocks)} ejemplos")
+print("\n".join(problems) or f"ok: docs/api and {len(blocks)} examples")
 sys.exit(1 if problems else 0)
