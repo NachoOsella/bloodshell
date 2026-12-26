@@ -1,7 +1,7 @@
 /// Qué se vuelve a ejecutar cuando cambia un dato, y qué pasa cuando la config se equivoca.
 namespace bs.runtime.tests
 
-priv fn boot(src: str) -> bs.runtime.Runtime needs { std.sys.Clock } fails { lua.Error } {
+priv fn boot(src: str) -> bs.runtime.Runtime needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
     let rt = bs.runtime.Runtime.new("monospace")?
     rt.load([], "$src\nfunction __peek(name) return _G[name] end")?
     let one = bs.app.Output { id: 1, name: "A", w: 100, h: 100, scale: 1 }
@@ -9,7 +9,7 @@ priv fn boot(src: str) -> bs.runtime.Runtime needs { std.sys.Clock } fails { lua
     rt
 }
 
-priv fn field(mut rt: bs.runtime.Runtime, name: str) -> lua.Value needs { std.sys.Clock } fails { lua.Error } { rt.call("__peek", [bs.value.s(name)])? }
+priv fn field(mut rt: bs.runtime.Runtime, name: str) -> lua.Value needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } { rt.call("__peek", [bs.value.s(name)])? }
 
 priv fn has(turn: bs.runtime.Turn, op: str, key: str, want: str) -> bool {
     for e in turn.effects { if bs.convert.field_text(e, "op") == op && bs.convert.field_text(e, key) == want { return true } }

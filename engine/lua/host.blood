@@ -1,9 +1,9 @@
 /// Las pocas funciones de Blood que Lua puede llamar y que responden en el acto.
 namespace bs.host
 
-pub const NAMES: [str; 5] = ["__clock", "__time", "__date", "__epoch", "__json"]
+pub const NAMES: [str; 6] = ["__clock", "__time", "__date", "__epoch", "__json", "__image_size"]
 
-pub layer Natives: lua.Host needs { std.sys.Clock } {
+pub layer Natives: lua.Host needs { std.sys.Clock, std.sys.Fs } {
     fn call(name: str, args: [lua.Value]) -> Vec<lua.Value> fails { lua.Error } {
         match name {
             // Milisegundos de un reloj que no retrocede, para medir.
@@ -13,6 +13,11 @@ pub layer Natives: lua.Host needs { std.sys.Clock } {
             "__date" => [date(args)],
             "__epoch" => [epoch(args)],
             "__json" => [json(args)],
+            "__image_size" => {
+                let sizes = bs.pictures.Pictures.new()
+                let (w, h) = sizes.size(bs.convert.text_at(args, 0))
+                [.Num(w.to_f64()), .Num(h.to_f64())]
+            },
             _ => [],
         }
     }

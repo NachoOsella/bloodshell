@@ -77,6 +77,7 @@ priv fn align(v: lua.Value) -> bs.tree.Align {
         "center" | "middle" => .Center,
         "end" | "right" | "bottom" => .End,
         "stretch" | "fill" => .Stretch,
+        "baseline" => .Baseline,
         _ => .Start,
     }
 }
@@ -236,6 +237,14 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
             n.exit_dx = field_num(v, "x", 0.0)
             n.exit_dy = field_num(v, "y", 0.0)
         },
+        "ease" => n.ease = match text(v) { "in" => .In, "linear" => .Linear, _ => .Out },
+        "slide" => n.slide = num(v),
+        "countdown" => n.countdown = num(v),
+        "wrap" => n.wrap = truthy(v),
+        "tracking" => n.tracking = num(v),
+        "leading" => n.leading = num(v),
+        "valign" => n.v_align = .Some(align(v)),
+        "on_expire" => n.on.expire = num(v).to_u32(),
         "x" => n.dx = num(v),
         "y" => n.dy = num(v),
         "w_frac" => n.w_frac = num(v),
@@ -248,6 +257,8 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
         "cursor" => n.cursor = cursor(v),
         "hit_left" => n.hit_l = num(v),
         "hit_right" => n.hit_r = num(v),
+        "hit_top" => n.hit_t = num(v),
+        "hit_bottom" => n.hit_b = num(v),
         "src" => n.src = text(v),
         "fit" => n.cover = text(v) == "cover",
         "fill" => n.fill = color(v),

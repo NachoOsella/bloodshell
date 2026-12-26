@@ -34,12 +34,14 @@ priv fn App.scale_for(a: App, monitor: str) -> i32 {
 }
 
 /// Cierra una ventana. Si su árbol tiene `exit`, primero corre esa animación.
-pub fn App.hide(mut a: App, id: str) needs { bs.native.Wl } {
+pub fn App.hide(mut a: App, id: str) needs { bs.native.Wl, std.sys.Clock } {
+    let now = std.sys.Clock.now().to_f64() / 1.0e6
     for w in mut a.windows {
         if w.id == id {
             w.closing = true
+            w.leave_by = now + 600.0
             w.dirty = true
-            if w.surface == 0 || w.w == 0 || !w.tree.leave() { a.gone.push(id.clone()) }
+            if w.surface == 0 || w.w == 0 || !a.outputs.any({ o => o.name == w.monitor }) || !w.tree.leave() { a.gone.push(id.clone()) }
         }
     }
     a.sweep()
@@ -58,6 +60,7 @@ pub fn App.sweep(mut a: App) needs { bs.native.Wl } {
         }
     }
     a.windows.retain { w => !gone.contains(w.id) }
+    if a.awake { a.keep_awake() }
     let used: Vec<u64> = []
     for w in a.windows { w.uses(mut used) }
     a.pictures.keep(used)
@@ -126,6 +129,7 @@ pub fn App.arrange(mut a: App, now_ms: f64) needs { bs.native.Wl, bs.native.Type
                 let spec = layer_spec(a.outputs, a.windows[i])
                 if spec.keyboard != 0 { bs.native.Wl.keyboard_enable() }
                 a.windows[i].surface = bs.native.Wl.surf_layer(spec, if ns.len() > 0 { ns } else { "bloodshell" })
+                if a.awake { a.keep_awake() }
             },
             .Resize => if a.windows[i].popup {
                 let .Some((_, spec)) = a.popup_spec(a.windows[i]) else { continue }

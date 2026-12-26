@@ -18,7 +18,7 @@ pub struct Turn {
     pub touched: Vec<str>
 }
 
-pub fn Runtime.new(family: str) -> Runtime needs { std.sys.Clock } fails { lua.Error } {
+pub fn Runtime.new(family: str) -> Runtime needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
     let vm = lua.Vm.with_limits(lua.Limits { max_steps: 20_000_000, max_mem_bytes: 134_217_728 })?
     for name in bs.host.NAMES { vm.register_fn(name)? }
     provide { bs.host.Natives } { let _ = vm.eval_with_host(bs.lua.PRELUDE)? }
@@ -31,7 +31,7 @@ pub fn Runtime.set_env(mut r: Runtime, vars: Vec<(str, str)>) fails { lua.Error 
     r.vm.set_global("__env", .Table(t))?
 }
 
-pub fn Runtime.load(mut r: Runtime, modules: [Module], main: str) needs { std.sys.Clock } fails { lua.Error } {
+pub fn Runtime.load(mut r: Runtime, modules: [Module], main: str) needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
     provide { bs.host.Natives } {
         for m in modules {
             // En la misma línea que el código, para que los números de línea de los errores coincidan.
@@ -42,7 +42,7 @@ pub fn Runtime.load(mut r: Runtime, modules: [Module], main: str) needs { std.sy
     }
 }
 
-pub fn Runtime.call(mut r: Runtime, name: str, args: [lua.Value]) -> lua.Value needs { std.sys.Clock } fails { lua.Error } {
+pub fn Runtime.call(mut r: Runtime, name: str, args: [lua.Value]) -> lua.Value needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
     r.calls += 1
     provide { bs.host.Natives } { r.vm.call_with_host(name, args)? }
 }
@@ -66,7 +66,7 @@ pub fn Runtime.collect(mut r: Runtime) {
 }
 
 /// Vuelve a ejecutar lo que quedó sucio.
-pub fn Runtime.flush(mut r: Runtime) -> Turn needs { std.sys.Clock } fails { lua.Error } {
+pub fn Runtime.flush(mut r: Runtime) -> Turn needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
     // Lo único que corta una vuelta a la mitad es un bucle infinito. Se saltea esa vista y sigue el resto.
     let out: lua.Value = r.call("__flush", []) catch { e => r.call("__recover", [bs.value.s(e.message)])? }
     let turn = Turn { trees: [], effects: [], touched: [] }

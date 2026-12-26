@@ -53,6 +53,8 @@ pub struct Window {
     pub resizing: bool = false
     /// Se está yendo: corre la animación de salida y después se cierra.
     pub closing: bool = false
+    /// En qué milisegundo se cierra igual, si el compositor dejó de pedir cuadros (pantalla apagada).
+    pub leave_by: f64 = 0.0
     /// La config recargada todavía no la volvió a pedir.
     pub stale: bool = false
     has_root: bool = false
@@ -192,6 +194,7 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     let moving = w.look.resolve(mut w.tree, now_ms)
     w.edit.show(mut w.tree, mut fonts, scale)
     w.tree.layout(mut fonts, bs.tree.Ctx { scale }, w.w.to_f32(), w.h.to_f32())
+    if w.look.follow(mut w.tree, now_ms) { moving = true }
     w.settled = true
     let whole = bs.paint.Rect { w: cw, h: ch }
     for n in mut w.tree.nodes {

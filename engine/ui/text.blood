@@ -3,7 +3,7 @@
 namespace bs.text
 
 /// Topes de memoria de las cachés.
-pub const MAX_LINES: u64 = 1024
+pub const MAX_LINES: u64 = 512
 pub const MAX_GLYPH_BYTES: u64 = 786_432
 
 /// Todo lo que define cómo se ve una línea, salvo el color.
@@ -14,6 +14,8 @@ pub struct Style {
     pub weight: i32 = 400
     pub italic: bool = false
     pub tnum: bool = true
+    /// Espacio de más entre letras, en 1/64 de píxel.
+    pub tracking: i32 = 0
 }
 
 @derive(Copy)
@@ -32,6 +34,7 @@ pub struct Line {
     priv text: str
     priv font: i32
     pub size: i32
+    priv tracking: i32
     pub glyphs: Vec<Placed>
     /// En 1/64 de píxel.
     pub width: i32
@@ -125,16 +128,16 @@ priv fn Cache.font_for(mut c: Cache, base: i32, s: Style, cp: u32) -> i32 needs 
 /// Arma la línea, o devuelve la que ya estaba. El índice vale hasta el próximo `trim`.
 pub fn Cache.line(mut c: Cache, s: Style, text: str) -> u64 needs { bs.native.Type } {
     let base = c.font(s)
-    let seed = (base.to_u64() << 40) ^ (s.size.to_u64() << 2) ^ (if s.tnum { 1u64 } else { 0u64 })
+    let seed = (base.to_u64() << 40) ^ (s.size.to_u64() << 2) ^ (if s.tnum { 1u64 } else { 0u64 }) ^ (s.tracking.to_u64() << 48)
     let key = hash(seed, text)
     if c.line_of.get_cloned(key) is .Some(at) {
         let l = c.lines[at]
-        if l.font == base && l.size == s.size && l.text == text { return at }
+        if l.font == base && l.size == s.size && l.tracking == s.tracking && l.text == text { return at }
     }
     c.shapes += 1
     let m = bs.native.Metrics {}
     if base >= 0 { let _ = bs.native.Type.font_metrics(base, s.size, mut m) }
-    let line = Line { text: text.clone(), font: base, size: s.size, glyphs: [], width: 0, ascent: m.ascent, descent: m.descent }
+    let line = Line { text: text.clone(), font: base, size: s.size, tracking: s.tracking, glyphs: [], width: 0, ascent: m.ascent, descent: m.descent }
     if base >= 0 {
         // Un tramo por fuente: casi siempre es uno solo.
         let from: u64 = 0
@@ -191,9 +194,9 @@ priv fn Cache.shape_run(mut c: Cache, font: i32, s: Style, text: str, from: u64,
             cluster: c.shaped[o + 1].to_u32() + from.to_u32(),
             x: line.width + c.shaped[o + 3],
             y: c.shaped[o + 4],
-            advance: c.shaped[o + 2],
+            advance: c.shaped[o + 2] + s.tracking,
         })
-        line.width += c.shaped[o + 2]
+        line.width += c.shaped[o + 2] + s.tracking
     }
 }
 
