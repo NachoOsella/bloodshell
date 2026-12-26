@@ -62,7 +62,7 @@ priv fn environment() -> Vec<(str, str)> needs { std.sys.Env } {
 }
 
 /// Una máquina de Lua con la config ya ejecutada.
-pub fn start(c: bs.config.Config) -> bs.runtime.Runtime needs { std.sys.Clock, std.sys.Env } fails { lua.Error } {
+pub fn start(c: bs.config.Config) -> bs.runtime.Runtime needs { std.sys.Clock, std.sys.Env, std.sys.Fs } fails { lua.Error } {
     let rt = bs.runtime.Runtime.new("monospace")?
     rt.set_env(environment())?
     rt.load(c.modules, c.main)?
@@ -123,7 +123,7 @@ pub fn App.keep_awake(mut a: App) needs { bs.native.Wl } {
 }
 
 /// Llama a una función del prólogo; si la config falla ahí, lo muestra y sigue.
-pub fn App.call(mut a: App, name: str, args: [lua.Value]) -> lua.Value needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+pub fn App.call(mut a: App, name: str, args: [lua.Value]) -> lua.Value needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     a.rt.call(name, args) catch { e => {
         a.report(e.message)
         lua.Value.Nil
@@ -131,7 +131,7 @@ pub fn App.call(mut a: App, name: str, args: [lua.Value]) -> lua.Value needs { b
 }
 
 /// Llama a una función de la config por su número.
-pub fn App.dispatch(mut a: App, handler: u32, move args: Vec<lua.Value>) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+pub fn App.dispatch(mut a: App, handler: u32, move args: Vec<lua.Value>) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     if handler == 0 { return }
     let all: Vec<lua.Value> = [.Num(handler.to_f64())]
     for v in move args { all.push(move v) }
@@ -139,7 +139,7 @@ pub fn App.dispatch(mut a: App, handler: u32, move args: Vec<lua.Value>) needs {
 }
 
 /// Entrega a Lua lo que juntaron los servicios.
-priv fn App.deliver(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+priv fn App.deliver(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     if a.news.is_empty() { return }
     let news = std.mem.replace(mut a.news, bs.value.News.new())
     for v in news.values { let _ = a.call("__set_service", [bs.value.s(v.0), bs.value.obj(v.1.clone())]) }
@@ -291,7 +291,7 @@ priv fn event_text() -> str needs { bs.native.Wl } {
     std.text.from_utf8_lossy(buf.view_of()[0..std.num.max(n, 0).to_u64()])
 }
 
-priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     match ev.kind {
         bs.native.EV_OUTPUT => {
             let id = ev.id
@@ -348,7 +348,7 @@ priv fn App.draw(mut a: App) needs { bs.native.Wl, bs.native.Type, std.sys.Clock
     }
 }
 
-priv fn App.run_timers(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+priv fn App.run_timers(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     if a.timers.len() == 0 { return }
     let now = std.sys.Clock.now()
     let due: Vec<u32> = []
@@ -372,7 +372,7 @@ priv fn App.next_step(a: App) -> u64 {
     a.stepped + (if a.windows.any({ w => w.waiting }) { SLOW_FRAME } else { FRAME })
 }
 
-priv fn App.run_tweens(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+priv fn App.run_tweens(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     if a.tweens.len() == 0 { return }
     let now = std.sys.Clock.now()
     if a.framed { a.framed = false } else if now < a.next_step() { return }

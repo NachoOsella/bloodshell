@@ -257,6 +257,8 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
         "cursor" => n.cursor = cursor(v),
         "hit_left" => n.hit_l = num(v),
         "hit_right" => n.hit_r = num(v),
+        "hit_top" => n.hit_t = num(v),
+        "hit_bottom" => n.hit_b = num(v),
         "src" => n.src = text(v),
         "fit" => n.cover = text(v) == "cover",
         "fill" => n.fill = color(v),

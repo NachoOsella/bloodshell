@@ -452,6 +452,18 @@ function overlay(spec)
   return declare("window", spec)
 end
 
+-- Ancho y alto de un archivo de imagen, o 0, 0 si no se puede leer.
+local sizes = {}
+function image_size(path)
+  local s = sizes[path]
+  if not s then
+    local w, h = __image_size(path)
+    s = { w, h }
+    if w > 0 then sizes[path] = s end
+  end
+  return s[1], s[2]
+end
+
 -- toast_stack { name, each, anchor, margin, width, gap, ms, items = f(monitor), render = f(elemento, cerrar) }
 -- Una pila de avisos. `items` da la lista a mostrar, cada uno con `id`. Los nuevos entran por el
 -- costado, los que se van salen y los demás se acomodan. `visible` funciona como en `window`.

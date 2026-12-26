@@ -159,6 +159,8 @@ pub struct Node {
     /// La zona que recibe clics se extiende estos píxeles a cada lado.
     pub hit_l: f32 = 0.0
     pub hit_r: f32 = 0.0
+    pub hit_t: f32 = 0.0
+    pub hit_b: f32 = 0.0
 
     pub on: Handlers = Handlers {}
 
@@ -276,7 +278,7 @@ priv fn Tree.seek(t: Tree, i: u64, x: f32, y: f32, mut out: Vec<u64>) -> bool {
     let n = t.nodes[i]
     let px = x - n.now_dx
     let py = y - n.now_dy
-    if px < n.x - n.hit_l || px >= n.x + n.rw + n.hit_r || py < n.y || py >= n.y + n.rh { return false }
+    if px < n.x - n.hit_l || px >= n.x + n.rw + n.hit_r || py < n.y - n.hit_t || py >= n.y + n.rh + n.hit_b { return false }
     let kids: Vec<u64> = []
     let c = n.first
     while c != NONE {

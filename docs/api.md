@@ -78,7 +78,7 @@ Propiedades de cualquier nodo: `key`, `w`, `h`, `min_w`, `max_w`, `min_h`, `max_
 `h_frac`, `grow`, `shrink`, `gap`, `pad` (número o `{arriba, derecha, abajo, izquierda}`), `pad_x`,
 `pad_y`, `pad_left`..., `align`, `align_self`, `justify`, `bg`, `hover_bg`, `press_bg`, `hover_color`,
 `border`, `hover_border`, `border_width`, `radius`, `clip`, `opacity`, `x`, `y`, `cursor`,
-`show = "hover" | "idle"`, `hit_left`, `hit_right`, `valign` (dentro de un `stack`), `wrap` (en un
+`show = "hover" | "idle"`, `hit_left`, `hit_right`, `hit_top`, `hit_bottom` (agrandan la zona de clic), `valign` (dentro de un `stack`), `wrap` (en un
 `row`, sigue abajo lo que no entra) `leading` (alto de renglón) y
 `tracking` (espacio entre letras). `align = "baseline"` apoya los textos de una fila en la misma línea.
 
@@ -103,6 +103,7 @@ Eventos: `on_click`, `on_right_click`, `on_middle_click`, `on_wheel(pasos)`, `on
 | `ipc.on(grupo, función, f)` | `bloodshell ipc call grupo función args...` |
 | `env.HOME` | |
 | `json.decode(texto)` | |
+| `image_size(ruta)` | Ancho y alto de una imagen, o 0, 0. |
 | `idle_inhibit(true)` | Mientras tanto la pantalla no se apaga. |
 | `time.format("%H:%M")`, `time.date()`, `time.now()`, `time.epoch(año, mes, día)` | En una vista se actualizan solas. |
 
