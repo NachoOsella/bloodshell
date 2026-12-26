@@ -27,6 +27,11 @@ Intel Arc, idle memory goes from 20.6 to 50.7 MB and startup from 50 to 83 ms. W
 animated surfaces it takes 12 to 20% off the bar and Hyprland together, and the card works more:
 [the numbers](benchmarks.md#conclusion).
 
+When the first draw is an opaque rectangle covering the damage, both painters can skip clearing it.
+If it covers the entire buffer, the compositor also gets the opaque region in surface coordinates.
+A rounded, clipped or translucent background still needs a clear wherever it leaves pixels uncovered.
+The EGL context, viewport and size uniform stay in place between draws on the same surface.
+
 ## Graphs with `--gpu`
 
 A moving graph used to build two images on the CPU and upload them every frame. Now each pair of samples describes
@@ -100,8 +105,11 @@ measured with `bench/run` on the machine with the Intel Arc.
 ## `pkg/lua` is copied into `vendor/lua`
 
 The 0.0.23 package does not record which line each instruction is on, and without that a config error cannot say where
-it happened. The copy adds lines and file names to errors, and makes `error(message, level)` respect the level. The
-changes are listed in `vendor/lua/README.md`. The original package can be used again once Blood includes these changes.
+it happened. The copy adds lines and file names to errors, and makes `error(message, level)` respect the level. It also
+avoids repeated lookups on insertion and compares plain component properties and service values inside the VM.
+The prelude falls back to Lua for metatables or deep nesting. It identifies a component by its function and slot
+so garbage collection can move the function without invalidating the component.
+The changes are listed in [the vendored package](../vendor/lua/README.md).
 
 ## A new config does not inherit the previous `state`
 

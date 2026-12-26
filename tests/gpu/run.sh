@@ -21,7 +21,7 @@ stop
 BLOODSHELL_ARGS=--gpu
 start "$root/tests/gpu" 1
 check "--gpu uses the card" "drawing: GPU, *" "$(drawing)"
-# Each step repaints only a piece, on top of what the buffer already had.
+# Switch to an opaque background, update just part of it, then return to transparency.
 for n in 0 1 2 3 7; do call step $n; shot "gpu-$n"; check "the same picture, step $n" "same drawn" "$(apart "cpu-$n" "gpu-$n")"; done
 images() { drawing | awk '{print $(NF - 1)}'; }
 before=$(images)
@@ -30,6 +30,9 @@ call photo on
 until_is "a large picture has a texture" yes larger
 call photo off
 until_is "the texture goes away with the picture" "$before" images
+call step 3
+shot restored
+check "the first draw after dropping another surface" "same drawn" "$(apart cpu-3 restored)"
 stop
 
 export __EGL_VENDOR_LIBRARY_FILENAMES=/dev/null

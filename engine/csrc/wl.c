@@ -751,6 +751,10 @@ void bs_surf_dest(uint32_t id, int32_t w, int32_t h) {
     if (surfaces[id].viewport) wp_viewport_set_destination(surfaces[id].viewport, w, h);
 }
 void bs_surf_opaque(uint32_t id, int32_t w, int32_t h) {
+    if (w <= 0 || h <= 0) {
+        wl_surface_set_opaque_region(surfaces[id].surf, NULL);
+        return;
+    }
     struct wl_region *r = wl_compositor_create_region(compositor);
     wl_region_add(r, 0, 0, w, h);
     wl_surface_set_opaque_region(surfaces[id].surf, r);

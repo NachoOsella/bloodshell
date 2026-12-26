@@ -177,13 +177,16 @@ priv fn Painter.look(mut p: Painter, it: bs.scene.Item) -> Look needs { bs.nativ
 pub fn Painter.draw(mut p: Painter, items: [bs.scene.Item], mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, areas: [bs.paint.Rect]) needs { bs.native.Wl, bs.native.Type } {
     for i in 0..areas.len() {
         let area = areas[i]
-        for j in 0..i {
-            if !area.intersect(areas[j]).is_empty() {
-                p.send()
-                break
+        // An opaque first box also replaces overlapping damage in the same batch.
+        if !bs.scene.covered(items, area) {
+            for j in 0..i {
+                if !area.intersect(areas[j]).is_empty() {
+                    p.send()
+                    break
+                }
             }
+            bs.native.Wl.gpu_clear(area.x, area.y, area.w, area.h)
         }
-        bs.native.Wl.gpu_clear(area.x, area.y, area.w, area.h)
         for it in items {
             let q = it.area.intersect(it.clip).intersect(area)
             if q.is_empty() { continue }

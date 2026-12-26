@@ -47,6 +47,8 @@ pub struct Window {
     items: Vec<bs.scene.Item> = []
     /// What the compositor was asked to blur behind it.
     blur: Vec<i32> = []
+    /// Whether the compositor can skip everything behind this surface.
+    opaque: bool = false
     /// The live pictures it shows.
     pub shots: Vec<bs.app.Shot> = []
     /// With `click_through = "background"`, the boxes that take clicks.
@@ -305,6 +307,14 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     if other {
         bs.native.Wl.surf_blur(w.surface, blur)
         w.blur = blur
+    }
+    // A fully covered buffer stays opaque under source-over blending. The region belongs
+    // to the surface and uses logical coordinates, even when the buffer is scaled.
+    let opaque = bs.scene.covered(w.items, whole)
+    if w.opaque != opaque || first && opaque {
+        bs.native.Wl.surf_opaque(w.surface, if opaque { w.w } else { 0 }, if opaque { w.h } else { 0 })
+        w.opaque = opaque
+        other = true
     }
     if w.sieve() {
         let solid = bs.scene.solid(w.tree)

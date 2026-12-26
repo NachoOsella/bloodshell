@@ -253,6 +253,10 @@ priv fn VmState.set_table(
     let obj: Val = obj_in
     for _ in 0..MAX_META_CHAIN {
         if obj is .Table(tid) {
+            // Without __newindex there is no reason to look up the old value before writing.
+            if vm.tables[tid.to_u64()].metatable.is_none() {
+                return table_rawset(mut vm, tid, key, val)?
+            }
             let raw: Val = table_rawget(mut vm, tid, key)?
             if !(raw is .Nil) {
                 table_rawset(mut vm, tid, key, val)?
