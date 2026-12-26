@@ -113,3 +113,4 @@ Batería, energía, red, Bluetooth, medios, notificaciones y bandeja: [servicios
 ## Servicios
 
 `system`, `audio` y los demás están en [su página](api/servicios.md).
+Escritorios y ventana activa en Hyprland, Sway y niri: [compositor](api/compositor.md).

@@ -1,0 +1,197 @@
+/// Escritorios y ventana activa, iguales en Hyprland, Sway y niri. Cada compositor avisa cuando algo
+/// cambia; nadie pregunta cada tanto.
+namespace bs.wm
+
+pub struct Space {
+    pub id: f64
+    pub name: str
+    pub monitor: str
+    pub focused: bool = false
+    /// Se está viendo en su monitor, aunque el foco esté en otro.
+    pub visible: bool = false
+    pub urgent: bool = false
+    pub windows: u32 = 0
+}
+
+pub struct State {
+    pub spaces: Vec<Space> = []
+    pub title: str = ""
+    pub app: str = ""
+}
+
+@derive(Copy, Eq)
+priv enum Kind { None, Hyprland, Sway, Niri }
+
+pub struct Wm {
+    priv kind: Kind
+    priv stream: bs.poll.Stream
+    priv state: State
+    priv niri: bs.niri.Niri
+    /// Sway: hay un pedido del árbol sin responder, y pasó algo después de hacerlo.
+    priv asking: bool
+    priv dirty: bool
+}
+pub fn Wm.new() -> Wm { Wm { kind: .None, stream: bs.poll.Stream.new(-1), state: State {}, niri: bs.niri.Niri.new(), asking: false, dirty: false } }
+
+/// Un compositor adentro de otro hereda sus variables: XDG_CURRENT_DESKTOP dice en cuál se está.
+priv fn detect() -> (Kind, str) needs { std.sys.Env } {
+    let desktop = (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").lower()
+    let found: (Kind, str) = (.None, "")
+    for c in [(Kind.Hyprland, "hyprland", "HYPRLAND_INSTANCE_SIGNATURE"), (Kind.Niri, "niri", "NIRI_SOCKET"), (Kind.Sway, "sway", "SWAYSOCK")] {
+        let value = std.sys.Env.var(c.2) ?? ""
+        if value.len() == 0 { continue }
+        if desktop.contains(c.1) { return (c.0, value) }
+        if found.0 == Kind.None { found = (c.0, value) }
+    }
+    found
+}
+
+pub fn on_hyprland() -> bool needs { std.sys.Env } { detect().0 == Kind.Hyprland }
+
+pub fn Wm.start(mut w: Wm, mut l: bs.poll.Loop, hypr: [(str, lua.Value)], mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
+    if w.kind == Kind.None { w.connect(mut l) }
+    if w.kind == Kind.Hyprland { w.state = from_hypr(hypr) }
+    w.publish(mut news)
+}
+
+priv fn Wm.connect(mut w: Wm, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
+    let (kind, path) = detect()
+    if kind == Kind.Hyprland { w.kind = kind }
+    if kind == Kind.Hyprland || kind == Kind.None { return }
+    let fd = bs.native.Sys.unix_connect(path)
+    if fd < 0 { return }
+    w.kind = kind
+    w.stream = bs.poll.Stream.new(fd)
+    if kind == Kind.Sway {
+        w.stream.queue(bs.sway.message(bs.sway.SUBSCRIBE, "[\"workspace\",\"window\",\"output\"]"))
+        w.ask()
+    } else {
+        w.stream.queue("\"EventStream\"\n")
+    }
+    let _ = w.stream.push()
+    l.watch(fd, .Wm, 0)
+}
+
+pub fn Wm.stop(mut w: Wm, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    if w.stream.fd >= 0 {
+        l.forget(w.stream.fd)
+        bs.native.Sys.close(w.stream.fd)
+    }
+    w = Wm.new()
+}
+
+/// Sway manda el árbol entero: escritorios, monitores y ventanas en una sola respuesta. Con una ráfaga
+/// de eventos se pide una vez, y otra al llegar la respuesta.
+priv fn Wm.ask(mut w: Wm) needs { bs.native.Sys } {
+    w.dirty = w.asking
+    if w.asking { return }
+    w.asking = true
+    w.stream.queue(bs.sway.message(bs.sway.GET_TREE, ""))
+    let _ = w.stream.push()
+}
+
+pub fn Wm.ready(mut w: Wm, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    let alive = w.stream.fill()
+    let changed = false
+    if w.kind == Kind.Sway {
+        for m in bs.sway.messages(mut w.stream.input) {
+            if m.0 == bs.sway.GET_TREE {
+                w.asking = false
+                w.state = bs.sway.read_tree(bs.value.parse(m.1))
+                changed = true
+                if w.dirty { w.ask() }
+            } else if m.0 >= bs.sway.EVENTS {
+                match bs.sway.effect(m.0, bs.value.parse(m.1)) {
+                    .Nothing => {},
+                    .Title(t) => {
+                        w.state.title = t
+                        changed = true
+                    },
+                    .Everything => w.ask(),
+                }
+            }
+        }
+    } else {
+        for line in w.stream.lines() { changed = w.niri.event(bs.value.parse(line)) || changed }
+        if changed { w.state = w.niri.state() }
+    }
+    if !alive { w.stop(mut l) }
+    if changed || !alive { w.publish(mut news) }
+}
+
+/// Hyprland ya lo sigue el servicio `hypr`: de ahí sale todo.
+pub fn Wm.hypr_changed(mut w: Wm, fields: [(str, lua.Value)], mut news: bs.value.News) {
+    if w.kind != Kind.Hyprland { return }
+    w.state = from_hypr(fields)
+    w.publish(mut news)
+}
+
+priv fn from_hypr(fields: [(str, lua.Value)]) -> State {
+    let s = State {}
+    let all = bs.value.obj(fields.to_vec())
+    let nil = lua.Value.Nil
+    let win = bs.convert.field(all, "window") ?? nil
+    s.title = bs.convert.field_text(win, "title")
+    s.app = bs.convert.field_text(win, "class")
+    let active = bs.convert.field_num(all, "active_workspace", 0.0)
+    let seen: Vec<f32> = []
+    for m in bs.value.items(bs.convert.field(all, "monitors") ?? nil) { seen.push(bs.convert.field_num(m, "workspace", 0.0)) }
+    let urgent: Vec<f32> = []
+    for u in bs.value.items(bs.convert.field(all, "urgent") ?? nil) { urgent.push(bs.convert.num(u)) }
+    for x in bs.value.items(bs.convert.field(all, "workspaces") ?? nil) {
+        let id = bs.convert.field_num(x, "id", 0.0)
+        let name = bs.convert.field_text(x, "name")
+        // Los especiales son cajones que se abren encima, no escritorios.
+        if name.starts_with("special") { continue }
+        s.spaces.push(Space {
+            id: id.to_f64(), name, monitor: bs.convert.field_text(x, "monitor"), focused: id == active, visible: seen.contains(id),
+            urgent: urgent.contains(id), windows: bs.convert.field_num(x, "windows", 0.0).to_u32(),
+        })
+    }
+    s
+}
+
+pub fn Wm.publish(w: Wm, mut news: bs.value.News) {
+    let spaces: Vec<lua.Value> = []
+    let monitors: Vec<lua.Value> = []
+    for x in w.state.spaces {
+        spaces.push(bs.value.obj([
+            ("id", .Num(x.id)), ("name", bs.value.s(x.name)), ("monitor", bs.value.s(x.monitor)), ("focused", .Bool(x.focused)),
+            ("visible", .Bool(x.visible)), ("urgent", .Bool(x.urgent)), ("windows", .Num(x.windows.to_f64())),
+        ]))
+        if x.visible { monitors.push(bs.value.obj([("name", bs.value.s(x.monitor)), ("workspace", .Num(x.id)), ("focused", .Bool(x.focused))])) }
+    }
+    news.set("wm", [
+        ("kind", bs.value.s(match w.kind { .None => "", .Hyprland => "hyprland", .Sway => "sway", .Niri => "niri" })),
+        ("workspaces", bs.value.list(spaces)), ("monitors", bs.value.list(monitors)),
+        ("window", bs.value.obj([("title", bs.value.s(w.state.title)), ("app", bs.value.s(w.state.app))])),
+    ])
+}
+
+/// Va a un escritorio por su id, o por su nombre si es un texto. Devuelve la orden para Hyprland, que
+/// la manda el servicio `hypr`.
+pub fn Wm.focus(mut w: Wm, mut l: bs.poll.Loop, to: lua.Value) -> str needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
+    let idle = w.kind == Kind.None
+    if idle { w.connect(mut l) }
+    let name = if to is .Str(_) { bs.convert.text(to) } else { "" }
+    let id = bs.convert.num(to).to_f64()
+    for x in w.state.spaces { if name.len() == 0 && x.id == id { name = x.name.clone() } }
+    let order = ""
+    match w.kind {
+        .None => {},
+        .Hyprland => order = "/dispatch workspace ${if to is .Num(_) && id >= 0.0 { "${id.to_i64()}" } else if to is .Num(_) { "name:$name" } else { name }}",
+        .Sway => if name.len() > 0 {
+            w.stream.queue(bs.sway.message(bs.sway.RUN, "workspace --no-auto-back-and-forth ${bs.sway.quoted(name)}"))
+            let _ = w.stream.push()
+        },
+        .Niri => {
+            // La conexión de los eventos no acepta pedidos.
+            let fd = bs.native.Sys.unix_connect(detect().1)
+            if fd >= 0 {
+                let _ = bs.native.Sys.write(fd, bs.niri.focus(to))
+                bs.native.Sys.close(fd)
+            }
+        },
+    }
+    order
+}

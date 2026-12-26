@@ -881,6 +881,9 @@ function time.epoch(year, month, day, hour, min) return __epoch(year, month, day
 
 hypr = service("hypr", { "dispatch", "query" }, { available = false, monitors = {}, workspaces = {}, window = {}, urgent = {}, focused_monitor = "", active_workspace = 0 })
 
+-- Lo que tienen en común Hyprland, Sway y niri.
+wm = service("wm", { "focus_workspace" }, { kind = "", workspaces = {}, monitors = {}, window = { title = "", app = "" } })
+
 json = { decode = function(text) return __json(text) end }
 
 -- Varios servicios bajo un mismo nombre: cada campo arranca solo la parte que lo mide.
