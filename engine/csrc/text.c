@@ -93,8 +93,14 @@ typedef struct { int32_t ascent, descent, height; } Metrics;  // 26.6
 int32_t bs_font_metrics(int32_t id, int32_t size, Metrics *m) {
     Font *f = &fonts[id];
     if (!f->face || set_size(f, size)) return -1;
-    m->ascent = (int32_t)f->face->size->metrics.ascender;
-    m->descent = (int32_t)-f->face->size->metrics.descender;
+    // `size->metrics` viene redondeado a píxeles enteros; con letra chica eso agranda el renglón.
+    if (FT_IS_SCALABLE(f->face)) {
+        m->ascent = (int32_t)FT_MulFix(f->face->ascender, f->face->size->metrics.y_scale);
+        m->descent = (int32_t)-FT_MulFix(f->face->descender, f->face->size->metrics.y_scale);
+    } else {
+        m->ascent = (int32_t)f->face->size->metrics.ascender;
+        m->descent = (int32_t)-f->face->size->metrics.descender;
+    }
     m->height = (int32_t)f->face->size->metrics.height;
     return 0;
 }
