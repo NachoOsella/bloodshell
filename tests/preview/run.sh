@@ -19,6 +19,7 @@ check "it is as tall as it has to be" "202020 ffffff" "$(grab 150 1098) $(grab 1
 call color "#ffff00"
 until_is "a change arrives by itself" ffff00 grab 10 1050
 frames() { "$bs" stats | grep -o 'previews.*'; }
+sleep 0.4  # the last frame of the change may still be on its way
 before=$(frames); sleep 0.6
 check "with nothing new, nothing is drawn" "$before" "$(frames)"
 if [[ -n ${FAKE:-} ]]; then
