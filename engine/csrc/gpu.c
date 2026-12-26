@@ -208,6 +208,7 @@ static int prepare(void) {
 
 void bs_gpu_close(void) {
     if (!display) return;
+    bs_direct_close();
     for (int i = 0; i < MAX_TARGETS; i++) if (targets[i].win) {
         p_eglDestroySurface(display, targets[i].surf);
         p_wl_egl_window_destroy(targets[i].win);
@@ -274,6 +275,17 @@ int32_t bs_gpu_open(uint8_t *out, size_t n) {
     if (p_eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context)) name = (const char *)p_glGetString(GL_RENDERER);
     if (name && prepare() < 0) return fail(out, n, "the driver did not accept the shaders");
     return say(out, n, name ? name : "unknown");
+}
+
+// Allocate buffers on the same render node EGL selected, including on multi-GPU systems.
+const char *bs_gpu_node(void) {
+    if (!display) return NULL;
+    PFNEGLQUERYDISPLAYATTRIBEXTPROC query = (PFNEGLQUERYDISPLAYATTRIBEXTPROC)p_eglGetProcAddress("eglQueryDisplayAttribEXT");
+    PFNEGLQUERYDEVICESTRINGEXTPROC string = (PFNEGLQUERYDEVICESTRINGEXTPROC)p_eglGetProcAddress("eglQueryDeviceStringEXT");
+    EGLAttrib dev;
+    if (!query || !string || !query(display, EGL_DEVICE_EXT, &dev)) return NULL;
+    const char *ext = string((EGLDeviceEXT)dev, EGL_EXTENSIONS);
+    return ext && strstr(ext, "EGL_EXT_device_drm_render_node") ? string((EGLDeviceEXT)dev, EGL_DRM_RENDER_NODE_FILE_EXT) : NULL;
 }
 
 void bs_gpu_drop(uint32_t id) {
