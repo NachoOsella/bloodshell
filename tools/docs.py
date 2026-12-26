@@ -32,7 +32,9 @@ def listed(text):
     for cell in re.findall(r"^\| (`.*?) \|", re.sub(r"```.*?```", "", text, flags=re.S), re.M):
         for code in re.findall(r"`([^`]+)`", cell):
             event = re.match(r'on\("(\w+)"', code)
-            out.add("on." + event[1] if event else re.match(r"[\w.]+", code)[0])
+            shape = code.startswith("{")  # the shapes of a canvas are not properties
+            if not shape:
+                out.add("on." + event[1] if event else re.match(r"[\w.]+", code)[0])
     return out
 
 

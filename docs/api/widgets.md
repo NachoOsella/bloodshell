@@ -180,7 +180,20 @@ canvas { w = 40, h = 40, draw = {
 
 | | |
 | --- | --- |
-| `draw` | The list of shapes, in order: `{ "line", x1, y1, x2, y2, color, thickness }`, `{ "rect", x, y, width, height, color, radius }`, `{ "circle", x, y, radius, color }` and `{ "arc", x, y, radius, from, to, color, thickness }`. Arcs go from 0 to 1 turn, starting at the top and clockwise. |
+| `draw` | The list of shapes, in order. |
+
+| Shape | |
+| --- | --- |
+| `{ "line", x1, y1, x2, y2, color, thickness }` | With round ends. |
+| `{ "rect", x, y, width, height, color, radius }` | |
+| `{ "circle", x, y, radius, color }` | |
+| `{ "arc", x, y, radius, from, to, color, thickness }` | From 0 to 1 turn, starting at the top and clockwise. It can go past the top: from -0.1 to 0.1. |
+| `{ "polygon", { x1, y1, x2, y2, ... }, color, thickness }` | Filled or, with `thickness`, only its outline. |
+| `{ "path", "M 0 0 Q 20 40 40 0", color, thickness }` | Lines and curves, written like the `d` of an SVG. Filled or, with `thickness`, traced. |
+| `{ "text", x, y, text, color }` | Centered on that point. It accepts `size`, `weight`, `font`, `align` and `rotate`, which turns it around the point. |
+
+The color can be a [gradient](nodes.md#look), and all of them accept `shadow = { x, y, blur, color }`.
+[`examples/drawing`](../../examples/drawing/init.lua) uses everything.
 
 ## `scroll`
 

@@ -28,6 +28,7 @@ bloodshell run examples/full
 | [`minimal`](../examples/minimal/init.lua) | A short bar: workspaces, time, volume and battery. |
 | [`full`](../examples/full/init.lua) | Bar with tray, menu, notifications, volume and brightness indicator, and launcher. |
 | [`sway`](../examples/sway/init.lua) | A taskbar at the bottom, for Sway and niri. |
+| [`drawing`](../examples/drawing/init.lua) | What can be drawn: gradients, shadows, turned text, shapes and blur. |
 
 Stop it with `ctrl+c`. If another bar is already running, both show; if there is another notifications program, the
 notifications still go to that one.

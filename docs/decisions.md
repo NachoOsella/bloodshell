@@ -20,6 +20,21 @@ Drawing goes to a canvas in shared memory, and from there only the rectangles th
 into it. Reading from shared memory to blend transparencies would force redrawing, in each buffer, what changed in the
 previous one. It costs one more buffer of memory per window.
 
+## Effects are drawn on a layer the size of what is repainted
+
+Gradients, shadows and turned text go first to a small canvas and from there to the window. Each pixel depends on its
+position and not on the area requested, so partial repainting still gives the same as drawing everything; a test
+compares them pixel by pixel. Whoever does not use them pays nothing: the everyday config stays at 4.0 MB private.
+
+Only one corner of each size of a box's shadow is blurred, and the sides repeat it. Moving a 400x460 panel at 50 frames
+per second goes from 3% to 10% CPU with a 24-pixel shadow; blurring it whole and dividing at each pixel, it was 23%.
+A shadow that does not change costs nothing.
+
+## Background blur is requested from the compositor
+
+bloodshell does not see what is behind its windows. `ext-background-effect-v1`, which Hyprland 0.57 and niri 26.04
+have, lets it ask for the blur with the exact shape of each box, without rules in the compositor's config.
+
 ## Hover and animations do not go through Lua
 
 Hover colors, pressed state and transitions are resolved in Blood on the already converted tree. Moving the pointer or

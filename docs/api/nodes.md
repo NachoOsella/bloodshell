@@ -42,7 +42,16 @@ In logical pixels. What is not set comes from the content.
 
 ## Look
 
-Colors are `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"` or `"transparent"`.
+Colors are `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"` or `"transparent"`. `bg`, `border`, `color` and the `fill` of a
+`graph` also accept a gradient: a list of colors, spread evenly, with `angle` in degrees (90 goes to the right; 180,
+the usual one, down) or `radial = true`.
+
+```lua
+col {
+  pad = 14, radius = 12, bg = { "#ff512f", "#dd2476", angle = 90 }, shadow = { y = 4, blur = 12, color = "#00000080" },
+  text { "Hello", size = 24, color = { "#ffffff", "#ffe259" } },
+}
+```
 
 | | |
 | --- | --- |
@@ -51,6 +60,9 @@ Colors are `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"` or `"transparent"`.
 | `radius` | Rounded corners. |
 | `hover_bg`, `hover_border`, `hover_color` | With the pointer over it. Whatever is inside something that handles clicks is highlighted along with it. |
 | `press_bg` | While it is pressed. |
+| `shadow` | `{ x, y, blur, spread, color }`: the shadow of its box or, in a `text` without `bg`, of its letters. It is drawn outside the box, so the window or whoever clips it has to leave room. |
+| `rotate` | Degrees a `text` is turned, clockwise. It takes up the space of the turned text. With 90 and 270 it stays just as sharp. |
+| `blur` | `true`: the compositor blurs what is behind its box, following its `radius`. Works on Hyprland and niri, which decide how strong it is; on the others it does nothing. It goes with a translucent `bg`. |
 | `show` | `"hover"`: only visible with the pointer over it. `"idle"`: only without it. It always takes up its space. |
 | `opacity` | From 0 to 1, with everything inside it. |
 | `clip` | Does not let children draw outside. |

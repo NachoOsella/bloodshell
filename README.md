@@ -90,6 +90,7 @@ desktop.
 - **Windows.** Bars, menus that close on an outside click, overlays and notifications, per monitor, with native
   fractional scaling.
 - **Widgets.** Rows, columns, lists, text fields, sliders, images, SVG icons, charts and animations.
+- **Drawing.** Gradients, soft shadows, text at any angle, polygons, SVG curves and background blur.
 - **Desktop.** Workspaces and windows from Hyprland, Sway and niri.
 - **Hardware.** Sound, brightness, battery, network, Bluetooth, CPU, memory and disks.
 - **Apps.** Notifications, tray, music players, launcher, clipboard, screenshots and polkit permissions.
@@ -100,6 +101,12 @@ desktop.
 <p align="center">
   <img src="docs/cover/menus.png" width="920" alt="Three menus: control center, network and sound.">
 </p>
+
+<p align="center">
+  <img src="docs/cover/drawing.png" width="720" alt="A window with cards that show gradients, shadows, turned text, polygons, curves and a clock.">
+</p>
+
+That window is [about 70 lines of Lua](examples/drawing/init.lua), without images.
 
 ## How it performs
 
@@ -138,7 +145,7 @@ Each choice, with what was measured to make it, is in [decisions](docs/decisions
 
 - [Getting started](docs/getting-started.md): installing, the first bar, and what to do when something goes wrong.
 - [Lua API](docs/api.md): windows, widgets and services, each with an example that is tested automatically.
-- [Examples](examples): `minimal`, `full` and `sway`.
+- [Examples](examples): `minimal`, `full`, `sway` and `drawing`.
 - [Benchmarks](docs/benchmarks.md) · [Decisions](docs/decisions.md) · [C layers](docs/ffi.md) · [Status](docs/status.md)
 
 ## Contributing
