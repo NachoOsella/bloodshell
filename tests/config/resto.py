@@ -13,7 +13,7 @@ def sensors():
     OPEN[-1] = "control"; ipc("shell", "togglePopup", "system"); check("temperaturas", lambda: any("93" in t for t in texts("system")) and any("41" in t for t in texts("system")), 4); shot("sensores")
 def bluetooth_():
     fake("globals().__setitem__('nuevo', [o for o in bluez.children.values() if o.faces.get(BZ + '.Device1', {}).get('Name') == 'Keychron K2'][0])")
-    OPEN[-1] = "bluetooth"; click("bar", "bluetooth"); (fake("nuevo.put(BZ + '.Device1', 'Bonded', False)"); fake("nuevo.put(BZ + '.Device1', 'Paired', False)")); check("cerca", lambda: "NEARBY" in texts("bluetooth"), 3)
+    OPEN[-1] = "bluetooth"; click("bar", "bluetooth"); fake("nuevo.put(BZ + '.Device1', 'Bonded', False)"); fake("nuevo.put(BZ + '.Device1', 'Paired', False)"); check("cerca", lambda: "NEARBY" in texts("bluetooth"), 3)
     click("bluetooth", "Keychron K2"); check("empareja", lambda: "PAIRED" in texts("bluetooth") and "NEARBY" not in texts("bluetooth"), 4)
     click("bluetooth", "Keychron K2", "right"); check("olvida", lambda: "Keychron K2" not in texts("bluetooth"), 3); click("bluetooth", "WH-1000XM4"); check("desconecta", lambda: "No devices connected." in texts("bluetooth"), 3)
 def media_():
