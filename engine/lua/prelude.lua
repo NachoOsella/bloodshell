@@ -1136,8 +1136,21 @@ system = group("system", {
 
 brightness = service("brightness", { "set" }, { available = false, percent = 0, error = "" })
 
-audio = service("audio", { "set_volume", "set_muted", "set_mic_volume", "set_mic_muted", "set_node_volume", "set_node_muted", "set_default" },
+audio = service("audio", { "set_volume", "set_muted", "set_mic_volume", "set_mic_muted", "set_node_volume", "set_node_muted", "set_default", "set_channels" },
   { available = false, volume = 0, muted = false, mic_volume = 0, mic_muted = false, nodes = {}, error = "" })
+-- listen(id, f({ left, right })): how loud it sounds, about 30 times per second, until it is stopped.
+function methods_of.audio.listen(id, f)
+  methods_of.audio.keep()
+  local handler
+  handler = outside(function(peaks) if not peaks then release(handler); handler = nil end; f(peaks) end)
+  effect { op = "call", service = "audio", method = "listen", args = { id, handler } }
+  return { stop = function()
+    if not handler then return end
+    effect { op = "call", service = "audio", method = "deafen", args = { handler } }
+    release(handler)
+    handler = nil
+  end }
+end
 
 do
   local service = service("apps", { "launch" }, { list = {} })

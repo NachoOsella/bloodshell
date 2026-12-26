@@ -72,7 +72,10 @@ pub fn Hub.ready(mut h: Hub, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: bs.
         .Wm => h.wm.ready(mut l, mut news),
         .System => h.system.ready(mut l, w.fd, mut news),
         .Brightness => h.brightness.ready(mut l, w.fd, mut news),
-        .Audio => h.audio.ready(mut l, w.fd, mut news),
+        .Audio => {
+            h.audio.ready(mut l, w.fd, mut news)
+            h.audio.peaks(mut news)
+        },
         .Apps => h.apps.ready(mut l, w, mut news),
         .SystemBus | .SessionBus => h.desk.ready(mut l, w.owner, mut news),
         .Links => h.desk.links(mut news),
@@ -140,7 +143,10 @@ pub fn Hub.snapshot(mut h: Hub, mut news: bs.value.News) needs { bs.native.Sys, 
 }
 
 /// Another config is starting: what the previous one declared does not count.
-pub fn Hub.renew(mut h: Hub) { h.desk.renew() }
+pub fn Hub.renew(mut h: Hub) needs { bs.native.Sys } {
+    h.desk.renew()
+    h.audio.renew()
+}
 
 /// When `tick` has to be called even if nothing arrives: a request that expires or a reconnection.
 pub fn Hub.deadline(h: Hub) -> Option<u64> {

@@ -52,8 +52,36 @@ pw-cat -p -P '{ application.name = Music }' "$XDG_RUNTIME_DIR/silence.wav" > /de
 pw-cat -r --format s16 --rate 48000 --channels 1 -P '{ application.name = Recorder }' "$XDG_RUNTIME_DIR/recorded.raw" > /dev/null 2>&1 & recorder=$!
 until_is "a program that plays sound" "stream|*|1|false|false" call node Music
 until_is "a program that records" "capture|*" call node Recorder
+until_is "where it sounds" "*|1/1|one" call more Music
 kill "$player" "$recorder"
 until_is "and it leaves the list" "not found" call node Music
+
+call balance one 0.5 0.8
+until_is "a volume per channel" "*|0.5/0.8|*" call more one
+check "whose average is the volume" "sink|Output one|0.65|*" "$(call node one)"
+call balance one 0.5
+until_is "one is missing" "set_channels expects one volume per channel" call get error
+call balance one 1 1
+# A tone at 0.5 on the left and at 0.25 on the right.
+python3 -c 'import math, struct, sys, wave
+w = wave.open(sys.argv[1], "wb"); w.setparams((2, 2, 48000, 0, "NONE", ""))
+w.writeframes(b"".join(struct.pack("<hh", int(16384 * math.sin(i / 10)), int(8192 * math.sin(i / 10))) for i in range(480000)))' "$XDG_RUNTIME_DIR/tone.wav"
+threads=$(find "/proc/$pid/task" -mindepth 1 -maxdepth 1 | wc -l)
+pw-cat -p -P '{ application.name = Tone }' "$XDG_RUNTIME_DIR/tone.wav" > /dev/null 2>&1 & player=$!
+until_is "a program that plays a tone" "stream|*" call node Tone
+call listen one
+until_is "how loud it sounds, per channel" "2: 0.5 0.2" call heard
+sleep 1; n=$(call times)
+check "about 30 times per second" yes "$( ((n > 20 && n < 60)) && echo yes || echo "$n")"
+call deaf; sleep 0.2
+check "when it stops, it stops" "stopped" "$(call heard)"
+check "and its thread ends" "$threads" "$(find "/proc/$pid/task" -mindepth 1 -maxdepth 1 | wc -l)"
+call listen Tone
+until_is "a single program" "2: 0.5 0.2" call heard
+pw-cli send-command "$(call id Tone)" Pause '{}' > /dev/null 2>&1
+until_is "paused, it is silent" "2: 0.0 0.0" call heard
+kill "$player"
+until_is "until it leaves" "gone" call heard
 
 read -ra flags <<< "$(pkg-config --cflags --libs libpipewire-0.3)"
 if cc -std=gnu11 "$root/tests/audio/card.c" "${flags[@]}" -o "$XDG_RUNTIME_DIR/card"; then
@@ -71,6 +99,8 @@ if cc -std=gnu11 "$root/tests/audio/card.c" "${flags[@]}" -o "$XDG_RUNTIME_DIR/c
   call call set_node_muted speakers false
   until_is "and the requests go there" "Volume: 0.80" wpctl get-volume "$sink"
   until_is "and they come back" "sink|Speakers|0.8|false|*" call node speakers
+  call balance speakers 0.4 0.6
+  until_is "and the volume of each channel" "*|0.4/0.6|*" call more speakers
   kill "$card"
 fi
 "$bs" stats | grep PSS

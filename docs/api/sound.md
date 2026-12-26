@@ -20,14 +20,30 @@ button {
 | `volume`, `muted` | Of the default output. |
 | `mic_volume`, `mic_muted` | Of the default microphone. |
 | `sink`, `source` | The `id` of those two nodes, or `nil`. |
-| `nodes` | `{ id, kind, name, description, nick, app, volume, muted, virtual }`. `kind` is `sink`, `source`, `stream` (a program that is playing sound), `capture` (one that records) or `video` (a shared screen or camera). |
+| `nodes` | `{ id, kind, name, description, nick, app, title, icon, volume, muted, virtual, channels, links }`. `kind` is `sink`, `source`, `stream` (a program that is playing sound), `capture` (one that records) or `video` (a shared screen or camera). `title` is what it plays, if it says so; `channels` the volume of each one, left first; and `links` the `id`s of what it is connected to: the output of a program, or the programs that listen to the microphone. |
 | `error` | Why the last request failed. |
 | `set_volume(v)`, `set_muted(on)` | The default output. |
 | `set_mic_volume(v)`, `set_mic_muted(on)` | The default microphone. |
 | `set_node_volume(id, v)`, `set_node_muted(id, on)` | Any node. |
+| `set_channels(id, { left, right })` | One volume per channel, for the balance. |
 | `set_default(id)` | Sets it as the default output or microphone. |
+| `listen(id, f)` | How loud it sounds: `f({ left, right })`, from 0 to 1, about 30 times per second. `f(nil)` if the node is gone. Returns something with `stop()`. |
 
-Requests are made by `wpctl`, which comes with WirePlumber.
+Requests are made by `wpctl`, which comes with WirePlumber, except for the channels. Listening opens a second
+connection with a thread for the sound, and keeps the card awake: stop it when it is not on screen.
+
+```lua
+local level = state { value = 0 }
+local ear
+watch(function() return audio.source end, function(id)
+  if ear then ear.stop() end
+  ear = id and audio.listen(id, function(peaks) level.value = peaks and peaks[1] or 0 end)
+end)
+window {
+  name = "meter", anchor = { "bottom" }, width = 200, height = 6,
+  view = function() return row { w = 200 * level.value, h = 6, bg = "#a9b665" } end,
+}
+```
 
 ## `media`
 

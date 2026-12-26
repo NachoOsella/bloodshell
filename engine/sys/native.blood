@@ -228,6 +228,12 @@ pub extern service Sys {
     fn audio_pump() -> i32 = "bs_audio_pump";
     fn audio_node(i: i32, mut out: AudioNode) -> i32 = "bs_audio_node";
     fn audio_text(i: i32, which: i32, mut out: [u8]) -> i32 = "bs_audio_text";
+    fn audio_channels(i: i32, mut out: [f32]) -> i32 = "bs_audio_channels";
+    fn audio_set_channels(id: u32, volumes: [f32]) -> i32 = "bs_audio_set_channels";
+    fn audio_link(i: i32, k: i32) -> u32 = "bs_audio_link";
+    fn audio_listen(id: u32) -> i32 = "bs_audio_listen";
+    fn audio_deafen(id: u32) = "bs_audio_deafen";
+    fn audio_peaks(id: u32, mut out: [f32]) -> i32 = "bs_audio_peaks";
     fn audio_default(which: i32, mut out: [u8]) -> i32 = "bs_audio_default";
 }
 
