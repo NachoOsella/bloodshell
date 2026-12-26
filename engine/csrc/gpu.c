@@ -1,4 +1,4 @@
-// Drawing with OpenGL ES 3, only when it is asked for with `--gpu`. Blood decides what is drawn, where and in
+// Drawing with OpenGL ES 3, unless `--cpu` is given. Blood decides what is drawn, where and in
 // which order; this turns a list of boxes into one instanced call per texture. The libraries are opened with
 // dlopen: a bar that draws on the CPU never loads a graphics driver.
 #ifndef _GNU_SOURCE

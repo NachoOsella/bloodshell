@@ -6,7 +6,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 bs=$root/build/bloodshell
 fails=0
 pid=
-# BLOODSHELL_ARGS=--gpu runs any of them with the graphics card.
+# BLOODSHELL_ARGS=--gpu or --cpu forces what draws; without it, the graphics card if the session has one.
 # shellcheck disable=SC2086  # no argument is not an empty one
 start() { [[ -x $bs ]] || { echo "build is missing: tools/build.sh"; exit 1; }; "$bs" run ${BLOODSHELL_ARGS:-} "$1" 2>"$XDG_RUNTIME_DIR/bs.log" & pid=$!; sleep "${2:-0.5}"; }
 call() { "$bs" ipc call t "$@"; }

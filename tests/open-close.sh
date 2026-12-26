@@ -3,7 +3,7 @@
 # its own Sway, all at once. It fails if the second half ends with more private memory than the
 # first, with more descriptors or with one more window. Usage: tests/open-close.sh [TIMES]
 # To exercise just the linear buffers without opening GL popups on every output:
-#   BLOODSHELL_ARGS=--gpu BENCH_GPU=1 bench/lib/session.sh 1.25 tests/open-close.sh 60 bar-monitor
+#   BENCH_GPU=1 bench/lib/session.sh 1.25 tests/open-close.sh 60 bar-monitor
 set -euo pipefail
 cd "$(dirname "$0")/.."
 times=${1:-500}

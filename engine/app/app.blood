@@ -496,10 +496,18 @@ priv fn App.leave_card(mut a: App) needs { bs.native.Wl, std.sys.Stdio } {
     a.again = true
 }
 
-/// Asked for with `--gpu`. Without a usable card the bar works the same, on the CPU.
-priv fn App.open_card(mut a: App) needs { bs.native.Wl, std.sys.Stdio } {
+/// What draws: the graphics card if there is a real one, or what `--gpu` or `--cpu` asked for.
+pub enum Drawing { Auto, Gpu, Cpu }
+
+/// Without a usable card the bar works the same, on the CPU. `force` accepts a driver that draws in software.
+priv fn App.open_card(mut a: App, force: bool) needs { bs.native.Wl, std.sys.Stdio } {
     let text = a.painter.open()
-    if !a.painter.on { log("cannot draw with the graphics card, drawing on the CPU: $text") } else if a.painter.is_software() { log("there is no driver for the graphics card ($text): without --gpu it is faster") }
+    if !a.painter.on { log("cannot draw with the graphics card, drawing on the CPU: $text") } else if a.painter.is_software() {
+        if force { log("there is no driver for the graphics card ($text): without --gpu it is faster") } else {
+            log("there is no driver for the graphics card ($text): drawing on the CPU")
+            a.painter.close()
+        }
+    }
 }
 
 priv fn App.run_timers(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
@@ -574,7 +582,7 @@ priv fn App.wake(mut a: App, w: bs.poll.Wake) needs { bs.native.Wl, bs.native.Sy
 }
 
 /// Runs until the compositor closes the connection.
-pub fn run(dir: str, gpu: bool) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Poll } fails { lua.Error, std.sys.IoError } {
+pub fn run(dir: str, drawing: Drawing) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Poll } fails { lua.Error, std.sys.IoError } {
     bs.native.Sys.setup()
     let .Some(config) = bs.config.read(dir) else {
         log("could not read $dir/init.lua")
@@ -596,7 +604,11 @@ pub fn run(dir: str, gpu: bool) -> u8 needs { bs.native.Wl, bs.native.Type, bs.n
         pictures: bs.pictures.Pictures.new(), hub: bs.hub.Hub.new(), procs: bs.procs.Procs.new(), files: bs.files.Files.new(), news: bs.value.News.new(),
         watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, painter: bs.gpu.Painter.new(), grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], sockets: bs.sockets.Sockets.new(), insist: false, awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, lost: false, gone: [],
     }
-    if gpu { a.open_card() }
+    match drawing {
+        .Auto => a.open_card(false),
+        .Gpu => a.open_card(true),
+        .Cpu => {},
+    }
     // A broken config at startup does not close the program: it shows the error and waits for a fix.
     a.rt = start(a.config, .Nil) catch { e => {
         a.report(e.message)

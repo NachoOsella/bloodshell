@@ -20,9 +20,15 @@ Drawing goes to a canvas in shared memory, and from there only the rectangles th
 into it. Reading from shared memory to blend transparencies would force redrawing, in each buffer, what changed in the
 previous one. It costs one more buffer of memory per window.
 
-## Drawing with the graphics card is an option, not the default
+## Drawing with the graphics card is the default
 
-`bloodshell run --gpu` loads OpenGL ES. The original [Intel Arc measurements](benchmarks.md#conclusion) showed
+It was an option while the bar submitted OpenGL work for each small change. Since thin bars share
+[linear GPU buffers](#thin-bars-can-share-linear-gpu-buffers-with-the-compositor), the default bar takes 32 to 48% less
+GPU time, counting the compositor, than drawing into shared memory. It costs 34 MB more PSS and 20 ms of startup
+([measurements](benchmarks.md#the-new-default)), so `--cpu` never loads the driver. A driver that draws in software is
+discarded unless `--gpu` asks for it. To review: other cards, where these figures can change.
+
+`bloodshell run` loads OpenGL ES. The original [Intel Arc measurements](benchmarks.md#conclusion) showed
 idle memory going from 20.6 to 50.7 MB and startup from 50 to 83 ms. For large animated surfaces it saved
 12 to 20% of the CPU used by the shell and Hyprland together and increased GPU use.
 
@@ -45,7 +51,7 @@ the surface to OpenGL. It stays there until its buffers are replaced on resize, 
 Popups, app windows and lock surfaces always use OpenGL in GPU mode.
 
 To check buffer lifetime on a machine supporting the direct path, run
-`BLOODSHELL_ARGS=--gpu BENCH_GPU=1 bench/lib/session.sh 1.25 tests/open-close.sh 60 bar-monitor`.
+`BENCH_GPU=1 bench/lib/session.sh 1.25 tests/open-close.sh 60 bar-monitor`.
 The separate `monitor` test also opens GL popups. Its descriptor count varied between samples on both
 the old and new builds on Intel Arc, so it cannot isolate changes in the bar's own buffers.
 
