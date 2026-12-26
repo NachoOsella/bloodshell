@@ -16,9 +16,11 @@ pub struct Hypr {
     /// Pasó algo mientras había una consulta en vuelo.
     dirty: bool
     fields: Vec<(str, lua.Value)>
+    /// Ventanas que pidieron atención y todavía no se miraron.
+    urgent: Vec<str>
 }
 
-pub fn Hypr.new() -> Hypr { Hypr { dir: "", events: bs.poll.Stream.new(-1), asks: [], next: 1, dirty: false, fields: [] } }
+pub fn Hypr.new() -> Hypr { Hypr { dir: "", events: bs.poll.Stream.new(-1), asks: [], next: 1, dirty: false, fields: [], urgent: [] } }
 
 priv fn find_dir() -> str needs { std.sys.Env } {
     let sig = std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") ?? ""
@@ -73,7 +75,7 @@ priv fn Hypr.refresh(mut h: Hypr, mut l: bs.poll.Loop) needs { bs.native.Sys, st
         }
     }
     h.dirty = false
-    h.ask(mut l, QUERY, 0)
+    h.ask(mut l, if h.urgent.len() > 0 { "$QUERY;j/clients" } else { QUERY }, 0)
 }
 
 pub fn Hypr.ready(mut h: Hypr, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
@@ -104,12 +106,33 @@ pub fn Hypr.ready(mut h: Hypr, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: b
     }
     if h.events.fd < 0 { return }
     h.fields = state_of(text)
+    h.fields.push(("urgent", h.calling(text)))
     h.snapshot(mut news)
     if h.dirty { h.refresh(mut l) }
 }
 
 pub fn Hypr.snapshot(h: Hypr, mut news: bs.value.News) {
     if h.fields.len() > 0 { news.set("hypr", h.fields.clone()) }
+}
+
+/// Los escritorios con una ventana que pide atención. El que se está viendo ya no cuenta.
+priv fn Hypr.calling(mut h: Hypr, text: str) -> lua.Value {
+    if h.urgent.len() == 0 { return bs.value.list([]) }
+    let docs = documents(text)
+    if docs.len() < 4 { return bs.value.list([]) }
+    let seen: Vec<f32> = []
+    for m in bs.value.items(bs.value.parse(docs[0])) { seen.push(bs.convert.field_num(get(m, "activeWorkspace"), "id", 0.0)) }
+    let out: Vec<lua.Value> = []
+    let left: Vec<str> = []
+    for c in bs.value.items(bs.value.parse(docs[3])) {
+        let address = bs.convert.field_text(c, "address").replace("0x", "")
+        let ws = bs.convert.field_num(get(c, "workspace"), "id", 0.0)
+        if !h.urgent.contains(address) || seen.contains(ws) { continue }
+        out.push(.Num(ws.to_f64()))
+        left.push(address)
+    }
+    h.urgent = left
+    bs.value.list(out)
 }
 
 /// Eventos que no cambian nada de lo que se publica.
@@ -129,6 +152,8 @@ priv fn Hypr.event(mut h: Hypr, line: str, mut news: bs.value.News) -> bool {
         "focusedmonv2" => {
             news.set("hypr", [("focused_monitor", bs.value.s(part(data, 0, 2))), ("active_workspace", number(part(data, 1, 2)))])
         },
+        "urgent" => h.urgent.push(data),
+        "activewindowv2" | "closewindow" => h.urgent.retain { a => a != data },
         "submap" => news.set("hypr", [("submap", bs.value.s(data))]),
         _ => {},
     }
@@ -230,6 +255,10 @@ test "los eventos de Hyprland se parten bien aunque el título tenga comas" {
     assert part("3,mi, escritorio", 1, 2) == "mi, escritorio"
     assert part("solo", 1, 2) == ""
     let h = Hypr.new()
+    h.urgent.push("ab")
+    let call = h.calling("[{\"activeWorkspace\":{\"id\":2}}][][][{\"address\":\"0xab\",\"workspace\":{\"id\":4}}]")
+    assert bs.convert.num_at(bs.value.items(call), 0) == 4.0
+    assert h.urgent.len() == 1
     let news = bs.value.News.new()
     assert h.event("workspacev2>>4,cuatro", mut news)
     assert !h.event("openlayer>>waybar", mut news)

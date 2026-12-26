@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """Prueba los servicios de D-Bus de punta a punta, en buses privados y con programas falsos del otro
-lado. Se corre con tests/dbus.sh."""
+lado. Se corre con tests/dbus/run.sh."""
 import json
 import os
 import random

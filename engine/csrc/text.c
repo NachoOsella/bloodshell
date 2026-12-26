@@ -12,7 +12,7 @@
 #include <string.h>
 
 #define MAX_FONTS 48
-typedef struct { FT_Face face; hb_font_t *hb; int32_t size; int embolden, slant; char path[512]; int index; } Font;
+typedef struct { FT_Face face; hb_font_t *hb; int32_t size; int embolden; float shrink; char path[512]; int index; } Font;
 static Font fonts[MAX_FONTS];
 static FT_Library ft;
 static hb_buffer_t *buf;
@@ -82,6 +82,7 @@ static int set_size(Font *f, int32_t size) {
         for (int i = 1; i < f->face->num_fixed_sizes; i++)
             if (f->face->available_sizes[i].y_ppem > f->face->available_sizes[best].y_ppem) best = i;
         if (FT_Select_Size(f->face, best)) return -1;
+        f->shrink = (float)size / (float)f->face->available_sizes[best].y_ppem;
     }
     f->size = size;
     if (f->hb) hb_ft_font_changed(f->hb);
@@ -120,7 +121,8 @@ int32_t bs_shape(int32_t id, int32_t size, const uint8_t *text, size_t n, int32_
     for (unsigned i = 0; i < count; i++) {
         out[i * 5] = (int32_t)info[i].codepoint;
         out[i * 5 + 1] = (int32_t)info[i].cluster;
-        out[i * 5 + 2] = pos[i].x_advance;
+        // Una fuente de imágenes (emojis) viene en un solo tamaño: se achica al pedido.
+        out[i * 5 + 2] = f->shrink > 0 ? (int32_t)((float)pos[i].x_advance * f->shrink) : pos[i].x_advance;
         out[i * 5 + 3] = pos[i].x_offset;
         out[i * 5 + 4] = pos[i].y_offset;
     }
@@ -142,10 +144,34 @@ int32_t bs_glyph(int32_t id, int32_t size, uint32_t gid, int32_t sub, GlyphBox *
     *g = (GlyphBox){(int32_t)s->bitmap.width, (int32_t)s->bitmap.rows, s->bitmap_left, s->bitmap_top,
                     s->bitmap.pixel_mode == FT_PIXEL_MODE_BGRA};
     if (s->bitmap.pixel_mode != FT_PIXEL_MODE_GRAY && !g->color) g->w = g->h = 0;
+    if (f->shrink > 0 && g->color) {
+        g->w = (int32_t)((float)g->w * f->shrink + 0.5f);
+        g->h = (int32_t)((float)g->h * f->shrink + 0.5f);
+        g->left = (int32_t)((float)g->left * f->shrink);
+        g->top = (int32_t)((float)g->top * f->shrink + 0.5f);
+    }
     return 0;
 }
+// Achica un emoji promediando los píxeles de origen que caen en cada uno de destino.
+static int32_t copy_small(const FT_Bitmap *b, float k, uint8_t *out, size_t cap) {
+    unsigned w = (unsigned)((float)b->width * k + 0.5f), h = (unsigned)((float)b->rows * k + 0.5f);
+    if (cap < (size_t)w * h * 4) return -1;
+    for (unsigned y = 0; y < h; y++) {
+        unsigned y0 = y * b->rows / h, y1 = (y + 1) * b->rows / h;
+        for (unsigned x = 0; x < w; x++) {
+            unsigned x0 = x * b->width / w, x1 = (x + 1) * b->width / w, sum[4] = {0}, n = 0;
+            for (unsigned j = y0; j < y1 || j == y0; j++)
+                for (unsigned i = x0; i < x1 || i == x0; i++, n++)
+                    for (int c = 0; c < 4; c++) sum[c] += b->buffer[(long)j * b->pitch + i * 4 + (unsigned)c];
+            for (int c = 0; c < 4; c++) *out++ = (uint8_t)(sum[c] / n);
+        }
+    }
+    return 0;
+}
+
 int32_t bs_glyph_copy(int32_t id, uint8_t *out, size_t cap) {
     FT_Bitmap *b = &fonts[id].face->glyph->bitmap;
+    if (fonts[id].shrink > 0 && b->pixel_mode == FT_PIXEL_MODE_BGRA) return copy_small(b, fonts[id].shrink, out, cap);
     size_t row = b->width * (b->pixel_mode == FT_PIXEL_MODE_BGRA ? 4u : 1u);
     if (cap < row * b->rows) return -1;
     for (unsigned y = 0; y < b->rows; y++) memcpy(out + y * row, b->buffer + (long)y * b->pitch, row);

@@ -51,8 +51,13 @@ pub struct Window {
     pub waiting: bool = false
     /// Se pidió otro tamaño: no se dibuja hasta que llegue.
     pub resizing: bool = false
+    /// Última medida pedida al compositor.
+    sent_w: i32 = 0
+    sent_h: i32 = 0
     /// Se está yendo: corre la animación de salida y después se cierra.
     pub closing: bool = false
+    /// En qué milisegundo se cierra igual, si el compositor dejó de pedir cuadros (pantalla apagada).
+    pub leave_by: f64 = 0.0
     /// La config recargada todavía no la volvió a pedir.
     pub stale: bool = false
     has_root: bool = false
@@ -163,20 +168,24 @@ pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text
         w.ask_w = w.want_w.to_i32()
         w.ask_h = w.want_h.to_i32()
     }
-    if w.surface == 0 { return .Open }
+    if w.surface == 0 {
+        w.sent_w = w.ask_w
+        w.sent_h = w.ask_h
+        return .Open
+    }
     if w.resizing || w.w == 0 { return .Nothing }
-    if w.want_h < 0.0 && w.ask_h != w.h || w.want_w < 0.0 && !w.wide() && w.ask_w != w.w {
+    // Si el compositor ya contestó otra medida a este mismo pedido, no se insiste.
+    if (w.ask_w != w.sent_w || w.ask_h != w.sent_h) && (w.want_h < 0.0 && !w.spans(3) && w.ask_h != w.h || w.want_w < 0.0 && !w.spans(12) && w.ask_w != w.w) {
+        w.sent_w = w.ask_w
+        w.sent_h = w.ask_h
         w.resizing = true
         return .Resize
     }
     .Nothing
 }
 
-/// La ventana va de lado a lado: el ancho lo pone el compositor.
-priv fn Window.wide(w: Window) -> bool {
-    let bits = bs.convert.anchors(w.spec)
-    !w.popup && bits & 12 == 12
-}
+/// La ventana va de borde a borde en ese sentido: la medida la pone el compositor.
+priv fn Window.spans(w: Window, edges: i32) -> bool { !w.popup && bs.convert.anchors(w.spec) & edges == edges }
 
 /// Dibuja lo que cambió y lo entrega. No hace nada si no hay cambios visibles.
 pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pictures.Pictures, now_ms: f64) needs { bs.native.Wl, bs.native.Type, std.sys.Fs } {
@@ -192,6 +201,7 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     let moving = w.look.resolve(mut w.tree, now_ms)
     w.edit.show(mut w.tree, mut fonts, scale)
     w.tree.layout(mut fonts, bs.tree.Ctx { scale }, w.w.to_f32(), w.h.to_f32())
+    if w.look.follow(mut w.tree, now_ms) { moving = true }
     w.settled = true
     let whole = bs.paint.Rect { w: cw, h: ch }
     for n in mut w.tree.nodes {

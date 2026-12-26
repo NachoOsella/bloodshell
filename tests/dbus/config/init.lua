@@ -1,7 +1,8 @@
 -- Config de prueba: muestra por IPC lo que publica cada servicio.
 local names = { "battery", "power", "media", "notifications", "bluetooth", "network", "tray" }
 local services = {}
-for _, n in ipairs(names) do services[n] = _G[n]; services[n].keep(n == "network" and "traffic" or nil) end
+for _, n in ipairs(names) do services[n] = _G[n]; services[n].keep() end
+network.keep("traffic")
 
 local function dump(v)
   if type(v) == "table" then

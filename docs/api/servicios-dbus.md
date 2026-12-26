@@ -113,5 +113,5 @@ Si ya hay otro `StatusNotifierWatcher` se usa su lista, y se ocupa su lugar cuan
 
 ## Pruebas
 
-`tests/dbus.sh` levanta los dos buses y un programa falso por servicio, y prueba en los dos sentidos, con
-mensajes cortados y mal formados. `tests/dbus.sh media tray` corre solo esas.
+`tests/dbus/run.sh` levanta los dos buses y un programa falso por servicio, y prueba en los dos sentidos, con
+mensajes cortados y mal formados. `tests/dbus/run.sh media tray` corre solo esas.

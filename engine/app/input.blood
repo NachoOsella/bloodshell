@@ -32,19 +32,19 @@ priv fn App.at_surface(a: App, surface: u32) -> Option<u64> {
     .None
 }
 
-pub fn App.pointer_enter(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+pub fn App.pointer_enter(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     a.input.over = ev.id
     a.input.shape = 0
     a.pointer_move(ev.x, ev.y)
 }
 
-pub fn App.pointer_leave(mut a: App, surface: u32) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+pub fn App.pointer_leave(mut a: App, surface: u32) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     if a.input.over != surface { return }
     a.input.over = 0
     if a.at_surface(surface) is .Some(i) { a.set_hover(i, []) }
 }
 
-pub fn App.pointer_move(mut a: App, x: f64, y: f64) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+pub fn App.pointer_move(mut a: App, x: f64, y: f64) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     a.input.x = x.to_f32()
     a.input.y = y.to_f32()
     a.rehover()
@@ -52,7 +52,7 @@ pub fn App.pointer_move(mut a: App, x: f64, y: f64) needs { bs.native.Wl, std.sy
 }
 
 /// Recalcula qué hay bajo el puntero. También hace falta después de un cambio de diseño.
-pub fn App.rehover(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+pub fn App.rehover(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let .Some(i) = a.at_surface(a.input.over) else { return }
     // Mientras se arrastra, el resalte se queda donde empezó.
     if a.input.drag != 0 { return }
@@ -70,10 +70,17 @@ pub fn App.rehover(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdi
         bs.native.Wl.cursor(shape)
     }
     a.set_hover(i, path)
+    for k in path {
+        let n = a.windows[i].tree.nodes[k]
+        if n.on.move_ != 0 {
+            a.dispatch(n.on.move_, [.Num(((a.input.x - n.x) / std.num.max(n.rw, 1.0)).to_f64()), .Num(((a.input.y - n.y) / std.num.max(n.rh, 1.0)).to_f64())])
+            return
+        }
+    }
 }
 
 /// Cambia los nodos resaltados de una ventana y avisa a los `on_hover` que entraron o salieron.
-priv fn App.set_hover(mut a: App, i: u64, path: [u64]) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+priv fn App.set_hover(mut a: App, i: u64, path: [u64]) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let ids: Vec<u64> = []
     for k in path { ids.push(a.windows[i].tree.nodes[k].id) }
     if ids == a.windows[i].look.hover { return }
@@ -92,7 +99,7 @@ priv fn App.set_hover(mut a: App, i: u64, path: [u64]) needs { bs.native.Wl, std
     for c in calls { a.dispatch(c.0, [.Bool(c.1)]) }
 }
 
-pub fn App.button(mut a: App, button: i32, down: bool) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+pub fn App.button(mut a: App, button: i32, down: bool) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     if !down && a.input.drag != 0 && button == LEFT {
         a.drag("end")
         a.input.drag = 0
@@ -144,7 +151,7 @@ priv fn App.unpress(mut a: App, surface: u32) {
 }
 
 /// `on_drag(fx, fy, etapa)`: posición de 0 a 1 dentro del nodo; etapa es "start", "move" o "end".
-priv fn App.drag(mut a: App, stage: str) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+priv fn App.drag(mut a: App, stage: str) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let .Some(i) = a.at_surface(a.input.drag_surface) else {
         a.input.drag = 0
         return
@@ -159,7 +166,7 @@ priv fn App.drag(mut a: App, stage: str) needs { bs.native.Wl, std.sys.Clock, st
 }
 
 /// Primero el `on_wheel` más interno; si no hay, se desplaza el `scroll` más interno que pueda.
-pub fn App.wheel(mut a: App, dx: f64, dy: f64) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+pub fn App.wheel(mut a: App, dx: f64, dy: f64) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let .Some(i) = a.at_surface(a.input.over) else { return }
     for k in a.windows[i].tree.under(a.input.x, a.input.y) {
         let n = a.windows[i].tree.nodes[k]
@@ -192,7 +199,7 @@ priv fn App.key_target(a: App) -> Option<u64> {
     a.at_surface(a.input.keys)
 }
 
-pub fn App.key(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+pub fn App.key(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     if ev.b == 0 {
         if a.input.repeat is .Some((held, _)) && held.a == ev.a { a.input.repeat = .None }
         return
@@ -205,14 +212,14 @@ pub fn App.key(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.Wl,
     a.press(ev, text)
 }
 
-pub fn App.repeat_key(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+pub fn App.repeat_key(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     if a.input.repeat is .Some((ev, text)) && std.sys.Clock.now() >= a.input.repeat_at {
         a.input.repeat_at = std.sys.Clock.now() + 1_000_000_000 / std.num.max(a.input.rate, 1)
         a.press(ev, text.clone())
     }
 }
 
-priv fn App.press(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+priv fn App.press(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let .Some(i) = a.key_target() else { return }
     let name = bs.keys.name(ev.a.to_u32(), ev.c, text)
     if name.len() == 0 { return }
@@ -250,7 +257,7 @@ priv fn App.press(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.
 }
 
 /// Inserta texto pegado en el campo enfocado.
-pub fn App.insert(mut a: App, text: str) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+pub fn App.insert(mut a: App, text: str) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let .Some(i) = a.key_target() else { return }
     if !a.windows[i].edit.insert(text) { return }
     a.windows[i].dirty = true
@@ -258,18 +265,18 @@ pub fn App.insert(mut a: App, text: str) needs { bs.native.Wl, std.sys.Clock, st
 }
 
 /// Le avisa a la config que la ventana se tiene que cerrar.
-pub fn App.dismiss(mut a: App, i: u64) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+pub fn App.dismiss(mut a: App, i: u64) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     a.dispatch(bs.convert.field_num(a.windows[i].spec, "on_close", 0.0).to_u32(), [])
 }
 
 /// El compositor cerró un menú, o hubo un clic afuera.
-pub fn App.closed(mut a: App, surface: u32) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+pub fn App.closed(mut a: App, surface: u32) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let .Some(i) = a.at_surface(surface) else { return }
     if a.windows[i].popup { a.dismiss(i) } else { a.windows[i].w = 0 }
 }
 
 /// Un clic afuera de los menús con teclado.
-pub fn App.closed_popup(mut a: App, surface: u32) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+pub fn App.closed_popup(mut a: App, surface: u32) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     if a.at_surface(surface) is .Some(i) && a.windows[i].popup { a.dismiss(i) }
 }
 

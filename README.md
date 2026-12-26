@@ -6,12 +6,17 @@ cambia el Lua, sin recompilar.
 
 ## Compilar
 
-Hace falta Blood 0.0.23 y, en Arch: `wayland libxkbcommon freetype2 harfbuzz fontconfig gcc pkgconf`.
+Hace falta Blood 0.0.23 y, en Arch: `wayland libxkbcommon freetype2 harfbuzz fontconfig libpipewire gcc pkgconf`.
 
 ```sh
 tools/ci.sh                     # revisa, prueba y deja el binario en build/bloodshell
 build/bloodshell run ~/.config/bloodshell
 ```
+
+## Pruebas
+
+`tools/ci.sh` corre las unitarias. Las integrales están en `tests/`, cada una con su config y en un
+Sway sin pantalla: `bench/lib/session.sh 1 bash tests/system/run.sh`.
 
 ## Documentación
 

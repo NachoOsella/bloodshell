@@ -102,7 +102,7 @@ priv fn numbers(v: [f64]) -> lua.Value {
 }
 priv fn last(v: [f64]) -> f64 { if v.len() > 0 { v[v.len() - 1] } else { 0.0 } }
 pub fn Traffic.publish(t: Traffic, mut news: bs.value.News) {
-    news.set("traffic", [
+    news.set("network.traffic", [
         ("down", .Num(last(t.down))), ("up", .Num(last(t.up))), ("down_history", numbers(t.down)), ("up_history", numbers(t.up)), ("gateway", bs.value.s(t.gateway)),
     ])
 }

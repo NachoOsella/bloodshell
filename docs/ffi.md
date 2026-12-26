@@ -9,6 +9,8 @@ como biblioteca. Blood ve estas capas en `engine/sys/native.blood`.
 | `engine/csrc/text.c` | FreeType, HarfBuzz, fontconfig | Son structs grandes con punteros internos. Expone abrir una fuente, medir, formar una línea y copiar un glifo. |
 | `engine/csrc/sys.c` | libc | Crear procesos con tuberías y `pidfd`, sockets Unix, `inotify`, `timerfd` de reloj de pared y espacio en disco. Son llamadas del sistema con structs y macros de C; se devuelven descriptores y números. Quién los espera y qué se hace con ellos se decide en Blood. |
 | `engine/csrc/net.c` | libc | Aviso del kernel cuando cambia una interfaz, una dirección o una ruta (`rtnetlink`) y la dirección IPv4 de una interfaz: `socket`, `bind` e `ioctl` con structs de C. Qué se publica se decide en Blood. |
+| `engine/csrc/capture.c` | libwayland-client | Copia un monitor con `ext-image-copy-capture` o `wlr-screencopy`. Va en C por los callbacks y porque escribir seis millones de píxeles a un archivo no pasa así por Blood. |
+| `engine/csrc/audio.c` | libpipewire | Su API son macros, tablas de callbacks y un formato binario propio (SPA). Guarda los nodos de audio y su volumen, y Blood los lee de a uno. Se abre con `dlopen` cuando la config lee `audio`: nadie más paga su memoria y el motor arranca sin PipeWire. Compilar pide sus cabeceras. |
 | `engine/csrc/gen/` | wayland-scanner | Código generado de `protocols/*.xml` con `protocols/generate.sh`. |
 
 Reglas: ninguna función de C guarda punteros a memoria de Blood, los textos viajan con su largo, y
