@@ -82,20 +82,24 @@ def mode(name):
 
 def goals():
     body = []
+
+    def row(scale, what, want, v, unit, div, met):
+        """`v` has the value of each program; `met` says whether the goal is reached against another value."""
+        if v["bloodshell"] is None or not (b := best(v)):
+            return
+        ours, usual = v["bloodshell"], v["quickshell-gl"]
+        say = lambda x: f"{num(x / div)}{suffix(unit)}"
+        apart = lambda x: f", {num(x / ours, 1)}× less" if ours and unit and what != "Idle CPU" else ""
+        body.append([scale, what, want, say(ours), say(usual) + apart(usual) if usual is not None else "—", f"{say(b[0])}{apart(b[0])} ({mode(b[1])})", "yes" if met(ours, b[0]) else "**no**" + (", yes against the default" if usual is not None and met(ours, usual) else "")])
+
     for scale in scales:
         for what, scenario, field, want, unit, div in (("Memory (PSS)", "idle", "pss_kb", 4, "MB", 1024), ("Startup", "startup", "ms", 3, "ms", 1), ("CPU, 10 changes/s", "hz10", "cpu_pct", 3, "%", 1)):
-            v = {n: middle(scale, scenario, n, field) for n in NAMES}
-            if v["bloodshell"] and (b := best(v)):
-                got = b[0] / v["bloodshell"]
-                body.append([scale, what, f"{want}× less", f"{num(v['bloodshell'] / div)}{suffix(unit)}", f"{num(b[0] / div)}{suffix(unit)} ({mode(b[1])})", f"{num(got, 1)}× less", "yes" if got >= want else "**no**"])
-        v = {n: middle(scale, "idle", n, "cpu_pct") for n in NAMES}
-        if v["bloodshell"] is not None and (b := best(v)):
-            body.append([scale, "Idle CPU", "under 0.3%", f"{num(v['bloodshell'])}%", f"{num(b[0])}% ({mode(b[1])})", "", "yes" if v["bloodshell"] < 0.3 else "**no**"])
+            row(scale, what, f"{want}× less", {n: middle(scale, scenario, n, field) for n in NAMES}, unit, div, lambda a, b: b >= a * want)
+        row(scale, "Idle CPU", "under 0.3%", {n: middle(scale, "idle", n, "cpu_pct") for n in NAMES}, "%", 1, lambda a, b: a < 0.3)
         for how in ("click", "shortcut"):
             v = {n: p95(x) if (x := [i for i in opens(scale, n, how) if i]) else None for n in NAMES}
-            if v["bloodshell"] and (b := best(v)):
-                body.append([scale, f"Open a menu with {how}, p95", "30 ms or less", f"{num(v['bloodshell'])} ms", f"{num(b[0])} ms ({mode(b[1])})", f"{num(b[0] / v['bloodshell'], 1)}× less", "yes" if v["bloodshell"] <= 30 and v["bloodshell"] < b[0] else "**no**"])
-    return table(["Scale", "Measure", "Goal", "bloodshell", "Best Quickshell", "Difference", "Met"], body)
+            row(scale, f"Open a menu with {how}, p95", "30 ms or less, and less than Quickshell", v, "ms", 1, lambda a, b: a <= 30 and a < b)
+    return table(["Scale", "Measure", "Goal", "bloodshell", "Quickshell as it comes", "Best Quickshell", "Met"], body)
 
 
 def times_table():

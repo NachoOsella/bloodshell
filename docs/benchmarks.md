@@ -50,8 +50,8 @@ one runs in all the ways it knows how to draw.
 | Quickshell Vulkan | `QSG_RHI_BACKEND=vulkan` |
 | Quickshell software | `QT_QUICK_BACKEND=software`: Qt draws with the CPU and does not load the graphics driver |
 
-The goals compare plain bloodshell against whichever Quickshell does best **in that measure**, which is stricter than
-comparing it against the default one.
+The goals compare plain bloodshell against whichever Quickshell does best **in that measure**, and next to it is the
+default one, which is what someone who installs it uses.
 
 ## How it is measured
 
