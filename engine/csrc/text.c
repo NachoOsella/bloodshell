@@ -1,5 +1,5 @@
-// Capa fina sobre fontconfig, FreeType y HarfBuzz: abrir una fuente, dar forma a una línea y
-// rasterizar un glifo. Las cachés, los topes de memoria y el diseño viven en Blood.
+// Thin layer over fontconfig, FreeType and HarfBuzz: open a font, shape a line and
+// rasterize a glyph. The caches, the memory limits and the layout live in Blood.
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_ADVANCES_H
@@ -40,8 +40,8 @@ static int32_t open_pattern(FcPattern *m, int want_weight) {
     return -1;
 }
 
-// Abre la mejor fuente para la familia. `cp` distinto de 0 exige que tenga ese carácter. Con la
-// familia «emoji» vale solo una fuente a color.
+// Opens the best font for the family. A `cp` other than 0 requires that it has that character. With the
+// family «emoji» only a color font qualifies.
 int32_t bs_font_open(const uint8_t *family, size_t n, int32_t weight, int32_t italic, uint32_t cp) {
     char name[256];
     if (n > 255) n = 255;
@@ -77,7 +77,7 @@ int32_t bs_font_open(const uint8_t *family, size_t n, int32_t weight, int32_t it
     return id;
 }
 
-// Tamaño en 1/64 de píxel del dispositivo.
+// Size in 1/64 of a device pixel.
 static int set_size(Font *f, int32_t size) {
     if (f->size == size) return 0;
     if (FT_Set_Char_Size(f->face, size, size, 72, 72)) {
@@ -97,7 +97,7 @@ typedef struct { int32_t ascent, descent, height; } Metrics;  // 26.6
 int32_t bs_font_metrics(int32_t id, int32_t size, Metrics *m) {
     Font *f = &fonts[id];
     if (!f->face || set_size(f, size)) return -1;
-    // `size->metrics` viene redondeado a píxeles enteros; con letra chica eso agranda el renglón.
+    // `size->metrics` comes rounded to whole pixels; with small text that makes the line taller.
     if (FT_IS_SCALABLE(f->face)) {
         m->ascent = (int32_t)FT_MulFix(f->face->ascender, f->face->size->metrics.y_scale);
         m->descent = (int32_t)-FT_MulFix(f->face->descender, f->face->size->metrics.y_scale);
@@ -110,7 +110,7 @@ int32_t bs_font_metrics(int32_t id, int32_t size, Metrics *m) {
 }
 int32_t bs_font_has(int32_t id, uint32_t cp) { return fonts[id].face && FT_Get_Char_Index(fonts[id].face, cp) != 0; }
 
-// Escribe 5 enteros por glifo: id, posición en bytes, avance, dx, dy (26.6). Devuelve cuántos.
+// Writes 5 integers per glyph: id, byte position, advance, dx, dy (26.6). Returns how many.
 int32_t bs_shape(int32_t id, int32_t size, const uint8_t *text, size_t n, int32_t tnum, int32_t *out, size_t cap) {
     Font *f = &fonts[id];
     if (!f->face || set_size(f, size)) return -1;
@@ -131,7 +131,7 @@ int32_t bs_shape(int32_t id, int32_t size, const uint8_t *text, size_t n, int32_
     for (unsigned i = 0; i < count; i++) {
         out[i * 5] = (int32_t)info[i].codepoint;
         out[i * 5 + 1] = (int32_t)info[i].cluster;
-        // Una fuente de imágenes (emojis) viene en un solo tamaño: se achica al pedido.
+        // An image font (emoji) comes in a single size: it is shrunk to the request.
         out[i * 5 + 2] = f->shrink > 0 ? (int32_t)((float)pos[i].x_advance * f->shrink) : pos[i].x_advance;
         out[i * 5 + 3] = pos[i].x_offset;
         out[i * 5 + 4] = pos[i].y_offset;
@@ -140,7 +140,7 @@ int32_t bs_shape(int32_t id, int32_t size, const uint8_t *text, size_t n, int32_
 }
 
 typedef struct { int32_t w, h, left, top, color; } GlyphBox;
-// Rasteriza y deja el bitmap en FreeType; bs_glyph_copy lo entrega. `sub` es la fracción x en 1/64.
+// Rasterizes and leaves the bitmap in FreeType; bs_glyph_copy hands it over. `sub` is the x fraction in 1/64.
 int32_t bs_glyph(int32_t id, int32_t size, uint32_t gid, int32_t sub, GlyphBox *g) {
     Font *f = &fonts[id];
     if (!f->face || set_size(f, size)) return -1;
@@ -162,7 +162,7 @@ int32_t bs_glyph(int32_t id, int32_t size, uint32_t gid, int32_t sub, GlyphBox *
     }
     return 0;
 }
-// Achica un emoji promediando los píxeles de origen que caen en cada uno de destino.
+// Shrinks an emoji by averaging the source pixels that fall in each destination pixel.
 static int32_t copy_small(const FT_Bitmap *b, float k, uint8_t *out, size_t cap) {
     unsigned w = (unsigned)((float)b->width * k + 0.5f), h = (unsigned)((float)b->rows * k + 0.5f);
     if (cap < (size_t)w * h * 4) return -1;

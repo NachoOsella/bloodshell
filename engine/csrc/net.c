@@ -1,5 +1,5 @@
-// Red: avisos del kernel cuando cambia una interfaz, una dirección o una ruta (rtnetlink), y la
-// dirección IPv4 de una interfaz.
+// Network: kernel notifications when an interface, an address or a route changes (rtnetlink), and the
+// IPv4 address of an interface.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -20,12 +20,13 @@ int32_t bs_net_watch(void) {
     if (fd >= 0 && bind(fd, (struct sockaddr *)&a, sizeof a) < 0) { close(fd); return -1; }
     return fd;
 }
-// Vacía la cola: importa que algo cambió, no qué. ENOBUFS es que hubo tantos avisos que se perdieron.
+// Empties the queue: what matters is that something changed, not what.
+// ENOBUFS means there were so many notifications that some were lost.
 void bs_net_drain(int32_t fd) {
     char buf[8192];
     while (recv(fd, buf, sizeof buf, 0) > 0 || errno == ENOBUFS || errno == EINTR) {}
 }
-// Escribe la dirección como texto y devuelve su largo, o 0 si no tiene.
+// Writes the address as text and returns its length, or 0 if it has none.
 int32_t bs_net_address(const uint8_t *name, size_t len, uint8_t *out, size_t cap) {
     struct ifreq r = {0};
     if (len == 0 || len >= sizeof r.ifr_name || cap < INET_ADDRSTRLEN) return 0;

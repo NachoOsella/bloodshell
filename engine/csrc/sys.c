@@ -1,5 +1,5 @@
-// Llamadas al sistema que la std de Blood no ofrece sin bloquear: procesos con pipes y pidfd,
-// sockets Unix, inotify y el reloj de pared. Todo devuelve descriptores para el mismo epoll.
+// System calls that Blood's std does not offer without blocking: processes with pipes and pidfd,
+// Unix sockets, inotify and the wall clock. Everything returns descriptors for the same epoll.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -30,8 +30,8 @@ enum { WANT_IN = 1, WANT_OUT = 2, WANT_ERR = 4 };
 static void nonblock(int fd) { fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK); }
 static void close_pair(int p[2]) { for (int i = 0; i < 2; i++) if (p[i] >= 0) close(p[i]); }
 
-// `argv` trae los argumentos separados por NUL. Lo que no se pide va a /dev/null, salvo stderr,
-// que se hereda. El hijo queda en su propia sesión para sobrevivir a la barra si hace falta.
+// `argv` holds the arguments separated by NUL. What is not requested goes to /dev/null, except stderr,
+// which is inherited. The child gets its own session so it can outlive the bar if needed.
 int32_t bs_spawn(const uint8_t *argv, size_t len, int32_t want, Child *out) {
     char *copy = malloc(len + 1);
     char *args[256];
@@ -80,7 +80,7 @@ int32_t bs_spawn(const uint8_t *argv, size_t len, int32_t want, Child *out) {
     return 0;
 }
 
-// Código de salida, 128 + señal si lo mataron, o -1 si todavía corre.
+// Exit code, 128 + signal if it was killed, or -1 if it is still running.
 int32_t bs_reap(int32_t pid) {
     int st;
     pid_t r = waitpid(pid, &st, WNOHANG);
@@ -90,11 +90,11 @@ int32_t bs_reap(int32_t pid) {
 }
 int32_t bs_kill(int32_t pid, int32_t sig) { return pid > 1 ? kill(pid, sig) : -1; }
 
-// Bytes movidos, 0 al final, -1 si hay que esperar y -2 si falló.
+// Bytes moved, 0 at the end, -1 if it has to wait and -2 if it failed.
 static int32_t moved(ssize_t n) { return n >= 0 ? (int32_t)n : errno == EAGAIN || errno == EINTR ? -1 : -2; }
 int32_t bs_read(int32_t fd, uint8_t *out, size_t cap) { return moved(read(fd, out, cap)); }
 int32_t bs_write(int32_t fd, const uint8_t *src, size_t len) { return moved(write(fd, src, len)); }
-// Escribe un secreto y borra la copia que recibió, aunque no haya entrado.
+// Writes a secret and erases the copy it received, even if it did not go through.
 int32_t bs_write_secret(int32_t fd, uint8_t *src, size_t len) {
     int32_t n = moved(write(fd, src, len));
     explicit_bzero(src, len);
@@ -107,7 +107,7 @@ static int address(struct sockaddr_un *a, const uint8_t *path, size_t len) {
     memset(a, 0, sizeof *a);
     a->sun_family = AF_UNIX;
     memcpy(a->sun_path, path, len);
-    if (a->sun_path[0] == '@') a->sun_path[0] = 0;  // espacio abstracto
+    if (a->sun_path[0] == '@') a->sun_path[0] = 0;  // abstract namespace
     return (int)(offsetof(struct sockaddr_un, sun_path) + len + (a->sun_path[0] ? 1 : 0));
 }
 int32_t bs_unix_connect(const uint8_t *path, size_t len) {
@@ -118,7 +118,7 @@ int32_t bs_unix_connect(const uint8_t *path, size_t len) {
     nonblock(fd);
     return fd;
 }
-// -2 si ya hay otro proceso atendiendo ahí. Un socket huérfano se reemplaza.
+// -2 if another process is already serving there. An orphaned socket is replaced.
 int32_t bs_unix_listen(const uint8_t *path, size_t len) {
     struct sockaddr_un a;
     int size = address(&a, path, len);
@@ -146,8 +146,8 @@ int32_t bs_inotify_add(int32_t fd, const uint8_t *path, size_t len, uint32_t mas
 }
 void bs_inotify_rm(int32_t fd, int32_t wd) { inotify_rm_watch(fd, wd); }
 
-// Dispara cuando el reloj de pared llega a `at` (segundos), y también si alguien lo cambia o la
-// máquina vuelve de suspender.
+// Fires when the wall clock reaches `at` (seconds), and also if someone changes it or the
+// machine comes back from suspend.
 int32_t bs_clock_fd(void) { return timerfd_create(CLOCK_REALTIME, TFD_CLOEXEC | TFD_NONBLOCK); }
 void bs_clock_set(int32_t fd, int64_t at) {
     struct itimerspec t = {.it_value = {.tv_sec = at}};
@@ -167,7 +167,7 @@ int32_t bs_disk(const uint8_t *path, size_t len, int64_t *out, size_t n) {
 }
 int32_t bs_page_size(void) { return (int32_t)sysconf(_SC_PAGESIZE); }
 int32_t bs_uid(void) { return (int32_t)getuid(); }
-// Largo del nombre de un usuario, o 0 si no existe. Pasa por NSS: no todos están en /etc/passwd.
+// Length of a user's name, or 0 if it does not exist. It goes through NSS: not all of them are in /etc/passwd.
 int32_t bs_user_name(uint32_t uid, uint8_t *out, size_t cap) {
     char buf[4096];
     struct passwd pw, *found = NULL;

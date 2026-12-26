@@ -1,5 +1,5 @@
-// El portapapeles, con wlr-data-control: se lee y se escribe sin tener el foco. Acá solo pasan
-// descriptores; leerlos y escribirlos sin bloquear es de Blood.
+// The clipboard, with wlr-data-control: it is read and written without having focus. Only descriptors
+// pass through here; reading and writing them without blocking is Blood's job.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -12,11 +12,11 @@
 #include "wl.h"
 
 typedef struct zwlr_data_control_offer_v1 Offer;
-// De más a menos preferido.
+// From most to least preferred.
 static const char *const types[] = {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"};
 #define TYPES (int)(sizeof types / sizeof *types)
 
-// Quién lo ofrece. Se conecta recién cuando hace falta: así nadie recibe avisos que no pidió.
+// Who offers it. It connects only when needed: so nobody gets notifications it did not ask for.
 static struct wl_registry *registry;
 static uint32_t global;
 void bs_clipboard_global(struct wl_registry *r, uint32_t name, const char *iface, uint32_t v) {
@@ -27,10 +27,10 @@ void bs_clipboard_global(struct wl_registry *r, uint32_t name, const char *iface
 
 static struct zwlr_data_control_manager_v1 *mgr;
 static struct zwlr_data_control_device_v1 *device;
-static struct zwlr_data_control_source_v1 *source;  // lo copiado acá, mientras nadie copie otra cosa
-static Offer *offer;                                // lo que hay copiado
+static struct zwlr_data_control_source_v1 *source;  // what was copied here, until someone copies something else
+static Offer *offer;                                // what is copied now
 
-// El tipo que se va a pedir de cada oferta viaja como su dato, corrido en 1; 0 es que no hay texto.
+// The type to ask for each offer travels as its data, shifted by 1; 0 means there is no text.
 static void offer_type(void *d, Offer *o, const char *type) {
     intptr_t best = (intptr_t)zwlr_data_control_offer_v1_get_user_data(o);
     for (int i = 0; i < TYPES; i++)
@@ -56,8 +56,8 @@ static void on_finished(void *d, struct zwlr_data_control_device_v1 *dev) {
 static void on_primary(void *d, struct zwlr_data_control_device_v1 *dev, Offer *o) { if (o) zwlr_data_control_offer_v1_destroy(o); }
 static const struct zwlr_data_control_device_v1_listener device_listener = {on_offer, on_selection, on_finished, on_primary};
 
-// Empieza a mirar: 0, y el contenido actual llega como un aviso; 1 si ya se estaba mirando; -1 si el
-// compositor no lo permite.
+// Starts watching: 0, and the current contents arrive as an event; 1 if it was already watching; -1 if the
+// compositor does not allow it.
 int32_t bs_clipboard_open(void) {
     if (device) return 1;
     if (!mgr && registry) mgr = wl_registry_bind(registry, global, &zwlr_data_control_manager_v1_interface, 1);
@@ -66,7 +66,7 @@ int32_t bs_clipboard_open(void) {
     zwlr_data_control_device_v1_add_listener(device, &device_listener, NULL);
     return 0;
 }
-// Deja de mirar. Si lo copiado es de acá, no se puede todavía y no hace nada.
+// Stops watching. If what was copied is from here, it cannot be done yet and does nothing.
 int32_t bs_clipboard_close(void) {
     if (source) return -1;
     drop_offer();
@@ -75,7 +75,7 @@ int32_t bs_clipboard_close(void) {
     return 0;
 }
 
-// Un descriptor por donde va a llegar el texto copiado, o -1.
+// A descriptor the copied text will arrive through, or -1.
 int32_t bs_clipboard_read(void) {
     int p[2];
     intptr_t type = offer ? (intptr_t)zwlr_data_control_offer_v1_get_user_data(offer) : 0;
@@ -101,10 +101,10 @@ static void source_cancelled(void *d, struct zwlr_data_control_source_v1 *s) {
 }
 static const struct zwlr_data_control_source_v1_listener source_listener = {source_send, source_cancelled};
 
-// Pasa a ofrecer un texto. Cada programa que lo pegue llega como un aviso con dónde escribirlo.
+// Starts offering a text. Each program that pastes it arrives as an event with where to write it.
 int32_t bs_clipboard_own(void) {
     if (bs_clipboard_open() < 0) return -1;
-    // El anterior recibe su "cancelled" y se destruye ahí.
+    // The previous one gets its "cancelled" and is destroyed there.
     source = zwlr_data_control_manager_v1_create_data_source(mgr);
     zwlr_data_control_source_v1_add_listener(source, &source_listener, NULL);
     for (int i = 0; i < TYPES; i++) zwlr_data_control_source_v1_offer(source, types[i]);

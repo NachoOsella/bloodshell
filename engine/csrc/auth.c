@@ -1,6 +1,6 @@
-// La contraseña del bloqueo de pantalla, y quien la comprueba con PAM. Vive acá y no en Blood porque
-// ahí cada texto se copia y se suelta sin borrar: esta página no se copia, no va al disco ni a un
-// volcado, y queda en ceros apenas se usa.
+// The screen lock password, and whoever checks it with PAM. It lives here and not in Blood because
+// there every text is copied and released without being erased. This page is not copied, does not go
+// to disk or into a dump, and is zeroed as soon as it is used.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -16,7 +16,7 @@
 
 #include "wl.h"
 
-enum { PAGE = 4096, MAX = 511 };  // PAM no acepta respuestas de 512 o más
+enum { PAGE = 4096, MAX = 511 };  // PAM does not accept answers of 512 or more
 static _Alignas(PAGE) char secret[PAGE];
 static size_t used;
 
@@ -25,7 +25,7 @@ static int32_t letters(void) {
     for (size_t i = 0; i < used; i++) n += (secret[i] & 0xc0) != 0x80;
     return n;
 }
-// Suma lo que escribe la última tecla. Blood no ve el texto.
+// Appends what the last key wrote. Blood does not see the text.
 int32_t bs_secret_type(void) {
     static int guarded;
     if (!guarded) {
@@ -42,14 +42,14 @@ int32_t bs_secret_type(void) {
     explicit_bzero(text, 64);
     return letters();
 }
-// Borra la última letra, o todo.
+// Erases the last letter, or everything.
 int32_t bs_secret_erase(int32_t all) {
     if (all) used = 0;
     else while (used > 0 && (secret[--used] & 0xc0) == 0x80) {}
     explicit_bzero(secret + used, PAGE - used);
     return letters();
 }
-// Manda la línea y la borra, haya entrado o no.
+// Sends the line and erases it, whether it went through or not.
 int32_t bs_secret_send(int32_t fd) {
     secret[used] = '\n';
     int ok = write(fd, secret, used + 1) == (ssize_t)(used + 1);
@@ -58,8 +58,8 @@ int32_t bs_secret_send(int32_t fd) {
 }
 
 // --- PAM ---
-// Se abre con dlopen: sin bloqueo de pantalla nadie la carga. Estas definiciones son parte de su ABI,
-// que no cambia, y así compilar no pide sus cabeceras.
+// It is opened with dlopen: without a screen lock nobody loads it. These definitions are part of its ABI,
+// which does not change, so building does not need its headers.
 enum { PAM_SUCCESS = 0, PAM_AUTH_ERR = 7, PAM_CONV_ERR = 19 };
 enum { PAM_PROMPT_ECHO_OFF = 1, PAM_PROMPT_ECHO_ON, PAM_ERROR_MSG, PAM_TEXT_INFO };
 struct pam_message { int style; const char *text; };
@@ -85,7 +85,7 @@ static void *pam_load(void) {
     dlclose(lib);
     return NULL;
 }
-// Si se va a poder comprobar una contraseña. Hay que saberlo antes de bloquear.
+// Whether a password can be checked. It has to be known before locking.
 int32_t bs_auth_ready(void) {
     void *lib = pam_load();
     if (lib) dlclose(lib);
@@ -94,7 +94,7 @@ int32_t bs_auth_ready(void) {
 
 static int from_shell = -1, to_shell = -1, explained;
 
-// Una línea con el mismo formato que polkit-agent-helper-1. Lo que no es ASCII visible va en octal.
+// A line in the same format as polkit-agent-helper-1. Visible non-ASCII bytes go in octal.
 static void say(const char *head, const char *text) {
     char line[4096];
     size_t n = strlen(head);
@@ -111,7 +111,7 @@ static void say(const char *head, const char *text) {
     if (write(to_shell, line, n) != (ssize_t)n) _exit(1);
 }
 
-// La próxima línea, en memoria que libera PAM. NULL si bloodshell ya no está.
+// The next line, in memory that PAM frees. NULL if bloodshell is gone.
 static char *answer(void) {
     char *line = calloc(1, MAX + 1);
     for (size_t n = 0; line;) {
@@ -148,15 +148,15 @@ static int converse(int count, const struct pam_message **ask, struct pam_respon
     return PAM_CONV_ERR;
 }
 
-// El proceso aparte que comprueba: pregunta por la salida, lee por la entrada y termina. Devuelve su
-// código de salida: 0 si y solo si PAM aceptó la contraseña.
+// The separate process that checks: it asks through its output, reads its input and ends. Returns its
+// exit code: 0 if and only if PAM accepted the password.
 int32_t bs_auth_run(const uint8_t *user, size_t len) {
     char name[256];
     if (len == 0 || len >= sizeof name) return 1;
     memcpy(name, user, len);
     name[len] = 0;
-    prctl(PR_SET_DUMPABLE, 0);  // ni volcados ni ptrace: acá pasa la contraseña
-    // Los módulos y lo que ellos lancen no tienen que poder escribir en la charla, ni en el registro.
+    prctl(PR_SET_DUMPABLE, 0);  // no dumps and no ptrace: the password passes through here
+    // The modules and whatever they start must not be able to write to the talk channel, or to the log.
     from_shell = fcntl(0, F_DUPFD_CLOEXEC, 3);
     to_shell = fcntl(1, F_DUPFD_CLOEXEC, 3);
     int null = open("/dev/null", O_RDWR | O_CLOEXEC);
@@ -168,8 +168,8 @@ int32_t bs_auth_run(const uint8_t *user, size_t len) {
     if (!pam_load()) { say("PAM_ERROR_MSG", "libpam.so.0"); return 1; }
     int rc = pam.start("login", name, &conv, &h);
     if (rc == PAM_SUCCESS) rc = pam.authenticate(h, 0);
-    // Esto solo pone en cero la cuenta de intentos fallidos. No decide: la sesión ya estaba abierta, y una
-    // contraseña buena pero vencida no puede dejar a la persona afuera.
+    // This only resets the count of failed attempts. It decides nothing: the session was already open, and a
+    // good but expired password must not lock the person out.
     if (rc == PAM_SUCCESS) pam.account(h, 0);
     else if (rc != PAM_AUTH_ERR && !explained) say("PAM_ERROR_MSG", pam.explain(h, rc));
     if (h) pam.end(h, rc);

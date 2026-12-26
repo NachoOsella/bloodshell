@@ -1,5 +1,5 @@
-// Copia un monitor a un archivo PPM. Usa ext-image-copy-capture y, si el compositor no lo tiene,
-// wlr-screencopy. Está en C porque los dos avisan por callbacks, como el resto de libwayland.
+// Copies an output to a PPM file. It uses ext-image-copy-capture and, if the compositor lacks it,
+// wlr-screencopy. It is in C because both report through callbacks, like the rest of libwayland.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -43,13 +43,13 @@ typedef struct {
 } Job;
 static uint32_t next_id;
 
-// Formatos de 4 bytes que sabemos leer: dónde está el rojo y si el azul va primero.
+// 4-byte formats we know how to read: where the red is and whether the blue comes first.
 static int known(uint32_t f) {
     return f == WL_SHM_FORMAT_XRGB8888 || f == WL_SHM_FORMAT_ARGB8888 || f == WL_SHM_FORMAT_XBGR8888 || f == WL_SHM_FORMAT_ABGR8888;
 }
 
 static int save(Job *j) {
-    // Un giro de 90 o 270 grados cambia ancho por alto.
+    // A turn of 90 or 270 degrees swaps width and height.
     int turned = j->transform & 1, w = turned ? j->h : j->w, h = turned ? j->w : j->h;
     int red = j->format == WL_SHM_FORMAT_XBGR8888 || j->format == WL_SHM_FORMAT_ABGR8888 ? 0 : 2;
     size_t size = (size_t)w * (size_t)h * 3;
@@ -148,7 +148,7 @@ static void w_buffer(void *d, struct zwlr_screencopy_frame_v1 *f, uint32_t forma
         j->format = format; j->has_format = 1;
         j->w = (int32_t)w; j->h = (int32_t)h; j->stride = (int32_t)stride;
     }
-    // Antes de la versión 3 no hay aviso de que terminó la lista de formatos.
+    // Before version 3 there is no event saying that the list of formats ended.
     if (zwlr_screencopy_frame_v1_get_version(f) < 3) copy(j);
 }
 static void w_flags(void *d, struct zwlr_screencopy_frame_v1 *f, uint32_t flags) { ((Job *)d)->flipped = (flags & ZWLR_SCREENCOPY_FRAME_V1_FLAGS_Y_INVERT) != 0; }
@@ -159,7 +159,7 @@ static void w_dmabuf(void *d, struct zwlr_screencopy_frame_v1 *f, uint32_t forma
 static void w_done(void *d, struct zwlr_screencopy_frame_v1 *f) { copy(d); }
 static const struct zwlr_screencopy_frame_v1_listener wlr_listener = {w_buffer, w_flags, w_ready, w_failed, w_damage, w_dmabuf, w_done};
 
-// Pide la copia. El resultado llega como EV_CAPTURE con el número devuelto; 0 si no se puede.
+// Requests the copy. The result arrives as EV_CAPTURE with the returned number; 0 if it cannot be done.
 uint32_t bs_capture(int32_t output, const uint8_t *path, size_t n) {
     int32_t transform = 0;
     struct wl_output *out = bs_shared_output(output, &transform);

@@ -1,5 +1,5 @@
-// Capa fina sobre libwayland. Traduce los callbacks a una cola de eventos planos que
-// Blood lee con bs_wl_next. No decide nada: tamaños, daño y cuándo dibujar son de Blood.
+// Thin layer over libwayland. It turns the callbacks into a queue of flat events that
+// Blood reads with bs_wl_next. It decides nothing: sizes, damage and when to draw belong to Blood.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -26,23 +26,23 @@
 #include "wl.h"
 
 enum {
-    EV_OUTPUT = 1,     // id, a=ancho, b=alto (lógicos), c=escala entera, texto=nombre
+    EV_OUTPUT = 1,     // id, a=width, b=height (logical), c=whole scale, text=name
     EV_OUTPUT_GONE,    // id
-    EV_CONFIGURE,      // id=superficie, a=ancho, b=alto (lógicos)
-    EV_CLOSED,         // id=superficie
-    EV_SCALE,          // id=superficie, a=escala*120
-    EV_FRAME,          // id=superficie, a=milisegundos
+    EV_CONFIGURE,      // id=surface, a=width, b=height (logical)
+    EV_CLOSED,         // id=surface
+    EV_SCALE,          // id=surface, a=scale*120
+    EV_FRAME,          // id=surface, a=milliseconds
     EV_RELEASE,        // id=buffer
-    EV_POINTER_ENTER,  // id=superficie, x, y
-    EV_POINTER_LEAVE,  // id=superficie
+    EV_POINTER_ENTER,  // id=surface, x, y
+    EV_POINTER_LEAVE,  // id=surface
     EV_POINTER_MOVE,   // x, y
-    EV_BUTTON,         // a=botón, b=1 apretado
-    EV_SCROLL,         // x, y (pasos de rueda; positivo hacia abajo)
-    EV_KEY,            // a=keysym, b=1 apretada, c=modificadores, texto=utf8
-    EV_KEY_FOCUS,      // id=superficie, b=1 entra
-    EV_REPEAT_INFO,    // a=por segundo, b=espera en ms
+    EV_BUTTON,         // a=button, b=1 pressed
+    EV_SCROLL,         // x, y (wheel steps; positive downwards)
+    EV_KEY,            // a=keysym, b=1 pressed, c=modifiers, text=utf8
+    EV_KEY_FOCUS,      // id=surface, b=1 enters
+    EV_REPEAT_INFO,    // a=per second, b=delay in ms
     EV_GRAB_CLEARED,
-    // Desde el 17 son de los servicios: están en wl.h.
+    // From 17 on they belong to the services: they are in wl.h.
 };
 
 typedef struct {
@@ -59,7 +59,7 @@ static uint32_t q_head, q_tail;
 static Slot current;
 
 static Slot *push(uint32_t kind, uint32_t id) {
-    if (q_tail - q_head == QUEUE) q_head++;  // no se llena: Blood vacía la cola en cada vuelta
+    if (q_tail - q_head == QUEUE) q_head++;  // it does not fill up: Blood empties the queue on every turn
     Slot *s = &queue[q_tail++ % QUEUE];
     memset(s, 0, sizeof *s);
     s->ev.kind = kind;
@@ -105,7 +105,7 @@ static struct hyprland_focus_grab_manager_v1 *grab_mgr;
 static struct hyprland_focus_grab_v1 *grab;
 static struct ext_session_lock_manager_v1 *lock_mgr;
 static struct ext_session_lock_v1 *lock;
-static int lock_held;  // el compositor confirmó el bloqueo
+static int lock_held;  // the compositor confirmed the lock
 static uint32_t pointer_serial, input_serial;
 uint32_t bs_buf_new(int32_t w, int32_t h);
 static Output outputs[MAX_OUTPUTS];
@@ -122,7 +122,7 @@ static uint32_t surface_id(struct wl_surface *s) {
     return 0;
 }
 
-// --- monitores ---
+// --- monitors ---
 static void out_geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph,
                          int32_t sp, const char *mk, const char *md, int32_t t) { ((Output *)d)->transform = t; }
 static void out_mode(void *d, struct wl_output *o, uint32_t flags, int32_t w, int32_t h, int32_t r) {
@@ -130,7 +130,7 @@ static void out_mode(void *d, struct wl_output *o, uint32_t flags, int32_t w, in
 }
 static void out_done(void *d, struct wl_output *wo) {
     Output *o = d;
-    if (output_mgr && !o->lw) return;  // falta la medida lógica: llega con otro aviso
+    if (output_mgr && !o->lw) return;  // the logical size is missing: it comes with another event
     Slot *s = push(EV_OUTPUT, (uint32_t)(o - outputs));
     s->ev.a = o->lw ? o->lw : o->w / o->scale; s->ev.b = o->lh ? o->lh : o->h / o->scale; s->ev.c = o->scale;
     memcpy(s->text, o->label, sizeof s->text);
@@ -140,20 +140,21 @@ static void out_name(void *d, struct wl_output *o, const char *n) { strncpy(((Ou
 static void out_desc(void *d, struct wl_output *o, const char *n) {}
 static const struct wl_output_listener output_listener = {out_geometry, out_mode, out_done, out_scale, out_name, out_desc};
 
-static void lo_position(void *d, struct zxdg_output_v1 *o, int32_t x, int32_t y) {}
-static void lo_size(void *d, struct zxdg_output_v1 *o, int32_t w, int32_t h) { ((Output *)d)->lw = w; ((Output *)d)->lh = h; }
-static void lo_done(void *d, struct zxdg_output_v1 *o) {}
-static void lo_name(void *d, struct zxdg_output_v1 *o, const char *n) {}
-static const struct zxdg_output_v1_listener logical_listener = {lo_position, lo_size, lo_done, lo_name, lo_name};
+static void logical_position(void *d, struct zxdg_output_v1 *o, int32_t x, int32_t y) {}
+static void logical_size(void *d, struct zxdg_output_v1 *o, int32_t w, int32_t h) { ((Output *)d)->lw = w; ((Output *)d)->lh = h; }
+static void logical_done(void *d, struct zxdg_output_v1 *o) {}
+static void logical_name(void *d, struct zxdg_output_v1 *o, const char *n) {}
+static const struct zxdg_output_v1_listener logical_listener = {
+    logical_position, logical_size, logical_done, logical_name, logical_name};
 static void watch_logical(Output *o) {
     if (!output_mgr || !o->out || o->logical) return;
     o->logical = zxdg_output_manager_v1_get_xdg_output(output_mgr, o->out);
     zxdg_output_v1_add_listener(o->logical, &logical_listener, o);
 }
 
-// --- clic afuera de los menús, sin el grab de Hyprland ---
-// Una superficie transparente de un píxel, estirada, por monitor. Va en la capa de la barra: los menús
-// se dibujan encima, y con zona exclusiva 0 el compositor la acomoda sin tapar las barras.
+// --- click outside the menus, without Hyprland's grab ---
+// A transparent one-pixel surface, stretched, per output. It goes on the bar's layer: menus
+// are drawn above it, and with an exclusive zone of 0 the compositor places it without covering the bars.
 typedef struct { struct wl_surface *surf; struct zwlr_layer_surface_v1 *layer; struct wp_viewport *viewport; } Outside;
 static Outside outside[MAX_OUTPUTS];
 static uint32_t outside_buf;
@@ -176,7 +177,7 @@ static void outside_configure(void *d, struct zwlr_layer_surface_v1 *l, uint32_t
 }
 static void outside_closed(void *d, struct zwlr_layer_surface_v1 *l) { outside_drop(d); }
 static const struct zwlr_layer_surface_v1_listener outside_listener = {outside_configure, outside_closed};
-// Con `layer` de 0 a 3 empieza a esperar un clic afuera; con -1 deja de hacerlo.
+// With `layer` from 0 to 3 it starts waiting for a click outside; with -1 it stops.
 void bs_outside(int32_t layer) {
     if (layer == outside_layer) return;
     for (int i = 1; i < MAX_OUTPUTS; i++) outside_drop(&outside[i]);
@@ -196,7 +197,7 @@ void bs_outside(int32_t layer) {
     }
 }
 
-// --- puntero ---
+// --- pointer ---
 static double scroll_x, scroll_y;
 static int scroll_discrete;
 static void p_enter(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) {
@@ -242,7 +243,7 @@ static void p_direction(void *d, struct wl_pointer *p, uint32_t axis, uint32_t d
 static const struct wl_pointer_listener pointer_listener = {
     p_enter, p_leave, p_motion, p_button, p_axis, p_frame, p_source, p_stop, p_discrete, p_value120, p_direction};
 
-// --- teclado ---
+// --- keyboard ---
 static void k_keymap(void *d, struct wl_keyboard *k, uint32_t fmt, int32_t fd, uint32_t size) {
     char *map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
@@ -261,8 +262,8 @@ static void k_enter(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_s
     push(EV_KEY_FOCUS, surface_id(s))->ev.b = 1;
 }
 static void k_leave(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) { push(EV_KEY_FOCUS, surface_id(s)); }
-// Teclas muertas («´» y después «a») y Compose. La tabla se carga con la primera: pesa cerca de 1 MB y
-// en muchos teclados no se usa nunca. Devuelve 0 si la tecla quedó esperando a la que sigue.
+// Dead keys («´» then «a») and Compose. The table is loaded with the first one: it weighs about 1 MB and
+// is never used on many keyboards. Returns 0 if the key is waiting for the next one.
 static int compose_key(xkb_keysym_t *sym, char *text, size_t cap) {
     static int tried;
     int dead = (*sym >= 0xfe50 && *sym <= 0xfe93) || *sym == XKB_KEY_Multi_key;
@@ -300,7 +301,7 @@ static void k_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t t, u
     if (st == WL_KEYBOARD_KEY_STATE_PRESSED && !compose_key(&sym, text, sizeof text)) return;
     Slot *e = push(EV_KEY, 0);
     e->ev.a = (int32_t)sym;
-    e->ev.x = key;  // al soltarla puede llamarse distinto: por un acento o por Shift
+    e->ev.x = key;  // on release it can have a different name: because of an accent or Shift
     e->ev.b = st == WL_KEYBOARD_KEY_STATE_PRESSED;
     e->ev.d = xkb_keymap_key_repeats(keymap, key + 8);
     static const char *mods[] = {XKB_MOD_NAME_SHIFT, XKB_MOD_NAME_CTRL, XKB_MOD_NAME_ALT, XKB_MOD_NAME_LOGO};
@@ -386,7 +387,7 @@ static void reg_remove(void *d, struct wl_registry *r, uint32_t name) {
 }
 static const struct wl_registry_listener registry_listener = {reg_global, reg_remove};
 
-// Conecta y deja los monitores en la cola. Devuelve el descriptor, o -1.
+// Connects and puts the monitors in the queue. Returns the descriptor, or -1.
 int32_t bs_wl_connect(void) {
     dpy = wl_display_connect(NULL);
     if (!dpy) return -1;
@@ -396,7 +397,7 @@ int32_t bs_wl_connect(void) {
     return wl_display_get_fd(dpy);
 }
 
-// Lee lo disponible sin bloquear y llena la cola. Devuelve -1 si se cortó la conexión.
+// Reads what is available without blocking and fills the queue. Returns -1 if the connection was cut.
 int32_t bs_wl_pump(void) {
     while (wl_display_prepare_read(dpy) != 0)
         if (wl_display_dispatch_pending(dpy) < 0) return -1;
@@ -429,11 +430,11 @@ int32_t bs_wl_next(Event *out) {
     if (q_head == q_tail) return 0;
     Slot *s = &queue[q_head++ % QUEUE];
     current = *s;
-    explicit_bzero(s, sizeof *s);  // puede ser una letra de una contraseña
+    explicit_bzero(s, sizeof *s);  // it may be a letter of a password
     *out = current.ev;
     return 1;
 }
-// Texto del último evento entregado.
+// Text of the last event delivered.
 int32_t bs_wl_text(uint8_t *out, size_t cap) {
     size_t n = strnlen(current.text, sizeof current.text);
     if (n > cap) n = cap;
@@ -441,11 +442,11 @@ int32_t bs_wl_text(uint8_t *out, size_t cap) {
     return (int32_t)n;
 }
 char *bs_shared_text(void) { return current.text; }
-// Bits: 1 grab de foco de Hyprland, 2 escala fraccionaria, 4 idle-inhibit, 8 bloqueo de sesión. Sin
-// viewporter no se bloquea: una superficie de otra medida corta la conexión y deja todo bloqueado.
+// Bits: 1 Hyprland focus grab, 2 fractional scale, 4 idle-inhibit, 8 session lock. Without
+// a viewporter there is no lock: a surface of another size cuts the connection and leaves everything locked.
 int32_t bs_wl_features(void) { return (grab_mgr ? 1 : 0) | (frac_mgr && viewporter ? 2 : 0) | (inhibit_mgr ? 4 : 0) | (lock_mgr && frac_mgr && viewporter ? 8 : 0); }
 
-// --- superficies ---
+// --- surfaces ---
 static void frac_scale(void *d, struct wp_fractional_scale_v1 *f, uint32_t s) {
     push(EV_SCALE, (uint32_t)(uintptr_t)d)->ev.a = (int32_t)s;
 }
@@ -477,8 +478,8 @@ static const struct zwlr_layer_surface_v1_listener layer_listener = {layer_confi
 typedef struct {
     int32_t output, layer, anchor, exclusive, w, h;
     int32_t top, right, bottom, left;
-    int32_t keyboard;     // 0 ninguno, 1 exclusivo, 2 a pedido
-    int32_t passthrough;  // 1: los clics pasan de largo
+    int32_t keyboard;     // 0 none, 1 exclusive, 2 on demand
+    int32_t passthrough;  // 1: clicks pass through
 } LayerSpec;
 
 static void layer_state(Surface *s, const LayerSpec *o) {
@@ -539,7 +540,7 @@ static struct xdg_positioner *positioner(const PopupSpec *p) {
                                                 XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y);
     return q;
 }
-// Popup colgado de una superficie de capa. El anclaje va en coordenadas lógicas del padre.
+// Popup hanging from a layer surface. The anchor is in the parent's logical coordinates.
 uint32_t bs_surf_popup(uint32_t parent, const PopupSpec *p) {
     if (!wm_base || !surfaces[parent].layer) return 0;
     uint32_t id = surface_new();
@@ -556,7 +557,7 @@ uint32_t bs_surf_popup(uint32_t parent, const PopupSpec *p) {
     wl_surface_commit(s->surf);
     return id;
 }
-// 0 si el compositor no sabe mover un popup abierto (Sway 1.9): hay que cerrarlo y abrir otro.
+// 0 if the compositor cannot move an open popup (Sway 1.9): it has to be closed and another opened.
 int bs_surf_popup_move(uint32_t id, const PopupSpec *p) {
     if (!surfaces[id].popup || xdg_popup_get_version(surfaces[id].popup) < 3) return 0;
     struct xdg_positioner *q = positioner(p);
@@ -565,21 +566,21 @@ int bs_surf_popup_move(uint32_t id, const PopupSpec *p) {
     return 1;
 }
 
-// --- bloqueo de sesión ---
+// --- session lock ---
 static void lock_locked(void *d, struct ext_session_lock_v1 *l) {
     lock_held = 1;
     push(EV_LOCK, 0)->ev.a = 1;
 }
 static void lock_finished(void *d, struct ext_session_lock_v1 *l) { push(EV_LOCK, 0); }
 static const struct ext_session_lock_v1_listener lock_listener = {lock_locked, lock_finished};
-// Pide el bloqueo. La respuesta llega como EV_LOCK.
+// Requests the lock. The answer arrives as EV_LOCK.
 void bs_lock(void) {
     if (!lock_mgr || lock) return;
     lock_held = 0;
     lock = ext_session_lock_manager_v1_lock(lock_mgr);
     ext_session_lock_v1_add_listener(lock, &lock_listener, NULL);
 }
-// Suelta el bloqueo: si estaba confirmado, esto DESBLOQUEA la sesión. Cuándo se puede es de Blood.
+// Releases the lock: if it was confirmed, this UNLOCKS the session. When that may happen is up to Blood.
 void bs_lock_end(void) {
     if (!lock) return;
     if (lock_held) ext_session_lock_v1_unlock_and_destroy(lock); else ext_session_lock_v1_destroy(lock);
@@ -591,7 +592,7 @@ static void lock_configure(void *d, struct ext_session_lock_surface_v1 *l, uint3
     e->ev.a = (int32_t)w; e->ev.b = (int32_t)h;
 }
 static const struct ext_session_lock_surface_v1_listener lock_surface_listener = {lock_configure};
-// Una por monitor como mucho: dos en el mismo cortan la conexión.
+// At most one per monitor: two on the same one cut the connection.
 uint32_t bs_surf_lock(int32_t output) {
     if (!lock || output <= 0 || output >= MAX_OUTPUTS || !outputs[output].out) return 0;
     uint32_t id = surface_new();
@@ -632,7 +633,7 @@ void bs_surf_frame(uint32_t id) {
 void bs_surf_damage(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h) {
     wl_surface_damage_buffer(surfaces[id].surf, x, y, w, h);
 }
-// Declara cuánto ocupa en píxeles lógicos un buffer que ya está a la escala exacta.
+// Declares how much a buffer that is already at the exact scale takes up in logical pixels.
 void bs_surf_dest(uint32_t id, int32_t w, int32_t h) {
     if (surfaces[id].viewport) wp_viewport_set_destination(surfaces[id].viewport, w, h);
 }
@@ -685,7 +686,7 @@ void bs_buf_free(uint32_t id) {
     munmap(b->px, b->len);
     memset(b, 0, sizeof *b);
 }
-// Copia un rectángulo del lienzo de Blood (mismo ancho que el buffer) al buffer compartido.
+// Copies a rectangle of Blood's canvas (same width as the buffer) into the shared buffer.
 int32_t bs_buf_upload(uint32_t id, const uint32_t *src, size_t n, int32_t x, int32_t y, int32_t w, int32_t h) {
     Buffer *b = &buffers[id];
     if (!b->buf || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > b->w || y + h > b->h || n < (size_t)b->w * (size_t)b->h) return -1;
@@ -696,10 +697,10 @@ int32_t bs_buf_upload(uint32_t id, const uint32_t *src, size_t n, int32_t x, int
     return 0;
 }
 
-// --- entrada ---
+// --- input ---
 void bs_cursor(int32_t shape) { if (cursor_dev) wp_cursor_shape_device_v1_set_shape(cursor_dev, pointer_serial, (uint32_t)shape); }
 
-// El teclado se pide cuando una ventana lo necesita: el keymap de xkb pesa cerca de 1 MB.
+// The keyboard is requested when a window needs it: the xkb keymap weighs about 1 MB.
 void bs_keyboard_enable(void) {
     want_keyboard = 1;
     bind_keyboard();
