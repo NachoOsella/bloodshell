@@ -17,6 +17,13 @@ pub struct Ctx {
 pub fn num(v: lua.Value) -> f32 {
     match v { .Num(n) => n.to_f32(), .Bool(b) => if b { 1.0 } else { 0.0 }, _ => 0.0 }
 }
+/// Una medida. Una disparatada desbordaría las cuentas en píxeles y cerraría el programa, que con la
+/// pantalla bloqueada es quedarse afuera.
+priv fn dim(v: lua.Value) -> f32 {
+    let n = num(v)
+    if n != n { 0.0 } else { std.num.clamp(n, -1.0e6, 1.0e6) }
+}
+priv fn dim_at(s: [lua.Value], i: u64) -> f32 { if i < s.len() { dim(s[i]) } else { 0.0 } }
 pub fn bytes(v: lua.Value) -> [u8] {
     if v is .Str(s) { s } else { "" }
 }
@@ -179,50 +186,50 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
             n.bound = true
         },
         "color" => n.fg = color(v),
-        "size" => n.size = num(v),
-        "weight" => n.weight = num(v).to_i32(),
+        "size" => n.size = dim(v),
+        "weight" => n.weight = dim(v).to_i32(),
         "bg" => n.bg = color(v),
         "hover_bg" => n.hover_bg = color(v),
         "hover_color" => n.hover_fg = color(v),
         "hover_border" => n.hover_border = color(v),
         "show" => n.show = match text(v) { "hover" => .Hover, "idle" => .Idle, _ => .Always },
         "press_bg" => n.press_bg = color(v),
-        "w" | "width" => n.w = num(v),
-        "h" | "height" => n.h = num(v),
+        "w" | "width" => n.w = dim(v),
+        "h" | "height" => n.h = dim(v),
         "key" => n.key = text(v),
-        "gap" => n.gap = num(v),
+        "gap" => n.gap = dim(v),
         "pad" => pad(mut n, v),
         "pad_x" => {
-            n.pad_l = num(v)
-            n.pad_r = num(v)
+            n.pad_l = dim(v)
+            n.pad_r = dim(v)
         },
         "pad_y" => {
-            n.pad_t = num(v)
-            n.pad_b = num(v)
+            n.pad_t = dim(v)
+            n.pad_b = dim(v)
         },
-        "pad_left" => n.pad_l = num(v),
-        "pad_right" => n.pad_r = num(v),
-        "pad_top" => n.pad_t = num(v),
-        "pad_bottom" => n.pad_b = num(v),
-        "radius" => n.radius = num(v),
+        "pad_left" => n.pad_l = dim(v),
+        "pad_right" => n.pad_r = dim(v),
+        "pad_top" => n.pad_t = dim(v),
+        "pad_bottom" => n.pad_b = dim(v),
+        "radius" => n.radius = dim(v),
         "align" => n.align = align(v),
         "align_self" => n.self_align = .Some(align(v)),
         "justify" => n.justify = match text(v) { "center" => .Center, "end" => .End, "between" => .Between, _ => .Start },
         "text_align" => n.halign = align(v),
-        "grow" => n.grow = num(v),
-        "shrink" => n.shrink = num(v),
+        "grow" => n.grow = dim(v),
+        "shrink" => n.shrink = dim(v),
         "font" => n.family = text(v),
         "italic" => n.italic = truthy(v),
         "tnum" => n.tnum = truthy(v),
         "reserve" => n.reserve = text(v),
-        "lines" => n.lines = std.num.max(num(v), 1.0).to_u32(),
+        "lines" => n.lines = std.num.max(dim(v), 1.0).to_u32(),
         "elide" => n.elide = truthy(v),
         "border" => {
             n.border = color(v)
             if n.border_w == 0.0 { n.border_w = 1.0 }
         },
-        "border_width" => n.border_w = num(v),
-        "opacity" => n.opacity = num(v),
+        "border_width" => n.border_w = dim(v),
+        "opacity" => n.opacity = dim(v),
         "clip" => n.clip = truthy(v),
         "animate" => n.animate = num(v),
         "enter" => {
@@ -241,28 +248,28 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
         "slide" => n.slide = num(v),
         "countdown" => n.countdown = num(v),
         "wrap" => n.wrap = truthy(v),
-        "tracking" => n.tracking = num(v),
-        "leading" => n.leading = num(v),
+        "tracking" => n.tracking = dim(v),
+        "leading" => n.leading = dim(v),
         "valign" => n.v_align = .Some(align(v)),
         "on_expire" => n.on.expire = num(v).to_u32(),
-        "x" => n.dx = num(v),
-        "y" => n.dy = num(v),
-        "w_frac" => n.w_frac = num(v),
-        "h_frac" => n.h_frac = num(v),
-        "min_w" => n.min_w = num(v),
-        "max_w" => n.max_w = num(v),
-        "min_h" => n.min_h = num(v),
-        "max_h" => n.max_h = num(v),
-        "cols" => n.cols = num(v).to_u32(),
+        "x" => n.dx = dim(v),
+        "y" => n.dy = dim(v),
+        "w_frac" => n.w_frac = dim(v),
+        "h_frac" => n.h_frac = dim(v),
+        "min_w" => n.min_w = dim(v),
+        "max_w" => n.max_w = dim(v),
+        "min_h" => n.min_h = dim(v),
+        "max_h" => n.max_h = dim(v),
+        "cols" => n.cols = dim(v).to_u32(),
         "cursor" => n.cursor = cursor(v),
-        "hit_left" => n.hit_l = num(v),
-        "hit_right" => n.hit_r = num(v),
-        "hit_top" => n.hit_t = num(v),
-        "hit_bottom" => n.hit_b = num(v),
+        "hit_left" => n.hit_l = dim(v),
+        "hit_right" => n.hit_r = dim(v),
+        "hit_top" => n.hit_t = dim(v),
+        "hit_bottom" => n.hit_b = dim(v),
         "src" => n.src = text(v),
         "fit" => n.cover = text(v) == "cover",
         "fill" => n.fill = color(v),
-        "points" => if v is .Table(list) { for e in list { n.points.push(num(e.value)) } },
+        "points" => if v is .Table(list) { for e in list { n.points.push(dim(e.value)) } },
         "markup" => n.markup = truthy(v),
         "placeholder" => n.hint = text(v),
         "placeholder_color" => n.hint_fg = color(v),
@@ -277,11 +284,11 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
         "on_move" => n.on.move_ = num(v).to_u32(),
         "on_drag" => n.on.drag = num(v).to_u32(),
         "on_scroll" => n.on.scroll = num(v).to_u32(),
-        "scroll_step" => n.scroll_step = std.num.max(num(v), 1.0),
+        "scroll_step" => n.scroll_step = std.num.max(dim(v), 1.0),
         "reveal" => {
             let list = bs.value.items(v)
-            n.reveal_y = num_at(list, 0)
-            n.reveal_h = num_at(list, 1)
+            n.reveal_y = dim_at(list, 0)
+            n.reveal_h = dim_at(list, 1)
         },
         "draw" => for s in bs.value.items(v) { shape(mut n, bs.value.items(s)) },
         "on_change" => n.on.change = num(v).to_u32(),
@@ -299,10 +306,10 @@ pub fn text_at(s: [lua.Value], i: u64) -> str { if i < s.len() { text(s[i]) } el
 priv fn shape(mut n: bs.tree.Node, s: [lua.Value]) {
     if s.len() < 5 { return }
     match text(s[0]) {
-        "rect" => if s.len() > 5 { n.shapes.push(bs.tree.Shape { form: .Rect, p: [num_at(s, 1), num_at(s, 2), num_at(s, 3), num_at(s, 4)], color: color(s[5]), thick: num_at(s, 6) }) },
-        "circle" => n.shapes.push(bs.tree.Shape { form: .Rect, p: [num_at(s, 1) - num_at(s, 3), num_at(s, 2) - num_at(s, 3), num_at(s, 3) * 2.0, num_at(s, 3) * 2.0], color: color(s[4]), thick: num_at(s, 3) }),
-        "line" => if s.len() > 5 { n.shapes.push(bs.tree.Shape { form: .Line, p: [num_at(s, 1), num_at(s, 2), num_at(s, 3), num_at(s, 4)], color: color(s[5]), thick: std.num.max(num_at(s, 6), 1.0) }) },
-        "arc" => if s.len() > 6 { n.shapes.push(bs.tree.Shape { form: .Arc, p: [num_at(s, 1), num_at(s, 2), num_at(s, 3), num_at(s, 4), num_at(s, 5)], color: color(s[6]), thick: std.num.max(num_at(s, 7), 1.0) }) },
+        "rect" => if s.len() > 5 { n.shapes.push(bs.tree.Shape { form: .Rect, p: [dim_at(s, 1), dim_at(s, 2), dim_at(s, 3), dim_at(s, 4)], color: color(s[5]), thick: dim_at(s, 6) }) },
+        "circle" => n.shapes.push(bs.tree.Shape { form: .Rect, p: [dim_at(s, 1) - dim_at(s, 3), dim_at(s, 2) - dim_at(s, 3), dim_at(s, 3) * 2.0, dim_at(s, 3) * 2.0], color: color(s[4]), thick: dim_at(s, 3) }),
+        "line" => if s.len() > 5 { n.shapes.push(bs.tree.Shape { form: .Line, p: [dim_at(s, 1), dim_at(s, 2), dim_at(s, 3), dim_at(s, 4)], color: color(s[5]), thick: std.num.max(dim_at(s, 6), 1.0) }) },
+        "arc" => if s.len() > 6 { n.shapes.push(bs.tree.Shape { form: .Arc, p: [dim_at(s, 1), dim_at(s, 2), dim_at(s, 3), dim_at(s, 4), dim_at(s, 5)], color: color(s[6]), thick: std.num.max(dim_at(s, 7), 1.0) }) },
         _ => {},
     }
 }
@@ -313,11 +320,11 @@ priv fn pad(mut n: bs.tree.Node, v: lua.Value) {
     if v is .Table(list) {
         let i: u64 = 0
         for e in list {
-            if i < 4 { p[i] = num(e.value) }
+            if i < 4 { p[i] = dim(e.value) }
             i += 1
         }
     } else {
-        p = [num(v), num(v), num(v), num(v)]
+        p = [dim(v), dim(v), dim(v), dim(v)]
     }
     n.pad_t = p[0]
     n.pad_r = p[1]
