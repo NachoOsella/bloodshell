@@ -1,0 +1,176 @@
+/// El campo de texto enfocado de una ventana. Se edita acá; Lua se entera por `on_change`.
+namespace bs.edit
+
+pub struct Edit {
+    /// Nodo que se está editando, o 0.
+    pub id: u64 = 0
+    pub text: str = ""
+    /// Posición del cursor en bytes, siempre entre dos caracteres.
+    pub caret: u64 = 0
+    /// Todo el texto seleccionado: lo próximo que se escriba lo reemplaza.
+    pub all: bool = false
+    pub on: bs.tree.Handlers = bs.tree.Handlers {}
+    /// Dónde se hizo clic, hasta que se sepa a qué letra corresponde.
+    pub click_x: Option<f32> = .None
+}
+
+pub enum Outcome { Ignored, Moved, Changed, Submit, Paste, Copy(str) }
+
+pub fn Edit.focus(mut e: Edit, n: bs.tree.Node) {
+    if e.id == n.id { return }
+    e.id = n.id
+    e.text = n.text.clone()
+    e.caret = e.text.len()
+    e.all = false
+    e.on = n.on
+}
+pub fn Edit.click(mut e: Edit, x: f32) { e.click_x = .Some(x) }
+
+/// Se pone al día con un árbol nuevo: el campo puede haber desaparecido, o Lua haberle cambiado el
+/// texto. Si no hay ninguno enfocado, toma el primero que pida `focus`.
+pub fn Edit.sync(mut e: Edit, t: bs.tree.Tree) {
+    let first: Option<u64> = .None
+    for i in 0..t.nodes.len() {
+        if !(t.nodes[i].kind is .Input) { continue }
+        if t.nodes[i].id == e.id {
+            e.on = t.nodes[i].on
+            if t.nodes[i].bound && t.nodes[i].text != e.text {
+                e.text = t.nodes[i].text.clone()
+                e.caret = e.text.len()
+                e.all = false
+            }
+            return
+        }
+        if t.nodes[i].focus && first.is_none() { first = .Some(i) }
+    }
+    e.id = 0
+    if first is .Some(i) { e.focus(t.nodes[i]) }
+}
+
+/// Escribe en el árbol lo que se está editando, y resuelve un clic pendiente.
+pub fn Edit.show(mut e: Edit, mut t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32) needs { bs.native.Type } {
+    if e.id == 0 { return }
+    for n in mut t.nodes {
+        if n.id != e.id || !(n.kind is .Input) { continue }
+        n.text = e.text.clone()
+        if e.click_x is .Some(x) {
+            e.click_x = .None
+            e.all = false
+            let id = fonts.line(n.style(scale), n.visible_text())
+            let want = (x * scale * 64.0).to_i32()
+            let step: u64 = if n.password { 3 } else { 1 }
+            e.caret = e.text.len()
+            for g in fonts.at(id).glyphs {
+                if want < g.x + g.advance / 2 {
+                    e.caret = if n.password { nth(e.text, g.cluster.to_u64() / step) } else { g.cluster.to_u64() }
+                    break
+                }
+            }
+        }
+        n.caret = e.caret.to_i32()
+        n.all_marked = e.all
+    }
+}
+
+/// Byte donde empieza el carácter número `k`.
+priv fn nth(s: str, k: u64) -> u64 {
+    let at: u64 = 0
+    for _i in 0..k { at = ahead(s, at) }
+    at
+}
+
+priv fn back(s: str, at: u64) -> u64 {
+    let i = at
+    while i > 0 {
+        i -= 1
+        if s.byte(i) & 0xc0 != 0x80 { return i }
+    }
+    0
+}
+priv fn ahead(s: str, at: u64) -> u64 {
+    let i = at + 1
+    while i < s.len() && s.byte(i) & 0xc0 == 0x80 { i += 1 }
+    std.num.min(i, s.len())
+}
+priv fn word_back(s: str, at: u64) -> u64 {
+    let i = at
+    while i > 0 && s.byte(i - 1) == ' ' { i -= 1 }
+    while i > 0 && s.byte(i - 1) != ' ' { i -= 1 }
+    i
+}
+priv fn word_ahead(s: str, at: u64) -> u64 {
+    let i = at
+    while i < s.len() && s.byte(i) == ' ' { i += 1 }
+    while i < s.len() && s.byte(i) != ' ' { i += 1 }
+    i
+}
+
+priv fn Edit.cut(mut e: Edit, from: u64, to: u64) -> Outcome {
+    if e.all {
+        e.all = false
+        e.text = ""
+        e.caret = 0
+        return .Changed
+    }
+    if from >= to { return .Moved }
+    e.text = "${e.text[0..from]}${e.text[to..e.text.len()]}"
+    e.caret = from
+    .Changed
+}
+
+pub fn Edit.insert(mut e: Edit, text: str) -> bool {
+    if e.id == 0 || text.len() == 0 { return false }
+    if e.all { let _ = e.cut(0, 0) }
+    // Un campo es de un solo renglón.
+    let clean = text.replace("\r", "").replace("\n", " ")
+    e.text = "${e.text[0..e.caret]}$clean${e.text[e.caret..e.text.len()]}"
+    e.caret += clean.len()
+    true
+}
+
+priv fn Edit.go(mut e: Edit, to: u64) -> Outcome {
+    e.all = false
+    e.caret = to
+    .Moved
+}
+
+/// `name` es la tecla con sus modificadores, como la ve `on_key`.
+pub fn Edit.key(mut e: Edit, name: str, text: str, mods: i32) -> Outcome {
+    if e.id == 0 { return .Ignored }
+    let end = e.text.len()
+    match name {
+        "Return" | "KP_Enter" => .Submit,
+        "BackSpace" | "shift+BackSpace" => e.cut(back(e.text, e.caret), e.caret),
+        "ctrl+BackSpace" | "ctrl+w" => e.cut(word_back(e.text, e.caret), e.caret),
+        "Delete" => if e.caret < end || e.all { e.cut(e.caret, ahead(e.text, e.caret)) } else { .Moved },
+        "ctrl+Delete" => e.cut(e.caret, word_ahead(e.text, e.caret)),
+        "ctrl+u" => e.cut(0, e.caret),
+        "ctrl+k" => e.cut(e.caret, end),
+        "Left" => e.go(back(e.text, e.caret)),
+        "Right" => e.go(if e.caret < end { ahead(e.text, e.caret) } else { end }),
+        "ctrl+Left" => e.go(word_back(e.text, e.caret)),
+        "ctrl+Right" => e.go(word_ahead(e.text, e.caret)),
+        "Home" => e.go(0),
+        "End" | "ctrl+e" => e.go(end),
+        "ctrl+a" => {
+            e.all = end > 0
+            .Moved
+        },
+        "ctrl+v" | "shift+Insert" => .Paste,
+        "ctrl+c" => if e.all { .Copy(e.text.clone()) } else { .Ignored },
+        _ => if text.len() > 0 && text.byte(0) >= 32 && text.byte(0) != 127 && mods & 14 == 0 && e.insert(text) { .Changed } else { .Ignored },
+    }
+}
+
+test "editar en el medio respeta los caracteres de varios bytes" {
+    let e = Edit { id: 1, text: "añb", caret: 4 }
+    let _ = e.key("Left", "", 0)
+    let _ = e.key("BackSpace", "", 0)
+    assert e.text == "ab" && e.caret == 1
+    let _ = e.key("é", "é", 0)
+    assert e.text == "aéb" && e.caret == 3
+    let _ = e.key("ctrl+a", "", 2)
+    let _ = e.key("x", "x", 0)
+    assert e.text == "x" && e.caret == 1
+    assert e.key("Escape", "\u{1b}", 0) is .Ignored
+}

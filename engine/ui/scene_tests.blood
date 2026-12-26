@@ -21,7 +21,7 @@ test "repintar por partes da lo mismo que dibujar todo" {
     provide { bs.native.Type } {
         for scale in [1.0f32, 1.25f32, 1.5f32] {
             let fonts = bs.text.Cache.new()
-            let pictures: Map<u32, bs.scene.Picture> = Map.new()
+            let pictures = bs.pictures.Pictures.new()
             let size = bs.paint.Rect { w: (360.0 * scale).to_i32(), h: (30.0 * scale).to_i32() }
             let live = bs.paint.Canvas.new(size.w, size.h)
             let before: Vec<bs.scene.Item> = []

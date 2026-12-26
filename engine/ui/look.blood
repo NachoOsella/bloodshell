@@ -24,9 +24,10 @@ pub struct State {
     pub hover: Vec<u64>
     /// Nodo apretado, o 0.
     pub pressed: u64
+    pub pressed_button: i32
 }
 
-pub fn State.new() -> State { State { tracks: Map.new(), round: 0, hover: [], pressed: 0 } }
+pub fn State.new() -> State { State { tracks: Map.new(), round: 0, hover: [], pressed: 0, pressed_button: 0 } }
 
 priv fn ease(t: f64) -> f64 {
     let u = 1.0 - std.num.clamp(t, 0.0, 1.0)
@@ -45,11 +46,24 @@ priv fn blend(a: u32, b: u32, k: f64) -> u32 {
 pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
     s.round += 1
     let moving = false
+    // Un texto adentro de un botón se resalta con el botón: lo que vale es la caja que atiende clics.
+    let hot: Vec<bool> = Vec.with_capacity(t.nodes.len())
+    for i in 0..t.nodes.len() {
+        let mine = s.hover.contains(t.nodes[i].id)
+        let up = t.nodes[i].parent
+        let passive = up != bs.tree.NONE && !t.nodes[i].on.any_pointer() && t.nodes[i].hover_bg == 0
+        hot.push(mine || passive && hot[up.to_u64()])
+    }
+    let at: u64 = 0
     for n in mut t.nodes {
+        let over = hot[at]
+        at += 1
         let bg = n.bg
-        if n.hover_bg != 0 && s.hover.contains(n.id) { bg = n.hover_bg }
+        if n.hover_bg != 0 && over { bg = n.hover_bg }
         if n.press_bg != 0 && s.pressed == n.id { bg = n.press_bg }
-        let goal = Values { w: n.w, frac: n.w_frac, bg, fg: n.fg, border: n.border, opacity: n.opacity, dx: n.dx, dy: n.dy }
+        let fg = if over && n.hover_fg != 0 { n.hover_fg } else { n.fg }
+        let border = if over && n.hover_border != 0 { n.hover_border } else { n.border }
+        let goal = Values { w: n.w, frac: n.w_frac, bg, fg, border, opacity: n.opacity, dx: n.dx, dy: n.dy }
         let v = goal
         if n.animate > 0.0 {
             let track = s.tracks.get_cloned(n.id) ?? Track {
@@ -87,7 +101,7 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
         n.now_bg = v.bg
         n.now_fg = v.fg
         n.now_border = v.border
-        n.now_opacity = v.opacity
+        n.now_opacity = if n.show is .Hover && !over || n.show is .Idle && over { 0.0 } else { v.opacity }
         n.now_dx = v.dx
         n.now_dy = v.dy
     }

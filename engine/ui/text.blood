@@ -140,18 +140,36 @@ pub fn Cache.line(mut c: Cache, s: Style, text: str) -> u64 needs { bs.native.Ty
         let from: u64 = 0
         let at: u64 = 0
         let run = base
+        let cur = s.clone()
+        let main = base
         while at < text.len() {
+            let mark = text.byte(at)
+            if mark >= BOLD && mark <= UPRIGHT {
+                c.shape_run(run, cur, text, from, at, mut line)
+                at += 1
+                from = at
+                match mark {
+                    BOLD => cur.weight = std.num.max(s.weight, 700),
+                    THIN => cur.weight = s.weight,
+                    ITALIC => cur.italic = true,
+                    _ => cur.italic = s.italic,
+                }
+                main = c.font(cur)
+                if main < 0 { main = base }
+                run = main
+                continue
+            }
             let d = std.text.decode_char(text, at)
             let cp: u32 = d.c
-            let f = c.font_for(base, s, cp)
+            let f = c.font_for(main, cur, cp)
             if f != run {
-                c.shape_run(run, s, text, from, at, mut line)
+                c.shape_run(run, cur, text, from, at, mut line)
                 from = at
                 run = f
             }
             at += d.len
         }
-        c.shape_run(run, s, text, from, at, mut line)
+        c.shape_run(run, cur, text, from, at, mut line)
     }
     c.lines.push(move line)
     let id = c.lines.len() - 1
@@ -177,6 +195,81 @@ priv fn Cache.shape_run(mut c: Cache, font: i32, s: Style, text: str, from: u64,
         })
         line.width += c.shaped[o + 2]
     }
+}
+
+/// Marcas dentro del texto: las pone `markup` y las entiende `line`.
+priv const BOLD: u8 = 1
+priv const THIN: u8 = 2
+priv const ITALIC: u8 = 3
+priv const UPRIGHT: u8 = 4
+
+/// Pasa el marcado simple de las notificaciones (`<b>`, `<i>`, `<br>` y entidades) a texto con
+/// marcas. Las demás etiquetas se sacan y su contenido queda.
+pub fn markup(src: str) -> str {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < src.len() {
+        let b = src.byte(i)
+        if b == '<' {
+            let end = i + 1
+            while end < src.len() && src.byte(end) != '>' { end += 1 }
+            if end >= src.len() {
+                out.push(b)
+                i += 1
+                continue
+            }
+            let tag = src[i + 1..end].lower()
+            match tag {
+                "b" | "strong" => out.push(BOLD),
+                "/b" | "/strong" => out.push(THIN),
+                "i" | "em" => out.push(ITALIC),
+                "/i" | "/em" => out.push(UPRIGHT),
+                "br" | "br/" | "br /" | "/p" => out.push('\n'),
+                _ => {},
+            }
+            i = end + 1
+            continue
+        }
+        if b == '&' {
+            let hit = for e in [("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&#39;", "'"), ("&nbsp;", " ")] {
+                if src[i..src.len()].starts_with(e.0) {
+                    out.push_bytes(e.1)
+                    i += e.0.len()
+                    break true
+                }
+            } else { false }
+            if hit { continue }
+        }
+        // Un carácter de control en un mensaje ajeno no puede hacerse pasar por una marca.
+        if b >= 32 || b == '\n' || b == '\t' { out.push(b) }
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// Las marcas que siguen abiertas al final de `text`, para continuar en el renglón de abajo.
+priv fn open_marks(text: str) -> str {
+    let bold = false
+    let italic = false
+    for i in 0..text.len() {
+        match text.byte(i) {
+            BOLD => bold = true,
+            THIN => bold = false,
+            ITALIC => italic = true,
+            UPRIGHT => italic = false,
+            _ => {},
+        }
+    }
+    let out: Vec<u8> = []
+    if bold { out.push(BOLD) }
+    if italic { out.push(ITALIC) }
+    std.text.from_utf8_lossy(out)
+}
+
+test "el marcado se queda con negrita, cursiva y entidades" {
+    assert markup("a <b>b</b> &lt;x&gt; <a href=\"u\">c</a><br>d") == "a \u{1}b\u{2} <x> c\nd"
+    assert markup("a < b & c") == "a < b & c"
+    assert open_marks("\u{1}hola \u{3}x\u{4}") == "\u{1}"
 }
 
 pub fn Cache.at(c: Cache, id: u64) -> view Line { c.lines[id] }
@@ -205,8 +298,10 @@ pub fn Cache.elide(mut c: Cache, s: Style, text: str, max: i32) -> str needs { b
 pub fn Cache.wrap(mut c: Cache, s: Style, text: str, max: i32, max_lines: u64) -> Vec<str> needs { bs.native.Type } {
     let out: Vec<str> = []
     let paras = text.split("\n")
+    let open = ""
     for p in 0..paras.len() {
-        let para = paras[p].clone()
+        let para = "$open${paras[p]}"
+        open = open_marks(para)
         let id = c.line(s, para)
         if c.lines[id].width <= max + SLACK {
             if out.len() + 1 == max_lines && p + 1 < paras.len() {
@@ -217,13 +312,14 @@ pub fn Cache.wrap(mut c: Cache, s: Style, text: str, max: i32, max_lines: u64) -
         } else {
             let start: u64 = 0
             while start < para.len() {
-                let rest: str = para[start..].clone()
+                let rest = "${open_marks(para[0..start].clone())}${para[start..].clone()}"
+                let extra = rest.len() - (para.len() - start)
                 if out.len() + 1 == max_lines {
                     out.push(c.elide(s, rest, max))
                     return out
                 }
-                let stop = start + c.fit(s, rest, max)
-                out.push(para[start..stop].trim().clone())
+                let stop = start + std.num.max(c.fit(s, rest, max), extra + 1) - extra
+                out.push(rest[0..stop - start + extra].trim().clone())
                 start = stop
                 while start < para.len() && para.byte(start) == ' ' { start += 1 }
             }

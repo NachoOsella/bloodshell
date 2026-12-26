@@ -213,6 +213,64 @@ pub fn image(mut c: Canvas, clip: Rect, x: i32, y: i32, w: i32, h: i32, px: [u32
     }
 }
 
+/// Recorta las esquinas de una imagen de `w` por `h`.
+pub fn round_corners(mut px: Vec<u32>, w: i32, h: i32, radius: f32) {
+    let rad = std.num.min(radius, std.num.min(w, h).to_f32() * 0.5)
+    let band = std.num.min(rad.ceil().to_i32(), h)
+    for y in 0..h {
+        if y >= band && y < h - band { continue }
+        for x in 0..w {
+            if x >= band && x < w - band { continue }
+            let dx = std.num.max(rad - (std.num.min(x, w - 1 - x).to_f32() + 0.5), 0.0)
+            let dy = std.num.max(rad - (std.num.min(y, h - 1 - y).to_f32() + 0.5), 0.0)
+            let k = std.num.clamp(rad - (dx * dx + dy * dy).sqrt() + 0.5, 0.0, 1.0)
+            if k >= 1.0 { continue }
+            let at = (y * w + x).to_u64()
+            px[at] = scale(px[at], (k * 255.0 + 0.5).to_u32())
+        }
+    }
+}
+
+/// Línea recta entre dos puntos, con las puntas redondas.
+pub fn segment(mut c: Canvas, clip: Rect, r: Rect, p: [f32], thick: f32, color: u32) {
+    let q = r.intersect(clip).intersect(c.bounds())
+    if q.is_empty() { return }
+    let src = premul(color)
+    let dx = p[2] - p[0]
+    let dy = p[3] - p[1]
+    let len = std.num.max(dx * dx + dy * dy, 0.0001)
+    for y in q.y..q.bottom() {
+        for x in q.x..q.right() {
+            let px = x.to_f32() + 0.5 - p[0]
+            let py = y.to_f32() + 0.5 - p[1]
+            let t = std.num.clamp((px * dx + py * dy) / len, 0.0, 1.0)
+            let ex = px - dx * t
+            let ey = py - dy * t
+            let cover = std.num.clamp(thick * 0.5 - (ex * ex + ey * ey).sqrt() + 0.5, 0.0, 1.0)
+            put(mut c, x, y, src, (cover * 255.0 + 0.5).to_u32())
+        }
+    }
+}
+
+/// Arco de círculo. Los ángulos van en centésimos de vuelta desde arriba, en el sentido del reloj.
+pub fn arc(mut c: Canvas, clip: Rect, r: Rect, p: [f32], thick: f32, color: u32) {
+    let q = r.intersect(clip).intersect(c.bounds())
+    if q.is_empty() { return }
+    let src = premul(color)
+    for y in q.y..q.bottom() {
+        for x in q.x..q.right() {
+            let dx = x.to_f32() + 0.5 - p[0]
+            let dy = y.to_f32() + 0.5 - p[1]
+            let cover = std.num.clamp(thick * 0.5 - ((dx * dx + dy * dy).sqrt() - p[2]).abs() + 0.5, 0.0, 1.0)
+            if cover <= 0.0 { continue }
+            let turn = dx.to_f64().atan2(-dy.to_f64()).to_f32() / 6.2831853
+            let at = (if turn < 0.0 { turn + 1.0 } else { turn }) * 100.0
+            if at < p[3] || at > p[4] { continue }
+            put(mut c, x, y, src, (cover * 255.0 + 0.5).to_u32())
+        }
+    }
+}
+
 /// Curva de una serie: `pts` son alturas de 0 a 1 repartidas a lo ancho. Con `thick` en 0 rellena
 /// por debajo; si no, traza la línea con ese grosor.
 pub fn curve(mut c: Canvas, clip: Rect, r: Rect, pts: [f32], thick: f32, color: u32) {

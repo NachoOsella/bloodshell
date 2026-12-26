@@ -6,7 +6,7 @@ pub const NONE: u32 = 4294967295
 /// Medida sin fijar.
 pub const AUTO: f32 = -1.0
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, std.Show)
 pub enum Kind {
     Row
     Col
@@ -21,12 +21,16 @@ pub enum Kind {
     Input
 }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, std.Show)
 pub enum Align { Start, Center, End, Stretch }
 
 /// Reparto a lo largo del eje principal.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, std.Show)
 pub enum Justify { Start, Center, End, Between }
+
+/// Cuándo se ve un nodo, según si el puntero está sobre la caja que atiende clics.
+@derive(Copy, Eq, std.Show)
+pub enum Seen { Always, Hover, Idle }
 
 /// Funciones de Lua que atienden a un nodo, por número. 0 es ninguna.
 @derive(Copy, Eq)
@@ -37,13 +41,19 @@ pub struct Handlers {
     pub wheel: u32 = 0
     pub hover: u32 = 0
     pub drag: u32 = 0
-    pub key: u32 = 0
+    pub scroll: u32 = 0
     pub change: u32 = 0
     pub submit: u32 = 0
 }
 pub fn Handlers.any_pointer(h: Handlers) -> bool {
     (h.click | h.right | h.middle | h.wheel | h.hover | h.drag) != 0
 }
+
+/// Una figura suelta de un `canvas`. `p` son sus medidas: x, y, ancho y alto de un rectángulo; los
+/// dos extremos de una línea; o centro, radio, ángulo inicial y final de un arco, en vueltas.
+@derive(Copy, Eq)
+pub enum Form { Rect, Line, Arc }
+pub struct Shape { pub form: Form, pub p: Vec<f32>, pub color: u32, pub thick: f32 }
 
 pub struct Node {
     pub kind: Kind = .Col
@@ -81,6 +91,9 @@ pub struct Node {
     pub bg: u32 = 0
     pub hover_bg: u32 = 0
     pub press_bg: u32 = 0
+    pub hover_fg: u32 = 0
+    pub hover_border: u32 = 0
+    pub show: Seen = .Always
     pub fg: u32 = 0xffffffff
     pub border: u32 = 0
     pub border_w: f32 = 0.0
@@ -102,11 +115,28 @@ pub struct Node {
     pub lines: u32 = 1
     pub elide: bool = true
 
-    pub image: u32 = 0
+    /// Origen de una imagen y su clave en `bs.pictures` una vez decodificada.
+    pub src: str = ""
+    pub image: u64 = 0
+    pub cover: bool = false
+    /// Medidas originales de la imagen.
+    pub nat_w: f32 = 0.0
+    pub nat_h: f32 = 0.0
     pub points: Vec<f32> = []
     pub fill: u32 = 0
     pub password: bool = false
     pub focus: bool = false
+    /// La config le puso `text` a un campo: manda ese valor.
+    pub bound: bool = false
+    /// Cursor de un campo enfocado, en bytes de `text`. -1 si no tiene el foco.
+    pub caret: i32 = -1
+    pub all_marked: bool = false
+    pub mark_bg: u32 = 0x40808080
+    /// Lo que muestra un campo vacío.
+    pub hint: str = ""
+    pub hint_fg: u32 = 0
+    /// Entiende `<b>`, `<i>` y entidades.
+    pub markup: bool = false
     pub cursor: i32 = 0
     /// La zona que recibe clics se extiende estos píxeles a cada lado.
     pub hit_l: f32 = 0.0
@@ -119,6 +149,12 @@ pub struct Node {
     pub enter_opacity: f32 = 1.0
     pub enter_dx: f32 = 0.0
     pub enter_dy: f32 = 0.0
+
+    /// Adónde va al cerrarse la ventana.
+    pub exit: bool = false
+    pub exit_opacity: f32 = 0.0
+    pub exit_dx: f32 = 0.0
+    pub exit_dy: f32 = 0.0
 
     // Lo que se ve en este cuadro: el estilo con hover, apretado y animación ya aplicados.
     pub now_w: f32 = AUTO
@@ -140,11 +176,22 @@ pub struct Node {
     /// Alto total del contenido de un `Scroll`.
     pub content_h: f32 = 0.0
     pub scroll_y: f32 = 0.0
+    /// `on_scroll` se llama cada vez que se cruza un múltiplo de esta medida.
+    pub scroll_step: f32 = 1.0
+    /// Tramo del contenido que tiene que quedar a la vista: arranque y alto.
+    pub reveal_y: f32 = AUTO
+    pub reveal_h: f32 = 0.0
+    pub reveal: bool = false
+    pub shapes: Vec<Shape> = []
     /// Renglones ya partidos y recortados.
     pub shown: Vec<str> = []
 }
 
-pub struct Tree { pub nodes: Vec<Node> }
+pub struct Tree {
+    pub nodes: Vec<Node>
+    /// Algún nodo cambia de aspecto bajo el puntero.
+    pub hovers: bool = false
+}
 
 pub fn Tree.new() -> Tree { Tree { nodes: [] } }
 
@@ -152,6 +199,7 @@ pub fn Tree.new() -> Tree { Tree { nodes: [] } }
 pub fn Tree.add(mut t: Tree, parent: u32, last: u32, move n: Node) -> u32 {
     let at = t.nodes.len().to_u32()
     n.parent = parent
+    if n.hover_bg != 0 || n.hover_fg != 0 || n.hover_border != 0 || !(n.show is .Always) { t.hovers = true }
     let base: u64 = if parent == NONE { 17 } else { t.nodes[parent.to_u64()].id }
     if n.key.len() > 0 {
         n.id = bs.text.hash(base, n.key)
@@ -177,6 +225,7 @@ pub fn Node.style(n: Node, scale: f32) -> bs.text.Style {
 
 /// Lo que se ve de un `Input` con contraseña.
 pub fn Node.visible_text(n: Node) -> str {
+    if n.markup { return bs.text.markup(n.text) }
     if !n.password { return n.text.clone() }
     let out = ""
     for _c in n.text.chars() { out.push("•") }
@@ -186,6 +235,106 @@ pub fn Node.visible_text(n: Node) -> str {
 /// Contexto del diseño: la escala redondea los textos a píxeles reales.
 @derive(Copy)
 pub struct Ctx { pub scale: f32 }
+
+@derive(Copy)
+pub struct Box { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+/// Le importa el puntero.
+priv fn Node.live(n: Node) -> bool {
+    n.on.any_pointer() || n.kind is .Input | .Scroll || n.cursor != 0 || n.hover_bg != 0 || n.hover_fg != 0
+}
+
+/// Los nodos bajo un punto, del más interno a la raíz. Lo que está dibujado encima gana, salvo que
+/// sea una caja a la que no le importa el puntero.
+pub fn Tree.under(t: Tree, x: f32, y: f32) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if t.nodes.len() > 0 { let _ = t.seek(0, x, y, mut out) }
+    out
+}
+
+priv fn Tree.seek(t: Tree, i: u64, x: f32, y: f32, mut out: Vec<u64>) -> bool {
+    let n = t.nodes[i]
+    let px = x - n.now_dx
+    let py = y - n.now_dy
+    if px < n.x - n.hit_l || px >= n.x + n.rw + n.hit_r || py < n.y || py >= n.y + n.rh { return false }
+    let kids: Vec<u64> = []
+    let c = n.first
+    while c != NONE {
+        kids.push(c.to_u64())
+        c = t.nodes[c.to_u64()].next
+    }
+    let spare: Vec<u64> = []
+    for back in 1..kids.len() + 1 {
+        let k = kids[kids.len() - back]
+        let path: Vec<u64> = []
+        if t.seek(k, px, py, mut path) {
+            out.append_cloned(path)
+            out.push(i)
+            return true
+        }
+        if path.len() > 0 && spare.len() == 0 { spare = path }
+    }
+    out.append_cloned(spare)
+    out.push(i)
+    n.live()
+}
+
+/// Dónde quedó el primer nodo con esa clave.
+pub fn Tree.find(t: Tree, key: str) -> Option<Box> {
+    if key.len() == 0 { return .None }
+    for n in t.nodes { if n.key == key { return .Some(Box { x: n.x, y: n.y, w: n.rw, h: n.rh }) } }
+    .None
+}
+
+/// Lleva al árbol nuevo lo que no viene de Lua: hasta dónde se desplazó cada lista.
+pub fn Tree.inherit(mut t: Tree, old: Tree) {
+    for n in mut t.nodes {
+        if !(n.kind is .Scroll) { continue }
+        n.reveal = n.reveal_y >= 0.0
+        for o in old.nodes {
+            if o.id != n.id { continue }
+            n.scroll_y = o.scroll_y
+            n.reveal = n.reveal && (n.reveal_y != o.reveal_y || o.reveal)
+        }
+    }
+}
+
+/// Aplica `exit` a los nodos que lo tengan. Devuelve si hay algo que animar.
+pub fn Tree.leave(mut t: Tree) -> bool {
+    let any = false
+    for n in mut t.nodes {
+        if !n.exit || n.animate <= 0.0 { continue }
+        n.opacity = n.exit_opacity
+        n.dx += n.exit_dx
+        n.dy += n.exit_dy
+        n.exit = false
+        any = true
+    }
+    any
+}
+
+/// Escribe el árbol con sangría, para `bloodshell inspect`.
+pub fn Tree.dump(t: Tree, i: u32, depth: u64, mut out: str) {
+    let n = t.nodes[i.to_u64()]
+    for _k in 0..depth { out.push("  ") }
+    out.push("${n.kind} ${n.x.round().to_i32()},${n.y.round().to_i32()} ${n.rw.round().to_i32()}x${n.rh.round().to_i32()}")
+    if n.key.len() > 0 { out.push(" key=${n.key}") }
+    if n.text.len() > 0 { out.push(if n.password { " •••" } else { " \"${n.text}\"" }) }
+    if n.on != (Handlers {}) { out.push(" *") }
+    out.push("\n")
+    let c = n.first
+    while c != NONE {
+        t.dump(c, depth + 1, mut out)
+        c = t.nodes[c.to_u64()].next
+    }
+}
+
+/// Lo que pide el contenido si dispone de `w` de ancho, o de todo el que quiera con `AUTO`.
+pub fn Tree.want(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, w: f32) -> (f32, f32) needs { bs.native.Type } {
+    if t.nodes.len() == 0 { return (1.0, 1.0) }
+    t.measure(mut fonts, ctx, 0, if w < 0.0 { 1.0e9 } else { w })
+    (if w < 0.0 { t.nodes[0].mw } else { w }, t.nodes[0].mh)
+}
 
 /// Calcula tamaños y posiciones dentro de `w` por `h`. Con `h` en `AUTO`, la raíz mide lo que pide.
 pub fn Tree.layout(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, w: f32, h: f32) needs { bs.native.Type } {
@@ -285,7 +434,15 @@ priv fn Tree.measure(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, av
                 c = t.nodes[c.to_u64()].next
             }
         },
-        .Image | .Graph | .Canvas => {},
+        .Image => if t.nodes[at].nat_w > 0.0 {
+            // Lo que no esté fijo sale de la proporción original, sin agrandarla.
+            let ratio = t.nodes[at].nat_h / t.nodes[at].nat_w
+            let hi = t.nodes[at].max_h
+            w = if fixed_w >= 0.0 { fixed_w } else if t.nodes[at].h >= 0.0 { t.nodes[at].h / ratio } else { std.num.min(t.nodes[at].nat_w, inner) }
+            h = std.num.min(w * ratio, hi)
+            if fixed_w < 0.0 && t.nodes[at].h < 0.0 { w = h / ratio }
+        },
+        .Graph | .Canvas => {},
     }
     let fixed_h = t.nodes[at].h
     let mw = if fixed_w >= 0.0 { fixed_w } else { w + pad_x }
@@ -403,6 +560,11 @@ priv fn Tree.arrange(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, x:
             let (pen, extra) = if grow > 0.0 && spare > 0.0 { (0.0f32, 0.0f32) } else { spread(t.nodes[at].justify, spare, n) }
             if scrolls {
                 t.nodes[at].content_h = used
+                if t.nodes[at].reveal {
+                    t.nodes[at].reveal = false
+                    let low = t.nodes[at].reveal_y + t.nodes[at].reveal_h - ih
+                    t.nodes[at].scroll_y = limit(t.nodes[at].scroll_y, std.num.max(low, 0.0), std.num.max(t.nodes[at].reveal_y, 0.0))
+                }
                 t.nodes[at].scroll_y = limit(t.nodes[at].scroll_y, 0.0, std.num.max(used - ih, 0.0))
                 pen -= t.nodes[at].scroll_y
             }

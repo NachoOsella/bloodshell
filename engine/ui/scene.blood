@@ -3,7 +3,7 @@
 namespace bs.scene
 
 @derive(Copy, Eq)
-pub enum What { Fill, Frame, Text, Image, Area, Line }
+pub enum What { Fill, Frame, Text, Image, Area, Line, Segment, Arc }
 
 pub struct Item {
     pub what: What
@@ -17,7 +17,7 @@ pub struct Item {
     /// Inicio de la línea en 1/64 de píxel, y su base en píxeles.
     pub tx: i32 = 0
     pub ty: i32 = 0
-    pub image: u32 = 0
+    pub image: u64 = 0
     pub points: Vec<f32> = []
     pub hash: u64 = 0
 }
@@ -41,8 +41,8 @@ priv fn seal(mut it: Item) {
     let h: u64 = 7
     let r = it.rect
     let c = it.clip
-    let what: u64 = match it.what { .Fill => 1, .Frame => 2, .Text => 3, .Image => 4, .Area => 5, .Line => 6 }
-    for v in [what, r.x.to_u64(), r.y.to_u64(), r.w.to_u64(), r.h.to_u64(), c.x.to_u64(), c.y.to_u64(), c.w.to_u64(), c.h.to_u64(), it.color.to_u64(), (it.radius * 64.0).to_i32().to_u64(), (it.border * 64.0).to_i32().to_u64(), it.tx.to_u64(), it.ty.to_u64(), it.image.to_u64()] {
+    let what: u64 = match it.what { .Fill => 1, .Frame => 2, .Text => 3, .Image => 4, .Area => 5, .Line => 6, .Segment => 7, .Arc => 8 }
+    for v in [what, r.x.to_u64(), r.y.to_u64(), r.w.to_u64(), r.h.to_u64(), c.x.to_u64(), c.y.to_u64(), c.w.to_u64(), c.h.to_u64(), it.color.to_u64(), (it.radius * 64.0).to_i32().to_u64(), (it.border * 64.0).to_i32().to_u64(), it.tx.to_u64(), it.ty.to_u64(), it.image] {
         h = bs.text.hash_u64(h, v)
     }
     if it.style is .Some(s) {
@@ -87,7 +87,8 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
         push(mut out, Item { what: .Fill, rect, clip, color: fade(n.now_bg, opacity), radius })
     }
     match n.kind {
-        .Text | .Input => {
+        .Input => emit_input(n, mut fonts, scale, to_device(x + n.pad_l, y + n.pad_t, n.rw - n.pad_l - n.pad_r, n.rh - n.pad_t - n.pad_b, scale), clip, opacity, mut out),
+        .Text => {
             let style = n.style(scale)
             let inner = to_device(x + n.pad_l, y + n.pad_t, n.rw - n.pad_l - n.pad_r, n.rh - n.pad_t - n.pad_b, scale)
             let rows = std.num.max(n.shown.len(), 1).to_i32()
@@ -111,11 +112,30 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
             }
         },
         .Image => if n.image != 0 {
-            push(mut out, Item { what: .Image, rect, clip, image: n.image, radius, color: fade(0xffffffff, opacity) })
+            push(mut out, Item { what: .Image, rect, clip, image: n.image, color: fade(0xffffffff, opacity) })
         },
         .Graph => {
             if n.fill >> 24 != 0 { push(mut out, Item { what: .Area, rect, clip, color: fade(n.fill, opacity), points: n.points.clone() }) }
             push(mut out, Item { what: .Line, rect, clip, color: fade(n.now_fg, opacity), points: n.points.clone(), border: scale * 1.5 })
+        },
+        .Canvas => for s in n.shapes {
+            let c = fade(s.color, opacity)
+            if s.form is .Rect {
+                push(mut out, Item { what: .Fill, rect: to_device(x + s.p[0], y + s.p[1], s.p[2], s.p[3], scale), clip, color: c, radius: s.thick * scale })
+                continue
+            }
+            let px = (x + s.p[0]) * scale
+            let py = (y + s.p[1]) * scale
+            let half = s.thick * scale * 0.5
+            if s.form is .Line {
+                let qx = (x + s.p[2]) * scale
+                let qy = (y + s.p[3]) * scale
+                let r = around(std.num.min(px, qx), std.num.min(py, qy), std.num.max(px, qx), std.num.max(py, qy), half)
+                push(mut out, Item { what: .Segment, rect: r, clip, color: c, points: [px, py, qx, qy], border: half * 2.0 })
+            } else {
+                let rad = s.p[2] * scale
+                push(mut out, Item { what: .Arc, rect: around(px - rad, py - rad, px + rad, py + rad, half), clip, color: c, points: [px, py, rad, s.p[3] * 100.0, s.p[4] * 100.0], border: half * 2.0 })
+            }
         },
         _ => {},
     }
@@ -128,6 +148,52 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
     if n.border_w > 0.0 && n.now_border >> 24 != 0 {
         let b = std.num.max((n.border_w * scale + 0.25).floor(), 1.0)
         push(mut out, Item { what: .Frame, rect, clip, color: fade(n.now_border, opacity), radius, border: b })
+    }
+}
+
+priv fn around(x0: f32, y0: f32, x1: f32, y1: f32, half: f32) -> bs.paint.Rect {
+    let l = (x0 - half - 1.0).floor().to_i32()
+    let t = (y0 - half - 1.0).floor().to_i32()
+    bs.paint.Rect { x: l, y: t, w: (x1 + half + 1.0).ceil().to_i32() - l, h: (y1 + half + 1.0).ceil().to_i32() - t }
+}
+
+/// Un campo de texto: selección, texto o ayuda, y cursor. Si no entra, se corre para que el cursor
+/// siempre se vea.
+priv fn emit_input(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner: bs.paint.Rect, up: bs.paint.Rect, opacity: f32, mut out: Vec<Item>) needs { bs.native.Type } {
+    let clip = up.intersect(inner)
+    let style = n.style(scale)
+    let empty = n.text.len() == 0
+    let shown = if empty { n.hint.clone() } else { n.visible_text() }
+    let id = fonts.line(style, shown)
+    let high = (fonts.at(id).ascent + fonts.at(id).descent + 63) >> 6
+    let width = fonts.at(id).width
+    let base = (fonts.at(id).ascent + 32) >> 6
+    let top = inner.y + (inner.h - high) / 2
+    let at: i32 = 0
+    if n.caret > 0 && !empty {
+        let head: str = n.text[0..n.caret.to_u64()].clone()
+        if n.password {
+            let dots = ""
+            for _c in head.chars() { dots.push("•") }
+            head = dots
+        }
+        let k = fonts.line(style, head)
+        at = fonts.at(k).width
+    }
+    let shift = std.num.max((at >> 6) + 2 - inner.w, 0)
+    let x = inner.x - shift
+    if n.all_marked {
+        push(mut out, Item { what: .Fill, rect: bs.paint.Rect { x, y: top, w: (width >> 6) + 1, h: high }, clip, color: fade(n.mark_bg, opacity) })
+    }
+    if shown.len() > 0 {
+        let color = if empty { if n.hint_fg != 0 { n.hint_fg } else { fade(n.now_fg, 0.5) } } else { n.now_fg }
+        let pad = high / 3 + 1
+        let rect = bs.paint.Rect { x: x - pad, y: top - pad, w: (width >> 6) + 1 + pad * 2, h: high + pad * 2 }
+        push(mut out, Item { what: .Text, rect, clip, color: fade(color, opacity), text: shown, style: .Some(style.clone()), tx: x * 64, ty: top + base })
+    }
+    if n.caret >= 0 {
+        let thick = std.num.max((scale + 0.25).to_i32(), 1)
+        push(mut out, Item { what: .Fill, rect: bs.paint.Rect { x: x + (at >> 6), y: top, w: thick, h: high }, clip, color: fade(n.now_fg, opacity) })
     }
 }
 
@@ -193,11 +259,8 @@ pub fn add(mut out: Vec<bs.paint.Rect>, r: bs.paint.Rect) {
     }
 }
 
-/// Imágenes ya escaladas al tamaño de pantalla.
-pub struct Picture { pub w: i32, pub h: i32, pub px: Vec<u32> }
-
 /// Vuelve a dibujar todo lo que toca `area`.
-pub fn draw(items: [Item], mut fonts: bs.text.Cache, pictures: Map<u32, Picture>, mut cv: bs.paint.Canvas, area: bs.paint.Rect) needs { bs.native.Type } {
+pub fn draw(items: [Item], mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, mut cv: bs.paint.Canvas, area: bs.paint.Rect) needs { bs.native.Type } {
     bs.paint.clear(mut cv, area)
     for it in items {
         let clip = it.clip.intersect(area)
@@ -209,9 +272,12 @@ pub fn draw(items: [Item], mut fonts: bs.text.Cache, pictures: Map<u32, Picture>
                 let id = fonts.line(s, it.text)
                 fonts.draw(mut cv, clip, id, it.tx, it.ty, it.color)
             },
-            .Image => if pictures.get_view(it.image) is .Some(p) {
+            .Image => if pictures.get(it.image) is .Some(k) {
+                let p = pictures.at(k)
                 bs.paint.image(mut cv, clip, it.rect.x, it.rect.y, p.w, p.h, p.px, it.color >> 24)
             },
+            .Segment => bs.paint.segment(mut cv, clip, it.rect, it.points, it.border, it.color),
+            .Arc => bs.paint.arc(mut cv, clip, it.rect, it.points, it.border, it.color),
             .Area => bs.paint.curve(mut cv, clip, it.rect, it.points, 0.0, it.color),
             .Line => bs.paint.curve(mut cv, clip, it.rect, it.points, it.border, it.color),
         }

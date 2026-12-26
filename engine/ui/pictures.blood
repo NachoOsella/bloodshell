@@ -1,0 +1,155 @@
+/// Imágenes decodificadas y ya escaladas al tamaño en el que se muestran. Del archivo original solo
+/// se guarda cuánto mide.
+namespace bs.pictures
+
+/// Lo que queda guardado aunque ninguna ventana abierta lo use.
+priv const SPARE_BYTES: u64 = 1 << 20
+
+pub struct Picture { priv key: u64, pub w: i32, pub h: i32, pub px: Vec<u32>, priv used: bool = true }
+priv struct Raw { name: str, w: u32, h: u32, rgba: Vec<u8> }
+
+pub struct Pictures {
+    priv ready: Vec<Picture>
+    /// Medidas originales por origen; (0, 0) si no se pudo leer.
+    priv sizes: Map<str, (u32, u32)>
+    /// Imágenes que llegaron por D-Bus como píxeles sueltos, con nombres "mem:...".
+    priv raw: Vec<Raw>
+    /// Las que no se pudieron leer, para no intentarlo en cada cuadro.
+    priv broken: Vec<u64>
+}
+
+pub fn Pictures.new() -> Pictures { Pictures { ready: [], sizes: Map.new(), raw: [], broken: [] } }
+
+pub fn key(src: str, w: i32, h: i32, cover: bool, radius: i32) -> u64 {
+    let k = bs.text.hash(99, src)
+    for v in [w.to_u64(), h.to_u64(), if cover { 1u64 } else { 0u64 }, radius.to_u64()] { k = bs.text.hash_u64(k, v) }
+    k
+}
+
+/// Guarda píxeles RGBA sin premultiplicar bajo un nombre.
+pub fn Pictures.put(mut p: Pictures, name: str, w: u32, h: u32, move rgba: Vec<u8>) {
+    if w == 0 || h == 0 || rgba.len() < w.to_u64() * h.to_u64() * 4 { return }
+    p.sizes.insert(name.clone(), (w, h))
+    p.raw.retain { r => r.name != name }
+    p.raw.push(Raw { name: name.clone(), w, h, rgba })
+}
+pub fn Pictures.drop_raw(mut p: Pictures, name: str) {
+    p.raw.retain { r => r.name != name }
+    let _ = p.sizes.remove(name)
+}
+
+priv fn path_of(src: str) -> str { if src.starts_with("file://") { src[7..src.len()].clone() } else { src.clone() } }
+priv fn is_svg(path: str) -> bool { path.ends_with(".svg") }
+
+/// Cuánto mide el original, sin decodificarlo. (0, 0) si no se puede leer.
+pub fn Pictures.size(mut p: Pictures, src: str) -> (u32, u32) needs { std.sys.Fs } {
+    if p.sizes.get_cloned(src) is .Some(s) { return s }
+    let path = path_of(src)
+    let data = std.sys.Fs.read(path) ?? []
+    // Un archivo que todavía no existe se vuelve a intentar la próxima vez.
+    if data.len() == 0 { return (0, 0) }
+    let none: (u32, u32) = (0, 0)
+    let out = if is_svg(path) { svg_size(data) ?? none } else { raster_size(data) ?? none }
+    p.sizes.insert(src.clone(), out)
+    out
+}
+priv fn svg_size(data: [u8]) -> (u32, u32) fails { svg.Error } {
+    let vp = svg.probe_svg_viewport(data, 0, 0)?
+    (vp.width.to_u32(), vp.height.to_u32())
+}
+priv fn raster_size(data: [u8]) -> (u32, u32) fails { image.Error } {
+    let head = image.inspect(data, image.Caps.default())?
+    (head.w, head.h)
+}
+
+/// Deja lista la imagen para dibujarla. Devuelve su clave, o 0 si no se pudo leer.
+pub fn Pictures.ensure(mut p: Pictures, src: str, w: i32, h: i32, cover: bool, radius: i32) -> u64 needs { std.sys.Fs } {
+    if w <= 0 || h <= 0 || src.len() == 0 { return 0 }
+    let k = key(src, w, h, cover, radius)
+    for q in p.ready { if q.key == k { return k } }
+    if p.broken.contains(k) { return 0 }
+    let made: Option<Picture> = try p.make(k, src, w, h, cover, radius)
+    if move made is .Some(pic) {
+        p.ready.push(pic)
+        return k
+    }
+    p.broken.push(k)
+    0
+}
+
+priv fn Pictures.find_raw(p: Pictures, name: str) -> Option<u64> {
+    for i in 0..p.raw.len() { if p.raw[i].name == name { return .Some(i) } }
+    .None
+}
+
+priv fn Pictures.make(p: Pictures, k: u64, src: str, w: i32, h: i32, cover: bool, radius: i32) -> Picture needs { std.sys.Fs } fails { std.sys.IoError, svg.Error, image.Error } {
+    let full = p.decode(src, w, h, cover)?
+    let (fw, fh) = fit(full.w.to_i32(), full.h.to_i32(), w, h, cover)
+    let same = full.w.to_i32() == fw && full.h.to_i32() == fh
+    let small = if same { full } else { image.resample(full, fw.to_u32(), fh.to_u32(), .Lanczos)? }
+    pack(k, small, w, h, radius)
+}
+
+priv fn Pictures.decode(p: Pictures, src: str, w: i32, h: i32, cover: bool) -> image.Image needs { std.sys.Fs } fails { std.sys.IoError, svg.Error, image.Error } {
+    if p.find_raw(src) is .Some(i) {
+        return image.Image { w: p.raw[i].w, h: p.raw[i].h, pixels: p.raw[i].rgba.clone() }
+    }
+    let path = path_of(src)
+    let data = std.sys.Fs.read(path)?
+    if !is_svg(path) { return image.decode(data, image.Caps.default())? }
+    // Un SVG se dibuja directo al tamaño pedido.
+    let vp = svg.probe_svg_viewport(data, 0, 0)?
+    let (fw, fh) = fit(vp.width.to_i32(), vp.height.to_i32(), w, h, cover)
+    let s = svg.render(data, fw.to_u64(), fh.to_u64())?
+    image.Image { w: s.width.to_u32(), h: s.height.to_u32(), pixels: s.pixels }
+}
+
+/// Tamaño al que hay que llevar la imagen para que entre en `w` por `h`, o para que lo tape.
+priv fn fit(iw: i32, ih: i32, w: i32, h: i32, cover: bool) -> (i32, i32) {
+    let kx = w.to_f32() / std.num.max(iw, 1).to_f32()
+    let ky = h.to_f32() / std.num.max(ih, 1).to_f32()
+    let k = if cover { std.num.max(kx, ky) } else { std.num.min(kx, ky) }
+    (std.num.max((iw.to_f32() * k + 0.5).to_i32(), 1), std.num.max((ih.to_f32() * k + 0.5).to_i32(), 1))
+}
+
+/// Centra, premultiplica y redondea las esquinas.
+priv fn pack(key: u64, img: image.Image, w: i32, h: i32, radius: i32) -> Picture {
+    let px = Vec.filled<u32>(w.to_u64() * h.to_u64(), 0)
+    let iw = img.w.to_i32()
+    let ih = img.h.to_i32()
+    let ox = (w - iw) / 2
+    let oy = (h - ih) / 2
+    for y in std.num.max(oy, 0)..std.num.min(oy + ih, h) {
+        for x in std.num.max(ox, 0)..std.num.min(ox + iw, w) {
+            let at = (((y - oy) * iw + (x - ox)) * 4).to_u64()
+            let a = img.pixels[at + 3].to_u32()
+            let c = (a << 24) | (img.pixels[at].to_u32() << 16) | (img.pixels[at + 1].to_u32() << 8) | img.pixels[at + 2].to_u32()
+            px[(y * w + x).to_u64()] = bs.paint.premul(c)
+        }
+    }
+    if radius > 0 { bs.paint.round_corners(mut px, w, h, radius.to_f32()) }
+    Picture { key, w, h, px }
+}
+
+pub fn Pictures.get(p: Pictures, k: u64) -> Option<u64> {
+    for i in 0..p.ready.len() { if p.ready[i].key == k { return .Some(i) } }
+    .None
+}
+pub fn Pictures.at(p: Pictures, i: u64) -> view Picture { p.ready[i] }
+
+/// Suelta lo que ninguna ventana muestra. `used` son las claves que siguen en pantalla.
+pub fn Pictures.keep(mut p: Pictures, used: Vec<u64>) {
+    let spare: u64 = 0
+    for q in mut p.ready {
+        q.used = used.contains(q.key)
+        if !q.used { spare += q.px.len() * 4 }
+    }
+    if spare > SPARE_BYTES { p.ready.retain { q => q.used } }
+}
+
+pub fn Pictures.bytes(p: Pictures) -> u64 {
+    let n: u64 = 0
+    for q in p.ready { n += q.px.len() * 4 }
+    for r in p.raw { n += r.rgba.len() }
+    n
+}
