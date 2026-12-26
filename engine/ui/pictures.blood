@@ -151,6 +151,15 @@ priv fn Pictures.make(p: Pictures, k: u64, src: str, w: i32, h: i32, cover: bool
     pack(k, small, w, h, radius)
 }
 
+/// The whole image, shrunk so that its longest side measures `side`.
+pub fn Pictures.small(p: Pictures, src: str, side: i32) -> Option<image.Image> needs { std.sys.Fs } {
+    try {
+        let full = p.decode(src, side, side, false)?
+        let (w, h) = fit(full.w.to_i32(), full.h.to_i32(), side, side, false)
+        if full.w.to_i32() <= w { full } else { image.resample(full, w.to_u32(), h.to_u32(), .Lanczos)? }
+    }
+}
+
 priv fn Pictures.decode(p: Pictures, src: str, w: i32, h: i32, cover: bool) -> image.Image needs { std.sys.Fs } fails { std.sys.IoError, svg.Error, image.Error } {
     if p.find_raw(src) is .Some(i) {
         return image.Image { w: p.raw[i].w, h: p.raw[i].h, pixels: p.raw[i].rgba.clone() }

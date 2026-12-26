@@ -181,13 +181,52 @@ local function store(service)
   return values, cells, cell, set
 end
 
-function state(init)
+-- `hook` runs on every write, for what is stored.
+local function make_state(init, hook)
   local values, _, cell, set = store(nil)
   for k, v in pairs(init or {}) do values[k] = v end
   return setmetatable({}, {
     __index = function(_, k) if owner then read(cell(k)) end; return values[k] end,
-    __newindex = function(_, k, v) set(k, v) end,
-  })
+    __newindex = function(_, k, v) set(k, v); if hook then hook() end end,
+  }), values
+end
+function state(init) return make_state(init) end
+
+-- keep("name", { page = 1 }): a state that survives reading the config again, but not closing the program.
+local keeps = {}
+local function with(defaults, saved)
+  local out = {}
+  for k, v in pairs(defaults or {}) do out[k] = v end
+  for k, v in pairs(type(saved) == "table" and saved or {}) do out[k] = v end
+  return out
+end
+function keep(name, defaults)
+  local s, values = make_state(with(defaults, __kept and __kept[name]))
+  keeps[name] = values
+  return s
+end
+
+-- persist("name", { volume = 50 }): a state that is stored in a file, and starts as it was left.
+local persists = {}
+function persist(name, defaults)
+  local path = name:sub(1, 1) == "/" and name or paths.state .. "/" .. name .. ".json"
+  local p = { path = path, last = -1000 }
+  local s
+  s, p.values = make_state(with(defaults, json.decode(__read(path) or "")), function()
+    if p.wait then return end
+    -- What a function changes at once is written once, and what changes all the time, twice per second.
+    p.wait = timer(math.max(1, 500 - (__clock() - p.last)), function()
+      p.wait, p.last = nil, __clock()
+      effect { op = "file_write", path = path, text = __json_text(p.values), whole = true }
+    end)
+  end)
+  persists[#persists + 1] = p
+  return s
+end
+function __leave()
+  local files = {}
+  for _, p in ipairs(persists) do if p.wait then files[#files + 1] = { path = p.path, text = __json_text(p.values) } end end
+  return { kept = keeps, files = files }
 end
 
 -- A service lives in Blood. Reading a value inside a view or a `watch` starts it; when
@@ -486,6 +525,12 @@ end
 local app_methods, app_states = {}, {}
 function app_window(spec)
   local now = state { focused = false, maximized = false, fullscreen = false, width = 0, height = 0, open = false }
+  if spec.name and spec.visible == nil then
+    -- One that is open stays open when the config is read again.
+    local before = keep("app_window:" .. spec.name, { open = false })
+    now.open = before.open
+    watch(function() return now.open end, function(on) before.open = on end)
+  end
   local self = setmetatable({}, { __index = function(_, k) return app_methods[k] or now[k] end,
     __newindex = function(_, k) error("app_window." .. tostring(k) .. " is read-only", 2) end })
   if spec.visible == nil then
@@ -833,12 +878,34 @@ end
 
 env = setmetatable({}, { __index = function(_, k) return __env[k] end })
 __env = {}
+-- Where things go. The last three are created with the first file written there.
+local function under(var, default) return function() return (env[var] or (env.HOME or "") .. default) .. "/bloodshell" end end
+local places = {
+  config = function() return __config end, runtime = function() return env.XDG_RUNTIME_DIR end,
+  state = under("XDG_STATE_HOME", "/.local/state"), cache = under("XDG_CACHE_HOME", "/.cache"), data = under("XDG_DATA_HOME", "/.local/share"),
+}
+paths = setmetatable({}, { __index = function(_, k) return places[k] and places[k]() end })
+
+function reload() effect { op = "reload" } end
+function quit() effect { op = "quit" } end
 
 local ipc_groups = {}
 ipc = {}
 function ipc.on(group, name, f)
   ipc_groups[group] = ipc_groups[group] or {}
   ipc_groups[group][name] = f
+end
+-- For whoever is waiting with `bloodshell ipc wait` or `listen`.
+function ipc.emit(group, event, ...)
+  local words = {}
+  for i = 1, select("#", ...) do words[i] = tostring((select(i, ...))) end
+  effect { op = "emit", topic = group .. " " .. event, text = table.concat(words, "\t") }
+end
+function __ipc_list()
+  local out = {}
+  for group, all in pairs(ipc_groups) do for name in pairs(all) do out[#out + 1] = group .. " " .. name end end
+  table.sort(out)
+  return table.concat(out, "\n")
 end
 function __ipc(group, name, ...)
   local g = ipc_groups[group]
@@ -864,7 +931,16 @@ function Job:close() if self.running then effect { op = "job_write", id = self.i
 function Job:signal(n) if self.running then effect { op = "job_signal", id = self.id, signal = n or 15 } end end
 
 -- spawn { cmd = { ... } or "shell line", on_line = f(line), on_exit = f(output, code, errors),
---         input = "text", stdin = true }
+--         input = "text", stdin = true, dir = "/folder", env = { NAME = "value" }, clear_env = true }
+local function command(spec)
+  if not (spec.dir or spec.env or spec.clear_env) then return spec.cmd end
+  local out = { "env" }
+  if spec.clear_env then out[2] = "-i" end
+  if spec.dir then out[#out + 1] = "--chdir=" .. spec.dir end
+  for k, v in pairs(spec.env or {}) do out[#out + 1] = k .. "=" .. tostring(v) end
+  for _, a in ipairs(type(spec.cmd) == "table" and spec.cmd or { "sh", "-c", spec.cmd }) do out[#out + 1] = a end
+  return out
+end
 function spawn(spec)
   local job = setmetatable({ id = next_job, running = true }, Job)
   next_job = next_job + 1
@@ -876,7 +952,7 @@ function spawn(spec)
       if spec.on_exit then spec.on_exit(out, code, err) end
     end)
   end
-  effect { op = "spawn", id = job.id, cmd = spec.cmd, input = spec.input, stdin = spec.stdin, on_line = line, on_exit = exit or 0 }
+  effect { op = "spawn", id = job.id, cmd = command(spec), input = spec.input, stdin = spec.stdin, on_line = line, on_exit = exit or 0 }
   return job
 end
 
@@ -885,6 +961,66 @@ function exec(cmd, f)
   if f then return spawn { cmd = cmd, on_exit = f } end
   effect { op = "spawn", id = next_job, cmd = cmd }
   next_job = next_job + 1
+end
+
+-- image_colors("/path.png", 5, f({ "#aabbcc", ... })): the colors that stand out, the most common first.
+function image_colors(path, n, f)
+  spawn { cmd = { "/proc/self/exe", "image-colors", tostring(n), path }, on_exit = function(out)
+    local list = {}
+    for c in out:gmatch("#%x+") do list[#list + 1] = c end
+    f(list)
+  end }
+end
+
+-- socket { path, on_open = f(self), on_line = f(line, self), on_close = f(self) }
+local Socket, next_socket, sockets = {}, 1, {}
+function Socket:write(bytes) effect { op = "socket_write", id = sockets[self].id, bytes = bytes } end
+function Socket:close()
+  local me = sockets[self]
+  if not me.handler then return end
+  effect { op = "socket_close", id = me.id }
+  release(me.handler)
+  me.handler, me.now.connected = nil, false
+end
+local function connection(id, spec)
+  local me = { id = id, now = state { connected = false } }
+  local self = setmetatable({}, { __index = function(_, k) return Socket[k] or me.now[k] end })
+  sockets[self] = me
+  me.handler = outside(function(what, line)
+    if what == "line" then
+      if spec.on_line then spec.on_line(line, self) end
+    elseif what == "open" then
+      me.now.connected = true
+      if spec.on_open then spec.on_open(self) end
+    else
+      me.now.connected = false
+      release(me.handler)
+      if spec.on_close then spec.on_close(self) end
+      effect { op = "socket_close", id = id }
+      me.id, me.handler = 0, nil
+    end
+  end)
+  return self, me
+end
+function socket(spec)
+  local self, me = connection(next_socket, spec)
+  next_socket = next_socket + 1
+  effect { op = "socket", id = me.id, path = spec.path, handler = me.handler }
+  return self
+end
+
+-- socket_server { path, on_open, on_line, on_close }: the same functions, for each one that connects.
+function socket_server(spec)
+  local id = next_socket
+  next_socket = id + 1
+  local handler = outside(function(who)
+    local self, me = connection(who, spec)
+    effect { op = "socket_adopt", id = who, handler = me.handler }
+    me.now.connected = true
+    if spec.on_open then spec.on_open(self) end
+  end)
+  effect { op = "socket_server", id = id, path = spec.path, handler = handler }
+  return { stop = function() release(handler); effect { op = "socket_close", id = id } end }
 end
 
 -- idle { after = 300, run = f(idle) }: `run` hears when nobody has touched anything for that many seconds, and
@@ -965,7 +1101,7 @@ hypr = service("hypr", { "dispatch", "query" }, { available = false, monitors = 
 -- What Hyprland, Sway and niri have in common.
 wm = service("wm", { "focus_workspace" }, { kind = "", workspaces = {}, monitors = {}, window = { title = "", app = "" } })
 
-json = { decode = function(text) return __json(text) end }
+json = { decode = function(text) return __json(text) end, encode = function(value) return __json_text(value) end }
 
 -- Several services under one name: each field starts only the part that measures it.
 -- `parts` says which fields each one has, with its initial value; Blood knows it as "name.part".

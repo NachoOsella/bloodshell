@@ -51,9 +51,9 @@ pub fn Handlers.any_pointer(h: Handlers) -> bool {
     (h.click | h.right | h.middle | h.wheel | h.hover | h.drag | h.move_) != 0
 }
 
-/// How an animation advances.
+/// How an animation advances. The last one is a curve with two control points, as in CSS.
 @derive(Copy, Eq, std.Show)
-pub enum Ease { Out, In, Linear }
+pub enum Ease { Out, In, InOut, Linear, OutBack, InBack, OutElastic, OutBounce, Bezier(f32, f32, f32, f32) }
 
 /// A loose shape of a `canvas`. `p` holds its measures: x, y, width and height of a rectangle; the
 /// two ends of a line; center, radius, starting and ending angle of an arc, in turns; the steps of a

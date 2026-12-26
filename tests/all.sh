@@ -19,6 +19,6 @@ one() {
 }
 export -f one
 rc=0
-printf '%s\n' open-close dbus lock system audio apps clipboard windows wm popups placement app-window session preview preview-hyprland preview-turned brightness keyboard | xargs -P4 -I{} bash -c 'one {}' || rc=1
+printf '%s\n' open-close dbus lock system audio apps clipboard windows wm popups placement app-window session lua preview preview-hyprland preview-turned brightness keyboard | xargs -P4 -I{} bash -c 'one {}' || rc=1
 if [[ $# -gt 0 ]]; then tests/config/run.sh "$1" || rc=1; fi
 exit $rc

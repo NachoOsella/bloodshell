@@ -39,7 +39,7 @@ def listed(text):
 
 
 # ---------------------------------------------------------------- nodes and widgets
-body = convert[convert.index("priv fn set("):convert.index("pub fn num_at")]
+body = convert[convert.index("priv fn set("):convert.index("pub fn hex")]
 props = {n for names in re.findall(r'^        ((?:"\w+"(?: \| )?)+) =>', body, re.M) for n in re.findall(r"\w+", names)} - {"t", "id"}
 widgets = sections("widgets")
 common = listed(read("docs/api/nodes.md"))
@@ -126,7 +126,7 @@ for name in set(found) & set(real):
     problems.extend(f"{name}: the field `{n}` is missing" for n in sorted(inner.get(name, set()) - words))
 
 # ---------------------------------------------------------------- standalone functions
-functions = set(re.findall(r"^function ([a-z]\w*(?:\.\w+)?)\(", lua, re.M)) | {"json.decode"}
+functions = set(re.findall(r"^function ([a-z]\w*(?:\.\w+)?)\(", lua, re.M)) | {"json.decode", "json.encode"}
 functions -= {n for n in functions if n.split(".")[0] in {"methods_of"}} | {"same"} | set(widgets) | set(sections("windows"))
 documented = listed(read("docs/api/state.md")) | listed(read("docs/api/basics.md"))
 compare("state.md and basics.md", documented, functions | {"component", "env.HOME"})

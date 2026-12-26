@@ -125,9 +125,11 @@ Each choice, with what was measured to make it, is in [decisions](docs/decisions
 | `bloodshell run [folder]` | Runs the config. Without a folder, `~/.config/bloodshell`. |
 | `bloodshell check [folder]` | Tests the config without opening windows. |
 | `bloodshell reload` | Reads it again. |
-| `bloodshell ipc call <group> <function>` | Calls a function of the config, for example from a shortcut. |
+| `bloodshell ipc call <group> <function>` | Calls a function of the config, for example from a shortcut. `ipc list` shows them all. |
+| `bloodshell ipc listen <group> <event>` | Writes what the config reports with `ipc.emit`. |
 | `bloodshell inspect` | The tree of each window, with measurements. |
 | `bloodshell stats` | Frames, pixels, memory and Lua time per window. |
+| `bloodshell quit` | Closes it. |
 
 ## Compatibility
 

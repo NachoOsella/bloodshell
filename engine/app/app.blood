@@ -54,6 +54,9 @@ pub struct App {
     /// Surfaces that get the compositor's own shortcuts too.
     deaf: Vec<u32>
     lives: Vec<Live>
+    sockets: bs.sockets.Sockets
+    /// The next reload happens even if the files are the same.
+    insist: bool
     /// The config asked that the screen not turn off.
     awake: bool
     /// The compositor asked for a frame since the last turn.
@@ -64,6 +67,8 @@ pub struct App {
     /// Last error, so it is not repeated on every frame.
     last_error: str
     quit: bool
+    /// The compositor closed the connection.
+    lost: bool
     /// Windows that can be freed now.
     gone: Vec<str>
 }
@@ -73,19 +78,12 @@ priv const RELOAD_WAIT: u64 = 60_000_000
 
 pub fn log(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("bloodshell: $line") }
 
-/// Variables the config can read with `env`.
-priv fn environment() -> Vec<(str, str)> needs { std.sys.Env } {
-    let vars: Vec<(str, str)> = []
-    for name in ["HOME", "USER", "LANG", "PATH", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_STATE_HOME", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "XDG_CURRENT_DESKTOP", "BENCH_HZ"] {
-        if std.sys.Env.var(name) is .Some(v) { vars.push((name.clone(), v)) }
-    }
-    vars
-}
 
 /// A Lua machine with the config already run.
-pub fn start(c: bs.config.Config) -> bs.runtime.Runtime needs { std.sys.Clock, std.sys.Env, std.sys.Fs } fails { lua.Error } {
+pub fn start(c: bs.config.Config, kept: lua.Value) -> bs.runtime.Runtime needs { std.sys.Clock, std.sys.Env, std.sys.Fs } fails { lua.Error } {
     let rt = bs.runtime.Runtime.new("monospace")?
-    rt.set_env(environment())?
+    rt.set_env(std.sys.Env.vars(), c.dir)?
+    rt.set_kept(kept)?
     rt.load(c.modules, c.main)?
     rt
 }
@@ -214,7 +212,7 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
         },
         "animate" => a.tweens.push(Tween {
             id, start: std.sys.Clock.now(), ms: std.num.max(bs.convert.field_num(e, "ms", 0.0), 1.0).to_f64(),
-            ease: match bs.convert.field_text(e, "ease") { "in" => .In, "linear" => .Linear, _ => .Out },
+            ease: if bs.convert.field(e, "ease") is .Some(v) { bs.convert.ease(v) } else { .Out },
         }),
         "animate_stop" => a.tweens.retain { t => t.id != id },
         "timer_stop" => a.timers.retain { t => t.id != id },
@@ -233,8 +231,16 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
         "file_read" => a.news.call(handler, [read_file(path)]),
         "file_write" => {
             let bytes = if bs.convert.field(e, "text") is .Some(v) { bs.convert.bytes(v).to_vec() } else { [] }
-            try { std.sys.Fs.write(path, bytes)? } catch { std.sys.IoError { .. } => a.report("could not write $path") }
+            if !write_file(path, bytes, bs.convert.field_true(e, "whole")) { a.report("could not write $path") }
         },
+        "socket" => a.sockets.open(mut a.poll, id, path, handler, mut a.news),
+        "socket_server" => if !a.sockets.serve(mut a.poll, id, path, handler) { log("could not serve $path: another program does, or it cannot be created") },
+        "socket_adopt" => a.sockets.adopt(mut a.poll, id, handler),
+        "socket_write" => if bs.convert.field(e, "bytes") is .Some(v) { a.sockets.write(mut a.poll, id, bs.convert.bytes(v)) },
+        "socket_close" => a.sockets.drop(mut a.poll, id),
+        "emit" => a.ipc.emit(mut a.poll, bs.convert.field_text(e, "topic"), bs.convert.field_text(e, "text")),
+        "reload" => a.reload_soon(),
+        "quit" => a.leave_now(),
         "file_watch" => {
             a.files.add(mut a.poll, path, false, handler)
             a.watched.push((handler, path.clone()))
@@ -252,6 +258,23 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
 
 priv fn read_file(path: str) -> lua.Value needs { std.sys.Fs } {
     try { .Str(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .Nil }
+}
+
+/// Creates the folder if it is missing. `whole`: nobody can read it half written.
+priv fn write_file(path: str, bytes: Vec<u8>, whole: bool) -> bool needs { std.sys.Fs } {
+    for _try in 0..2 {
+        let ok = try {
+            if whole { std.sys.Fs.write_atomic(path, bytes)? } else { std.sys.Fs.write(path, bytes)? }
+            true
+        } catch { std.sys.IoError { .. } => false }
+        if ok { return true }
+        let at: u64 = 1
+        while at < path.len() {
+            if path.byte(at) == '/' { std.sys.Fs.create_dir(path[0..at].clone()) ?? () }
+            at += 1
+        }
+    }
+    false
 }
 
 /// Distributes what a Lua turn returned among the windows.
@@ -287,14 +310,37 @@ priv fn App.flush(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock
     a.rt.tidy()
 }
 
+/// Ends the program. With the session locked it stays: without it nobody could unlock.
+pub fn App.leave_now(mut a: App) needs { std.sys.Stdio } {
+    if a.lock.on { log("the session is locked: not closing") } else { a.quit = true }
+}
+
+/// The next turn reads the config again, even if it did not change.
+pub fn App.reload_soon(mut a: App) needs { std.sys.Clock } {
+    a.insist = true
+    a.reload_at = .Some(std.sys.Clock.now() + RELOAD_WAIT)
+}
+
+/// Writes what `persist` had pending and returns what `keep` leaves for the next config.
+priv fn App.leave(mut a: App) -> lua.Value needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let out = a.call("__leave", [])
+    if bs.convert.field(out, "files") is .Some(files) {
+        for f in bs.value.items(files) { let _ = write_file(bs.convert.field_text(f, "path"), std.bytes.of_str(bs.convert.field_text(f, "text")), true) }
+    }
+    if bs.convert.field(out, "kept") is .Some(v) { return v.to_owned() }
+    .Nil
+}
+
 /// Reads the config again. If the new one fails at any step, the current one keeps running.
 priv fn App.reload(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
     let .Some(next) = bs.config.read(a.config.dir) else { return a.report("could not read ${a.config.dir}/init.lua") }
-    if next.same(a.config) && a.last_error.len() == 0 { return }
+    if next.same(a.config) && a.last_error.len() == 0 && !a.insist { return }
+    a.insist = false
     let known = bs.value.News.new()
     a.hub.snapshot(mut known)
     a.lock.publish(mut known)
-    let rt: bs.runtime.Runtime = start(next) catch { e => return a.report(e.message) }
+    let kept = a.leave()
+    let rt: bs.runtime.Runtime = start(next, kept) catch { e => return a.report(e.message) }
     let turn: bs.runtime.Turn = try {
         let _ = rt.call("__monitors", [monitors(a.outputs)])?
         for v in known.values { let _ = rt.call("__set_service", [bs.value.s(v.0), bs.value.obj(v.1.clone())])? }
@@ -309,6 +355,7 @@ priv fn App.reload(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Cloc
     a.awake = false
     a.captures.clear()
     bs.native.Wl.session_clear()
+    a.sockets.clear(mut a.poll)
     a.tweens.clear()
     for w in a.watched { a.files.remove(w.0) }
     a.watched.clear()
@@ -486,11 +533,13 @@ priv fn App.sleep(a: App) -> Option<u64> needs { std.sys.Clock } {
 
 priv fn App.wake(mut a: App, w: bs.poll.Wake) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
     match w.owner {
-        .Wayland => if bs.native.Wl.pump() < 0 { a.quit = true },
+        .Wayland => if bs.native.Wl.pump() < 0 { a.lost = true },
         .Ipc => a.ipc.accept(mut a.poll),
         .IpcClient => if a.ipc.ready(mut a.poll, w.id) is .Some(r) { a.answer(r) },
         .Proc => a.procs.ready(mut a.poll, w.id, mut a.news),
         .Lock => a.lock_heard(w.fd),
+        .Socket => a.sockets.ready(mut a.poll, w.id, mut a.news),
+        .SocketDoor => a.sockets.accept(w.id, mut a.news),
         .Files => for target in a.files.ready() {
             if target == 0 {
                 a.reload_at = .Some(std.sys.Clock.now() + RELOAD_WAIT)
@@ -523,16 +572,16 @@ pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, 
     let a = App {
         rt: bs.runtime.Runtime.new("monospace")?, config, poll, ipc, fonts: bs.text.Cache.new(), windows: [], outputs: [],
         pictures: bs.pictures.Pictures.new(), hub: bs.hub.Hub.new(), procs: bs.procs.Procs.new(), files: bs.files.Files.new(), news: bs.value.News.new(),
-        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, gone: [],
+        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], sockets: bs.sockets.Sockets.new(), insist: false, awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, lost: false, gone: [],
     }
     // A broken config at startup does not close the program: it shows the error and waits for a fix.
-    a.rt = start(a.config) catch { e => {
+    a.rt = start(a.config, .Nil) catch { e => {
         a.report(e.message)
         bs.runtime.Runtime.new("monospace")?
     } }
     a.watch_config()
     let _ = bs.native.Wl.pump()
-    while !a.quit {
+    while !a.quit && !a.lost {
         let ev = bs.native.Event {}
         while bs.native.Wl.next(mut ev) != 0 { a.event(ev) }
         if a.outputs_changed {
@@ -563,6 +612,8 @@ pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, 
         a.again = false
         for w in a.poll.wait(nap)? { a.wake(w) }
     }
+    let _ = a.leave()
+    if a.quit { return 0 }
     log("the connection to the compositor was closed")
     1
 }

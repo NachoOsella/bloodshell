@@ -1,7 +1,7 @@
 /// The few Blood functions that Lua can call and that answer right away.
 namespace bs.host
 
-pub const NAMES: [str; 8] = ["__clock", "__time", "__date", "__epoch", "__json", "__image_size", "__icon_folders", "__icon"]
+pub const NAMES: [str; 10] = ["__clock", "__time", "__date", "__epoch", "__json", "__image_size", "__icon_folders", "__icon", "__read", "__json_text"]
 
 pub layer Natives: lua.Host needs { std.sys.Clock, std.sys.Fs } {
     fn call(name: str, args: [lua.Value]) -> Vec<lua.Value> fails { lua.Error } {
@@ -20,6 +20,13 @@ pub layer Natives: lua.Host needs { std.sys.Clock, std.sys.Fs } {
             },
             "__icon_folders" => [bs.value.s(bs.icons.folders(bs.convert.text_at(args, 0), bs.convert.text_at(args, 1), bs.convert.text_at(args, 2)))],
             "__icon" => [bs.value.s(bs.icons.find(bs.convert.text_at(args, 0), bs.convert.text_at(args, 1)))],
+            // The text of a file, or nil. Only for what has to be known before the config goes on.
+            "__read" => [try { .Str(std.sys.Fs.read(bs.convert.text_at(args, 0))?) } catch { std.sys.IoError { .. } => .Nil }],
+            "__json_text" => {
+                let out = ""
+                if args.len() > 0 { bs.value.to_json(args[0], 0, mut out) }
+                [bs.value.s(out)]
+            },
             _ => [],
         }
     }

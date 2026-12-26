@@ -29,11 +29,16 @@ pub fn Runtime.new(family: str) -> Runtime needs { std.sys.Clock, std.sys.Fs } f
     Runtime { vm, calls: 0, live: 0, stirred: true, ctx: bs.convert.Ctx { parts: Map.new(), family: family.clone(), size: 14.0, color: 0xffffffff, problems: [] } }
 }
 
-pub fn Runtime.set_env(mut r: Runtime, vars: Vec<(str, str)>) fails { lua.Error } {
+/// `dir` is the folder of the config.
+pub fn Runtime.set_env(mut r: Runtime, vars: Vec<(str, str)>, dir: str) fails { lua.Error } {
+    r.vm.set_global("__config", lua.Value.from_str(dir))?
     let t: Vec<lua.Entry> = []
     for v in vars { t.push(lua.Entry { key: lua.Value.from_str(v.0), value: lua.Value.from_str(v.1) }) }
     r.vm.set_global("__env", .Table(t))?
 }
+
+/// What the previous config left for this one.
+pub fn Runtime.set_kept(mut r: Runtime, v: lua.Value) fails { lua.Error } { r.vm.set_global("__kept", v)? }
 
 pub fn Runtime.load(mut r: Runtime, modules: [Module], main: str) needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
     provide { bs.host.Natives } {

@@ -1,0 +1,105 @@
+/// Unix sockets the config opens or serves, by lines.
+namespace bs.sockets
+
+priv struct Link { id: u32, handler: u32, stream: bs.poll.Stream, watching_write: bool }
+@derive(Copy)
+priv struct Door { id: u32, handler: u32, fd: i32 }
+pub struct Sockets { priv links: Vec<Link>, priv doors: Vec<Door>, priv next: u32 }
+
+/// Lua numbers the ones it opens from 1; the ones that arrive start here. It has to fit in an f32.
+priv const ARRIVED: u32 = 1 << 20
+/// What a program that does not read, or never ends its line, can pile up.
+priv const MAX_WAITING: u64 = 16_777_216
+
+pub fn Sockets.new() -> Sockets { Sockets { links: [], doors: [], next: ARRIVED } }
+
+pub fn Sockets.open(mut s: Sockets, mut l: bs.poll.Loop, id: u32, path: str, handler: u32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    let fd = bs.native.Sys.unix_connect(path)
+    if fd < 0 { return news.call(handler, [bs.value.s("close")]) }
+    s.links.push(Link { id, handler, stream: bs.poll.Stream.new(fd), watching_write: false })
+    l.watch(fd, .Socket, id)
+    news.call(handler, [bs.value.s("open")])
+}
+
+/// Returns false if somebody else already serves that path, or it cannot be created.
+pub fn Sockets.serve(mut s: Sockets, mut l: bs.poll.Loop, id: u32, path: str, handler: u32) -> bool needs { bs.native.Sys, std.sys.Poll } {
+    let fd = bs.native.Sys.unix_listen(path)
+    if fd < 0 { return false }
+    s.doors.push(Door { id, handler, fd })
+    l.watch(fd, .SocketDoor, id)
+    true
+}
+
+/// Somebody arrived: Lua answers with `adopt`, and until then what they say waits.
+pub fn Sockets.accept(mut s: Sockets, id: u32, mut news: bs.value.News) needs { bs.native.Sys } {
+    for d in s.doors {
+        if d.id != id { continue }
+        let fd = bs.native.Sys.accept(d.fd)
+        if fd < 0 { return }
+        s.next += 1
+        s.links.push(Link { id: s.next, handler: 0, stream: bs.poll.Stream.new(fd), watching_write: false })
+        news.call(d.handler, [.Num(s.next.to_f64())])
+    }
+}
+pub fn Sockets.adopt(mut s: Sockets, mut l: bs.poll.Loop, id: u32, handler: u32) needs { std.sys.Poll } {
+    for k in mut s.links {
+        if k.id != id { continue }
+        k.handler = handler
+        l.watch(k.stream.fd, .Socket, id)
+    }
+}
+
+pub fn Sockets.ready(mut s: Sockets, mut l: bs.poll.Loop, id: u32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    for k in mut s.links {
+        if k.id != id { continue }
+        let open = k.stream.fill()
+        for line in k.stream.lines() { news.call(k.handler, [bs.value.s("line"), bs.value.s(line)]) }
+        if k.push(mut l) && open && k.stream.input.len() <= MAX_WAITING { continue }
+        // It is closed when Lua finishes with it: whoever only stopped talking still gets the last answers.
+        l.forget(k.stream.fd)
+        news.call(k.handler, [bs.value.s("close")])
+    }
+}
+
+priv fn Link.push(mut k: Link, mut l: bs.poll.Loop) -> bool needs { bs.native.Sys, std.sys.Poll } {
+    let alive = k.stream.push()
+    if alive && k.stream.pending() != k.watching_write {
+        k.watching_write = k.stream.pending()
+        l.want_write(k.stream.fd, .Socket, k.id, k.watching_write)
+    }
+    alive
+}
+
+/// If the other side is gone, `ready` is the one that reports it.
+pub fn Sockets.write(mut s: Sockets, mut l: bs.poll.Loop, id: u32, bytes: [u8]) needs { bs.native.Sys, std.sys.Poll } {
+    for k in mut s.links {
+        if k.id != id { continue }
+        k.stream.queue(bytes)
+        let _ = k.push(mut l)
+    }
+}
+
+/// Closes a connection or stops serving.
+pub fn Sockets.drop(mut s: Sockets, mut l: bs.poll.Loop, id: u32) needs { bs.native.Sys, std.sys.Poll } {
+    for k in mut s.links {
+        if k.id != id { continue }
+        let _ = k.stream.push()
+        l.forget(k.stream.fd)
+        bs.native.Sys.close(k.stream.fd)
+    }
+    for d in s.doors {
+        if d.id != id { continue }
+        l.forget(d.fd)
+        bs.native.Sys.close(d.fd)
+    }
+    s.links.retain { k => k.id != id }
+    s.doors.retain { d => d.id != id }
+}
+
+/// The config that asked for them is gone.
+pub fn Sockets.clear(mut s: Sockets, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    let ids: Vec<u32> = []
+    for k in s.links { ids.push(k.id) }
+    for d in s.doors { ids.push(d.id) }
+    for id in ids { s.drop(mut l, id) }
+}

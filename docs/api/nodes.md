@@ -75,7 +75,7 @@ The pointer and animations do not run Lua.
 | | |
 | --- | --- |
 | `animate` | Milliseconds that color, width, opacity, `x` and `y` changes take to arrive. |
-| `ease` | `"out"` (the usual one), `"in"` or `"linear"`. |
+| `ease` | How it advances: `"out"` (the usual one), `"in"`, `"in_out"`, `"linear"`, or `"out_back"`, `"in_back"`, `"out_elastic"` and `"out_bounce"`, which go past the end and come back. A curve of your own is written as in CSS: `{ 0.2, 0, 0, 1 }`. |
 | `enter` | Where it comes from when it appears: `{ opacity = 0, x = 0, y = -6 }`. Needs `animate`. |
 | `exit` | Where it goes when its window closes. |
 | `slide` | Milliseconds it takes to settle when a neighbor appears or leaves. |

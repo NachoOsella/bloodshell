@@ -23,9 +23,11 @@ pub enum Owner {
     Wm
     Polkit
     Lock
+    Socket
+    SocketDoor
 }
 
-priv const OWNERS: [Owner; 19] = [.Wayland, .Ipc, .IpcClient, .Files, .Clock, .Proc, .Hypr, .HyprAsk, .SystemBus, .SessionBus, .System, .Brightness, .Audio, .Apps, .Links, .Clipboard, .Wm, .Polkit, .Lock]
+priv const OWNERS: [Owner; 21] = [.Wayland, .Ipc, .IpcClient, .Files, .Clock, .Proc, .Hypr, .HyprAsk, .SystemBus, .SessionBus, .System, .Brightness, .Audio, .Apps, .Links, .Clipboard, .Wm, .Polkit, .Lock, .Socket, .SocketDoor]
 
 priv fn code(o: Owner) -> u64 {
     for i in 0..OWNERS.len() { if OWNERS[i] == o { return i } }
@@ -100,6 +102,7 @@ pub fn Stream.fill(mut s: Stream) -> bool needs { bs.native.Sys } {
 }
 
 pub fn Stream.queue(mut s: Stream, bytes: [u8]) { s.output.push_bytes(bytes) }
+pub fn Stream.owed(s: Stream) -> u64 { s.output.len() - s.sent }
 pub fn Stream.pending(s: Stream) -> bool { s.output.len() > s.sent }
 
 /// Writes what fits. Returns `false` if the other side closed.
