@@ -60,7 +60,9 @@ the old and new builds on Intel Arc, so it cannot isolate changes in the bar's o
 Reading the temperature of an NVMe drive asks the drive, and if it is saving power the read sleeps for about 48 ms. The
 control center and the system menu turn on the sensors when they open, so the only thread lost three frames there, and
 again every two seconds while they stayed open. That file is now read in a short-lived thread that answers through a pipe.
-Until it arrives, the previous temperature stays. `/proc/PID/stat` of every process is read in slices of 1 ms.
+Until it arrives, the previous temperature stays. The other sensors take 1 ms together: a menu that opens again first shows
+what they said last time, and reads them when the drive answers or on the next second. `/proc/PID/stat` of every process is
+read in slices of 1 ms, starting 60 ms after the menu asks for the list.
 
 With 2 seconds between openings, so the drive goes back to sleep, eight openings with a shortcut on the Intel Arc machine:
 
@@ -69,7 +71,30 @@ With 2 seconds between openings, so the drive goes back to sleep, eight openings
 | Control center | 41.5 → 33.4 ms | 128 → 49.4 ms |
 | System | 41.4 → 33.3 ms | 86.1 → 34.4 ms |
 
-What is left in the control center is mostly Lua building its 20 components, 4 to 9 ms, enough to miss a frame at 60 Hz.
+## Opening the control center in one frame
+
+What was left missed a frame at 60 Hz. After a couple of seconds idle the processor is at its lowest clock with cold caches,
+and the same Lua that takes 0.6 ms in a loop takes between 4 and 9. So what counts is how many instructions there are, and what
+happens before the window reaches the compositor:
+
+- **The Lua machine** builds the menu in 0.26 ms instead of 0.63 in a loop, and 1.5 instead of 3.6 after a rest. Tables of up
+  to eight entries have no hash index, calls use the arguments where they already are, and `pairs`, `type` and the like do not
+  go through vectors. The [list of changes](../vendor/lua/README.md) is with the copy. Building with `--lto full` is part of it.
+- **`bloodshell ipc`**, which is what a shortcut runs, starts in 3.8 ms instead of 8. It loaded FreeType, HarfBuzz, fontconfig and
+  what they bring, without drawing anything. Now they are opened with `dlopen` when the first font is needed.
+- **Garbage collection** ran just before sending the new window, 1 to 3 ms cold. Now it goes after drawing, and waits until a new
+  window has shown its first frame.
+- **The new window is sent before drawing the others.** The compositor's answer used to arrive 3 ms later, and now 0.5.
+
+With 1.5 seconds between openings, with a shortcut, on the same machine:
+
+| | Median, before → after | Openings in one frame, before → after |
+| --- | ---: | ---: |
+| Control center | 33.5 → 17.2 ms | 4 of 24 → 22 of 24 |
+| System | 33.2 → 17.2 ms | 4 of 12 → 10 of 12 |
+
+The ones that still take two frames are nearly always the first and the third since the bar started: the graphics driver takes 11
+to 12 ms with what it draws for the first time.
 
 ## Graphs with `--gpu`
 

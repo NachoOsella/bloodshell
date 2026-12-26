@@ -293,12 +293,14 @@ local EVENTS = {
 
 -- The node is the same table the config wrote: copying it cost more than walking it. Blood
 -- takes the children as they come, with gaps (cond and node), nested lists and texts.
+local next_function = __next_function
+__next_function = nil
 local function node(kind)
   return function(n)
     if type(n) ~= "table" then return { t = kind, n } end
     n.t = kind
-    for k, v in pairs(n) do
-      if EVENTS[k] and type(v) == "function" then n[k] = handler(v) end
+    for k, v in next_function, n do
+      if EVENTS[k] then n[k] = handler(v) end
     end
     return n
   end

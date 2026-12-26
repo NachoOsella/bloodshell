@@ -155,6 +155,12 @@ void bs_clock_set(int32_t fd, int64_t at) {
     timerfd_settime(fd, TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &t, NULL);
 }
 
+// The same clock, `ms` from now.
+void bs_clock_soon(int32_t fd, int32_t ms) {
+    struct itimerspec t = {.it_value = {.tv_sec = ms / 1000, .tv_nsec = ms % 1000 * 1000000L}};
+    timerfd_settime(fd, 0, &t, NULL);
+}
+
 // Reads a small file in a thread of its own and leaves the content in a pipe. For sensors whose read sleeps inside
 // the kernel, which `O_NONBLOCK` and epoll do not avoid in a regular file. Returns the end to read, or -1.
 typedef struct { int32_t out; char path[256]; } Later;

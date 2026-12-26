@@ -9,7 +9,14 @@ the file and line. Local changes:
 - `error(message, level)` respects the level.
 - Plain table writes skip the check for an old value when no metatable exists. Insertion reuses the
   first empty bucket found by the lookup, probing again if the table is rebuilt.
-- The prelude captures and removes the private `__same_fields` builtin. It compares plain tables within
+- Table keys are hashed with one keyed multiplication instead of SipHash; strings keep SipHash when they are interned.
+  A table with up to eight entries has no buckets and is searched in order, which counts as one step.
+- The names of metamethods and types are interned first in each VM and never collected (`NAMES`), so looking up a
+  metamethod does not hash its name.
+- Calls and returns move values on the stack instead of through vectors, and `type`, `pairs`, `ipairs`, `next` and
+  `rawget` do not allocate. `next` remembers where the last entry was. The interpreter loop keeps the frame in locals.
+- The prelude captures and removes the private `__next_function`, a `next` that skips what is not a function.
+- It does the same with the private `__same_fields` builtin. It compares plain tables within
   the VM step budget and returns control to Lua for metatables or deep nesting.
 
 The rest is the original. Its documentation follows below.

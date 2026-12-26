@@ -207,6 +207,7 @@ pub extern service Sys {
     fn clock_fd() -> i32 = "bs_clock_fd";
     fn read_later(path: [u8]) -> i32 = "bs_read_later";
     fn clock_set(fd: i32, at: i64) = "bs_clock_set";
+    fn clock_soon(fd: i32, ms: i32) = "bs_clock_soon";
     fn disk(path: [u8], mut out: [i64]) -> i32 = "bs_disk";
     fn page_size() -> i32 = "bs_page_size";
     fn uid() -> i32 = "bs_uid";
