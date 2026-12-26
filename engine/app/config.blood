@@ -11,7 +11,16 @@ pub fn read(dir: str) -> Option<Config> needs { std.sys.Fs } {
     let queue: Vec<str> = [main.clone()]
     let at: u64 = 0
     while at < queue.len() {
-        let names = wanted(queue[at])
+        let names: Vec<str> = []
+        for name in wanted(queue[at]) {
+            if !name.ends_with(".") {
+                names.push(name.clone())
+                continue
+            }
+            for f in std.sys.Fs.list("$dir/${name.replace(".", "/")}") ?? [] {
+                if f.name.ends_with(".lua") { names.push("$name${f.name[0..f.name.len() - 4]}") }
+            }
+        }
         for name in names {
             let known = false
             for m in out { if m.name == name { known = true } }
@@ -49,7 +58,8 @@ pub fn Config.dirs(c: Config) -> Vec<str> {
     out
 }
 
-/// Los nombres que aparecen en `require("nombre")`.
+/// Los nombres que aparecen en `require("nombre")`. Con `require("menus." .. x)` devuelve `menus.`, que
+/// trae la carpeta entera.
 pub fn wanted(src: str) -> Vec<str> {
     let out: Vec<str> = []
     let from: u64 = 0
@@ -62,13 +72,16 @@ pub fn wanted(src: str) -> Vec<str> {
         if q != '"' && q != '\'' { continue }
         let end = i + 1
         while end < src.len() && src.byte(end) != q { end += 1 }
-        out.push(src[i + 1..end].clone())
-        from = end
+        from = std.num.min(end + 1, src.len())
+        let name = src[i + 1..end].clone()
+        // Un nombre armado con `..` solo sirve si fija la carpeta.
+        if src[from..src.len()].trim_start().starts_with("..") && !name.ends_with(".") { continue }
+        out.push(name)
     }
     out
 }
 
 test "encuentra los módulos pedidos" {
-    let w = wanted("local a = require(\"theme\")\nlocal b = require 'bar.clock'\n-- requiere\n")
-    assert w.len() == 2 && w[0] == "theme" && w[1] == "bar.clock"
+    let w = wanted("local a = require(\"theme\")\nlocal b = require 'bar.clock'\nrequire(\"menus.\" .. x)\nrequire(\"m\" .. x)\n-- requiere\n")
+    assert w.len() == 3 && w[0] == "theme" && w[1] == "bar.clock" && w[2] == "menus."
 }

@@ -1,7 +1,7 @@
 # API de Lua
 
 La config es una carpeta con `init.lua`. `require("theme")` carga `theme.lua` de esa carpeta y
-`require("bar.clock")`, `bar/clock.lua`. Es Lua 5.1 sin `io`, `os` ni corrutinas. Al guardar se
+`require("bar.clock")`, `bar/clock.lua`; con `require("menus." .. nombre)` entra la carpeta entera. Es Lua 5.1 sin `io`, `os` ni corrutinas. Al guardar se
 recarga sola; si algo falla sigue la anterior y el error sale en pantalla con archivo y línea.
 
 ## Ventanas
