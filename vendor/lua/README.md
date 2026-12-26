@@ -1,14 +1,14 @@
-# lua (copia de Blood)
+# lua (copy of Blood)
 
-Copia de `pkg/lua` de [Blood](https://github.com/anomalyco/blood) 0.0.23, commit `cdf9f09`, con licencia
-MIT ([LICENSE](LICENSE)). La original no guarda números de línea en ejecución, y una config rota
-tiene que decir archivo y línea. Cambios propios:
+Copy of `pkg/lua` from [Blood](https://github.com/anomalyco/blood) 0.0.23, commit `cdf9f09`, under the MIT
+license ([LICENSE](LICENSE)). The original does not keep line numbers at run time, and a broken config has to report
+the file and line. Local changes:
 
-- cada instrucción guarda su línea (`Proto.lines`) y cada función, de qué archivo salió;
-- `Vm.eval_named(src, nombre)`: los errores empiezan con `nombre:línea: `;
-- `error(mensaje, nivel)` respeta el nivel.
+- each instruction keeps its line (`Proto.lines`), and each function records which file it came from;
+- `Vm.eval_named(src, name)`: errors start with `name:line: `;
+- `error(message, level)` respects the level.
 
-El resto es el original. Su documentación sigue abajo.
+The rest is the original. Its documentation follows below.
 
 # lua
 
