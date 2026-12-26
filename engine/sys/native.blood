@@ -1,7 +1,7 @@
-/// Las funciones de C que usa el motor. Cada struct copia, campo por campo, el de `csrc`.
+/// The C functions the engine uses. Each struct copies, field by field, the one in `csrc`.
 namespace bs.native
 
-/// Un evento de Wayland ya aplanado. El significado de cada campo depende de `kind` (ver `csrc/wl.c`).
+/// A Wayland event, already flattened. What each field means depends on `kind` (see `csrc/wl.c`).
 @repr(C)
 @derive(Copy)
 pub struct Event {
@@ -69,7 +69,7 @@ pub struct PopupSpec {
     pub grab: i32 = 0
 }
 
-/// En 1/64 de píxel.
+/// In 1/64 of a pixel.
 @repr(C)
 @derive(Copy)
 pub struct Metrics {
@@ -119,7 +119,7 @@ pub extern service Wl {
     fn grab_end() = "bs_grab_end";
     fn outside(layer: i32) = "bs_outside";
     fn lock() = "bs_lock";
-    /// Desbloquea la sesión. Lo llama solo `bs.app.App.lock_end`.
+    /// Unlocks the session. Only `bs.app.App.lock_end` calls it.
     fn lock_end() = "bs_lock_end";
     fn surf_lock(output: i32) -> u32 = "bs_surf_lock";
     fn capture(output: i32, path: [u8]) -> u32 = "bs_capture";
@@ -134,7 +134,7 @@ pub extern service Type {
     fn glyph_copy(font: i32, mut out: [u8]) -> i32 = "bs_glyph_copy";
 }
 
-/// Un proceso recién lanzado. Los descriptores que no se pidieron valen -1.
+/// A process that was just started. Descriptors that were not requested are -1.
 @repr(C)
 @derive(Copy)
 pub struct Child {
@@ -154,7 +154,7 @@ pub extern service Sys {
     fn kill(pid: i32, sig: i32) -> i32 = "bs_kill";
     fn read(fd: i32, mut out: [u8]) -> i32 = "bs_read";
     fn write(fd: i32, src: [u8]) -> i32 = "bs_write";
-    /// `src` queda en ceros.
+    /// `src` is left zeroed.
     fn write_secret(fd: i32, mut src: [u8]) -> i32 = "bs_write_secret";
     fn close(fd: i32) = "bs_close";
     fn unix_connect(path: [u8]) -> i32 = "bs_unix_connect";
@@ -173,24 +173,24 @@ pub extern service Sys {
     fn net_drain(fd: i32) = "bs_net_drain";
     fn net_address(name: [u8], mut out: [u8]) -> i32 = "bs_net_address";
     fn setup() = "bs_process_setup";
-    // Ver `csrc/auth.c`. Los `secret_` devuelven cuántas letras quedan.
+    // See `csrc/auth.c`. The `secret_` functions return how many letters are left.
     fn secret_type() -> i32 = "bs_secret_type";
     fn secret_erase(all: i32) -> i32 = "bs_secret_erase";
     fn secret_send(fd: i32) -> i32 = "bs_secret_send";
     fn auth_ready() -> i32 = "bs_auth_ready";
     fn auth_run(user: [u8]) -> i32 = "bs_auth_run";
-    // Ver `csrc/clipboard.c`.
+    // See `csrc/clipboard.c`.
     fn clipboard_open() -> i32 = "bs_clipboard_open";
     fn clipboard_close() -> i32 = "bs_clipboard_close";
     fn clipboard_read() -> i32 = "bs_clipboard_read";
     fn clipboard_own() -> i32 = "bs_clipboard_own";
-    // Ver `csrc/windows.c`.
+    // See `csrc/windows.c`.
     fn windows_open() -> i32 = "bs_windows_open";
     fn windows_close() = "bs_windows_close";
     fn windows_get(i: i32, mut active: [i32]) -> u32 = "bs_windows_get";
     fn windows_text(i: i32, which: i32, mut out: [u8]) -> i32 = "bs_windows_text";
     fn windows_ask(id: u32, what: i32) = "bs_windows_ask";
-    // Ver `csrc/audio.c`.
+    // See `csrc/audio.c`.
     fn audio_open() -> i32 = "bs_audio_open";
     fn audio_close() = "bs_audio_close";
     fn audio_pump() -> i32 = "bs_audio_pump";
@@ -199,7 +199,7 @@ pub extern service Sys {
     fn audio_default(which: i32, mut out: [u8]) -> i32 = "bs_audio_default";
 }
 
-/// Un nodo de PipeWire (ver `csrc/audio.c`).
+/// A PipeWire node (see `csrc/audio.c`).
 @repr(C)
 @derive(Copy)
 pub struct AudioNode {

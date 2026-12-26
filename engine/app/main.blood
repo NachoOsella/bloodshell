@@ -1,13 +1,13 @@
-/// La línea de comandos.
+/// The command line.
 namespace bs.main
 
-priv const USAGE: str = "uso:
-  bloodshell run [carpeta]                    corre la config (por defecto ~/.config/bloodshell)
-  bloodshell check [carpeta]                  prueba la config sin abrir ventanas
-  bloodshell ipc call <grupo> <función> [args]  llama a una función registrada con ipc.on
-  bloodshell stats                            cuadros, píxeles, memoria y tiempo de Lua por ventana
-  bloodshell inspect                          el árbol de cada ventana
-  bloodshell reload                           vuelve a leer la config"
+priv const USAGE: str = "usage:
+  bloodshell run [folder]                        runs the config (default ~/.config/bloodshell)
+  bloodshell check [folder]                      checks the config without opening windows
+  bloodshell ipc call <group> <function> [args]  calls a function registered with ipc.on
+  bloodshell stats                               frames, pixels, memory and Lua time per window
+  bloodshell inspect                             the tree of each window
+  bloodshell reload                              reads the config again"
 
 priv fn config_dir(args: [str]) -> str needs { std.sys.Env } {
     if args.len() > 1 { return args[1].clone() }
@@ -21,10 +21,10 @@ priv fn say(text: str) needs { std.sys.Stdio } {
     std.sys.Stdio.write_out(line) ?? ()
 }
 
-/// Corre la config entera una vez, con un monitor de mentira, y dice qué está mal.
+/// Runs the whole config once, with a fake monitor, and says what is wrong.
 priv fn check(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
     let .Some(c) = bs.config.read(dir) else {
-        std.sys.Stdio.eprintln("no se pudo leer $dir/init.lua")
+        std.sys.Stdio.eprintln("could not read $dir/init.lua")
         return 1
     }
     let problems: Vec<str> = []
@@ -42,15 +42,15 @@ priv fn check(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env, st
     } catch { lua.Error { message, .. } => problems.push(message) }
     for p in problems { std.sys.Stdio.eprintln(p) }
     if problems.len() > 0 { return 1 }
-    say("ok: init.lua y ${c.modules.len()} módulos")
+    say("ok: init.lua and ${c.modules.len()} modules")
     0
 }
 
-/// Le habla a la barra que ya corre.
+/// Talks to the bar that is already running.
 priv fn ask(args: [str]) -> u8 needs { bs.native.Sys, std.sys.Poll, std.sys.Env, std.sys.Stdio } {
     let out = try { bs.ipc.ask(bs.ipc.path(), args)? } catch { std.sys.IoError { .. } => .None }
     let .Some((ok, body)) = out else {
-        std.sys.Stdio.eprintln("no hay un bloodshell corriendo en este compositor")
+        std.sys.Stdio.eprintln("there is no bloodshell running on this compositor")
         return 1
     }
     if ok {
@@ -72,7 +72,7 @@ pub fn main() -> u8 {
                     1
                 },
                 std.sys.IoError { .. } => {
-                    bs.app.log("falló la espera de eventos")
+                    bs.app.log("waiting for events failed")
                     1
                 },
             },
@@ -81,7 +81,7 @@ pub fn main() -> u8 {
                 std.sys.Stdio.eprintln(USAGE)
                 2
             },
-            // No es para la persona: lo lanza el bloqueo de pantalla y le habla por tuberías.
+            // Not for people: the screen lock starts it and talks to it through pipes.
             "verify-password" => {
                 let user = Vec.filled<u8>(256, 0)
                 let n = bs.native.Sys.user_name(bs.native.Sys.uid().to_u32(), mut user)

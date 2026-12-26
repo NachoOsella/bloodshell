@@ -1,24 +1,24 @@
-/// La máquina de Lua con el prólogo cargado. Entra y sale por valores: Blood nunca guarda funciones.
+/// The Lua machine with the prelude loaded. Values go in and out: Blood never stores functions.
 namespace bs.runtime
 
 pub struct Runtime {
     priv vm: lua.Vm
     priv calls: u64
-    /// Memoria que quedó en uso la última vez que se juntó la basura.
+    /// Memory that was in use the last time garbage was collected.
     priv live: u64
-    /// Algo corrió desde la última vuelta. Si no, no hay nada que volver a ejecutar.
+    /// Something ran since the last turn. If not, there is nothing to run again.
     priv stirred: bool
     pub ctx: bs.convert.Ctx
 }
 
-/// Un módulo de la config: `name` es lo que recibe `require`.
+/// A config module: `name` is what `require` receives.
 pub struct Module { pub name: str, pub source: str }
 
-/// Lo que dejó una vuelta: árboles nuevos por ventana y pedidos en orden.
+/// What a turn left: new trees per window and requests in order.
 pub struct Turn {
     pub trees: Vec<(str, lua.Value)>
     pub effects: Vec<lua.Value>
-    /// Ventanas a las que les cambió algún componente.
+    /// Windows where some component changed.
     pub touched: Vec<str>
 }
 
@@ -38,7 +38,7 @@ pub fn Runtime.set_env(mut r: Runtime, vars: Vec<(str, str)>) fails { lua.Error 
 pub fn Runtime.load(mut r: Runtime, modules: [Module], main: str) needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
     provide { bs.host.Natives } {
         for m in modules {
-            // En la misma línea que el código, para que los números de línea de los errores coincidan.
+            // On the same line as the code, so the line numbers in errors match.
             let src = "__modules['${m.name}'] = { run = function() ${m.source}\nend }"
             let _ = r.vm.eval_named(src, "${m.name.replace(".", "/")}.lua")?
         }
@@ -52,13 +52,13 @@ pub fn Runtime.call(mut r: Runtime, name: str, args: [lua.Value]) -> lua.Value n
     provide { bs.host.Natives } { r.vm.call_with_host(name, args)? }
 }
 
-/// Memoria que lleva contada la máquina de Lua.
+/// Memory the Lua machine has counted.
 pub fn Runtime.bytes(r: Runtime) -> u64 { r.vm.memory() }
 
-/// Lo que la config escribió con `print`.
+/// What the config wrote with `print`.
 pub fn Runtime.printed(mut r: Runtime) -> Vec<str> { r.vm.take_output() }
 
-/// Junta la basura entre vueltas: cada tantas llamadas, o antes si ya ocupa la mitad de lo que hay en uso.
+/// Collects garbage between turns: every so many calls, or earlier if it already takes half of what is in use.
 pub fn Runtime.tidy(mut r: Runtime) {
     if r.calls >= 256 || r.vm.memory() > r.live + r.live / 2 + 262_144 { r.collect() }
 }
@@ -68,10 +68,10 @@ pub fn Runtime.collect(mut r: Runtime) {
     r.live = r.vm.memory()
 }
 
-/// Vuelve a ejecutar lo que quedó sucio.
+/// Runs again what was left dirty.
 pub fn Runtime.flush(mut r: Runtime) -> Turn needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
     if !r.stirred { return Turn { trees: [], effects: [], touched: [] } }
-    // Lo único que corta una vuelta a la mitad es un bucle infinito. Se saltea esa vista y sigue el resto.
+    // Only an infinite loop cuts a turn short. That view is skipped and the rest goes on.
     let out: lua.Value = r.call("__flush", []) catch { e => r.call("__recover", [bs.value.s(e.message)])? }
     r.stirred = false
     let turn = Turn { trees: [], effects: [], touched: [] }

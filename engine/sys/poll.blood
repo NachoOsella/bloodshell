@@ -1,7 +1,7 @@
-/// El único bucle de espera: un epoll donde cada descriptor sabe a quién pertenece.
+/// The only wait loop: an epoll where each descriptor knows whom it belongs to.
 namespace bs.poll
 
-/// Quién atiende un descriptor. `id` distingue entre varios del mismo dueño.
+/// Who handles a descriptor. `id` tells apart several of the same owner.
 @derive(Copy, Eq, Show)
 pub enum Owner {
     Wayland
@@ -47,26 +47,26 @@ pub fn Loop.new() -> Loop needs { std.sys.Poll } fails { std.sys.IoError } {
     Loop { poll: std.sys.Poll.open()?, ready: [], fds: Map.new() }
 }
 
-/// Empieza a esperar que `fd` se pueda leer. Un `fd` que epoll no acepta se ignora.
+/// Starts waiting until `fd` can be read. An `fd` that epoll does not accept is ignored.
 pub fn Loop.watch(mut l: Loop, fd: i32, owner: Owner, id: u32) needs { std.sys.Poll } {
     let t = std.sys.Token { raw: token(owner, id, fd) }
     std.sys.Poll.register(mut l.poll, fd, t, std.sys.Interest.of(.Readable)) ?? ()
 }
 
-/// Mientras quede algo por escribir, también despierta cuando se puede escribir.
+/// While anything is left to write, it also wakes up when writing is possible.
 pub fn Loop.want_write(mut l: Loop, fd: i32, owner: Owner, id: u32, on: bool) needs { std.sys.Poll } {
     let how = std.sys.Interest.of(.Readable)
     if on { how = how.with(.Writable) }
     std.sys.Poll.modify(mut l.poll, fd, std.sys.Token { raw: token(owner, id, fd) }, how) ?? ()
 }
 
-/// Hay que llamarla antes de cerrar el descriptor.
+/// It has to be called before closing the descriptor.
 pub fn Loop.forget(mut l: Loop, fd: i32) needs { std.sys.Poll } {
     if fd < 0 { return }
     std.sys.Poll.deregister(mut l.poll, fd) ?? ()
 }
 
-/// Duerme hasta que pase algo o se cumpla `timeout` en nanosegundos.
+/// Sleeps until something happens or `timeout` in nanoseconds passes.
 pub fn Loop.wait(mut l: Loop, timeout: Option<u64>) -> Vec<Wake> needs { std.sys.Poll } fails { std.sys.IoError } {
     let _ = std.sys.Poll.wait(mut l.poll, mut l.ready, timeout)?
     let out: Vec<Wake> = []
@@ -77,7 +77,7 @@ pub fn Loop.wait(mut l: Loop, timeout: Option<u64>) -> Vec<Wake> needs { std.sys
     out
 }
 
-/// Un descriptor con sus dos colas: lo que llegó y lo que falta mandar.
+/// A descriptor with its two queues: what arrived and what is still to be sent.
 pub struct Stream {
     pub fd: i32 = -1
     pub input: Vec<u8> = []
@@ -87,7 +87,7 @@ pub struct Stream {
 
 pub fn Stream.new(fd: i32) -> Stream { Stream { fd } }
 
-/// Lee todo lo que haya. Devuelve `false` si el otro lado cerró o falló.
+/// Reads everything there is. Returns `false` if the other side closed or failed.
 pub fn Stream.fill(mut s: Stream) -> bool needs { bs.native.Sys } {
     let buf = Vec.filled<u8>(16384, 0)
     for _i in 0..64 {
@@ -102,7 +102,7 @@ pub fn Stream.fill(mut s: Stream) -> bool needs { bs.native.Sys } {
 pub fn Stream.queue(mut s: Stream, bytes: [u8]) { s.output.push_bytes(bytes) }
 pub fn Stream.pending(s: Stream) -> bool { s.output.len() > s.sent }
 
-/// Escribe lo que entre. Devuelve `false` si el otro lado cerró.
+/// Writes what fits. Returns `false` if the other side closed.
 pub fn Stream.push(mut s: Stream) -> bool needs { bs.native.Sys } {
     while s.pending() {
         let n = bs.native.Sys.write(s.fd, s.output.view_of()[s.sent..s.output.len()])
@@ -115,7 +115,7 @@ pub fn Stream.push(mut s: Stream) -> bool needs { bs.native.Sys } {
     true
 }
 
-/// Saca todas las líneas completas, sin el salto.
+/// Takes out all the complete lines, without the line break.
 pub fn Stream.lines(mut s: Stream) -> Vec<str> {
     let out: Vec<str> = []
     let from: u64 = 0

@@ -1,4 +1,4 @@
-/// Lee la config del disco: `init.lua` y cada módulo que se pide con `require`.
+/// Reads the config from disk: `init.lua` and every module that is asked for with `require`.
 namespace bs.config
 
 pub struct Config { pub dir: str, pub main: str, pub modules: Vec<bs.runtime.Module> }
@@ -44,7 +44,7 @@ pub fn Config.same(a: Config, b: Config) -> bool {
     true
 }
 
-/// Las carpetas donde hay archivos de la config.
+/// The folders that hold config files.
 pub fn Config.dirs(c: Config) -> Vec<str> {
     let out: Vec<str> = [c.dir.clone()]
     for m in c.modules {
@@ -58,8 +58,8 @@ pub fn Config.dirs(c: Config) -> Vec<str> {
     out
 }
 
-/// Los nombres que aparecen en `require("nombre")`. Con `require("menus." .. x)` devuelve `menus.`, que
-/// trae la carpeta entera.
+/// The names that appear in `require("name")`. With `require("menus." .. x)` it returns `menus.`, which
+/// brings in the whole folder.
 pub fn wanted(src: str) -> Vec<str> {
     let out: Vec<str> = []
     let from: u64 = 0
@@ -74,14 +74,14 @@ pub fn wanted(src: str) -> Vec<str> {
         while end < src.len() && src.byte(end) != q { end += 1 }
         from = std.num.min(end + 1, src.len())
         let name = src[i + 1..end].clone()
-        // Un nombre armado con `..` solo sirve si fija la carpeta.
+        // A name built with `..` is only useful if it fixes the folder.
         if src[from..src.len()].trim_start().starts_with("..") && !name.ends_with(".") { continue }
         out.push(name)
     }
     out
 }
 
-test "encuentra los módulos pedidos" {
-    let w = wanted("local a = require(\"theme\")\nlocal b = require 'bar.clock'\nrequire(\"menus.\" .. x)\nrequire(\"m\" .. x)\n-- requiere\n")
+test "finds the modules that are required" {
+    let w = wanted("local a = require(\"theme\")\nlocal b = require 'bar.clock'\nrequire(\"menus.\" .. x)\nrequire(\"m\" .. x)\n-- requires\n")
     assert w.len() == 3 && w[0] == "theme" && w[1] == "bar.clock" && w[2] == "menus."
 }

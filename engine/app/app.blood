@@ -1,7 +1,7 @@
-/// El programa que corre: una conexión con el compositor, una config y un solo bucle.
+/// The running program: one connection to the compositor, one config and a single loop.
 namespace bs.app
 
-/// `animate { ... }`: un número que va de 0 a 1 al ritmo de la pantalla.
+/// `animate { ... }`: a number that goes from 0 to 1 at the screen's refresh rate.
 @derive(Copy)
 priv struct Tween { id: u32, start: u64, ms: f64, ease: bs.tree.Ease }
 
@@ -22,31 +22,31 @@ pub struct App {
     pub files: bs.files.Files
     pub ipc: bs.ipc.Server
     pub news: bs.value.News
-    /// Archivos que mira la config: función de Lua y ruta.
+    /// Files the config watches: a Lua function and a path.
     watched: Vec<(u32, str)>
     pub input: bs.app.Input
     pub lock: bs.app.Lock
-    /// Algo cambió después de dibujar: hay que dar otra vuelta sin dormir.
+    /// Something changed after drawing: another turn is needed without sleeping.
     pub again: bool
-    /// Superficies que ahora tienen el teclado por un menú abierto.
+    /// Surfaces that now have the keyboard because of an open menu.
     grabbed: Vec<u32>
     timers: Vec<Timer>
     tweens: Vec<Tween>
-    /// Cuándo se avanzaron por última vez.
+    /// When they were last advanced.
     stepped: u64
-    /// Capturas pedidas: su número y la función que espera el resultado.
+    /// Requested captures: their number and the function that waits for the result.
     captures: Vec<(u32, u32)>
-    /// La config pidió que la pantalla no se apague.
+    /// The config asked that the screen not turn off.
     awake: bool
-    /// El compositor pidió un cuadro desde la última vuelta.
+    /// The compositor asked for a frame since the last turn.
     framed: bool
     outputs_changed: bool
-    /// Cuándo volver a leer la config, después de que el editor termine de guardar.
+    /// When to read the config again, after the editor finishes saving.
     reload_at: Option<u64>
-    /// Último error, para no repetirlo en cada cuadro.
+    /// Last error, so it is not repeated on every frame.
     last_error: str
     quit: bool
-    /// Ventanas que ya se pueden liberar.
+    /// Windows that can be freed now.
     gone: Vec<str>
 }
 
@@ -55,7 +55,7 @@ priv const RELOAD_WAIT: u64 = 60_000_000
 
 pub fn log(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("bloodshell: $line") }
 
-/// Variables que la config puede leer con `env`.
+/// Variables the config can read with `env`.
 priv fn environment() -> Vec<(str, str)> needs { std.sys.Env } {
     let vars: Vec<(str, str)> = []
     for name in ["HOME", "USER", "LANG", "PATH", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_STATE_HOME", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "XDG_CURRENT_DESKTOP", "BENCH_HZ"] {
@@ -64,7 +64,7 @@ priv fn environment() -> Vec<(str, str)> needs { std.sys.Env } {
     vars
 }
 
-/// Una máquina de Lua con la config ya ejecutada.
+/// A Lua machine with the config already run.
 pub fn start(c: bs.config.Config) -> bs.runtime.Runtime needs { std.sys.Clock, std.sys.Env, std.sys.Fs } fails { lua.Error } {
     let rt = bs.runtime.Runtime.new("monospace")?
     rt.set_env(environment())?
@@ -89,7 +89,7 @@ priv fn line(text: str, color: str) -> lua.Value {
     bs.value.obj([("t", bs.value.s("text")), ("text", bs.value.s(text)), ("color", bs.value.s(color)), ("size", .Num(13.0)), ("lines", .Num(12.0))])
 }
 
-/// Avisa un error por la salida y en pantalla. Se va solo cuando la config vuelve a andar.
+/// Reports an error on the output and on screen. It goes away by itself when the config works again.
 pub fn App.report(mut a: App, message: str) needs { bs.native.Wl, std.sys.Stdio, std.sys.Clock } {
     if a.last_error == message { return }
     a.last_error = message.clone()
@@ -97,7 +97,7 @@ pub fn App.report(mut a: App, message: str) needs { bs.native.Wl, std.sys.Stdio,
     a.hide(ERROR_WINDOW)
     let root = bs.value.node([
         ("t", bs.value.s("col")), ("bg", bs.value.s("#2a1718")), ("border", bs.value.s("#ea6962")), ("pad", .Num(12.0)), ("gap", .Num(6.0)),
-    ], [line("bloodshell: error en la config", "#ea6962"), line(message, "#ddc7a1")])
+    ], [line("bloodshell: error in the config", "#ea6962"), line(message, "#ddc7a1")])
     let spec = bs.value.obj([
         ("window", bs.value.s(ERROR_WINDOW)), ("layer", bs.value.s("overlay")), ("width", .Num(560.0)),
         ("anchor", bs.value.list([bs.value.s("top")])), ("namespace", bs.value.s("bloodshell:error")),
@@ -114,7 +114,7 @@ priv fn App.clear_error(mut a: App) needs { bs.native.Wl, std.sys.Clock } {
     a.hide(ERROR_WINDOW)
 }
 
-/// El protocolo ata el pedido a una superficie visible: se usa la primera ventana que no sea un menú.
+/// The protocol ties the request to a visible surface: the first window that is not a menu is used.
 pub fn App.keep_awake(mut a: App) needs { bs.native.Wl } {
     let done = false
     for w in a.windows {
@@ -125,7 +125,7 @@ pub fn App.keep_awake(mut a: App) needs { bs.native.Wl } {
     }
 }
 
-/// Llama a una función del prólogo; si la config falla ahí, lo muestra y sigue.
+/// Calls a function from the prelude; if the config fails there, it shows the error and goes on.
 pub fn App.call(mut a: App, name: str, args: [lua.Value]) -> lua.Value needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     a.rt.call(name, args) catch { e => {
         a.report(e.message)
@@ -133,7 +133,7 @@ pub fn App.call(mut a: App, name: str, args: [lua.Value]) -> lua.Value needs { b
     } }
 }
 
-/// Llama a una función de la config por su número.
+/// Calls a config function by its number.
 pub fn App.dispatch(mut a: App, handler: u32, move args: Vec<lua.Value>) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     if handler == 0 { return }
     let all: Vec<lua.Value> = [.Num(handler.to_f64())]
@@ -141,7 +141,7 @@ pub fn App.dispatch(mut a: App, handler: u32, move args: Vec<lua.Value>) needs {
     let _ = a.call("__dispatch", all)
 }
 
-/// Entrega a Lua lo que juntaron los servicios.
+/// Hands the Lua side what the services collected.
 priv fn App.deliver(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     if a.news.is_empty() { return }
     let news = std.mem.replace(mut a.news, bs.value.News.new())
@@ -197,7 +197,7 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
         "file_read" => a.news.call(handler, [read_file(path)]),
         "file_write" => {
             let bytes = if bs.convert.field(e, "text") is .Some(v) { bs.convert.bytes(v).to_vec() } else { [] }
-            try { std.sys.Fs.write(path, bytes)? } catch { std.sys.IoError { .. } => a.report("no se pudo escribir $path") }
+            try { std.sys.Fs.write(path, bytes)? } catch { std.sys.IoError { .. } => a.report("could not write $path") }
         },
         "file_watch" => {
             a.files.add(mut a.poll, path, false, handler)
@@ -218,7 +218,7 @@ priv fn read_file(path: str) -> lua.Value needs { std.sys.Fs } {
     try { .Str(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .Nil }
 }
 
-/// Reparte entre las ventanas lo que devolvió una vuelta de Lua.
+/// Distributes what a Lua turn returned among the windows.
 priv fn App.apply(mut a: App, turn: bs.runtime.Turn) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
     for e in turn.effects { a.effect(e) }
     for t in turn.trees {
@@ -235,7 +235,7 @@ priv fn App.apply(mut a: App, turn: bs.runtime.Turn) needs { bs.native.Wl, bs.na
     }
 }
 
-/// Corre lo pendiente en Lua hasta que no quede nada.
+/// Runs what is pending in Lua until nothing is left.
 priv fn App.flush(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
     for _round in 0..20 {
         a.deliver()
@@ -251,9 +251,9 @@ priv fn App.flush(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock
     a.rt.tidy()
 }
 
-/// Vuelve a leer la config. Si la nueva falla en cualquier paso, sigue la que estaba.
+/// Reads the config again. If the new one fails at any step, the current one keeps running.
 priv fn App.reload(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
-    let .Some(next) = bs.config.read(a.config.dir) else { return a.report("no se pudo leer ${a.config.dir}/init.lua") }
+    let .Some(next) = bs.config.read(a.config.dir) else { return a.report("could not read ${a.config.dir}/init.lua") }
     if next.same(a.config) && a.last_error.len() == 0 { return }
     let known = bs.value.News.new()
     a.hub.snapshot(mut known)
@@ -278,7 +278,7 @@ priv fn App.reload(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Cloc
     a.rt = rt
     a.config = next
     a.watch_config()
-    // Lo que la config nueva vuelve a pedir se queda como está; el resto se cierra al final.
+    // Services the new config asks for again keep running; the rest are closed at the end.
     let services: Vec<str> = a.hub.running().to_vec()
     for w in mut a.windows { w.stale = true }
     a.apply(turn)
@@ -289,7 +289,7 @@ priv fn App.reload(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Cloc
         if !a.wants(turn, name) { a.hub.set(mut a.poll, name, false, mut a.news) }
     }
     a.keep_awake()
-    log("config recargada")
+    log("config reloaded")
 }
 
 priv fn App.wants(a: App, turn: bs.runtime.Turn, name: str) -> bool {
@@ -382,7 +382,7 @@ priv fn App.run_timers(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.
     for t in mut a.timers {
         if t.due > now { continue }
         due.push(t.id)
-        // Si la máquina estuvo suspendida no se recuperan los disparos perdidos.
+        // If the machine was suspended, the missed firings are not caught up.
         t.due = if t.every > 0 { std.num.max(t.due + t.every, now) } else { 0 }
     }
     a.timers.retain { t => t.due != 0 }
@@ -390,10 +390,10 @@ priv fn App.run_timers(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.
 }
 
 priv const FRAME: u64 = 16_000_000
-/// Si la pantalla no pide cuadros (está apagada o la ventana tapada) se sigue igual, más lento.
+/// If the screen does not ask for frames (it is off or the window is covered), it keeps going anyway, just slower.
 priv const SLOW_FRAME: u64 = 100_000_000
 
-/// Cuándo toca el próximo paso de `animate`: con el cuadro que sigue si hay uno pedido.
+/// When the next `animate` step is due: with the next frame if one was requested.
 priv fn App.next_step(a: App) -> u64 {
     if a.tweens.len() == 0 { return std.u64.MAX }
     a.stepped + (if a.windows.any({ w => w.waiting }) { SLOW_FRAME } else { FRAME })
@@ -413,7 +413,7 @@ priv fn App.run_tweens(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.
     for s in steps { a.dispatch(s.0, [.Num(s.1), .Bool(s.2)]) }
 }
 
-/// Cuánto se puede dormir. Sin timers ni recarga pendiente, hasta que pase algo.
+/// How long it can sleep. With no timers or reload pending, until something happens.
 priv fn App.sleep(a: App) -> Option<u64> needs { std.sys.Clock } {
     let first = std.num.min(a.reload_at ?? std.u64.MAX, a.input.deadline() ?? std.u64.MAX)
     first = std.num.min(first, a.hub.deadline() ?? std.u64.MAX)
@@ -444,21 +444,21 @@ priv fn App.wake(mut a: App, w: bs.poll.Wake) needs { bs.native.Wl, bs.native.Sy
     }
 }
 
-/// Corre hasta que el compositor cierre la conexión.
+/// Runs until the compositor closes the connection.
 pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Poll } fails { lua.Error, std.sys.IoError } {
     bs.native.Sys.setup()
     let .Some(config) = bs.config.read(dir) else {
-        log("no se pudo leer $dir/init.lua")
+        log("could not read $dir/init.lua")
         return 1
     }
     let fd = bs.native.Wl.connect()
     if fd < 0 {
-        log(if fd == -1 { "no hay un compositor de Wayland" } else { "al compositor le falta wlr-layer-shell" })
+        log(if fd == -1 { "there is no Wayland compositor" } else { "the compositor is missing wlr-layer-shell" })
         return 1
     }
     let poll = bs.poll.Loop.new()?
     let .Some(ipc) = bs.ipc.Server.open(mut poll, bs.ipc.path()) else {
-        log("ya hay un bloodshell en este compositor")
+        log("bloodshell is already running on this compositor")
         return 1
     }
     poll.watch(fd, .Wayland, 0)
@@ -467,7 +467,7 @@ pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, 
         pictures: bs.pictures.Pictures.new(), hub: bs.hub.Hub.new(), procs: bs.procs.Procs.new(), files: bs.files.Files.new(), news: bs.value.News.new(),
         watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, gone: [],
     }
-    // Una config rota al arrancar no cierra el programa: muestra el error y espera el arreglo.
+    // A broken config at startup does not close the program: it shows the error and waits for a fix.
     a.rt = start(a.config) catch { e => {
         a.report(e.message)
         bs.runtime.Runtime.new("monospace")?
@@ -492,7 +492,7 @@ pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, 
         a.repeat_key()
         a.flush()
         a.draw()
-        // Lo que está bajo el puntero pudo cambiar de lugar.
+        // What is under the pointer may have moved.
         for i in 0..a.windows.len() {
             if !a.windows[i].settled { continue }
             a.windows[i].settled = false
@@ -504,6 +504,6 @@ pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, 
         a.again = false
         for w in a.poll.wait(nap)? { a.wake(w) }
     }
-    log("se cerró la conexión con el compositor")
+    log("the connection to the compositor was closed")
     1
 }

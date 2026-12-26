@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CI local: lo mismo que hay que pasar antes de cada commit.
+# Local CI: the same checks that have to pass before each commit.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.blood/bin:$PATH"

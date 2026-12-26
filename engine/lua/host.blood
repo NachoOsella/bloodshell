@@ -1,4 +1,4 @@
-/// Las pocas funciones de Blood que Lua puede llamar y que responden en el acto.
+/// The few Blood functions that Lua can call and that answer right away.
 namespace bs.host
 
 pub const NAMES: [str; 8] = ["__clock", "__time", "__date", "__epoch", "__json", "__image_size", "__icon_folders", "__icon"]
@@ -6,9 +6,9 @@ pub const NAMES: [str; 8] = ["__clock", "__time", "__date", "__epoch", "__json",
 pub layer Natives: lua.Host needs { std.sys.Clock, std.sys.Fs } {
     fn call(name: str, args: [lua.Value]) -> Vec<lua.Value> fails { lua.Error } {
         match name {
-            // Milisegundos de un reloj que no retrocede, para medir.
+            // Milliseconds from a clock that never goes backwards, for measuring.
             "__clock" => [.Num(std.sys.Clock.now().to_f64() / 1.0e6)],
-            // Segundos desde 1970, con decimales.
+            // Seconds since 1970, with decimals.
             "__time" => [.Num(std.time.wall_ns().to_f64() / 1.0e9)],
             "__date" => [date(args)],
             "__epoch" => [epoch(args)],
@@ -35,13 +35,13 @@ priv fn civil(at: f64) -> Option<std.time.DateTime> needs { std.sys.Clock } {
     (try std.time.local(ts)).ok()
 }
 
-/// `__date(segundos)` da una tabla; `__date(segundos, formato)`, un texto como `strftime`.
+/// `__date(seconds)` gives a table; `__date(seconds, format)` gives text, like `strftime`.
 priv fn date(args: [lua.Value]) -> lua.Value needs { std.sys.Clock } {
     let .Some(d) = civil(arg(args, 0, 0.0)) else { return .Nil }
     if args.len() > 1 { return bs.value.s(format(d, bs.convert.text(args[1]))) }
     let first = std.time.days_from_civil(std.time.Date { year: d.date.year, month: 1, day: 1 })
     let day = std.time.days_from_civil(d.date)
-    let week = (day + 3) % 7  // 0 es lunes
+    let week = (day + 3) % 7  // 0 is Monday
     bs.value.obj([
         ("year", .Num(d.date.year.to_f64())), ("month", .Num(d.date.month.to_f64())), ("day", .Num(d.date.day.to_f64())),
         ("hour", .Num(d.time.hour.to_f64())), ("min", .Num(d.time.minute.to_f64())), ("sec", .Num(d.time.second.to_f64())),
@@ -49,7 +49,7 @@ priv fn date(args: [lua.Value]) -> lua.Value needs { std.sys.Clock } {
     ])
 }
 
-/// Suma a lo que entiende la std: `%I`, `%p` y las formas sin cero `%-d`, `%-H`, `%-I`, `%-m`.
+/// Adds to what the std understands: `%I`, `%p` and the forms without leading zeros `%-d`, `%-H`, `%-I`, `%-m`.
 priv fn format(d: std.time.DateTime, fmt: str) -> str {
     let half = if d.time.hour % 12 == 0 { 12u8 } else { d.time.hour % 12 }
     let pad = if half < 10 { "0" } else { "" }
@@ -59,7 +59,7 @@ priv fn format(d: std.time.DateTime, fmt: str) -> str {
     std.time.format_civil(d, f)
 }
 
-/// Semana ISO: la del jueves de esa semana.
+/// ISO week: the one of that week's Thursday.
 priv fn iso_week(d: std.time.Date) -> i64 {
     let day = std.time.days_from_civil(d)
     let week = (day + 3) % 7
@@ -68,14 +68,14 @@ priv fn iso_week(d: std.time.Date) -> i64 {
     (thursday - std.time.days_from_civil(std.time.Date { year, month: 1, day: 1 })) / 7 + 1
 }
 
-test "la semana ISO cambia de año con su jueves" {
+test "the ISO week changes year with its Thursday" {
     assert iso_week(std.time.Date { year: 2026, month: 12, day: 28 }) == 53
     assert iso_week(std.time.Date { year: 2027, month: 1, day: 3 }) == 53
     assert iso_week(std.time.Date { year: 2027, month: 1, day: 4 }) == 1
     assert iso_week(std.time.Date { year: 2024, month: 12, day: 30 }) == 1
 }
 
-/// `__epoch(año, mes, día, hora, minuto)` en hora local.
+/// `__epoch(year, month, day, hour, minute)` in local time.
 priv fn epoch(args: [lua.Value]) -> lua.Value needs { std.sys.Clock } {
     let month = std.num.clamp(arg(args, 1, 1.0), 1.0, 12.0).to_u8()
     let y = arg(args, 0, 1970.0).to_i32()
