@@ -70,6 +70,13 @@ pub fn App.rehover(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdi
         bs.native.Wl.cursor(shape)
     }
     a.set_hover(i, path)
+    for k in path {
+        let n = a.windows[i].tree.nodes[k]
+        if n.on.move_ != 0 {
+            a.dispatch(n.on.move_, [.Num(((a.input.x - n.x) / std.num.max(n.rw, 1.0)).to_f64()), .Num(((a.input.y - n.y) / std.num.max(n.rh, 1.0)).to_f64())])
+            return
+        }
+    }
 }
 
 /// Cambia los nodos resaltados de una ventana y avisa a los `on_hover` que entraron o salieron.

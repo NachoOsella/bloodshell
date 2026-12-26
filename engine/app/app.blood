@@ -33,6 +33,8 @@ pub struct App {
     tweens: Vec<Tween>
     /// Cuándo se avanzaron por última vez.
     stepped: u64
+    /// Capturas pedidas: su número y la función que espera el resultado.
+    captures: Vec<(u32, u32)>
     /// La config pidió que la pantalla no se apague.
     awake: bool
     /// El compositor pidió un cuadro desde la última vuelta.
@@ -158,6 +160,13 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
             let ns = (std.num.max(bs.convert.field_num(e, "ms", 0.0), 1.0).to_f64() * 1.0e6).to_u64()
             let every = if bs.convert.field_true(e, "again") { ns } else { 0 }
             a.timers.push(Timer { id, due: std.sys.Clock.now() + ns, every })
+        },
+        "capture" => {
+            let name = bs.convert.field_text(e, "monitor")
+            let handler = bs.convert.field_num(e, "id", 0.0).to_u32()
+            let job: u32 = 0
+            for o in a.outputs { if o.name == name { job = bs.native.Wl.capture(o.id.to_i32(), bs.convert.field_text(e, "path")) } }
+            if job != 0 { a.captures.push((job, handler)) } else { a.dispatch(handler, [.Bool(false)]) }
         },
         "idle_inhibit" => {
             a.awake = bs.convert.field_true(e, "on")
@@ -325,6 +334,11 @@ priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, bs.nati
             a.input.rate = std.num.max(ev.a, 0).to_u64()
             a.input.delay = std.num.max(ev.b, 1).to_u64()
         },
+        bs.native.EV_CAPTURE => {
+            let id = ev.id
+            for c in a.captures.clone() { if c.0 == id { a.dispatch(c.1, [.Bool(ev.a != 0)]) } }
+            a.captures.retain { c => c.0 != id }
+        },
         bs.native.EV_GRAB_CLEARED => for s in a.grabbed.clone() { a.closed_popup(s) },
         _ => a.hub.event(mut a.poll, ev, mut a.news),
     }
@@ -435,7 +449,7 @@ pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, 
     let a = App {
         rt: bs.runtime.Runtime.new("monospace")?, config, poll, ipc, fonts: bs.text.Cache.new(), windows: [], outputs: [],
         pictures: bs.pictures.Pictures.new(), hub: bs.hub.Hub.new(), procs: bs.procs.Procs.new(), files: bs.files.Files.new(), news: bs.value.News.new(),
-        watched: [], input: bs.app.Input.new(), again: false, grabbed: [], timers: [], tweens: [], stepped: 0, awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, gone: [],
+        watched: [], input: bs.app.Input.new(), again: false, grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, gone: [],
     }
     // Una config rota al arrancar no cierra el programa: muestra el error y espera el arreglo.
     a.rt = start(a.config) catch { e => {

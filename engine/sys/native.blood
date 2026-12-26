@@ -34,6 +34,7 @@ pub const EV_GRAB_CLEARED: u32 = 16
 pub const EV_CLIPBOARD: u32 = 17
 pub const EV_CLIPBOARD_SEND: u32 = 18
 pub const EV_CLIPBOARD_LOST: u32 = 19
+pub const EV_CAPTURE: u32 = 20
 
 @repr(C)
 @derive(Copy)
@@ -114,6 +115,7 @@ pub extern service Wl {
     fn grab_add(id: u32) = "bs_grab_add";
     fn grab_commit() = "bs_grab_commit";
     fn grab_end() = "bs_grab_end";
+    fn capture(output: i32, path: [u8]) -> u32 = "bs_capture";
 }
 
 pub extern service Type {

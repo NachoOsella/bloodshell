@@ -41,13 +41,14 @@ pub struct Handlers {
     pub wheel: u32 = 0
     pub hover: u32 = 0
     pub drag: u32 = 0
+    pub move_: u32 = 0
     pub scroll: u32 = 0
     pub change: u32 = 0
     pub submit: u32 = 0
     pub expire: u32 = 0
 }
 pub fn Handlers.any_pointer(h: Handlers) -> bool {
-    (h.click | h.right | h.middle | h.wheel | h.hover | h.drag) != 0
+    (h.click | h.right | h.middle | h.wheel | h.hover | h.drag | h.move_) != 0
 }
 
 /// Cómo avanza una animación.

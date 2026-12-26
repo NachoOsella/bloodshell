@@ -61,7 +61,6 @@ no en el nodo, y se corre de a uno, así que arrastrar un control no acumula pro
 
 `wl-paste --watch` es un proceso más todo el tiempo y otro por cada cosa copiada, y `wl-copy` deja uno
 sirviendo el texto. Pesan poco (0,2 a 0,3 MB cada uno), pero con el protocolo son 100 líneas de C, ningún
-proceso, una dependencia menos y lo
-copiado sigue disponible al cerrar el menú porque lo sirve bloodshell. A cambio, si bloodshell se cierra
-se pierde lo último que se copió desde él. Se usa `wlr-` y no `ext-data-control` porque lo tienen
-Hyprland, niri y Sway 1.9; el nuevo falta en el último.
+proceso y una dependencia menos. Lo copiado sigue disponible al cerrar el menú porque lo sirve
+bloodshell; a cambio, si bloodshell se cierra se pierde lo último que se copió desde él. Se usa `wlr-` y
+no `ext-data-control` porque lo tienen Hyprland, niri y Sway 1.9; el nuevo falta en el último.

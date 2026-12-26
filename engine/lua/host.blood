@@ -55,7 +55,24 @@ priv fn format(d: std.time.DateTime, fmt: str) -> str {
     let pad = if half < 10 { "0" } else { "" }
     let f = fmt.replace("%-d", "${d.date.day.to_u32()}").replace("%-H", "${d.time.hour.to_u32()}").replace("%-I", "$half").replace("%-m", "${d.date.month.to_u32()}")
         .replace("%I", "$pad$half").replace("%p", if d.time.hour < 12 { "AM" } else { "PM" })
+    if f.contains("%V") { f = f.replace("%V", "${if iso_week(d.date) < 10 { "0" } else { "" }}${iso_week(d.date)}") }
     std.time.format_civil(d, f)
+}
+
+/// Semana ISO: la del jueves de esa semana.
+priv fn iso_week(d: std.time.Date) -> i64 {
+    let day = std.time.days_from_civil(d)
+    let week = (day + 3) % 7
+    let thursday = day - (if week < 0 { week + 7 } else { week }) + 3
+    let year = std.time.civil_from_days(thursday).year
+    (thursday - std.time.days_from_civil(std.time.Date { year, month: 1, day: 1 })) / 7 + 1
+}
+
+test "la semana ISO cambia de año con su jueves" {
+    assert iso_week(std.time.Date { year: 2026, month: 12, day: 28 }) == 53
+    assert iso_week(std.time.Date { year: 2027, month: 1, day: 3 }) == 53
+    assert iso_week(std.time.Date { year: 2027, month: 1, day: 4 }) == 1
+    assert iso_week(std.time.Date { year: 2024, month: 12, day: 30 }) == 1
 }
 
 /// `__epoch(año, mes, día, hora, minuto)` en hora local.

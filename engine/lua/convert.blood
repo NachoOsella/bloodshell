@@ -274,6 +274,7 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
         "on_middle_click" => n.on.middle = num(v).to_u32(),
         "on_wheel" => n.on.wheel = num(v).to_u32(),
         "on_hover" => n.on.hover = num(v).to_u32(),
+        "on_move" => n.on.move_ = num(v).to_u32(),
         "on_drag" => n.on.drag = num(v).to_u32(),
         "on_scroll" => n.on.scroll = num(v).to_u32(),
         "scroll_step" => n.scroll_step = std.num.max(num(v), 1.0),
