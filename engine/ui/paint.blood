@@ -1,0 +1,275 @@
+/// Dibujo por CPU sobre un lienzo ARGB premultiplicado. Todo entra en píxeles del dispositivo y
+/// recortado a un rectángulo, así un repintado parcial cuesta solo lo que cambió.
+namespace bs.paint
+
+@derive(Copy, Eq, Show)
+pub struct Rect {
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub w: i32 = 0
+    pub h: i32 = 0
+}
+
+pub fn Rect.is_empty(r: Rect) -> bool { r.w <= 0 || r.h <= 0 }
+pub fn Rect.right(r: Rect) -> i32 { r.x + r.w }
+pub fn Rect.bottom(r: Rect) -> i32 { r.y + r.h }
+
+pub fn Rect.intersect(a: Rect, b: Rect) -> Rect {
+    let x = std.num.max(a.x, b.x)
+    let y = std.num.max(a.y, b.y)
+    let r = std.num.min(a.right(), b.right())
+    let d = std.num.min(a.bottom(), b.bottom())
+    if r <= x || d <= y { Rect {} } else { Rect { x, y, w: r - x, h: d - y } }
+}
+
+pub fn Rect.join(a: Rect, b: Rect) -> Rect {
+    if a.is_empty() { return b }
+    if b.is_empty() { return a }
+    let x = std.num.min(a.x, b.x)
+    let y = std.num.min(a.y, b.y)
+    Rect { x, y, w: std.num.max(a.right(), b.right()) - x, h: std.num.max(a.bottom(), b.bottom()) - y }
+}
+
+pub fn Rect.area(r: Rect) -> i64 { if r.is_empty() { 0 } else { r.w.to_i64() * r.h.to_i64() } }
+pub fn Rect.contains(a: Rect, b: Rect) -> bool {
+    b.x >= a.x && b.y >= a.y && b.right() <= a.right() && b.bottom() <= a.bottom()
+}
+
+pub struct Canvas {
+    pub w: i32
+    pub h: i32
+    pub px: Vec<u32>
+}
+
+pub fn Canvas.new(w: i32, h: i32) -> Canvas {
+    Canvas { w, h, px: Vec.filled<u32>(w.to_u64() * h.to_u64(), 0) }
+}
+pub fn Canvas.bounds(c: Canvas) -> Rect { Rect { w: c.w, h: c.h } }
+
+/// Multiplica los cuatro canales por `k` (0 a 255), con redondeo.
+@inline
+@overflow(wrap)
+priv fn scale(c: u32, k: u32) -> u32 {
+    let rb = (c & 0x00ff_00ff) * k + 0x0080_0080
+    let ag = ((c >> 8) & 0x00ff_00ff) * k + 0x0080_0080
+    let rb2 = ((rb + ((rb >> 8) & 0x00ff_00ff)) >> 8) & 0x00ff_00ff
+    let ag2 = (ag + ((ag >> 8) & 0x00ff_00ff)) & 0xff00_ff00
+    rb2 | ag2
+}
+
+/// `src` ya premultiplicado, encima de `dst`.
+@inline
+@overflow(wrap)
+priv fn over(src: u32, dst: u32) -> u32 {
+    let a = src >> 24
+    if a == 255 { src } else { src + scale(dst, 255 - a) }
+}
+
+/// De ARGB común a premultiplicado.
+pub fn premul(c: u32) -> u32 {
+    let a = c >> 24
+    if a == 255 { c } else { (scale(c, a) & 0x00ff_ffff) | (a << 24) }
+}
+
+/// Mezcla dos colores ARGB; `t` va de 0 a 1.
+pub fn mix(a: u32, b: u32, t: f64) -> u32 {
+    let k = std.num.clamp(t, 0.0, 1.0)
+    let out: u32 = 0
+    for i in 0..4 {
+        let sh: u32 = i.to_u32() * 8
+        let x = ((a >> sh) & 255).to_f64()
+        let y = ((b >> sh) & 255).to_f64()
+        out |= (x + (y - x) * k + 0.5).to_u32() << sh
+    }
+    out
+}
+
+/// Borra a transparente, sin mezclar.
+pub fn clear(mut c: Canvas, r: Rect) {
+    let q = r.intersect(c.bounds())
+    if q.is_empty() { return }
+    for y in q.y..q.bottom() {
+        let at = (y * c.w + q.x).to_u64()
+        let row = c.px.slice_mut(at, at + q.w.to_u64())
+        row.fill(0)
+    }
+}
+
+pub fn fill(mut c: Canvas, clip: Rect, r: Rect, color: u32) {
+    let q = r.intersect(clip).intersect(c.bounds())
+    let src = premul(color)
+    if q.is_empty() || src >> 24 == 0 { return }
+    for y in q.y..q.bottom() {
+        let at = (y * c.w + q.x).to_u64()
+        let row = c.px.slice_mut(at, at + q.w.to_u64())
+        span(mut row, src)
+    }
+}
+
+@overflow(wrap)
+priv fn span(mut row: [u32], src: u32) {
+    if src >> 24 == 255 {
+        row.fill(src)
+        return
+    }
+    for p in mut row { p = over(src, p) }
+}
+
+@inline
+@overflow(wrap)
+priv fn put(mut c: Canvas, x: i32, y: i32, src: u32, cover: u32) {
+    if cover == 0 { return }
+    let at = (y * c.w + x).to_u64()
+    let s = if cover >= 255 { src } else { scale(src, cover) }
+    c.px[at] = over(s, c.px[at])
+}
+
+/// Cuánto cubre (0 a 1) un círculo de radio `r` centrado en el origen al píxel de centro (dx, dy).
+@inline
+priv fn disc(dx: f32, dy: f32, r: f32) -> f32 {
+    std.num.clamp(r + 0.5 - (dx * dx + dy * dy).sqrt(), 0.0, 1.0)
+}
+
+/// Rectángulo con esquinas redondeadas. Con `border` mayor que 0 dibuja solo el marco.
+pub fn round(mut c: Canvas, clip: Rect, r: Rect, radius: f32, border: f32, color: u32) {
+    if border <= 0.0 && radius < 0.5 {
+        fill(mut c, clip, r, color)
+        return
+    }
+    let q = r.intersect(clip).intersect(c.bounds())
+    let src = premul(color)
+    if q.is_empty() || src >> 24 == 0 { return }
+    let half_w = r.w.to_f32() * 0.5
+    let half_h = r.h.to_f32() * 0.5
+    let rad = std.num.min(radius, std.num.min(half_w, half_h))
+    let inner = std.num.max(rad - border, 0.0)
+    let band = std.num.max(rad, border).ceil().to_i32()
+    for y in q.y..q.bottom() {
+        let edge_row = y - r.y < band || r.bottom() - 1 - y < band
+        let x: i32 = q.x
+        while x < q.right() {
+            let edge_col = x - r.x < band || r.right() - 1 - x < band
+            if !edge_col && (!edge_row || border <= 0.0) {
+                // Tramo recto: se resuelve de una vez.
+                let stop = std.num.min(r.right() - band, q.right())
+                if border <= 0.0 {
+                    let at = (y * c.w + x).to_u64()
+                    let row = c.px.slice_mut(at, at + (stop - x).to_u64())
+                    span(mut row, src)
+                }
+                x = stop
+                continue
+            }
+            let px = std.num.max((x - r.x).to_f32() + 0.5 - half_w, half_w - ((x - r.x).to_f32() + 0.5)) - half_w
+            let py = std.num.max((y - r.y).to_f32() + 0.5 - half_h, half_h - ((y - r.y).to_f32() + 0.5)) - half_h
+            let cover = corner(px, py, rad)
+            if border > 0.0 { cover -= corner(px + border, py + border, inner) }
+            put(mut c, x, y, src, (cover * 255.0 + 0.5).to_u32())
+            x += 1
+        }
+    }
+}
+
+/// Cobertura de una esquina: `px` y `py` son la distancia (negativa adentro) a cada borde.
+priv fn corner(px: f32, py: f32, rad: f32) -> f32 {
+    if px > -rad && py > -rad && rad > 0.0 {
+        disc(px + rad, py + rad, rad)
+    } else {
+        std.num.clamp(0.5 - std.num.max(px, py), 0.0, 1.0)
+    }
+}
+
+/// Máscara de un glifo (un byte por píxel) teñida con `color`.
+@overflow(wrap)
+pub fn mask(mut c: Canvas, clip: Rect, x: i32, y: i32, w: i32, h: i32, bits: [u8], color: u32) {
+    let q = (Rect { x, y, w, h }).intersect(clip).intersect(c.bounds())
+    if q.is_empty() { return }
+    let src = premul(color)
+    let n = q.w.to_u64()
+    for row in q.y..q.bottom() {
+        let from = ((row - y) * w + (q.x - x)).to_u64()
+        let at = (row * c.w + q.x).to_u64()
+        let dst = c.px.slice_mut(at, at + n)
+        let m = bits[from..from + n]
+        for i in 0..n {
+            let k = m[i].to_u32()
+            if k == 0 { continue }
+            dst[i] = over(if k == 255 { src } else { scale(src, k) }, dst[i])
+        }
+    }
+}
+
+/// Imagen ARGB premultiplicada, ya al tamaño final. `alpha` va de 0 a 255.
+@overflow(wrap)
+pub fn image(mut c: Canvas, clip: Rect, x: i32, y: i32, w: i32, h: i32, px: [u32], alpha: u32) {
+    let q = (Rect { x, y, w, h }).intersect(clip).intersect(c.bounds())
+    if q.is_empty() { return }
+    for row in q.y..q.bottom() {
+        for col in q.x..q.right() {
+            let s = px[((row - y) * w + (col - x)).to_u64()]
+            let at = (row * c.w + col).to_u64()
+            c.px[at] = over(if alpha >= 255 { s } else { scale(s, alpha) }, c.px[at])
+        }
+    }
+}
+
+/// Curva de una serie: `pts` son alturas de 0 a 1 repartidas a lo ancho. Con `thick` en 0 rellena
+/// por debajo; si no, traza la línea con ese grosor.
+pub fn curve(mut c: Canvas, clip: Rect, r: Rect, pts: [f32], thick: f32, color: u32) {
+    let q = r.intersect(clip).intersect(c.bounds())
+    if q.is_empty() || pts.len() < 2 { return }
+    let src = premul(color)
+    let step = std.num.max((r.w - 1).to_f32(), 1.0) / (pts.len() - 1).to_f32()
+    let room = std.num.max(r.h.to_f32() - thick, 0.0)
+    for x in q.x..q.right() {
+        let at = std.num.max((x - r.x).to_f32() / step, 0.0)
+        let i = std.num.min(at.to_u64(), pts.len() - 2)
+        let a = std.num.clamp(pts[i], 0.0, 1.0)
+        let b = std.num.clamp(pts[i + 1], 0.0, 1.0)
+        let slope = (b - a) * room / step
+        let mid = r.y.to_f32() + thick * 0.5 + room * (1.0 - (a + (b - a) * std.num.min(at - i.to_f32(), 1.0)))
+        // En una pendiente, la columna corta la línea en un tramo más alto.
+        let half = thick * 0.5 * (1.0 + slope * slope).sqrt()
+        let top = if thick > 0.0 { mid - half } else { mid }
+        let low = if thick > 0.0 { mid + half } else { r.bottom().to_f32() }
+        let y0 = std.num.max(top.floor().to_i32(), q.y)
+        let y1 = std.num.min(low.ceil().to_i32(), q.bottom())
+        for y in y0..std.num.max(y1, y0) {
+            let v = y.to_f32()
+            let cover = std.num.clamp(std.num.min(v + 1.0, low) - std.num.max(v, top), 0.0, 1.0)
+            put(mut c, x, y, src, (cover * 255.0 + 0.5).to_u32())
+        }
+    }
+}
+
+test "un relleno opaco respeta el recorte" {
+    let c = Canvas.new(4, 4)
+    fill(mut c, Rect { x: 1, y: 1, w: 2, h: 2 }, Rect { w: 4, h: 4 }, 0xff112233)
+    assert c.px[0] == 0
+    assert c.px[5] == 0xff112233
+    assert c.px[10] == 0xff112233
+    assert c.px[15] == 0
+}
+
+test "mezclar medio transparente da el promedio" {
+    let c = Canvas.new(1, 1)
+    fill(mut c, c.bounds(), c.bounds(), 0xff000000)
+    fill(mut c, c.bounds(), c.bounds(), 0x80ffffff)
+    assert c.px[0] == 0xff808080
+}
+
+test "dibujar por partes da lo mismo que dibujar entero" {
+    let whole = Canvas.new(24, 18)
+    let parts = Canvas.new(24, 18)
+    let r = Rect { x: 1, y: 2, w: 20, h: 14 }
+    round(mut whole, whole.bounds(), r, 4.5, 0.0, 0xc0aabbcc)
+    round(mut whole, whole.bounds(), r, 4.5, 1.0, 0xff445566)
+    for y in 0..6i32 {
+        for x in 0..8i32 {
+            let clip = Rect { x: x * 3, y: y * 3, w: 3, h: 3 }
+            round(mut parts, clip, r, 4.5, 0.0, 0xc0aabbcc)
+            round(mut parts, clip, r, 4.5, 1.0, 0xff445566)
+        }
+    }
+    assert whole.px.view_of().eq(parts.px.view_of())
+}

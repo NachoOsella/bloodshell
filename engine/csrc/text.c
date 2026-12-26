@@ -1,0 +1,153 @@
+// Capa fina sobre fontconfig, FreeType y HarfBuzz: abrir una fuente, dar forma a una línea y
+// rasterizar un glifo. Las cachés, los topes de memoria y el diseño viven en Blood.
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_ADVANCES_H
+#include FT_MULTIPLE_MASTERS_H
+#include FT_OUTLINE_H
+#include <fontconfig/fontconfig.h>
+#include <hb-ft.h>
+#include <hb.h>
+#include <stdint.h>
+#include <string.h>
+
+#define MAX_FONTS 48
+typedef struct { FT_Face face; hb_font_t *hb; int32_t size; int embolden, slant; char path[512]; int index; } Font;
+static Font fonts[MAX_FONTS];
+static FT_Library ft;
+static hb_buffer_t *buf;
+
+static int32_t open_pattern(FcPattern *m, int want_weight) {
+    FcChar8 *path;
+    int index = 0, weight = FC_WEIGHT_REGULAR;
+    if (FcPatternGetString(m, FC_FILE, 0, &path) != FcResultMatch) return -1;
+    FcPatternGetInteger(m, FC_INDEX, 0, &index);
+    FcPatternGetInteger(m, FC_WEIGHT, 0, &weight);
+    int embolden = want_weight >= FC_WEIGHT_DEMIBOLD && weight < FC_WEIGHT_MEDIUM;
+    for (int i = 0; i < MAX_FONTS; i++) {
+        Font *f = &fonts[i];
+        if (f->face) {
+            if (f->index == index && f->embolden == embolden && strcmp(f->path, (char *)path) == 0) return i;
+            continue;
+        }
+        if (strlen((char *)path) >= sizeof f->path || FT_New_Face(ft, (char *)path, index, &f->face)) return -1;
+        strcpy(f->path, (char *)path);
+        f->index = index;
+        f->embolden = embolden;
+        f->size = -1;
+        return i;
+    }
+    return -1;
+}
+
+// Abre la mejor fuente para la familia. `cp` distinto de 0 exige que tenga ese carácter.
+int32_t bs_font_open(const uint8_t *family, size_t n, int32_t weight, int32_t italic, uint32_t cp) {
+    char name[256];
+    if (n > 255) n = 255;
+    memcpy(name, family, n); name[n] = 0;
+    if (!ft && FT_Init_FreeType(&ft)) return -1;
+    FcPattern *p = FcPatternCreate();
+    int fc_weight = FcWeightFromOpenType(weight);
+    FcPatternAddString(p, FC_FAMILY, (FcChar8 *)name);
+    FcPatternAddInteger(p, FC_WEIGHT, fc_weight);
+    FcPatternAddInteger(p, FC_SLANT, italic ? FC_SLANT_ITALIC : FC_SLANT_ROMAN);
+    FcPatternAddBool(p, FC_SCALABLE, FcTrue);
+    if (cp) {
+        FcCharSet *cs = FcCharSetCreate();
+        FcCharSetAddChar(cs, cp);
+        FcPatternAddCharSet(p, FC_CHARSET, cs);
+        FcCharSetDestroy(cs);
+    }
+    FcConfigSubstitute(NULL, p, FcMatchPattern);
+    FcDefaultSubstitute(p);
+    FcResult r;
+    int32_t id = -1;
+    FcPattern *m = FcFontMatch(NULL, p, &r);
+    if (m) {
+        FcCharSet *cs;
+        int has = !cp || (FcPatternGetCharSet(m, FC_CHARSET, 0, &cs) == FcResultMatch && FcCharSetHasChar(cs, cp));
+        if (has) id = open_pattern(m, fc_weight);
+        FcPatternDestroy(m);
+    }
+    FcPatternDestroy(p);
+    return id;
+}
+
+// Tamaño en 1/64 de píxel del dispositivo.
+static int set_size(Font *f, int32_t size) {
+    if (f->size == size) return 0;
+    if (FT_Set_Char_Size(f->face, size, size, 72, 72)) {
+        if (!f->face->num_fixed_sizes) return -1;
+        int best = 0;
+        for (int i = 1; i < f->face->num_fixed_sizes; i++)
+            if (f->face->available_sizes[i].y_ppem > f->face->available_sizes[best].y_ppem) best = i;
+        if (FT_Select_Size(f->face, best)) return -1;
+    }
+    f->size = size;
+    if (f->hb) hb_ft_font_changed(f->hb);
+    return 0;
+}
+
+typedef struct { int32_t ascent, descent, height; } Metrics;  // 26.6
+int32_t bs_font_metrics(int32_t id, int32_t size, Metrics *m) {
+    Font *f = &fonts[id];
+    if (!f->face || set_size(f, size)) return -1;
+    m->ascent = (int32_t)f->face->size->metrics.ascender;
+    m->descent = (int32_t)-f->face->size->metrics.descender;
+    m->height = (int32_t)f->face->size->metrics.height;
+    return 0;
+}
+int32_t bs_font_has(int32_t id, uint32_t cp) { return fonts[id].face && FT_Get_Char_Index(fonts[id].face, cp) != 0; }
+
+// Escribe 5 enteros por glifo: id, posición en bytes, avance, dx, dy (26.6). Devuelve cuántos.
+int32_t bs_shape(int32_t id, int32_t size, const uint8_t *text, size_t n, int32_t tnum, int32_t *out, size_t cap) {
+    Font *f = &fonts[id];
+    if (!f->face || set_size(f, size)) return -1;
+    if (!f->hb) {
+        f->hb = hb_ft_font_create_referenced(f->face);
+        hb_ft_font_set_load_flags(f->hb, FT_LOAD_TARGET_LIGHT);
+    }
+    if (!buf) buf = hb_buffer_create();
+    hb_buffer_clear_contents(buf);
+    hb_buffer_add_utf8(buf, (const char *)text, (int)n, 0, (int)n);
+    hb_buffer_guess_segment_properties(buf);
+    hb_feature_t feat = {HB_TAG('t', 'n', 'u', 'm'), 1, 0, (unsigned)-1};
+    hb_shape(f->hb, buf, &feat, tnum ? 1 : 0);
+    unsigned count;
+    hb_glyph_info_t *info = hb_buffer_get_glyph_infos(buf, &count);
+    hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(buf, &count);
+    if (count * 5 > cap) count = (unsigned)(cap / 5);
+    for (unsigned i = 0; i < count; i++) {
+        out[i * 5] = (int32_t)info[i].codepoint;
+        out[i * 5 + 1] = (int32_t)info[i].cluster;
+        out[i * 5 + 2] = pos[i].x_advance;
+        out[i * 5 + 3] = pos[i].x_offset;
+        out[i * 5 + 4] = pos[i].y_offset;
+    }
+    return (int32_t)count;
+}
+
+typedef struct { int32_t w, h, left, top, color; } GlyphBox;
+// Rasteriza y deja el bitmap en FreeType; bs_glyph_copy lo entrega. `sub` es la fracción x en 1/64.
+int32_t bs_glyph(int32_t id, int32_t size, uint32_t gid, int32_t sub, GlyphBox *g) {
+    Font *f = &fonts[id];
+    if (!f->face || set_size(f, size)) return -1;
+    if (FT_Load_Glyph(f->face, gid, FT_LOAD_TARGET_LIGHT | FT_LOAD_COLOR)) return -1;
+    FT_GlyphSlot s = f->face->glyph;
+    if (s->format == FT_GLYPH_FORMAT_OUTLINE) {
+        if (f->embolden) FT_Outline_Embolden(&s->outline, size / 24);
+        if (sub) FT_Outline_Translate(&s->outline, sub, 0);
+        if (FT_Render_Glyph(s, FT_RENDER_MODE_NORMAL)) return -1;
+    }
+    *g = (GlyphBox){(int32_t)s->bitmap.width, (int32_t)s->bitmap.rows, s->bitmap_left, s->bitmap_top,
+                    s->bitmap.pixel_mode == FT_PIXEL_MODE_BGRA};
+    if (s->bitmap.pixel_mode != FT_PIXEL_MODE_GRAY && !g->color) g->w = g->h = 0;
+    return 0;
+}
+int32_t bs_glyph_copy(int32_t id, uint8_t *out, size_t cap) {
+    FT_Bitmap *b = &fonts[id].face->glyph->bitmap;
+    size_t row = b->width * (b->pixel_mode == FT_PIXEL_MODE_BGRA ? 4u : 1u);
+    if (cap < row * b->rows) return -1;
+    for (unsigned y = 0; y < b->rows; y++) memcpy(out + y * row, b->buffer + (long)y * b->pitch, row);
+    return 0;
+}

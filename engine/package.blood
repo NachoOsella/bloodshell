@@ -1,0 +1,27 @@
+/// El motor completo. `csrc` son las capas finas de C; el motivo de cada una está en `docs/ffi.md`.
+Package {
+    name: "bloodshell"
+    version: "0.1.0"
+    entry: "bs.app.main"
+    deps: [Dep { name: "lua", source: .Blood }]
+    ffi: Ffi {
+        symbols: ["bs_*"]
+        linux: Link {
+            c_sources: [
+                "csrc/wl.c",
+                "csrc/text.c",
+                "csrc/gen/cursor-shape-v1.c",
+                "csrc/gen/fractional-scale-v1.c",
+                "csrc/gen/hyprland-focus-grab-v1.c",
+                "csrc/gen/idle-inhibit-unstable-v1.c",
+                "csrc/gen/tablet-v2.c",
+                "csrc/gen/viewporter.c",
+                "csrc/gen/wlr-layer-shell-unstable-v1.c",
+                "csrc/gen/xdg-shell.c",
+            ]
+            include_dirs: ["csrc"]
+            c_flags: ["-std=c11", "-O2", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz", "-I/usr/include/glib-2.0", "-I/usr/lib/glib-2.0/include", "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include"]
+            libs: ["wayland-client", "xkbcommon", "freetype", "harfbuzz", "fontconfig"]
+        }
+    }
+}

@@ -1,0 +1,119 @@
+/// Una superficie en pantalla: su árbol, su lienzo y qué le falta a cada buffer.
+namespace bs.window
+
+pub const MAX_BUFFERS: u64 = 3
+
+priv struct Buffer { id: u32, stale: Vec<bs.paint.Rect> }
+
+/// Contadores para `bloodshell stats`.
+@derive(Copy)
+pub struct Stats {
+    pub frames: u64 = 0
+    pub pixels: u64 = 0
+    pub layouts: u64 = 0
+    pub empty: u64 = 0
+}
+
+pub struct Window {
+    pub id: str
+    pub spec: lua.Value
+    pub monitor: str
+    pub surface: u32 = 0
+    /// Medidas lógicas que dio el compositor. 0 hasta que responde.
+    pub w: i32 = 0
+    pub h: i32 = 0
+    /// Escala por 120, como la manda el protocolo.
+    pub scale: i32 = 120
+    pub root: lua.Value = .Nil
+    pub tree: bs.tree.Tree = bs.tree.Tree { nodes: [] }
+    pub look: bs.look.State = bs.look.State.new()
+    pub items: Vec<bs.scene.Item> = []
+    priv canvas: Option<bs.paint.Canvas> = .None
+    priv buffers: Vec<Buffer> = []
+    /// Cambió el árbol: hay que convertirlo de nuevo.
+    pub rebuild: bool = false
+    /// Hay que recalcular diseño y dibujo.
+    pub dirty: bool = false
+    /// Se pidió el aviso del próximo cuadro y todavía no llegó.
+    pub waiting: bool = false
+    pub stats: Stats = Stats {}
+}
+
+pub fn Window.new(id: str, spec: lua.Value, monitor: str, surface: u32) -> Window {
+    Window { id: id.clone(), spec: spec.clone(), monitor: monitor.clone(), surface, dirty: true }
+}
+pub fn Window.factor(w: Window) -> f32 { w.scale.to_f32() / 120.0 }
+
+/// Tamaño del buffer: el protocolo pide redondear la medida lógica por la escala.
+priv fn device(v: i32, scale: i32) -> i32 { (v * scale + 60) / 120 }
+
+/// Suelta todos los buffers. Se usa al ocultar la ventana o al cambiar de tamaño.
+pub fn Window.release(mut w: Window) needs { bs.native.Wl } {
+    for b in w.buffers { bs.native.Wl.buf_free(b.id) }
+    w.buffers = []
+    w.canvas = .None
+    w.items = []
+}
+
+/// Busca un buffer que el compositor ya soltó; si no hay, crea otro hasta el tope.
+priv fn Window.free_buffer(mut w: Window, cw: i32, ch: i32) -> Option<u64> needs { bs.native.Wl } {
+    for i in 0..w.buffers.len() {
+        if bs.native.Wl.buf_busy(w.buffers[i].id) == 0 { return .Some(i) }
+    }
+    if w.buffers.len() >= MAX_BUFFERS { return .None }
+    let id = bs.native.Wl.buf_new(cw, ch)
+    if id == 0 { return .None }
+    w.buffers.push(Buffer { id, stale: [bs.paint.Rect { w: cw, h: ch }] })
+    .Some(w.buffers.len() - 1)
+}
+
+/// Dibuja lo que cambió y lo entrega. No hace nada si no hay cambios visibles.
+pub fn Window.draw(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text.Cache, pictures: Map<u32, bs.scene.Picture>, now_ms: f64) needs { bs.native.Wl, bs.native.Type } {
+    if w.surface == 0 || w.w <= 0 || w.h <= 0 || w.waiting || !w.dirty { return }
+    let scale = w.factor()
+    let cw = device(w.w, w.scale)
+    let ch = device(w.h, w.scale)
+    let at = w.free_buffer(cw, ch)
+    // Sin buffer libre queda pendiente: EV_RELEASE vuelve a llamar.
+    let .Some(slot) = at else { return }
+    w.dirty = false
+    if w.rebuild {
+        w.rebuild = false
+        w.tree = bs.convert.tree(mut ctx, w.root)
+    }
+    w.stats.layouts += 1
+    let moving = w.look.resolve(mut w.tree, now_ms)
+    w.tree.layout(mut fonts, bs.tree.Ctx { scale }, w.w.to_f32(), w.h.to_f32())
+    let whole = bs.paint.Rect { w: cw, h: ch }
+    let items = bs.scene.build(w.tree, mut fonts, scale, whole)
+    let first = w.canvas.is_none()
+    if first { w.canvas = .Some(bs.paint.Canvas.new(cw, ch)) }
+    let damage: Vec<bs.paint.Rect> = if first { [whole] } else { bs.scene.changes(w.items, items) }
+    w.items = items
+    if damage.len() == 0 && !moving {
+        w.stats.empty += 1
+        return
+    }
+    let .Some(canvas) = std.mem.take(mut w.canvas) else { return }
+    for r in damage {
+        bs.scene.draw(w.items, mut fonts, pictures, mut canvas, r)
+        w.stats.pixels += r.area().to_u64()
+    }
+    for b in mut w.buffers {
+        for r in damage { bs.scene.add(mut b.stale, r) }
+    }
+    let id = w.buffers[slot].id
+    for r in w.buffers[slot].stale {
+        let _ = bs.native.Wl.buf_upload(id, canvas.px, r.x, r.y, r.w, r.h)
+    }
+    w.buffers[slot].stale.clear()
+    w.canvas = .Some(canvas)
+    if first { bs.native.Wl.surf_dest(w.surface, w.w, w.h) }
+    for r in damage { bs.native.Wl.surf_damage(w.surface, r.x, r.y, r.w, r.h) }
+    bs.native.Wl.surf_frame(w.surface)
+    bs.native.Wl.surf_commit(w.surface, id)
+    w.waiting = true
+    w.stats.frames += 1
+    // Con algo en movimiento, el aviso del compositor dispara el cuadro que sigue.
+    w.dirty = moving
+}

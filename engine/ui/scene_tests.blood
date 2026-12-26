@@ -1,0 +1,66 @@
+/// El repintado parcial tiene que dar, píxel por píxel, lo mismo que dibujar todo de nuevo.
+namespace bs.scene.tests
+
+priv fn sample(round: u64) -> bs.tree.Tree {
+    let t = bs.tree.Tree.new()
+    let root = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { kind: .Row, gap: 3.0, bg: 0xff1d2021 })
+    let last = bs.tree.NONE
+    for i in 0..6 {
+        let on = i == round % 6
+        last = t.add(root, last, bs.tree.Node {
+            kind: .Row, h: 22.0, pad_l: 6.0, pad_r: 6.0, radius: 3.0, clip: i == 2,
+            bg: if on { 0xff333e34 } else { 0x80282828 }, border: 0xffa9b665, border_w: if i == 4 { 1.0 } else { 0.0 },
+        })
+        let label = if i == 3 { "vuelta $round" } else { "gj$i" }
+        let _ = t.add(last, bs.tree.NONE, bs.tree.Node { kind: .Text, text: label, family: "monospace", opacity: if on { 0.5 } else { 1.0 } })
+    }
+    t
+}
+
+test "repintar por partes da lo mismo que dibujar todo" {
+    provide { bs.native.Type } {
+        for scale in [1.0f32, 1.25f32, 1.5f32] {
+            let fonts = bs.text.Cache.new()
+            let pictures: Map<u32, bs.scene.Picture> = Map.new()
+            let size = bs.paint.Rect { w: (360.0 * scale).to_i32(), h: (30.0 * scale).to_i32() }
+            let live = bs.paint.Canvas.new(size.w, size.h)
+            let before: Vec<bs.scene.Item> = []
+            for round in 0..14 {
+                let t = sample(round)
+                let look = bs.look.State.new()
+                let _ = look.resolve(mut t, 0.0)
+                t.layout(mut fonts, bs.tree.Ctx { scale }, 360.0, 30.0)
+                let items = bs.scene.build(t, mut fonts, scale, size)
+                let damage: Vec<bs.paint.Rect> = [size]
+                if round > 0 { damage = bs.scene.changes(before, items) }
+                let touched: i64 = 0
+                for r in damage {
+                    touched += r.area()
+                    bs.scene.draw(items, mut fonts, pictures, mut live, r)
+                }
+                let whole = bs.paint.Canvas.new(size.w, size.h)
+                bs.scene.draw(items, mut fonts, pictures, mut whole, size)
+                assert live.px.view_of().eq(whole.px.view_of())
+                assert round == 0 || touched < size.area()
+                before = items
+            }
+        }
+    }
+}
+
+test "el centro de la barra no pisa a los costados" {
+    provide { bs.native.Type } {
+        let fonts = bs.text.Cache.new()
+        let t = bs.tree.Tree.new()
+        let root = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { kind: .Bar, gap: 10.0 })
+        let a = t.add(root, bs.tree.NONE, bs.tree.Node { kind: .Row, w: 100.0 })
+        let b = t.add(root, a, bs.tree.Node { kind: .Text, text: "un título bastante largo que no entra entero", family: "monospace" })
+        let c = t.add(root, b, bs.tree.Node { kind: .Row, w: 60.0 })
+        let look = bs.look.State.new()
+        let _ = look.resolve(mut t, 0.0)
+        t.layout(mut fonts, bs.tree.Ctx { scale: 1.0 }, 300.0, 30.0)
+        let mid = t.nodes[b.to_u64()]
+        assert mid.x >= 110.0 && mid.x + mid.rw <= t.nodes[c.to_u64()].x - 10.0
+        assert mid.shown[0].ends_with("…")
+    }
+}

@@ -1,0 +1,78 @@
+/// La máquina de Lua con el prólogo cargado. Entra y sale por valores: Blood nunca guarda funciones.
+namespace bs.runtime
+
+pub struct Runtime {
+    priv vm: lua.Vm
+    priv calls: u64
+    pub ctx: bs.convert.Ctx
+}
+
+/// Un módulo de la config: `name` es lo que recibe `require`.
+pub struct Module { pub name: str, pub source: str }
+
+/// Lo que dejó una vuelta: árboles nuevos por ventana y pedidos en orden.
+pub struct Turn {
+    pub trees: Vec<(str, lua.Value)>
+    pub effects: Vec<lua.Value>
+    pub parts: bool
+}
+
+pub fn Runtime.new(family: str) -> Runtime fails { lua.Error } {
+    let vm = lua.Vm.with_limits(lua.Limits { max_steps: 20_000_000, max_mem_bytes: 134_217_728 })?
+    let _ = vm.eval(bs.lua.PRELUDE)?
+    Runtime { vm, calls: 0, ctx: bs.convert.Ctx { parts: Map.new(), family: family.clone(), problems: [] } }
+}
+
+pub fn Runtime.set_env(mut r: Runtime, vars: Vec<(str, str)>) fails { lua.Error } {
+    let t: Vec<lua.Entry> = []
+    for v in vars { t.push(lua.Entry { key: lua.Value.from_str(v.0), value: lua.Value.from_str(v.1) }) }
+    r.vm.set_global("__env", .Table(t))?
+}
+
+pub fn Runtime.load(mut r: Runtime, modules: [Module], main: str) fails { lua.Error } {
+    for m in modules {
+        // En la misma línea que el código, para que los números de línea de los errores coincidan.
+        let src = "__modules['${m.name}'] = { run = function() ${m.source}\nend }"
+        let _ = r.vm.eval(src) catch { e => fail lua.Error { kind: e.kind, message: "${m.name}.lua: ${e.message}" } }
+    }
+    let _ = r.vm.eval(main) catch { e => fail lua.Error { kind: e.kind, message: "init.lua: ${e.message}" } }
+}
+
+pub fn Runtime.call(mut r: Runtime, name: str, args: [lua.Value]) -> lua.Value fails { lua.Error } {
+    r.calls += 1
+    r.vm.call(name, args)?
+}
+
+/// Basura que se junta entre vueltas. Cada tantas llamadas alcanza: la memoria tiene tope.
+pub fn Runtime.tidy(mut r: Runtime) {
+    if r.calls >= 256 {
+        r.calls = 0
+        r.vm.collect()
+    }
+}
+pub fn Runtime.collect(mut r: Runtime) {
+    r.calls = 0
+    r.vm.collect()
+}
+
+/// Vuelve a ejecutar lo que quedó sucio.
+pub fn Runtime.flush(mut r: Runtime) -> Turn fails { lua.Error } {
+    let out = r.call("__flush", [])?
+    let turn = Turn { trees: [], effects: [], parts: false }
+    let .Table(entries) = out else { return turn }
+    for e in move entries {
+        let name = bs.convert.text(e.key)
+        let .Table(items) = e.value else { continue }
+        for it in items {
+            match name {
+                "trees" => turn.trees.push((bs.convert.text(it.key), it.value.clone())),
+                "parts" => {
+                    r.ctx.parts.insert(bs.convert.num(it.key).to_u32(), it.value.clone())
+                    turn.parts = true
+                },
+                _ => turn.effects.push(it.value.clone()),
+            }
+        }
+    }
+    turn
+}

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# CI local: lo mismo que hay que pasar antes de cada commit.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.blood/bin:$PATH"
+python3 tools/embed.py --check
+blood check
+blood lint
+blood test
+(cd engine && blood build --release -o ../build/bloodshell)
+shellcheck bench/lib/*.sh protocols/generate.sh tools/*.sh

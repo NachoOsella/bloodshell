@@ -1,0 +1,124 @@
+/// Las funciones de C que usa el motor. Cada struct copia, campo por campo, el de `csrc`.
+namespace bs.native
+
+/// Un evento de Wayland ya aplanado. El significado de cada campo depende de `kind` (ver `csrc/wl.c`).
+@repr(C)
+@derive(Copy)
+pub struct Event {
+    pub kind: u32 = 0
+    pub id: u32 = 0
+    pub a: i32 = 0
+    pub b: i32 = 0
+    pub c: i32 = 0
+    pub d: i32 = 0
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+}
+
+pub const EV_OUTPUT: u32 = 1
+pub const EV_OUTPUT_GONE: u32 = 2
+pub const EV_CONFIGURE: u32 = 3
+pub const EV_CLOSED: u32 = 4
+pub const EV_SCALE: u32 = 5
+pub const EV_FRAME: u32 = 6
+pub const EV_RELEASE: u32 = 7
+pub const EV_POINTER_ENTER: u32 = 8
+pub const EV_POINTER_LEAVE: u32 = 9
+pub const EV_POINTER_MOVE: u32 = 10
+pub const EV_BUTTON: u32 = 11
+pub const EV_SCROLL: u32 = 12
+pub const EV_KEY: u32 = 13
+pub const EV_KEY_FOCUS: u32 = 14
+pub const EV_REPEAT_INFO: u32 = 15
+pub const EV_GRAB_CLEARED: u32 = 16
+
+@repr(C)
+@derive(Copy)
+pub struct LayerSpec {
+    pub output: i32 = 0
+    pub layer: i32 = 2
+    pub anchor: i32 = 0
+    pub exclusive: i32 = 0
+    pub w: i32 = 0
+    pub h: i32 = 0
+    pub top: i32 = 0
+    pub right: i32 = 0
+    pub bottom: i32 = 0
+    pub left: i32 = 0
+    pub keyboard: i32 = 0
+    pub passthrough: i32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct PopupSpec {
+    pub ax: i32 = 0
+    pub ay: i32 = 0
+    pub aw: i32 = 1
+    pub ah: i32 = 1
+    pub w: i32 = 1
+    pub h: i32 = 1
+    pub dx: i32 = 0
+    pub dy: i32 = 0
+    pub grab: i32 = 0
+}
+
+/// En 1/64 de píxel.
+@repr(C)
+@derive(Copy)
+pub struct Metrics {
+    pub ascent: i32 = 0
+    pub descent: i32 = 0
+    pub height: i32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GlyphBox {
+    pub w: i32 = 0
+    pub h: i32 = 0
+    pub left: i32 = 0
+    pub top: i32 = 0
+    pub color: i32 = 0
+}
+
+pub extern service Wl {
+    fn connect() -> i32 = "bs_wl_connect";
+    fn pump() -> i32 = "bs_wl_pump";
+    fn flush() -> i32 = "bs_wl_flush";
+    fn roundtrip() -> i32 = "bs_wl_roundtrip";
+    fn close() = "bs_wl_close";
+    fn next(mut ev: Event) -> i32 = "bs_wl_next";
+    fn event_text(mut out: [u8]) -> i32 = "bs_wl_text";
+    fn features() -> i32 = "bs_wl_features";
+    fn surf_layer(spec: LayerSpec, namespace_name: [u8]) -> u32 = "bs_surf_layer";
+    fn surf_layer_size(id: u32, w: i32, h: i32) = "bs_surf_layer_size";
+    fn surf_layer_keyboard(id: u32, mode: i32) = "bs_surf_layer_keyboard";
+    fn surf_popup(parent: u32, spec: PopupSpec) -> u32 = "bs_surf_popup";
+    fn surf_popup_move(id: u32, spec: PopupSpec) = "bs_surf_popup_move";
+    fn surf_free(id: u32) = "bs_surf_free";
+    fn surf_frame(id: u32) = "bs_surf_frame";
+    fn surf_damage(id: u32, x: i32, y: i32, w: i32, h: i32) = "bs_surf_damage";
+    fn surf_dest(id: u32, w: i32, h: i32) = "bs_surf_dest";
+    fn surf_opaque(id: u32, w: i32, h: i32) = "bs_surf_opaque";
+    fn surf_commit(id: u32, buffer: u32) = "bs_surf_commit";
+    fn surf_inhibit(id: u32, on: i32) = "bs_surf_inhibit";
+    fn buf_new(w: i32, h: i32) -> u32 = "bs_buf_new";
+    fn buf_busy(id: u32) -> i32 = "bs_buf_busy";
+    fn buf_free(id: u32) = "bs_buf_free";
+    fn buf_upload(id: u32, src: [u32], x: i32, y: i32, w: i32, h: i32) -> i32 = "bs_buf_upload";
+    fn cursor(shape: i32) = "bs_cursor";
+    fn keyboard_enable() = "bs_keyboard_enable";
+    fn grab_add(id: u32) = "bs_grab_add";
+    fn grab_commit() = "bs_grab_commit";
+    fn grab_end() = "bs_grab_end";
+}
+
+pub extern service Type {
+    fn font_open(family: [u8], weight: i32, italic: i32, cp: u32) -> i32 = "bs_font_open";
+    fn font_metrics(font: i32, size: i32, mut m: Metrics) -> i32 = "bs_font_metrics";
+    fn font_has(font: i32, cp: u32) -> i32 = "bs_font_has";
+    fn shape(font: i32, size: i32, text: [u8], tnum: i32, mut out: [i32]) -> i32 = "bs_shape";
+    fn glyph(font: i32, size: i32, gid: u32, sub: i32, mut g: GlyphBox) -> i32 = "bs_glyph";
+    fn glyph_copy(font: i32, mut out: [u8]) -> i32 = "bs_glyph_copy";
+}

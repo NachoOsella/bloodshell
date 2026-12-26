@@ -1,0 +1,243 @@
+/// Del árbol a la lista de dibujo, y de dos listas a los rectángulos que cambiaron. Comparar lo
+/// dibujado, y no los árboles, garantiza que el repintado parcial dé lo mismo que uno entero.
+namespace bs.scene
+
+@derive(Copy, Eq)
+pub enum What { Fill, Frame, Text, Image, Area, Line }
+
+pub struct Item {
+    pub what: What
+    pub rect: bs.paint.Rect
+    pub clip: bs.paint.Rect
+    pub color: u32 = 0
+    pub radius: f32 = 0.0
+    pub border: f32 = 0.0
+    pub text: str = ""
+    pub style: Option<bs.text.Style> = .None
+    /// Inicio de la línea en 1/64 de píxel, y su base en píxeles.
+    pub tx: i32 = 0
+    pub ty: i32 = 0
+    pub image: u32 = 0
+    pub points: Vec<f32> = []
+    pub hash: u64 = 0
+}
+
+priv fn px(v: f32, scale: f32) -> i32 { (v * scale + 0.5).floor().to_i32() }
+
+/// Lleva un rectángulo lógico al dispositivo redondeando los bordes, así dos vecinos no dejan hueco.
+pub fn to_device(x: f32, y: f32, w: f32, h: f32, scale: f32) -> bs.paint.Rect {
+    let l = px(x, scale)
+    let t = px(y, scale)
+    bs.paint.Rect { x: l, y: t, w: px(x + w, scale) - l, h: px(y + h, scale) - t }
+}
+
+priv fn fade(c: u32, k: f32) -> u32 {
+    if k >= 0.999 { return c }
+    let a = ((c >> 24).to_f32() * std.num.max(k, 0.0) + 0.5).to_u32()
+    (c & 0x00ff_ffff) | (a << 24)
+}
+
+priv fn seal(mut it: Item) {
+    let h: u64 = 7
+    let r = it.rect
+    let c = it.clip
+    let what: u64 = match it.what { .Fill => 1, .Frame => 2, .Text => 3, .Image => 4, .Area => 5, .Line => 6 }
+    for v in [what, r.x.to_u64(), r.y.to_u64(), r.w.to_u64(), r.h.to_u64(), c.x.to_u64(), c.y.to_u64(), c.w.to_u64(), c.h.to_u64(), it.color.to_u64(), (it.radius * 64.0).to_i32().to_u64(), (it.border * 64.0).to_i32().to_u64(), it.tx.to_u64(), it.ty.to_u64(), it.image.to_u64()] {
+        h = bs.text.hash_u64(h, v)
+    }
+    if it.style is .Some(s) {
+        h = bs.text.hash_u64(h, (s.size.to_u64() << 16) ^ s.weight.to_u64() ^ (if s.italic { 1u64 << 60 } else { 0u64 }))
+        h = bs.text.hash(h, s.family)
+        h = bs.text.hash(h, it.text)
+    }
+    for p in it.points { h = bs.text.hash_u64(h, (p * 16.0).to_i64().to_u64()) }
+    it.hash = h
+}
+
+@derive(Copy)
+priv struct Up { clip: bs.paint.Rect, opacity: f32, dx: f32, dy: f32 }
+
+/// Arma la lista de dibujo de un árbol ya medido.
+pub fn build(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, size: bs.paint.Rect) -> Vec<Item> needs { bs.native.Type } {
+    let out: Vec<Item> = []
+    if t.nodes.len() > 0 {
+        emit(t, mut fonts, scale, 0, Up { clip: size, opacity: 1.0, dx: 0.0, dy: 0.0 }, mut out)
+    }
+    out
+}
+
+priv fn push(mut out: Vec<Item>, move it: Item) {
+    if it.rect.intersect(it.clip).is_empty() { return }
+    seal(mut it)
+    out.push(move it)
+}
+
+priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: Up, mut out: Vec<Item>) needs { bs.native.Type } {
+    let n = t.nodes[i.to_u64()]
+    let opacity = up.opacity * n.now_opacity
+    let dx = up.dx + n.now_dx
+    let dy = up.dy + n.now_dy
+    let x = n.x + dx
+    let y = n.y + dy
+    let rect = to_device(x, y, n.rw, n.rh, scale)
+    let radius = n.radius * scale
+    let clip = up.clip
+    if opacity <= 0.0 { return }
+    if n.now_bg >> 24 != 0 {
+        push(mut out, Item { what: .Fill, rect, clip, color: fade(n.now_bg, opacity), radius })
+    }
+    match n.kind {
+        .Text | .Input => {
+            let style = n.style(scale)
+            let inner = to_device(x + n.pad_l, y + n.pad_t, n.rw - n.pad_l - n.pad_r, n.rh - n.pad_t - n.pad_b, scale)
+            let rows = std.num.max(n.shown.len(), 1).to_i32()
+            for r in 0..n.shown.len() {
+                if n.shown[r].len() == 0 { continue }
+                let id = fonts.line(style, n.shown[r])
+                let line = fonts.at(id)
+                let high = (line.ascent + line.descent + 63) >> 6
+                let top = inner.y + (inner.h - high * rows) / 2 + high * r.to_i32()
+                let spare = inner.w * 64 - line.width
+                let tx = inner.x * 64 + (match n.halign {
+                    .Center => spare / 2,
+                    .End => spare,
+                    _ => 0,
+                })
+                // Los glifos pueden asomar un poco de su caja, así que el daño lleva margen.
+                let pad = high / 3 + 1
+                let r2 = bs.paint.Rect { x: (tx >> 6) - pad, y: top - pad, w: (line.width >> 6) + 1 + pad * 2, h: high + pad * 2 }
+                let ty = top + ((line.ascent + 32) >> 6)
+                push(mut out, Item { what: .Text, rect: r2, clip, color: fade(n.now_fg, opacity), text: n.shown[r].clone(), style: .Some(style.clone()), tx, ty })
+            }
+        },
+        .Image => if n.image != 0 {
+            push(mut out, Item { what: .Image, rect, clip, image: n.image, radius, color: fade(0xffffffff, opacity) })
+        },
+        .Graph => {
+            if n.fill >> 24 != 0 { push(mut out, Item { what: .Area, rect, clip, color: fade(n.fill, opacity), points: n.points.clone() }) }
+            push(mut out, Item { what: .Line, rect, clip, color: fade(n.now_fg, opacity), points: n.points.clone(), border: scale * 1.5 })
+        },
+        _ => {},
+    }
+    let inside = if n.clip || n.kind is .Scroll { clip.intersect(rect) } else { clip }
+    let c = n.first
+    while c != bs.tree.NONE {
+        emit(t, mut fonts, scale, c, Up { clip: inside, opacity, dx, dy }, mut out)
+        c = t.nodes[c.to_u64()].next
+    }
+    if n.border_w > 0.0 && n.now_border >> 24 != 0 {
+        let b = std.num.max((n.border_w * scale + 0.25).floor(), 1.0)
+        push(mut out, Item { what: .Frame, rect, clip, color: fade(n.now_border, opacity), radius, border: b })
+    }
+}
+
+/// Rectángulos que hay que repintar para pasar de `old` a `new`.
+pub fn changes(old: [Item], new: [Item]) -> Vec<bs.paint.Rect> {
+    let out: Vec<bs.paint.Rect> = []
+    let a: u64 = 0
+    let b: u64 = 0
+    let a_end = old.len()
+    let b_end = new.len()
+    while a < a_end && b < b_end && old[a].hash == new[b].hash {
+        a += 1
+        b += 1
+    }
+    while a_end > a && b_end > b && old[a_end - 1].hash == new[b_end - 1].hash {
+        a_end -= 1
+        b_end -= 1
+    }
+    // En el medio, avanza por el primero que vuelva a coincidir en orden. Lo que se saltea cambió.
+    let place: Map<u64, u64> = Map.new()
+    let k = b_end
+    while k > b {
+        k -= 1
+        place.insert(new[k].hash, k)
+    }
+    while a < a_end {
+        let hit = place.get_cloned(old[a].hash) ?? 0
+        if hit >= b && hit < b_end && new[hit].hash == old[a].hash {
+            for j in b..hit { mark(mut out, new[j]) }
+            b = hit + 1
+        } else {
+            mark(mut out, old[a])
+        }
+        a += 1
+    }
+    for j in b..b_end { mark(mut out, new[j]) }
+    out
+}
+
+priv fn mark(mut out: Vec<bs.paint.Rect>, it: Item) { add(mut out, it.rect.intersect(it.clip)) }
+
+/// Suma un rectángulo a la lista, uniendo los que se tocan o quedan cerca. Nunca hay más de 12.
+pub fn add(mut out: Vec<bs.paint.Rect>, r: bs.paint.Rect) {
+    if r.is_empty() { return }
+    let cur = r
+    let i: u64 = 0
+    while i < out.len() {
+        let both = out[i].join(cur)
+        if both.area() <= out[i].area() + cur.area() + 256 {
+            cur = both
+            let _ = out.swap_remove(i) ?? cur
+            i = 0
+        } else {
+            i += 1
+        }
+    }
+    out.push(cur)
+    if out.len() > 12 {
+        let all = out[0]
+        for x in out { all = all.join(x) }
+        out.clear()
+        out.push(all)
+    }
+}
+
+/// Imágenes ya escaladas al tamaño de pantalla.
+pub struct Picture { pub w: i32, pub h: i32, pub px: Vec<u32> }
+
+/// Vuelve a dibujar todo lo que toca `area`.
+pub fn draw(items: [Item], mut fonts: bs.text.Cache, pictures: Map<u32, Picture>, mut cv: bs.paint.Canvas, area: bs.paint.Rect) needs { bs.native.Type } {
+    bs.paint.clear(mut cv, area)
+    for it in items {
+        let clip = it.clip.intersect(area)
+        if it.rect.intersect(clip).is_empty() { continue }
+        match it.what {
+            .Fill => bs.paint.round(mut cv, clip, it.rect, it.radius, 0.0, it.color),
+            .Frame => bs.paint.round(mut cv, clip, it.rect, it.radius, it.border, it.color),
+            .Text => if it.style is .Some(s) {
+                let id = fonts.line(s, it.text)
+                fonts.draw(mut cv, clip, id, it.tx, it.ty, it.color)
+            },
+            .Image => if pictures.get_view(it.image) is .Some(p) {
+                bs.paint.image(mut cv, clip, it.rect.x, it.rect.y, p.w, p.h, p.px, it.color >> 24)
+            },
+            .Area => bs.paint.curve(mut cv, clip, it.rect, it.points, 0.0, it.color),
+            .Line => bs.paint.curve(mut cv, clip, it.rect, it.points, it.border, it.color),
+        }
+    }
+}
+
+priv fn box(x: i32, color: u32) -> Item {
+    let it = Item { what: .Fill, rect: bs.paint.Rect { x, y: 0, w: 10, h: 10 }, clip: bs.paint.Rect { w: 100, h: 10 }, color }
+    seal(mut it)
+    it
+}
+
+test "sin cambios no hay nada que repintar" {
+    let a = [box(0, 0xff111111), box(20, 0xff222222)]
+    assert changes(a, a).len() == 0
+}
+
+test "cambiar un color marca solo ese lugar" {
+    let a = [box(0, 0xff111111), box(20, 0xff222222), box(60, 0xff333333)]
+    let b = [box(0, 0xff111111), box(20, 0xff999999), box(60, 0xff333333)]
+    let c = changes(a, b)
+    assert c.len() == 1 && c[0] == (bs.paint.Rect { x: 20, y: 0, w: 10, h: 10 })
+}
+
+test "invertir el orden de dibujo también cuenta como cambio" {
+    let a = [box(0, 0xff111111), box(5, 0xff222222)]
+    let b = [box(5, 0xff222222), box(0, 0xff111111)]
+    assert changes(a, b).len() > 0
+}

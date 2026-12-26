@@ -1,0 +1,253 @@
+/// De los nodos que arma Lua al árbol del motor.
+namespace bs.convert
+
+/// Una propiedad que no se entiende: se avisa una vez y el resto del árbol sigue.
+pub struct Problem { pub message: str }
+
+/// Lo que hace falta para leer un árbol: los componentes que ya corrieron y las imágenes pedidas.
+pub struct Ctx {
+    pub parts: Map<u32, lua.Value>
+    pub family: str
+    pub problems: Vec<str>
+}
+
+pub fn num(v: lua.Value) -> f32 {
+    match v { .Num(n) => n.to_f32(), .Bool(b) => if b { 1.0 } else { 0.0 }, _ => 0.0 }
+}
+pub fn bytes(v: lua.Value) -> [u8] {
+    if v is .Str(s) { s } else { "" }
+}
+pub fn text(v: lua.Value) -> str {
+    match v {
+        .Str(s) => std.text.from_utf8_lossy(s),
+        .Num(n) => if n == n.floor() && n.abs() < 1.0e15 { "${n.to_i64()}" } else { "$n" },
+        .Bool(b) => if b { "true" } else { "false" },
+        _ => "",
+    }
+}
+pub fn truthy(v: lua.Value) -> bool { match v { .Nil => false, .Bool(b) => b, _ => true } }
+
+/// Busca un campo sin copiar.
+pub fn field(v: lua.Value, name: str) -> Option<view lua.Value> { v.get_view(name) }
+pub fn field_num(v: lua.Value, name: str, default: f32) -> f32 {
+    if v.get_view(name) is .Some(x) { if x is .Num(n) { n.to_f32() } else { default } } else { default }
+}
+pub fn field_text(v: lua.Value, name: str) -> str {
+    if v.get_view(name) is .Some(x) { text(x) } else { "" }
+}
+pub fn field_true(v: lua.Value, name: str) -> bool {
+    if v.get_view(name) is .Some(x) { truthy(x) } else { false }
+}
+
+priv fn nibble(c: u8) -> u32 {
+    if c >= '0' && c <= '9' { (c - '0').to_u32() }
+    else if c >= 'a' && c <= 'f' { (c - 'a').to_u32() + 10 }
+    else if c >= 'A' && c <= 'F' { (c - 'A').to_u32() + 10 }
+    else { 0 }
+}
+
+/// `#rgb`, `#rrggbb`, `#rrggbbaa` o `transparent`, a ARGB.
+pub fn color(v: lua.Value) -> u32 {
+    let s = bytes(v)
+    if s.len() < 4 || s[0] != '#' { return 0 }
+    let n: u32 = 0
+    if s.len() == 4 {
+        for i in 1..4 { n = (n << 8) | (nibble(s[i]) * 17) }
+        return 0xff000000 | n
+    }
+    for i in 1..std.num.min(s.len(), 7) { n = (n << 4) | nibble(s[i]) }
+    let a: u32 = if s.len() >= 9 { (nibble(s[7]) << 4) | nibble(s[8]) } else { 255 }
+    (a << 24) | n
+}
+
+priv fn align(v: lua.Value) -> bs.tree.Align {
+    match text(v) {
+        "center" | "middle" => .Center,
+        "end" | "right" | "bottom" => .End,
+        "stretch" | "fill" => .Stretch,
+        _ => .Start,
+    }
+}
+
+priv fn cursor(v: lua.Value) -> i32 {
+    match text(v) { "pointer" => 4, "text" => 9, "crosshair" => 8, "grab" => 16, "move" => 13, "ew" => 26, "ns" => 27, _ => 1 }
+}
+
+priv fn kind(name: str) -> Option<bs.tree.Kind> {
+    match name {
+        "row" => .Some(.Row),
+        "col" => .Some(.Col),
+        "stack" => .Some(.Stack),
+        "grid" => .Some(.Grid),
+        "bar" => .Some(.Bar),
+        "scroll" => .Some(.Scroll),
+        "text" => .Some(.Text),
+        "image" => .Some(.Image),
+        "graph" => .Some(.Graph),
+        "canvas" => .Some(.Canvas),
+        "input" => .Some(.Input),
+        _ => .None,
+    }
+}
+
+/// Arma el árbol completo de una ventana, reemplazando cada componente por lo último que devolvió.
+pub fn tree(mut ctx: Ctx, root: lua.Value) -> bs.tree.Tree {
+    let t = bs.tree.Tree.new()
+    let _ = add(mut ctx, mut t, bs.tree.NONE, bs.tree.NONE, root, "", 0)
+    t
+}
+
+/// Suma un valor como hijo de `parent` y devuelve el último hijo agregado. Una lista suelta suma
+/// cada elemento; `false` y `nil` se saltean.
+priv fn add(mut ctx: Ctx, mut t: bs.tree.Tree, parent: u32, last: u32, v: lua.Value, outer_key: str, depth: u32) -> u32 {
+    if depth > 200 { return last }
+    match v {
+        .Table(entries) => {
+            let name = field_text(v, "t")
+            if name.len() == 0 { return children(mut ctx, mut t, parent, last, entries, depth) }
+            if name == "part" {
+                let part = ctx.parts.get_cloned(field_num(v, "id", 0.0).to_u32()) ?? lua.Value.Nil
+                let key = field_text(v, "key")
+                return add(mut ctx, mut t, parent, last, part, if key.len() > 0 { key } else { outer_key.clone() }, depth + 1)
+            }
+            let .Some(k) = kind(name) else {
+                ctx.problem("no existe el nodo '$name'")
+                return last
+            }
+            let n = bs.tree.Node { kind: k, family: ctx.family.clone() }
+            if k is .Row | .Bar { n.align = .Center }
+            if k is .Text { n.shrink = 1.0 }
+            for e in entries {
+                if e.key is .Str(name_bytes) { set(mut ctx, mut n, std.text.from_utf8_lossy(name_bytes), e.value) }
+                if k is .Text && e.key is .Num(_i) { n.text = text(e.value) }
+            }
+            if n.key.len() == 0 && outer_key.len() > 0 { n.key = outer_key.clone() }
+            let at = t.add(parent, last, move n)
+            if !(k is .Text) { let _ = children(mut ctx, mut t, at, bs.tree.NONE, entries, depth) }
+            at
+        },
+        .Str(_) | .Num(_) => t.add(parent, last, bs.tree.Node { kind: .Text, family: ctx.family.clone(), text: text(v), shrink: 1.0 }),
+        _ => last,
+    }
+}
+
+priv fn Ctx.problem(mut ctx: Ctx, move msg: str) {
+    if !ctx.problems.contains(msg) { ctx.problems.push(move msg) }
+}
+
+/// Los elementos numerados de una tabla, en orden. Lua no lo garantiza si hubo huecos.
+priv fn children(mut ctx: Ctx, mut t: bs.tree.Tree, parent: u32, last: u32, entries: [lua.Entry], depth: u32) -> u32 {
+    let prev = last
+    let order: Vec<(f64, u64)> = []
+    let sorted = true
+    for i in 0..entries.len() {
+        if entries[i].key is .Num(n) {
+            if order.len() > 0 && order[order.len() - 1].0 > n { sorted = false }
+            order.push((n, i))
+        }
+    }
+    if !sorted { order.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } } }
+    for o in order { prev = add(mut ctx, mut t, parent, prev, entries[o.1].value, "", depth + 1) }
+    prev
+}
+
+priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
+    match name {
+        "t" | "id" => {},
+        "text" => n.text = text(v),
+        "color" => n.fg = color(v),
+        "size" => n.size = num(v),
+        "weight" => n.weight = num(v).to_i32(),
+        "bg" => n.bg = color(v),
+        "hover_bg" => n.hover_bg = color(v),
+        "press_bg" => n.press_bg = color(v),
+        "w" | "width" => n.w = num(v),
+        "h" | "height" => n.h = num(v),
+        "key" => n.key = text(v),
+        "gap" => n.gap = num(v),
+        "pad" => pad(mut n, v),
+        "pad_x" => {
+            n.pad_l = num(v)
+            n.pad_r = num(v)
+        },
+        "pad_y" => {
+            n.pad_t = num(v)
+            n.pad_b = num(v)
+        },
+        "pad_left" => n.pad_l = num(v),
+        "pad_right" => n.pad_r = num(v),
+        "pad_top" => n.pad_t = num(v),
+        "pad_bottom" => n.pad_b = num(v),
+        "radius" => n.radius = num(v),
+        "align" => n.align = align(v),
+        "align_self" => n.self_align = .Some(align(v)),
+        "justify" => n.justify = match text(v) { "center" => .Center, "end" => .End, "between" => .Between, _ => .Start },
+        "text_align" => n.halign = align(v),
+        "grow" => n.grow = num(v),
+        "shrink" => n.shrink = num(v),
+        "font" => n.family = text(v),
+        "italic" => n.italic = truthy(v),
+        "tnum" => n.tnum = truthy(v),
+        "reserve" => n.reserve = text(v),
+        "lines" => n.lines = std.num.max(num(v), 1.0).to_u32(),
+        "elide" => n.elide = truthy(v),
+        "border" => {
+            n.border = color(v)
+            if n.border_w == 0.0 { n.border_w = 1.0 }
+        },
+        "border_width" => n.border_w = num(v),
+        "opacity" => n.opacity = num(v),
+        "clip" => n.clip = truthy(v),
+        "animate" => n.animate = num(v),
+        "enter" => {
+            n.enter = true
+            n.enter_opacity = field_num(v, "opacity", 1.0)
+            n.enter_dx = field_num(v, "x", 0.0)
+            n.enter_dy = field_num(v, "y", 0.0)
+        },
+        "x" => n.dx = num(v),
+        "y" => n.dy = num(v),
+        "w_frac" => n.w_frac = num(v),
+        "h_frac" => n.h_frac = num(v),
+        "min_w" => n.min_w = num(v),
+        "max_w" => n.max_w = num(v),
+        "min_h" => n.min_h = num(v),
+        "max_h" => n.max_h = num(v),
+        "cols" => n.cols = num(v).to_u32(),
+        "cursor" => n.cursor = cursor(v),
+        "hit_left" => n.hit_l = num(v),
+        "hit_right" => n.hit_r = num(v),
+        "fill" => n.fill = color(v),
+        "points" => if v is .Table(list) { for e in list { n.points.push(num(e.value)) } },
+        "password" => n.password = truthy(v),
+        "focus" => n.focus = truthy(v),
+        "on_click" => n.on.click = num(v).to_u32(),
+        "on_right_click" => n.on.right = num(v).to_u32(),
+        "on_middle_click" => n.on.middle = num(v).to_u32(),
+        "on_wheel" => n.on.wheel = num(v).to_u32(),
+        "on_hover" => n.on.hover = num(v).to_u32(),
+        "on_drag" => n.on.drag = num(v).to_u32(),
+        "on_key" => n.on.key = num(v).to_u32(),
+        "on_change" => n.on.change = num(v).to_u32(),
+        "on_submit" => n.on.submit = num(v).to_u32(),
+        _ => ctx.problem("la propiedad '$name' no existe"),
+    }
+}
+
+/// `pad = 8`, o `pad = { arriba, derecha, abajo, izquierda }`.
+priv fn pad(mut n: bs.tree.Node, v: lua.Value) {
+    let p: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    if v is .Table(list) {
+        let i: u64 = 0
+        for e in list {
+            if i < 4 { p[i] = num(e.value) }
+            i += 1
+        }
+    } else {
+        p = [num(v), num(v), num(v), num(v)]
+    }
+    n.pad_t = p[0]
+    n.pad_r = p[1]
+    n.pad_b = p[2]
+    n.pad_l = p[3]
+}

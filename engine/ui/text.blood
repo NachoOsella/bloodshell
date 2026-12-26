@@ -1,0 +1,297 @@
+/// Texto: qué fuente cubre cada carácter, líneas ya armadas y glifos ya dibujados. Las dos cachés
+/// tienen tope; al pasarlo se vacían entre cuadros y se rehacen solo con lo que sigue en pantalla.
+namespace bs.text
+
+/// Topes de memoria de las cachés.
+pub const MAX_LINES: u64 = 1024
+pub const MAX_GLYPH_BYTES: u64 = 786_432
+
+/// Todo lo que define cómo se ve una línea, salvo el color.
+pub struct Style {
+    pub family: str
+    /// Tamaño en 1/64 de píxel del dispositivo.
+    pub size: i32
+    pub weight: i32 = 400
+    pub italic: bool = false
+    pub tnum: bool = true
+}
+
+@derive(Copy)
+pub struct Placed {
+    pub font: i32
+    pub gid: u32
+    /// Posición en la línea, en 1/64 de píxel.
+    pub x: i32
+    pub y: i32
+    pub advance: i32
+    /// Byte del texto donde empieza.
+    pub cluster: u32
+}
+
+pub struct Line {
+    priv text: str
+    priv font: i32
+    pub size: i32
+    pub glyphs: Vec<Placed>
+    /// En 1/64 de píxel.
+    pub width: i32
+    pub ascent: i32
+    pub descent: i32
+}
+
+@derive(Copy)
+pub struct Glyph {
+    pub w: i32
+    pub h: i32
+    pub left: i32
+    pub top: i32
+    pub color: bool
+    priv start: u64
+}
+
+priv struct FontEntry { family: str, weight: i32, italic: bool, id: i32 }
+
+pub struct Cache {
+    priv fonts: Vec<FontEntry>
+    priv fallback: Map<u64, i32>
+    priv lines: Vec<Line>
+    priv line_of: Map<u64, u64>
+    priv glyph_of: Map<u64, Glyph>
+    priv bits: Vec<u8>
+    priv shaped: Vec<i32>
+    pub shapes: u64
+    pub rasters: u64
+}
+
+pub fn Cache.new() -> Cache {
+    Cache {
+        fonts: [], fallback: Map.new(), lines: [], line_of: Map.new(), glyph_of: Map.new(),
+        bits: [], shaped: Vec.filled<i32>(1280, 0), shapes: 0, rasters: 0,
+    }
+}
+
+/// Bytes que guardan las cachés, para `bloodshell stats`.
+pub fn Cache.bytes(c: Cache) -> u64 {
+    let n = c.bits.len() + c.glyph_of.len() * 64
+    for l in c.lines { n += l.glyphs.len() * 24 + 96 }
+    n
+}
+
+/// Vacía lo que pasó el tope. Se llama entre cuadros, nunca durante uno.
+pub fn Cache.trim(mut c: Cache) {
+    if c.lines.len() > MAX_LINES {
+        c.lines = []
+        c.line_of = Map.new()
+    }
+    if c.bits.len() > MAX_GLYPH_BYTES {
+        c.bits = []
+        c.glyph_of = Map.new()
+    }
+}
+
+/// FNV-1a de 64 bits.
+@overflow(wrap)
+pub fn hash(seed: u64, bytes: [u8]) -> u64 {
+    let h = seed ^ 0xcbf29ce484222325
+    for b in bytes { h = (h ^ b.to_u64()) * 0x100000001b3 }
+    h
+}
+@overflow(wrap)
+pub fn hash_u64(seed: u64, v: u64) -> u64 {
+    let x = (seed ^ v) * 0x9e3779b97f4a7c15
+    x ^ (x >> 29)
+}
+
+/// Abre la fuente de un estilo, o devuelve la ya abierta. -1 si no hay ninguna.
+pub fn Cache.font(mut c: Cache, s: Style) -> i32 needs { bs.native.Type } {
+    for f in c.fonts {
+        if f.weight == s.weight && f.italic == s.italic && f.family == s.family { return f.id }
+    }
+    let id = bs.native.Type.font_open(s.family, s.weight, if s.italic { 1 } else { 0 }, 0)
+    c.fonts.push(FontEntry { family: s.family.clone(), weight: s.weight, italic: s.italic, id })
+    id
+}
+
+priv fn Cache.font_for(mut c: Cache, base: i32, s: Style, cp: u32) -> i32 needs { bs.native.Type } {
+    if cp < 0x80 || bs.native.Type.font_has(base, cp) != 0 { return base }
+    let key = (cp.to_u64() << 16) | s.weight.to_u64()
+    if c.fallback.get_cloned(key) is .Some(id) { return id }
+    let found = bs.native.Type.font_open(s.family, s.weight, 0, cp)
+    let id = if found < 0 { base } else { found }
+    c.fallback.insert(key, id)
+    id
+}
+
+/// Arma la línea, o devuelve la que ya estaba. El índice vale hasta el próximo `trim`.
+pub fn Cache.line(mut c: Cache, s: Style, text: str) -> u64 needs { bs.native.Type } {
+    let base = c.font(s)
+    let seed = (base.to_u64() << 40) ^ (s.size.to_u64() << 2) ^ (if s.tnum { 1u64 } else { 0u64 })
+    let key = hash(seed, text)
+    if c.line_of.get_cloned(key) is .Some(at) {
+        let l = c.lines[at]
+        if l.font == base && l.size == s.size && l.text == text { return at }
+    }
+    c.shapes += 1
+    let m = bs.native.Metrics {}
+    if base >= 0 { let _ = bs.native.Type.font_metrics(base, s.size, mut m) }
+    let line = Line { text: text.clone(), font: base, size: s.size, glyphs: [], width: 0, ascent: m.ascent, descent: m.descent }
+    if base >= 0 {
+        // Un tramo por fuente: casi siempre es uno solo.
+        let from: u64 = 0
+        let at: u64 = 0
+        let run = base
+        while at < text.len() {
+            let d = std.text.decode_char(text, at)
+            let cp: u32 = d.c
+            let f = c.font_for(base, s, cp)
+            if f != run {
+                c.shape_run(run, s, text, from, at, mut line)
+                from = at
+                run = f
+            }
+            at += d.len
+        }
+        c.shape_run(run, s, text, from, at, mut line)
+    }
+    c.lines.push(move line)
+    let id = c.lines.len() - 1
+    c.line_of.insert(key, id)
+    id
+}
+
+priv fn Cache.shape_run(mut c: Cache, font: i32, s: Style, text: str, from: u64, to: u64, mut line: Line) needs { bs.native.Type } {
+    if to <= from { return }
+    let room = (to - from) * 5 + 40
+    if c.shaped.len() < room { c.shaped = Vec.filled<i32>(room, 0) }
+    let bytes: [u8] = text
+    let n = bs.native.Type.shape(font, s.size, bytes[from..to], if s.tnum { 1 } else { 0 }, mut c.shaped)
+    for i in 0..std.num.max(n, 0).to_u64() {
+        let o = i * 5
+        line.glyphs.push(Placed {
+            font,
+            gid: c.shaped[o].to_u32(),
+            cluster: c.shaped[o + 1].to_u32() + from.to_u32(),
+            x: line.width + c.shaped[o + 3],
+            y: c.shaped[o + 4],
+            advance: c.shaped[o + 2],
+        })
+        line.width += c.shaped[o + 2]
+    }
+}
+
+pub fn Cache.at(c: Cache, id: u64) -> view Line { c.lines[id] }
+
+/// Margen de comparación: pasar de lógico a dispositivo y volver pierde fracciones de píxel.
+priv const SLACK: i32 = 32
+
+/// Recorta el texto para que entre en `max` (1/64 de píxel) y le agrega «…».
+pub fn Cache.elide(mut c: Cache, s: Style, text: str, max: i32) -> str needs { bs.native.Type } {
+    let id = c.line(s, text)
+    if c.lines[id].width <= max + SLACK { return text.clone() }
+    let dots = c.line(s, "…")
+    let room = max - c.lines[dots].width
+    let cut: u64 = 0
+    for g in c.lines[id].glyphs {
+        if g.x + g.advance > room { break }
+        cut = g.cluster.to_u64() + 1
+    }
+    while cut < text.len() && !text.is_char_boundary(cut) { cut += 1 }
+    if room <= 0 { cut = 0 }
+    let head: view str = text[0..cut]
+    "${head.trim()}…"
+}
+
+/// Parte el texto en renglones de hasta `max` (1/64 de píxel). El último lleva «…» si no entró todo.
+pub fn Cache.wrap(mut c: Cache, s: Style, text: str, max: i32, max_lines: u64) -> Vec<str> needs { bs.native.Type } {
+    let out: Vec<str> = []
+    let paras = text.split("\n")
+    for p in 0..paras.len() {
+        let para = paras[p].clone()
+        let id = c.line(s, para)
+        if c.lines[id].width <= max + SLACK {
+            if out.len() + 1 == max_lines && p + 1 < paras.len() {
+                out.push(c.elide(s, "$para …", max))
+                return out
+            }
+            out.push(move para)
+        } else {
+            let start: u64 = 0
+            while start < para.len() {
+                let rest: str = para[start..].clone()
+                if out.len() + 1 == max_lines {
+                    out.push(c.elide(s, rest, max))
+                    return out
+                }
+                let stop = start + c.fit(s, rest, max)
+                out.push(para[start..stop].trim().clone())
+                start = stop
+                while start < para.len() && para.byte(start) == ' ' { start += 1 }
+            }
+        }
+        if out.len() >= max_lines { return out }
+    }
+    out
+}
+
+/// Cuántos bytes de `text` entran en un renglón, cortando en un espacio si se puede.
+priv fn Cache.fit(mut c: Cache, s: Style, text: str, max: i32) -> u64 needs { bs.native.Type } {
+    let id = c.line(s, text)
+    if c.lines[id].width <= max + SLACK { return text.len() }
+    let space: u64 = 0
+    let last: u64 = 0
+    for g in c.lines[id].glyphs {
+        let at = g.cluster.to_u64()
+        if text.byte(at) == ' ' && at > 0 { space = at }
+        if g.x + g.advance > max { break }
+        last = at
+    }
+    if space > 0 { return space }
+    let cut = last + 1
+    while cut < text.len() && !text.is_char_boundary(cut) { cut += 1 }
+    cut
+}
+
+/// El dibujo de un glifo. `sub` es la fracción horizontal en cuartos de píxel.
+pub fn Cache.glyph(mut c: Cache, font: i32, size: i32, gid: u32, sub: i32) -> Glyph needs { bs.native.Type } {
+    let key = (font.to_u64() << 58) | (sub.to_u64() << 56) | (size.to_u64() << 32) | gid.to_u64()
+    if c.glyph_of.get_cloned(key) is .Some(g) { return g }
+    c.rasters += 1
+    let box = bs.native.GlyphBox {}
+    let out = Glyph { w: 0, h: 0, left: 0, top: 0, color: false, start: c.bits.len() }
+    if bs.native.Type.glyph(font, size, gid, sub * 16, mut box) == 0 && box.w > 0 && box.h > 0 {
+        let n = (box.w * box.h).to_u64() * (if box.color != 0 { 4u64 } else { 1u64 })
+        let bits = Vec.filled<u8>(n, 0)
+        if bs.native.Type.glyph_copy(font, mut bits) == 0 {
+            c.bits.append_copy(bits)
+            out = Glyph { w: box.w, h: box.h, left: box.left, top: box.top, color: box.color != 0, start: out.start }
+        }
+    }
+    c.glyph_of.insert(key, out)
+    out
+}
+
+/// Dibuja una línea. `x` va en 1/64 de píxel y `baseline` en píxeles.
+pub fn Cache.draw(mut c: Cache, mut cv: bs.paint.Canvas, clip: bs.paint.Rect, id: u64, x: i32, baseline: i32, color: u32) needs { bs.native.Type } {
+    let size = c.lines[id].size
+    for i in 0..c.lines[id].glyphs.len() {
+        let p = c.lines[id].glyphs[i]
+        let at = x + p.x
+        let px = at >> 6
+        if px > clip.right() + 64 || px + (p.advance >> 6) < clip.x - 64 { continue }
+        let g = c.glyph(p.font, size, p.gid, (at & 63) >> 4)
+        if g.w == 0 { continue }
+        let gx = px + g.left
+        let gy = baseline - g.top - (p.y >> 6)
+        let n = (g.w * g.h).to_u64()
+        if g.color {
+            let img = Vec.with_capacity<u32>(n)
+            for k in 0..n {
+                let o = g.start + k * 4
+                img.push(c.bits[o].to_u32() | (c.bits[o + 1].to_u32() << 8) | (c.bits[o + 2].to_u32() << 16) | (c.bits[o + 3].to_u32() << 24))
+            }
+            bs.paint.image(mut cv, clip, gx, gy, g.w, g.h, img, color >> 24)
+        } else {
+            bs.paint.mask(mut cv, clip, gx, gy, g.w, g.h, c.bits.view_of()[g.start..g.start + n], color)
+        }
+    }
+}

@@ -1,0 +1,112 @@
+/// Hover, apretado y animaciones. Se resuelven acá, sin pasar por Lua: mover el puntero o avanzar
+/// un cuadro de una animación no vuelve a ejecutar la config.
+namespace bs.look
+
+@derive(Copy, Eq)
+priv struct Values {
+    w: f32
+    frac: f32
+    bg: u32
+    fg: u32
+    border: u32
+    opacity: f32
+    dx: f32
+    dy: f32
+}
+
+priv struct Track { from: Values, to: Values, now: Values, start: f64, seen: u64 }
+
+/// Lo que recuerda una ventana entre cuadros.
+pub struct State {
+    priv tracks: Map<u64, Track>
+    priv round: u64
+    /// Nodos bajo el puntero, del más profundo a la raíz.
+    pub hover: Vec<u64>
+    /// Nodo apretado, o 0.
+    pub pressed: u64
+}
+
+pub fn State.new() -> State { State { tracks: Map.new(), round: 0, hover: [], pressed: 0 } }
+
+priv fn ease(t: f64) -> f64 {
+    let u = 1.0 - std.num.clamp(t, 0.0, 1.0)
+    1.0 - u * u * u
+}
+priv fn lerp(a: f32, b: f32, k: f64) -> f32 { a + (b - a) * k.to_f32() }
+
+/// Un color transparente toma el tono del otro, para que aparecer no pase por negro.
+priv fn blend(a: u32, b: u32, k: f64) -> u32 {
+    let x = if a >> 24 == 0 { b & 0x00ff_ffff } else { a }
+    let y = if b >> 24 == 0 { a & 0x00ff_ffff } else { b }
+    if k >= 1.0 { b } else { bs.paint.mix(x, y, k) }
+}
+
+/// Llena los campos `now_*` del árbol. Devuelve si queda algo en movimiento.
+pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
+    s.round += 1
+    let moving = false
+    for n in mut t.nodes {
+        let bg = n.bg
+        if n.hover_bg != 0 && s.hover.contains(n.id) { bg = n.hover_bg }
+        if n.press_bg != 0 && s.pressed == n.id { bg = n.press_bg }
+        let goal = Values { w: n.w, frac: n.w_frac, bg, fg: n.fg, border: n.border, opacity: n.opacity, dx: n.dx, dy: n.dy }
+        let v = goal
+        if n.animate > 0.0 {
+            let track = s.tracks.get_cloned(n.id) ?? Track {
+                from: if n.enter {
+                    Values { opacity: n.enter_opacity, dx: n.enter_dx, dy: n.enter_dy, ..goal }
+                } else { goal },
+                to: goal, now: goal, start: now_ms, seen: 0,
+            }
+            if track.to != goal {
+                track.from = track.now
+                track.to = goal
+                track.start = now_ms
+            }
+            let k = (now_ms - track.start) / n.animate.to_f64()
+            if track.from != goal && k < 1.0 {
+                let e = ease(k)
+                v = Values {
+                    w: if goal.w < 0.0 || track.from.w < 0.0 { goal.w } else { lerp(track.from.w, goal.w, e) },
+                    frac: if goal.frac < 0.0 || track.from.frac < 0.0 { goal.frac } else { lerp(track.from.frac, goal.frac, e) },
+                    bg: blend(track.from.bg, goal.bg, e),
+                    fg: blend(track.from.fg, goal.fg, e),
+                    border: blend(track.from.border, goal.border, e),
+                    opacity: lerp(track.from.opacity, goal.opacity, e),
+                    dx: lerp(track.from.dx, goal.dx, e),
+                    dy: lerp(track.from.dy, goal.dy, e),
+                }
+                moving = true
+            }
+            track.now = v
+            track.seen = s.round
+            s.tracks.insert(n.id, track)
+        }
+        n.now_w = v.w
+        n.now_frac = v.frac
+        n.now_bg = v.bg
+        n.now_fg = v.fg
+        n.now_border = v.border
+        n.now_opacity = v.opacity
+        n.now_dx = v.dx
+        n.now_dy = v.dy
+    }
+    // Lo que ya no está en el árbol se olvida: si vuelve, entra de nuevo.
+    let round = s.round
+    s.tracks.retain { _k, tr => tr.seen == round }
+    moving
+}
+
+test "un cambio de color anima y termina en el valor pedido" {
+    let t = bs.tree.Tree.new()
+    let _ = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { bg: 0xff000000, animate: 100.0 })
+    let s = State.new()
+    assert !s.resolve(mut t, 0.0)
+    t.nodes[0].bg = 0xffffffff
+    assert s.resolve(mut t, 10.0)
+    assert t.nodes[0].now_bg == 0xff000000
+    assert s.resolve(mut t, 60.0)
+    assert t.nodes[0].now_bg != 0xff000000 && t.nodes[0].now_bg != 0xffffffff
+    assert !s.resolve(mut t, 110.0)
+    assert t.nodes[0].now_bg == 0xffffffff
+}
