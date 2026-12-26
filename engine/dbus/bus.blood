@@ -1,0 +1,312 @@
+/// Una conexión con un bus: el saludo, los pedidos en vuelo y la reconexión. No espera nunca: todo
+/// avanza cuando el descriptor avisa, y las respuestas vuelven con la etiqueta que puso quien pidió.
+namespace bs.dbus
+
+/// A quién le toca una respuesta.
+@derive(Copy, Eq, Show)
+pub enum Who { Bus, Battery, Power, Media, Notes, Bluetooth, Tray, Network }
+
+/// Lo que hay que recordar de un pedido para entender su respuesta.
+pub struct Ask { pub who: Who, pub what: str, pub arg: str = "" }
+
+priv struct Wait { serial: u32, due: u64, ask: Ask }
+
+/// Algo que llegó. Con `ask` es una respuesta (o un error, o que venció el plazo).
+pub struct Got { pub msg: Msg, pub ask: Option<Ask> }
+
+@derive(Copy, Eq)
+priv enum Phase { Off, Auth, Hello, Up }
+
+pub struct Bus {
+    priv owner: bs.poll.Owner
+    priv stream: bs.poll.Stream
+    priv phase: Phase
+    priv serial: u32
+    priv waits: Vec<Wait>
+    /// El nombre único que dio el bus, `:1.42`.
+    pub name: str
+    /// Cuándo volver a intentar después de una caída.
+    priv retry_at: Option<u64>
+    priv delay: u64
+    /// Todavía hay algo por escribir.
+    priv blocked: bool
+    /// Último motivo de caída, para no repetirlo.
+    pub trouble: str
+}
+
+pub const TIMEOUT: u64 = 25_000_000_000
+priv const FIRST_DELAY: u64 = 1_000_000_000
+priv const LAST_DELAY: u64 = 60_000_000_000
+
+pub const SELF: str = "org.freedesktop.DBus"
+pub const PROPS: str = "org.freedesktop.DBus.Properties"
+
+pub fn Bus.new(owner: bs.poll.Owner) -> Bus {
+    Bus { owner, stream: bs.poll.Stream.new(-1), phase: .Off, serial: 0, waits: [], name: "", retry_at: .None, delay: FIRST_DELAY, blocked: false, trouble: "" }
+}
+pub fn Bus.is_up(b: Bus) -> bool { b.phase is .Up }
+
+/// `%2f` en una dirección es `/`.
+priv fn unescape(v: str) -> str {
+    let out: Vec<u8> = []
+    let k: u64 = 0
+    while k < v.len() {
+        if v.byte(k) == '%' && k + 2 < v.len() {
+            out.push(hex(v.byte(k + 1)) * 16 + hex(v.byte(k + 2)))
+            k += 3
+        } else {
+            out.push(v.byte(k))
+            k += 1
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}
+priv fn hex(c: u8) -> u8 {
+    let low = c | 0x20
+    if c >= '0' && c <= '9' { c - '0' } else if low >= 'a' && low <= 'f' { low - 'a' + 10 } else { 0 }
+}
+
+/// Las rutas de socket de una dirección como `unix:path=/run/bus,guid=...;unix:abstract=...`. Las
+/// abstractas empiezan con `@`.
+pub fn sockets(address: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in address.split(";") {
+        if !one.starts_with("unix:") { continue }
+        let list = one[5..one.len()].clone()
+        for kv in list.split(",") {
+            if kv.starts_with("path=") { out.push(unescape(kv[5..kv.len()])) }
+            if kv.starts_with("abstract=") { out.push("@${unescape(kv[9..kv.len()])}") }
+        }
+    }
+    out
+}
+
+priv fn address(owner: bs.poll.Owner) -> str needs { bs.native.Sys, std.sys.Env } {
+    if owner is .SystemBus { return std.sys.Env.var("DBUS_SYSTEM_BUS_ADDRESS") ?? "unix:path=/run/dbus/system_bus_socket" }
+    let run = std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/run/user/${bs.native.Sys.uid()}"
+    std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? "unix:path=$run/bus"
+}
+
+/// Abre la conexión si no estaba. Un fallo deja programado otro intento.
+pub fn Bus.open(mut b: Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Env, std.sys.Clock } {
+    if !(b.phase is .Off) { return }
+    b.retry_at = .None
+    let fd: i32 = -1
+    for path in sockets(address(b.owner)) { if fd < 0 { fd = bs.native.Sys.unix_connect(path) } }
+    if fd < 0 { return b.lost(mut l, "no se pudo conectar") }
+    b.stream = bs.poll.Stream.new(fd)
+    b.phase = .Auth
+    b.serial = 0
+    l.watch(fd, b.owner, 0)
+    // El usuario va en hexadecimal de su número escrito en decimal.
+    let uid = "${bs.native.Sys.uid()}"
+    let who = ""
+    for k in 0..uid.len() { who = "${who}3${uid[k..k + 1]}" }
+    b.stream.queue([0u8])
+    b.stream.queue("AUTH EXTERNAL $who\r\n")
+    b.flush(mut l)
+}
+
+/// Cierra y olvida todo, sin volver a intentar.
+pub fn Bus.close(mut b: Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    if b.stream.fd >= 0 {
+        l.forget(b.stream.fd)
+        bs.native.Sys.close(b.stream.fd)
+    }
+    b.stream = bs.poll.Stream.new(-1)
+    b.phase = .Off
+    b.name = ""
+    b.waits.clear()
+    b.blocked = false
+    b.retry_at = .None
+}
+
+priv fn Bus.lost(mut b: Bus, mut l: bs.poll.Loop, why: str) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    b.close(mut l)
+    b.trouble = why.clone()
+    b.retry_at = .Some(std.sys.Clock.now() + b.delay)
+    b.delay = std.num.min(b.delay * 2, LAST_DELAY)
+}
+
+/// Escribe lo que entre y deja el resto para cuando el socket se vacíe.
+priv fn Bus.flush(mut b: Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    // Si el otro lado cerró, la próxima lectura lo descubre.
+    let _ = b.stream.push()
+    if b.stream.pending() != b.blocked {
+        b.blocked = !b.blocked
+        l.want_write(b.stream.fd, b.owner, 0, b.blocked)
+    }
+}
+
+/// Manda un mensaje y devuelve su número. Sin conexión no hace nada.
+priv fn Bus.send(mut b: Bus, mut l: bs.poll.Loop, move m: Msg) -> u32 needs { bs.native.Sys, std.sys.Poll } {
+    if b.phase is .Off | .Auth { return 0 }
+    b.serial = if b.serial == std.u32.MAX { 1 } else { b.serial + 1 }
+    m.serial = b.serial
+    b.stream.queue(encode(m, false))
+    b.flush(mut l)
+    b.serial
+}
+
+/// Dónde vive un método.
+pub struct To { pub dest: str, pub path: str, pub iface: str, pub member: str }
+
+/// Llama a un método; la respuesta vuelve por `ready` con `ask`. `patience` en nanosegundos.
+pub fn Bus.call(mut b: Bus, mut l: bs.poll.Loop, to: To, move body: Vec<Val>, move ask: Ask, patience: u64) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    let serial = b.send(mut l, Msg { kind: CALL, path: to.path.clone(), iface: to.iface.clone(), member: to.member.clone(), dest: to.dest.clone(), body: move body })
+    if serial != 0 { b.waits.push(Wait { serial, due: std.sys.Clock.now() + patience, ask: move ask }) }
+}
+/// Llama sin esperar respuesta.
+pub fn Bus.tell(mut b: Bus, mut l: bs.poll.Loop, to: To, move body: Vec<Val>) needs { bs.native.Sys, std.sys.Poll } {
+    let _ = b.send(mut l, Msg { kind: CALL, flags: NO_REPLY, path: to.path.clone(), iface: to.iface.clone(), member: to.member.clone(), dest: to.dest.clone(), body: move body })
+}
+/// Un método del propio bus.
+pub fn Bus.own(mut b: Bus, mut l: bs.poll.Loop, member: str, move body: Vec<Val>) needs { bs.native.Sys, std.sys.Poll } {
+    b.tell(mut l, To { dest: SELF, path: "/org/freedesktop/DBus", iface: SELF, member: member.clone() }, move body)
+}
+pub fn Bus.ask_bus(mut b: Bus, mut l: bs.poll.Loop, member: str, move body: Vec<Val>, move ask: Ask) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    b.call(mut l, To { dest: SELF, path: "/org/freedesktop/DBus", iface: SELF, member: member.clone() }, move body, move ask, TIMEOUT)
+}
+/// Todas las propiedades de una interfaz.
+pub fn Bus.get_all(mut b: Bus, mut l: bs.poll.Loop, dest: str, path: str, iface: str, move ask: Ask) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    b.call(mut l, To { dest: dest.clone(), path: path.clone(), iface: PROPS, member: "GetAll" }, [s(iface)], move ask, TIMEOUT)
+}
+/// Cambia la propiedad `name` de la interfaz de `to`.
+pub fn Bus.set_prop(mut b: Bus, mut l: bs.poll.Loop, to: To, name: str, move v: Val, move ask: Ask) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    b.call(mut l, To { dest: to.dest.clone(), path: to.path.clone(), iface: PROPS, member: "Set" }, [s(to.iface), s(name), variant(move v)], move ask, TIMEOUT)
+}
+
+pub fn Bus.listen(mut b: Bus, mut l: bs.poll.Loop, rule: str, on: bool) needs { bs.native.Sys, std.sys.Poll } {
+    b.own(mut l, if on { "AddMatch" } else { "RemoveMatch" }, [s(rule)])
+}
+
+/// Emite una señal; `to.dest` vacío es para todos.
+pub fn Bus.signal(mut b: Bus, mut l: bs.poll.Loop, to: To, move body: Vec<Val>) needs { bs.native.Sys, std.sys.Poll } {
+    let _ = b.send(mut l, Msg { kind: SIGNAL, flags: NO_REPLY, path: to.path.clone(), iface: to.iface.clone(), member: to.member.clone(), dest: to.dest.clone(), body: move body })
+}
+/// Contesta un pedido que llegó. Si el otro no espera respuesta, no la manda.
+pub fn Bus.reply(mut b: Bus, mut l: bs.poll.Loop, to: Msg, move body: Vec<Val>) needs { bs.native.Sys, std.sys.Poll } {
+    if (to.flags & NO_REPLY) != 0 { return }
+    let _ = b.send(mut l, Msg { kind: REPLY, flags: NO_REPLY, reply_to: to.serial, dest: to.sender.clone(), body: move body })
+}
+pub fn Bus.refuse(mut b: Bus, mut l: bs.poll.Loop, to: Msg, name: str, why: str) needs { bs.native.Sys, std.sys.Poll } {
+    if (to.flags & NO_REPLY) != 0 { return }
+    let _ = b.send(mut l, Msg { kind: ERROR, flags: NO_REPLY, reply_to: to.serial, dest: to.sender.clone(), error: name.clone(), body: [s(why)] })
+}
+
+/// Lee lo que haya. Un mensaje mal formado cierra la conexión: ya no se sabe dónde empieza el
+/// siguiente. Después de llamarla hay que mirar `is_up`.
+pub fn Bus.ready(mut b: Bus, mut l: bs.poll.Loop) -> Vec<Got> needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    let out: Vec<Got> = []
+    if b.phase is .Off { return out }
+    b.flush(mut l)
+    let alive = b.stream.fill()
+    if b.phase is .Auth && !b.greet(mut l) { return out }
+    let used: u64 = 0
+    let broken = ""
+    while broken.len() == 0 && !(b.phase is .Auth) {
+        let rest = b.stream.input.view_of()[used..b.stream.input.len()]
+        let next: Option<Msg> = .None
+        try {
+            let .Some(total) = size(rest)? else { break }
+            if rest.len() < total { break }
+            next = .Some(parse(rest[0..total])?)
+            used += total
+        } catch { Bad { why } => broken = why.clone() }
+        if move next is .Some(m) { b.sort(move m, mut out) }
+    }
+    b.stream.input.drop_front(used)
+    if broken.len() > 0 { b.lost(mut l, broken) } else if !alive { b.lost(mut l, "el bus cerró la conexión") }
+    out
+}
+
+/// El saludo es de texto, por renglones. Devuelve `false` si hubo que cerrar.
+priv fn Bus.greet(mut b: Bus, mut l: bs.poll.Loop) -> bool needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    let end: u64 = 0
+    while end < b.stream.input.len() && b.stream.input[end] != '\n' { end += 1 }
+    if end == b.stream.input.len() {
+        if end < 4096 { return true }
+        b.lost(mut l, "saludo demasiado largo")
+        return false
+    }
+    let line = std.text.from_utf8_lossy(b.stream.input.view_of()[0..end])
+    b.stream.input.drop_front(end + 1)
+    if !line.starts_with("OK ") {
+        b.lost(mut l, "el bus no aceptó al usuario")
+        return false
+    }
+    b.stream.queue("BEGIN\r\n")
+    b.phase = .Hello
+    b.ask_bus(mut l, "Hello", [], Ask { who: .Bus, what: "hello" })
+    true
+}
+
+/// Separa respuestas propias de señales y pedidos ajenos.
+priv fn Bus.sort(mut b: Bus, move m: Msg, mut out: Vec<Got>) {
+    if m.kind != REPLY && m.kind != ERROR {
+        if m.kind == CALL || m.kind == SIGNAL { out.push(Got { msg: move m, ask: .None }) }
+        return
+    }
+    let hit = b.waits.find_index { w => w.serial == m.reply_to }
+    let .Some(i) = hit else { return }
+    let w = b.waits.swap_remove(i) catch { std.NotFound {} => return }
+    if w.ask.who is .Bus && w.ask.what == "hello" {
+        if m.kind == REPLY {
+            b.name = m.arg(0).str()
+            b.phase = .Up
+            b.delay = FIRST_DELAY
+            b.trouble = ""
+        }
+        return
+    }
+    out.push(Got { msg: move m, ask: .Some(w.ask) })
+}
+
+pub fn Bus.deadline(b: Bus) -> Option<u64> {
+    let first = b.retry_at ?? std.u64.MAX
+    for w in b.waits { first = std.num.min(first, w.due) }
+    if first == std.u64.MAX { .None } else { .Some(first) }
+}
+
+/// Reintenta conectar y da por perdidos los pedidos vencidos, como si hubiera llegado un error.
+pub fn Bus.tick(mut b: Bus, mut l: bs.poll.Loop) -> Vec<Got> needs { bs.native.Sys, std.sys.Poll, std.sys.Env, std.sys.Clock } {
+    let out: Vec<Got> = []
+    let now = std.sys.Clock.now()
+    if b.retry_at is .Some(at) && now >= at { b.open(mut l) }
+    let k: u64 = 0
+    while k < b.waits.len() {
+        if b.waits[k].due > now {
+            k += 1
+            continue
+        }
+        let w = b.waits.swap_remove(k) catch { std.NotFound {} => break }
+        if w.ask.who is .Bus {
+            b.lost(mut l, "el bus no contestó el saludo")
+            break
+        }
+        out.push(Got { msg: Msg { kind: ERROR, error: "org.freedesktop.DBus.Error.NoReply", body: [s("no contestó a tiempo")] }, ask: .Some(w.ask) })
+    }
+    out
+}
+
+test "las direcciones de bus se separan y se les saca el escape" {
+    let a = sockets("tcp:host=x;unix:path=/tmp/a%2db,guid=12;unix:abstract=/tmp/x")
+    assert a.len() == 2 && a[0] == "/tmp/a-b" && a[1] == "@/tmp/x"
+}
+
+/// Sigue todas las señales de un servicio, y si aparece o desaparece.
+pub fn Bus.follow(mut b: Bus, mut l: bs.poll.Loop, name: str, on: bool) needs { bs.native.Sys, std.sys.Poll } {
+    b.listen(mut l, "type='signal',sender='$name'", on)
+    b.listen(mut l, "type='signal',sender='$SELF',member='NameOwnerChanged',arg0='$name'", on)
+}
+
+/// Si el mensaje avisa que cambió el dueño de un nombre: el nombre y el dueño nuevo ("" si se fue).
+pub fn owner_change(m: Msg) -> Option<(str, str)> {
+    if m.member != "NameOwnerChanged" || m.sender != SELF { return .None }
+    .Some((m.arg(0).str(), m.arg(2).str()))
+}
+
+/// Todos los objetos de un servicio con ObjectManager en la raíz.
+pub fn Bus.objects(mut b: Bus, mut l: bs.poll.Loop, dest: str, move ask: Ask) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    b.call(mut l, To { dest: dest.clone(), path: "/", iface: "org.freedesktop.DBus.ObjectManager", member: "GetManagedObjects" }, [], move ask, TIMEOUT)
+}

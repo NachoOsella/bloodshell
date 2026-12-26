@@ -1,0 +1,124 @@
+/// Los valores de D-Bus y cómo se leen sin confiar en lo que mandó el otro lado.
+namespace bs.dbus
+
+/// Un valor cualquiera. Los números guardan su letra de tipo y sus bits, con el signo extendido.
+@derive(Eq, Show)
+pub enum Val {
+    Num { code: u8, bits: u64 }
+    /// `s`, `o` o `g`.
+    Text { code: u8, text: str }
+    /// `ay` va aparte: una imagen como lista de valores ocuparía treinta veces más.
+    Bytes(Vec<u8>)
+    /// `sig` es el tipo de cada elemento.
+    Array { sig: str, items: Vec<Val> }
+    Struct(Vec<Val>)
+    /// Clave y valor de un diccionario; solo adentro de `Array`.
+    Entry(Vec<Val>)
+    /// Un único valor adentro, con su tipo anotado en el mensaje.
+    Variant(Vec<Val>)
+}
+
+pub fn s(v: str) -> Val { .Text { code: 's', text: v.clone() } }
+pub fn o(v: str) -> Val { .Text { code: 'o', text: v.clone() } }
+pub fn b(v: bool) -> Val { .Num { code: 'b', bits: if v { 1 } else { 0 } } }
+pub fn u(v: u32) -> Val { .Num { code: 'u', bits: v.to_u64() } }
+pub fn i(v: i32) -> Val { .Num { code: 'i', bits: signed(v.to_i64()) } }
+pub fn x(v: i64) -> Val { .Num { code: 'x', bits: signed(v) } }
+pub fn variant(move v: Val) -> Val {
+    let inner: Vec<Val> = []
+    inner.push(move v)
+    .Variant(inner)
+}
+/// `a{sv}`.
+pub fn dict(move fields: Vec<(str, Val)>) -> Val {
+    let items: Vec<Val> = []
+    for f in move fields { items.push(.Entry([s(f.0), variant(move f.1)])) }
+    .Array { sig: "{sv}", items }
+}
+pub fn strings(list: [str]) -> Val {
+    let items: Vec<Val> = []
+    for t in list { items.push(s(t)) }
+    .Array { sig: "s", items }
+}
+
+priv fn signed(v: i64) -> u64 { if v >= 0 { v.to_u64() } else { std.u64.MAX - (-(v + 1)).to_u64() } }
+priv fn unsigned(v: u64) -> i64 { if v <= 9223372036854775807 { v.to_i64() } else { -((std.u64.MAX - v).to_i64()) - 1 } }
+
+/// El tipo de un valor, como se escribe en una firma.
+pub fn Val.sig(v: Val) -> str {
+    match v {
+        .Num { code, .. } | .Text { code, .. } => std.text.from_utf8_lossy([code]),
+        .Bytes(_) => "ay",
+        .Array { sig, .. } => "a$sig",
+        .Struct(items) => "(${sigs(items)})",
+        .Entry(items) => "{${sigs(items)}}",
+        .Variant(_) => "v",
+    }
+}
+pub fn sigs(items: [Val]) -> str {
+    let out = ""
+    for v in items { out = "$out${v.sig()}" }
+    out
+}
+
+/// Lo que hay adentro de uno o más `variant`.
+pub fn Val.open(v: Val) -> view Val {
+    if v is .Variant(inner) && inner.len() == 1 { return inner[0].open() }
+    v
+}
+/// El texto, o "" si es otra cosa. Todas estas toleran que el otro lado mande un tipo distinto.
+pub fn Val.str(v: Val) -> str { if v.open() is .Text { text, .. } { text.clone() } else { "" } }
+pub fn Val.num(v: Val) -> f64 {
+    if v.open() is .Num { code, bits } {
+        return match code { 'd' => finite(std.f64.from_bits(bits)), 'n' | 'i' | 'x' => unsigned(bits).to_f64(), _ => bits.to_f64() }
+    }
+    0.0
+}
+priv fn finite(v: f64) -> f64 { if v - v == 0.0 { v } else { 0.0 } }
+/// Un entero de 32 bits sin signo, o 0.
+pub fn Val.id(v: Val) -> u32 {
+    if v.open() is .Num { code, bits } && code != 'd' && bits <= 4294967295 { return bits.to_u32() }
+    0
+}
+pub fn Val.int(v: Val) -> i32 { std.num.clamp(v.num(), -2147483648.0, 2147483647.0).to_i32() }
+pub fn Val.yes(v: Val) -> bool { if v.open() is .Num { code, bits } { code == 'b' && bits == 1 } else { false } }
+pub fn Val.items(v: Val) -> Vec<Val> {
+    match v.open() { .Array { items, .. } | .Struct(items) | .Entry(items) => items.clone(), _ => [] }
+}
+pub fn Val.bytes(v: Val) -> [u8] { if v.open() is .Bytes(data) { data } else { [] } }
+
+/// Un diccionario con claves de texto, como pares.
+pub fn Val.fields(v: Val) -> Vec<(str, Val)> {
+    let out: Vec<(str, Val)> = []
+    for e in v.items() {
+        if e is .Entry(kv) && kv.len() == 2 { out.push((kv[0].str(), kv[1].open().to_owned())) }
+    }
+    out
+}
+pub fn Val.field(v: Val, name: str) -> Option<Val> {
+    for e in v.items() {
+        if e is .Entry(kv) && kv.len() == 2 && kv[0].str() == name { return .Some(kv[1].open().to_owned()) }
+    }
+    .None
+}
+/// Como `field`, pero un campo que falta es un texto vacío.
+pub fn Val.at(v: Val, name: str) -> Val { v.field(name) ?? s("") }
+/// El argumento `i` de un mensaje; vacío si no vino.
+pub fn at(body: [Val], i: u64) -> Val { if i < body.len() { body[i].clone() } else { s("") } }
+
+pub fn is_path(p: str) -> bool {
+    if p.len() == 0 || p.byte(0) != '/' { return false }
+    if p.len() == 1 { return true }
+    let slash = true
+    for k in 1..p.len() {
+        let c = p.byte(k)
+        if c == '/' {
+            if slash { return false }
+            slash = true
+            continue
+        }
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') { return false }
+        slash = false
+    }
+    !slash
+}

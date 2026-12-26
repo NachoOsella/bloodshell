@@ -1,0 +1,299 @@
+/// El formato de los mensajes de D-Bus. Lo que llega puede estar cortado o roto a propósito: cada
+/// largo se revisa antes de usarlo y todo error es `Bad`, nunca un corte del programa.
+namespace bs.dbus
+
+pub struct Bad { pub why: str }
+
+/// La especificación admite 128 MiB; nada de lo que lee una barra se acerca a esto.
+pub const MAX_MESSAGE: u64 = 33_554_432
+priv const MAX_FIELDS: u64 = 65536
+/// Tope de valores por mensaje, para que uno chico no ocupe muchísima memoria al abrirlo.
+priv const MAX_VALUES: u64 = 1_000_000
+priv const MAX_DEPTH: u32 = 64
+
+pub const CALL: u8 = 1
+pub const REPLY: u8 = 2
+pub const ERROR: u8 = 3
+pub const SIGNAL: u8 = 4
+
+pub const NO_REPLY: u8 = 1
+pub const NO_START: u8 = 2
+
+pub struct Msg {
+    pub kind: u8 = 0
+    pub flags: u8 = 0
+    pub serial: u32 = 0
+    pub reply_to: u32 = 0
+    pub path: str = ""
+    pub iface: str = ""
+    pub member: str = ""
+    pub error: str = ""
+    pub dest: str = ""
+    pub sender: str = ""
+    pub body: Vec<Val> = []
+}
+
+pub fn Msg.arg(m: Msg, i: u64) -> Val { at(m.body, i) }
+
+@derive(Copy)
+priv struct Cursor { at: u64, big: bool, left: u64 }
+
+/// Avanza hasta un múltiplo de `n`. El relleno tiene que ser cero.
+priv fn Cursor.align(mut c: Cursor, data: [u8], n: u64) fails { Bad } {
+    while c.at % n != 0 {
+        if c.at >= data.len() { fail Bad { why: "mensaje cortado" } }
+        if data[c.at] != 0 { fail Bad { why: "relleno con basura" } }
+        c.at += 1
+    }
+}
+
+priv fn Cursor.take(mut c: Cursor, data: [u8], n: u64) -> u64 fails { Bad } {
+    let from = c.at
+    if n > data.len() || from > data.len() - n { fail Bad { why: "mensaje cortado" } }
+    c.at = from + n
+    from
+}
+
+/// Un entero sin signo de `n` bytes, alineado.
+priv fn Cursor.uint(mut c: Cursor, data: [u8], n: u64) -> u64 fails { Bad } {
+    c.align(data, n)?
+    let from = c.take(data, n)?
+    let v: u64 = 0
+    for k in 0..n {
+        let byte = data[if c.big { from + k } else { from + n - 1 - k }]
+        v = (v << 8) | byte.to_u64()
+    }
+    v
+}
+
+priv fn Cursor.text(mut c: Cursor, data: [u8], len: u64) -> str fails { Bad } {
+    let from = c.take(data, len + 1)?
+    if data[from + len] != 0 { fail Bad { why: "texto sin cierre" } }
+    for k in from..from + len { if data[k] == 0 { fail Bad { why: "texto con un cero adentro" } } }
+    if !std.bytes.is_valid_utf8(data[from..from + len]) { fail Bad { why: "texto que no es UTF-8" } }
+    std.text.from_utf8_lossy(data[from..from + len])
+}
+
+priv fn width(code: u8) -> u64 {
+    match code { 'y' => 1, 'n' | 'q' => 2, 'b' | 'i' | 'u' | 'h' => 4, 'x' | 't' | 'd' => 8, _ => 0 }
+}
+priv fn alignment(code: u8) -> u64 {
+    match code { 'y' | 'g' | 'v' => 1, 'n' | 'q' => 2, 'x' | 't' | 'd' | '(' | '{' => 8, _ => 4 }
+}
+
+/// Dónde termina el tipo completo que empieza en `from`.
+priv fn type_end(sig: [u8], from: u64, depth: u32) -> u64 fails { Bad } {
+    if from >= sig.len() || depth > MAX_DEPTH { fail Bad { why: "firma cortada" } }
+    let c = sig[from]
+    if width(c) > 0 || c == 's' || c == 'o' || c == 'g' || c == 'v' { return from + 1 }
+    if c == 'a' {
+        if from + 1 < sig.len() && sig[from + 1] == '{' {
+            let key = from + 2
+            if key >= sig.len() || !(width(sig[key]) > 0 || sig[key] == 's' || sig[key] == 'o' || sig[key] == 'g') { fail Bad { why: "clave de diccionario inválida" } }
+            let end = type_end(sig, key + 1, depth + 1)?
+            if end >= sig.len() || sig[end] != '}' { fail Bad { why: "diccionario sin cerrar" } }
+            return end + 1
+        }
+        return type_end(sig, from + 1, depth + 1)?
+    }
+    if c == '(' {
+        let k = from + 1
+        while k < sig.len() && sig[k] != ')' { k = type_end(sig, k, depth + 1)? }
+        if k >= sig.len() || k == from + 1 { fail Bad { why: "estructura vacía o sin cerrar" } }
+        return k + 1
+    }
+    fail Bad { why: "tipo desconocido" }
+}
+
+/// Lee el valor cuyo tipo es `sig` entero (un solo tipo completo, ya revisado).
+priv fn Cursor.value(mut c: Cursor, data: [u8], sig: [u8], depth: u32) -> Val fails { Bad } {
+    if depth > MAX_DEPTH { fail Bad { why: "demasiados niveles" } }
+    if c.left == 0 { fail Bad { why: "demasiados valores" } }
+    c.left -= 1
+    let code = sig[0]
+    let n = width(code)
+    if n > 0 {
+        let v = c.uint(data, n)?
+        if code == 'b' && v > 1 { fail Bad { why: "booleano inválido" } }
+        if code == 'n' && v > 0x7fff { v |= 0xffff_ffff_ffff_0000 }
+        if code == 'i' && v > 0x7fff_ffff { v |= 0xffff_ffff_0000_0000 }
+        return .Num { code, bits: v }
+    }
+    match code {
+        's' | 'o' => {
+            let len = c.uint(data, 4)?
+            let text = c.text(data, len)?
+            if code == 'o' && !is_path(text) { fail Bad { why: "ruta de objeto inválida" } }
+            .Text { code, text }
+        },
+        'g' => {
+            let len = c.uint(data, 1)?
+            .Text { code, text: c.text(data, len)? }
+        },
+        'v' => {
+            let len = c.uint(data, 1)?
+            let inner = c.text(data, len)?
+            if inner.len() == 0 || type_end(inner, 0, 0)? != inner.len() { fail Bad { why: "variant sin un único tipo" } }
+            variant(c.value(data, inner, depth + 1)?)
+        },
+        'a' => {
+            let len = c.uint(data, 4)?
+            let elem = sig[1..sig.len()]
+            c.align(data, alignment(elem[0]))?
+            if len > data.len() || c.at > data.len() - len { fail Bad { why: "lista más larga que el mensaje" } }
+            let end = c.at + len
+            if elem[0] == 'y' {
+                let bytes = data[c.at..end].to_vec()
+                c.at = end
+                return .Bytes(bytes)
+            }
+            let items: Vec<Val> = []
+            while c.at < end { items.push(c.value(data[0..end], elem, depth + 1)?) }
+            .Array { sig: std.text.from_utf8_lossy(elem), items }
+        },
+        '(' => {
+            c.align(data, 8)?
+            .Struct(c.values(data, sig[1..sig.len() - 1], depth + 1)?)
+        },
+        _ => {
+            c.align(data, 8)?
+            .Entry(c.values(data, sig[1..sig.len() - 1], depth + 1)?)
+        },
+    }
+}
+
+/// Una serie de tipos completos, uno detrás de otro.
+priv fn Cursor.values(mut c: Cursor, data: [u8], sig: [u8], depth: u32) -> Vec<Val> fails { Bad } {
+    let out: Vec<Val> = []
+    let k: u64 = 0
+    while k < sig.len() {
+        let end = type_end(sig, k, 0)?
+        out.push(c.value(data, sig[k..end], depth)?)
+        k = end
+    }
+    out
+}
+
+/// Cuánto mide el mensaje que empieza en `data`, o `None` si todavía no llegó el encabezado.
+pub fn size(data: [u8]) -> Option<u64> fails { Bad } {
+    if data.len() < 16 { return .None }
+    if data[0] != 'l' && data[0] != 'B' { fail Bad { why: "orden de bytes desconocido" } }
+    if data[3] != 1 { fail Bad { why: "versión de protocolo desconocida" } }
+    let c = Cursor { at: 4, big: data[0] == 'B', left: 0 }
+    let body = c.uint(data, 4)?
+    c.at = 12
+    let fields = c.uint(data, 4)?
+    if fields > MAX_FIELDS || body > MAX_MESSAGE { fail Bad { why: "mensaje demasiado grande" } }
+    .Some(16 + (fields + 7) / 8 * 8 + body)
+}
+
+/// Lee un mensaje entero: `data` mide exactamente lo que dijo `size`.
+pub fn parse(data: [u8]) -> Msg fails { Bad } {
+    let .Some(total) = size(data)? else { fail Bad { why: "mensaje cortado" } }
+    if data.len() != total { fail Bad { why: "mensaje cortado" } }
+    let c = Cursor { at: 8, big: data[0] == 'B', left: MAX_VALUES }
+    let m = Msg { kind: data[1], flags: data[2], serial: c.uint(data, 4)?.to_u32() }
+    if m.kind == 0 || m.serial == 0 { fail Bad { why: "encabezado inválido" } }
+    let fields = c.value(data, "a(yv)", 0)?
+    let sig = ""
+    for f in fields.items() {
+        let kv = f.items()
+        let v = kv[1].open()
+        let code = kv[0].id()
+        // Un campo conocido con otro tipo es un error; uno desconocido se saltea.
+        let want = match code { 1u32 => "o", 2 | 3 | 4 | 6 | 7 => "s", 5 | 9 => "u", 8 => "g", _ => "" }
+        if want.len() > 0 && v.sig() != want { fail Bad { why: "campo de encabezado con otro tipo" } }
+        match code {
+            1u32 => m.path = v.str(),
+            2 => m.iface = v.str(),
+            3 => m.member = v.str(),
+            4 => m.error = v.str(),
+            5 => m.reply_to = v.id(),
+            6 => m.dest = v.str(),
+            7 => m.sender = v.str(),
+            8 => sig = v.str(),
+            _ => {},
+        }
+    }
+    let whole = match m.kind {
+        CALL => m.path.len() > 0 && m.member.len() > 0,
+        SIGNAL => m.path.len() > 0 && m.member.len() > 0 && m.iface.len() > 0,
+        REPLY => m.reply_to != 0,
+        ERROR => m.reply_to != 0 && m.error.len() > 0,
+        _ => true,
+    }
+    if !whole { fail Bad { why: "faltan campos en el encabezado" } }
+    c.align(data, 8)?
+    // Las alineaciones del cuerpo se cuentan desde el mensaje, y el cuerpo empieza en un múltiplo de 8.
+    m.body = c.values(data, sig, 0)?
+    if c.at != data.len() { fail Bad { why: "sobran bytes en el cuerpo" } }
+    m
+}
+
+priv struct Writer { out: Vec<u8>, big: bool }
+
+priv fn Writer.align(mut w: Writer, n: u64) { while w.out.len() % n != 0 { w.out.push(0) } }
+priv fn Writer.uint(mut w: Writer, v: u64, n: u64) {
+    w.align(n)
+    let from = w.out.len()
+    for _k in 0..n { w.out.push(0) }
+    w.patch(from, v, n)
+}
+priv fn Writer.patch(mut w: Writer, from: u64, v: u64, n: u64) {
+    for k in 0..n { w.out[if w.big { from + n - 1 - k } else { from + k }] = ((v >> (k * 8)) & 0xff).to_u8() }
+}
+priv fn Writer.text(mut w: Writer, text: str, wide: u64) {
+    w.uint(text.len(), wide)
+    w.out.push_bytes(text)
+    w.out.push(0)
+}
+
+priv fn Writer.value(mut w: Writer, v: Val) {
+    match v {
+        .Num { code, bits } => w.uint(bits, width(code)),
+        .Text { code, text } => w.text(text, if code == 'g' { 1 } else { 4 }),
+        .Bytes(data) => {
+            w.uint(data.len(), 4)
+            w.out.push_bytes(data)
+        },
+        .Array { sig, items } => {
+            w.uint(0, 4)
+            let len_at = w.out.len() - 4
+            w.align(alignment(sig.byte(0)))
+            let from = w.out.len()
+            for e in items { w.value(e) }
+            w.patch(len_at, w.out.len() - from, 4)
+        },
+        .Struct(items) | .Entry(items) => {
+            w.align(8)
+            for e in items { w.value(e) }
+        },
+        .Variant(inner) => {
+            w.text(inner[0].sig(), 1)
+            w.value(inner[0])
+        },
+    }
+}
+
+/// Los bytes de un mensaje. Se manda siempre en little endian; `big` sirve para las pruebas.
+pub fn encode(m: Msg, big: bool) -> Vec<u8> {
+    let w = Writer { out: [if big { 'B' } else { 'l' }, m.kind, m.flags, 1], big }
+    let body = Writer { out: [], big }
+    for v in m.body { body.value(v) }
+    w.uint(body.out.len(), 4)
+    w.uint(m.serial.to_u64(), 4)
+    let fields: Vec<Val> = []
+    if m.path.len() > 0 { fields.push(field(1, o(m.path))) }
+    if m.iface.len() > 0 { fields.push(field(2, s(m.iface))) }
+    if m.member.len() > 0 { fields.push(field(3, s(m.member))) }
+    if m.error.len() > 0 { fields.push(field(4, s(m.error))) }
+    if m.dest.len() > 0 { fields.push(field(6, s(m.dest))) }
+    if m.sender.len() > 0 { fields.push(field(7, s(m.sender))) }
+    if m.reply_to != 0 { fields.push(field(5, u(m.reply_to))) }
+    if m.body.len() > 0 { fields.push(field(8, .Text { code: 'g', text: sigs(m.body) })) }
+    w.value(.Array { sig: "(yv)", items: fields })
+    w.align(8)
+    w.out.push_bytes(body.out)
+    w.out
+}
+priv fn field(code: u8, move v: Val) -> Val { .Struct([.Num { code: 'y', bits: code.to_u64() }, variant(move v)]) }

@@ -1,0 +1,183 @@
+/// El servidor de notificaciones del escritorio, org.freedesktop.Notifications. Acá se guardan y se
+/// contesta a los programas; cuánto duran en pantalla y cuáles se muestran lo decide la config.
+namespace bs.notes
+
+priv const NAME: str = "org.freedesktop.Notifications"
+priv const PATH: str = "/org/freedesktop/Notifications"
+/// Un programa que se vuelve loco no puede llenar la memoria.
+priv const MAX_NOTES: u64 = 300
+priv const MAX_TEXT: u64 = 8192
+
+/// Por qué se cerró, como los numera la especificación.
+priv const EXPIRED: u32 = 1
+priv const DISMISSED: u32 = 2
+priv const CLOSED: u32 = 3
+
+priv struct Note {
+    id: u32
+    app: str
+    icon: str
+    desktop_entry: str
+    summary: str
+    body: str
+    /// Una ruta, un nombre de ícono o "mem:..." si llegaron los píxeles.
+    image: str
+    urgency: u32
+    actions: Vec<(str, str)>
+    timeout: i32
+    time: f64
+    resident: bool
+    transient: bool
+    category: str
+}
+
+/// `list` va de la más vieja a la más nueva; se publica al revés.
+pub struct Notes { priv list: Vec<Note>, priv next: u32, priv owned: bool, priv images: u32 }
+pub fn Notes.new() -> Notes { Notes { list: [], next: 1, owned: false, images: 0 } }
+
+priv const INTROSPECT: str = "<node><interface name=\"org.freedesktop.Notifications\"><method name=\"Notify\"><arg type=\"s\" direction=\"in\"/><arg type=\"u\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"as\" direction=\"in\"/><arg type=\"a{sv}\" direction=\"in\"/><arg type=\"i\" direction=\"in\"/><arg type=\"u\" direction=\"out\"/></method><method name=\"CloseNotification\"><arg type=\"u\" direction=\"in\"/></method><method name=\"GetCapabilities\"><arg type=\"as\" direction=\"out\"/></method><method name=\"GetServerInformation\"><arg type=\"s\" direction=\"out\"/><arg type=\"s\" direction=\"out\"/><arg type=\"s\" direction=\"out\"/><arg type=\"s\" direction=\"out\"/></method><signal name=\"NotificationClosed\"><arg type=\"u\"/><arg type=\"u\"/></signal><signal name=\"ActionInvoked\"><arg type=\"u\"/><arg type=\"s\"/></signal></interface></node>"
+
+/// Si otro programa ya atiende las notificaciones quedamos en la cola del nombre, sin sacárselo.
+pub fn Notes.up(mut x: Notes, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    x.owned = false
+    b.own(mut l, "RequestName", [bs.dbus.s(NAME), bs.dbus.u(0)])
+}
+pub fn Notes.down(mut x: Notes, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    b.own(mut l, "ReleaseName", [bs.dbus.s(NAME)])
+    x.owned = false
+    for n in x.list { if n.image.starts_with("mem:") { news.drop_image(n.image) } }
+    x.list.clear()
+}
+pub fn Notes.lost(mut x: Notes) { x.owned = false }
+
+/// El bus avisa cuándo el nombre pasa a ser nuestro o deja de serlo.
+pub fn Notes.signal(mut x: Notes, m: bs.dbus.Msg, mut news: bs.value.News) {
+    if m.sender != bs.dbus.SELF || m.arg(0).str() != NAME { return }
+    if m.member == "NameAcquired" { x.owned = true } else if m.member == "NameLost" { x.owned = false } else { return }
+    x.publish(mut news)
+}
+
+priv fn short(v: bs.dbus.Val) -> str {
+    let t = v.str()
+    if t.len() <= MAX_TEXT { return t }
+    let end = MAX_TEXT
+    while !t.is_char_boundary(end) { end -= 1 }
+    "${t[0..end]}…"
+}
+
+/// Atiende un pedido. Devuelve `false` si no era para acá.
+pub fn Notes.method(mut x: Notes, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.dbus.Msg, mut news: bs.value.News) -> bool needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    if m.path != PATH { return false }
+    match m.member {
+        "Notify" => {
+            if bs.dbus.sigs(m.body) != "susssasa{sv}i" {
+                b.refuse(mut l, m, "org.freedesktop.DBus.Error.InvalidArgs", "Notify espera susssasa{sv}i")
+                return true
+            }
+            let id = x.add(m, mut news)
+            b.reply(mut l, m, [bs.dbus.u(id)])
+            x.trim(mut b, mut l, mut news)
+        },
+        "CloseNotification" => {
+            x.close(mut b, mut l, m.arg(0).id(), CLOSED, mut news)
+            b.reply(mut l, m, [])
+        },
+        "GetCapabilities" => b.reply(mut l, m, [bs.dbus.strings(["actions", "body", "body-markup", "body-images", "icon-static", "persistence"])]),
+        "GetServerInformation" => b.reply(mut l, m, [bs.dbus.s("bloodshell"), bs.dbus.s("bloodshell"), bs.dbus.s("0.1"), bs.dbus.s("1.2")]),
+        "Introspect" => b.reply(mut l, m, [bs.dbus.s(INTROSPECT)]),
+        _ => return false,
+    }
+    true
+}
+
+priv fn Notes.add(mut x: Notes, m: bs.dbus.Msg, mut news: bs.value.News) -> u32 needs { std.sys.Clock } {
+    let replaces = m.arg(1).id()
+    let hints = m.arg(6)
+    let known = x.list.find_index { n => n.id == replaces }
+    let id = replaces
+    if id == 0 {
+        while x.next == 0 || x.list.any({ n => n.id == x.next }) { x.next = x.next.wrapping_add(1) }
+        id = x.next
+        x.next = x.next.wrapping_add(1)
+    }
+    let actions: Vec<(str, str)> = []
+    let list = m.arg(5).items()
+    for k in 0..list.len() / 2 { if k < 16 { actions.push((list[k * 2].str(), list[k * 2 + 1].str())) } }
+    let image = ""
+    for name in ["image-data", "image_data", "icon_data"] {
+        if image.len() > 0 { break }
+        if hints.field(name) is .Some(v) {
+            if move bs.pixels.from_hint(v) is .Some(px) {
+                x.images += 1
+                image = "mem:note-$id-${x.images}"
+                news.image(image, move px)
+            }
+        }
+    }
+    if image.len() == 0 { image = hints.at("image-path").str() }
+    if image.len() == 0 { image = hints.at("image_path").str() }
+    let level = if hints.field("urgency") is .Some(v) { std.num.min(v.id(), 2) } else { 1 }
+    let n = Note {
+        id, app: short(m.arg(0)), icon: m.arg(2).str(), desktop_entry: hints.at("desktop-entry").str(), summary: short(m.arg(3)), body: short(m.arg(4)),
+        image, urgency: level, actions, timeout: m.arg(7).int(), time: std.time.wall_ns().to_f64() / 1.0e9,
+        resident: hints.at("resident").yes(), transient: hints.at("transient").yes(), category: hints.at("category").str(),
+    }
+    let v = show(n)
+    if known is .Some(at) {
+        if x.list[at].image.starts_with("mem:") { news.drop_image(x.list[at].image) }
+        x.list[at] = n
+        news.emit("notifications", "updated", [v])
+    } else {
+        x.list.push(n)
+        news.emit("notifications", "added", [v])
+    }
+    x.publish(mut news)
+    id
+}
+
+priv fn Notes.trim(mut x: Notes, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    while x.list.len() > MAX_NOTES { x.close(mut b, mut l, x.list[0].id, EXPIRED, mut news) }
+}
+
+priv fn Notes.close(mut x: Notes, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, id: u32, why: u32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    let .Some(at) = x.list.find_index({ n => n.id == id }) else { return }
+    if x.list[at].image.starts_with("mem:") { news.drop_image(x.list[at].image) }
+    x.list.retain { n => n.id != id }
+    b.signal(mut l, bs.dbus.To { dest: "", path: PATH, iface: NAME, member: "NotificationClosed" }, [bs.dbus.u(id), bs.dbus.u(why)])
+    news.emit("notifications", "closed", [.Num(id.to_f64())])
+    x.publish(mut news)
+}
+
+/// `dismiss(id)`, `expire(id)` e `invoke(id, acción)`.
+pub fn Notes.call(mut x: Notes, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, method: str, args: [lua.Value], mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    let id = if args.len() > 0 && args[0] is .Num(n) && n >= 0.0 && n <= 4294967295.0 { n.to_u32() } else { 0 }
+    match method {
+        "dismiss" => x.close(mut b, mut l, id, DISMISSED, mut news),
+        "expire" => x.close(mut b, mut l, id, EXPIRED, mut news),
+        "invoke" => {
+            let .Some(at) = x.list.find_index({ n => n.id == id }) else { return }
+            let action = bs.convert.text_at(args, 1)
+            if !x.list[at].actions.any({ a => a.0 == action }) { return }
+            b.signal(mut l, bs.dbus.To { dest: "", path: PATH, iface: NAME, member: "ActionInvoked" }, [bs.dbus.u(id), bs.dbus.s(action)])
+            if !x.list[at].resident { x.close(mut b, mut l, id, DISMISSED, mut news) }
+        },
+        _ => {},
+    }
+}
+
+priv fn show(n: Note) -> lua.Value {
+    let actions: Vec<lua.Value> = []
+    for a in n.actions { actions.push(bs.value.obj([("id", bs.value.s(a.0)), ("label", bs.value.s(a.1))])) }
+    bs.value.obj([
+        ("id", .Num(n.id.to_f64())), ("app", bs.value.s(n.app)), ("icon", bs.value.s(n.icon)), ("desktop_entry", bs.value.s(n.desktop_entry)),
+        ("summary", bs.value.s(n.summary)), ("body", bs.value.s(n.body)), ("image", bs.value.s(n.image)), ("urgency", .Num(n.urgency.to_f64())),
+        ("actions", bs.value.list(actions)), ("timeout", .Num(n.timeout.to_f64())), ("time", .Num(n.time)), ("resident", .Bool(n.resident)),
+        ("transient", .Bool(n.transient)), ("category", bs.value.s(n.category)),
+    ])
+}
+
+pub fn Notes.publish(x: Notes, mut news: bs.value.News) {
+    let list: Vec<lua.Value> = []
+    for k in 0..x.list.len() { list.push(show(x.list[x.list.len() - 1 - k])) }
+    news.set("notifications", [("available", .Bool(x.owned)), ("list", bs.value.list(list))])
+}

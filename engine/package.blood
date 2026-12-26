@@ -11,6 +11,7 @@ Package {
                 "csrc/wl.c",
                 "csrc/text.c",
                 "csrc/sys.c",
+                "csrc/net.c",
                 "csrc/capture.c",
                 "csrc/audio.c",
                 "csrc/gen/cursor-shape-v1.c",

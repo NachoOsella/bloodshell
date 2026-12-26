@@ -1,0 +1,114 @@
+/// Lo que el kernel sabe de la red: cable conectado, direcciones, puerta de enlace y tráfico.
+namespace bs.links
+
+priv const NET: str = "/sys/class/net"
+
+priv fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+
+/// La primera interfaz física con cable enchufado, o "".
+pub fn wired() -> str needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    for e in std.sys.Fs.list(NET) ?? [] { names.push(e.name.clone()) }
+    names.sort_by { a, b => a.cmp(b) }
+    for n in names {
+        if n == "lo" || (std.sys.Fs.exists("$NET/$n/wireless") ?? false) || !(std.sys.Fs.exists("$NET/$n/device") ?? false) { continue }
+        if read("$NET/$n/carrier").trim() == "1" { return n.clone() }
+    }
+    ""
+}
+
+pub fn address(name: str) -> str needs { bs.native.Sys } {
+    let buf: [u8; 64] = [0u8; 64]
+    let n = bs.native.Sys.net_address(name, mut buf)
+    std.text.from_utf8_lossy(buf[0..std.num.max(n, 0).to_u64()])
+}
+
+/// Por dónde se sale: la interfaz y la puerta de enlace de la ruta por defecto más barata.
+pub fn route(table: str) -> (str, str) {
+    let best: (str, str) = ("", "")
+    let cost: i64 = 9223372036854775807
+    for line in table.split("\n") {
+        let f: Vec<str> = []
+        for w in line.split("\t") { f.push(w.trim()) }
+        if f.len() < 8 || f[1] != "00000000" { continue }
+        let metric = std.num.parse_i64(f[6]) ?? 0
+        if metric >= cost { continue }
+        cost = metric
+        best = (f[0].clone(), dotted(f[2]))
+    }
+    best
+}
+/// `0101A8C0` es 192.168.1.1: el kernel escribe el número tal como lo tiene en memoria.
+priv fn dotted(hex: str) -> str {
+    if hex.len() != 8 || hex == "00000000" { return "" }
+    let out = ""
+    for k in 0..4u64 {
+        let at = 6 - k * 2
+        let part = digit(hex.byte(at)) * 16 + digit(hex.byte(at + 1))
+        out = if k == 0 { "$part" } else { "$out.$part" }
+    }
+    out
+}
+priv fn digit(c: u8) -> u32 {
+    let low = c | 0x20
+    if c >= '0' && c <= '9' { (c - '0').to_u32() } else if low >= 'a' && low <= 'f' { (low - 'a' + 10).to_u32() } else { 0 }
+}
+
+priv const EVERY: u64 = 2_000_000_000
+priv const SAMPLES: u64 = 30
+
+/// Velocidad de la interfaz por la que se sale. El kernel no avisa cuántos bytes pasaron: mientras
+/// alguien la muestra se lee el contador cada 2 segundos.
+pub struct Traffic { priv due: Option<u64>, priv name: str, priv gateway: str, priv rx: f64, priv tx: f64, priv at: u64, priv down: Vec<f64>, priv up: Vec<f64> }
+pub fn Traffic.new() -> Traffic { Traffic { due: .None, name: "", gateway: "", rx: -1.0, tx: -1.0, at: 0, down: [], up: [] } }
+pub fn Traffic.deadline(t: Traffic) -> Option<u64> { t.due }
+
+pub fn Traffic.set(mut t: Traffic, on: bool, mut news: bs.value.News) needs { std.sys.Fs, std.sys.Clock } {
+    t = Traffic.new()
+    if on { t.tick(mut news) }
+}
+
+pub fn Traffic.tick(mut t: Traffic, mut news: bs.value.News) needs { std.sys.Fs, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    t.due = .Some(now + EVERY)
+    let (name, gateway) = route(read("/proc/net/route"))
+    if name != t.name {
+        t = Traffic { due: t.due, name, ..Traffic.new() }
+    }
+    t.gateway = gateway
+    if t.name.len() > 0 {
+        let rx = std.num.parse_f64(read("$NET/${t.name}/statistics/rx_bytes").trim()) ?? -1.0
+        let tx = std.num.parse_f64(read("$NET/${t.name}/statistics/tx_bytes").trim()) ?? -1.0
+        if t.rx >= 0.0 && rx >= 0.0 && tx >= 0.0 && now > t.at {
+            let seconds = std.num.max((now - t.at).to_f64() / 1.0e9, 0.1)
+            push(mut t.down, std.num.max((rx - t.rx) * 8.0 / seconds, 0.0))
+            push(mut t.up, std.num.max((tx - t.tx) * 8.0 / seconds, 0.0))
+        }
+        t.rx = rx
+        t.tx = tx
+        t.at = now
+    }
+    t.publish(mut news)
+}
+priv fn push(mut v: Vec<f64>, n: f64) {
+    v.push(n)
+    if v.len() > SAMPLES { v.drop_front(v.len() - SAMPLES) }
+}
+
+priv fn numbers(v: [f64]) -> lua.Value {
+    let out: Vec<lua.Value> = []
+    for n in v { out.push(.Num(n)) }
+    bs.value.list(out)
+}
+priv fn last(v: [f64]) -> f64 { if v.len() > 0 { v[v.len() - 1] } else { 0.0 } }
+pub fn Traffic.publish(t: Traffic, mut news: bs.value.News) {
+    news.set("network.traffic", [
+        ("down", .Num(last(t.down))), ("up", .Num(last(t.up))), ("down_history", numbers(t.down)), ("up_history", numbers(t.up)), ("gateway", bs.value.s(t.gateway)),
+    ])
+}
+
+test "la ruta por defecto más barata gana" {
+    let t = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\nwlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\neth0\t00000000\tFE00000A\t0003\t0\t0\t100\t00000000\t0\neth0\t0000000A\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\nroto\n"
+    assert route(t) == ("eth0", "10.0.0.254")
+    assert route("") == ("", "")
+}

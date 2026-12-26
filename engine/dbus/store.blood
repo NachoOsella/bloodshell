@@ -1,0 +1,109 @@
+/// Copia local de los objetos de un servicio: sus interfaces y propiedades, al día con las señales.
+namespace bs.dbus
+
+priv struct Face { path: str, iface: str, props: Vec<(str, Val)> }
+pub struct Store { priv faces: Vec<Face> }
+
+pub fn Store.new() -> Store { Store { faces: [] } }
+pub fn Store.clear(mut t: Store) { t.faces.clear() }
+
+/// Suma o cambia propiedades (`a{sv}`). `whole` olvida las que no vinieron.
+pub fn Store.merge(mut t: Store, path: str, iface: str, props: Val, whole: bool) {
+    let at = t.faces.find_index { f => f.path == path && f.iface == iface }
+    let i = if at is .Some(k) { k } else {
+        t.faces.push(Face { path: path.clone(), iface: iface.clone(), props: [] })
+        t.faces.len() - 1
+    }
+    if whole { t.faces[i].props.clear() }
+    for p in props.fields() {
+        t.faces[i].props.retain { q => q.0 != p.0 }
+        t.faces[i].props.push((p.0.clone(), p.1.clone()))
+    }
+}
+
+/// `a{oa{sa{sv}}}`, lo que devuelve GetManagedObjects.
+pub fn Store.load(mut t: Store, objects: Val) {
+    t.faces.clear()
+    for e in objects.items() {
+        let kv = e.items()
+        if kv.len() == 2 { t.added(kv[0].str(), kv[1]) }
+    }
+}
+/// `a{sa{sv}}`, lo que trae InterfacesAdded.
+pub fn Store.added(mut t: Store, path: str, faces: Val) {
+    for e in faces.items() {
+        let kv = e.items()
+        if kv.len() == 2 { t.merge(path, kv[0].str(), kv[1], true) }
+    }
+}
+pub fn Store.removed(mut t: Store, path: str, ifaces: Val) {
+    for f in ifaces.items() {
+        let gone = f.str()
+        t.faces.retain { x => x.path != path || x.iface != gone }
+    }
+}
+pub fn Store.drop(mut t: Store, path: str) { t.faces.retain { x => x.path != path } }
+
+/// Aplica InterfacesAdded, InterfacesRemoved o PropertiesChanged. `None` si no era ninguna; si no,
+/// la interfaz que cambió. Las propiedades que el servicio solo invalidó se borran.
+pub fn Store.signal(mut t: Store, m: Msg) -> Option<str> {
+    match m.member {
+        "InterfacesAdded" => {
+            t.added(m.arg(0).str(), m.arg(1))
+            .Some("")
+        },
+        "InterfacesRemoved" => {
+            t.removed(m.arg(0).str(), m.arg(1))
+            .Some("")
+        },
+        "PropertiesChanged" => {
+            let iface = m.arg(0).str()
+            t.merge(m.path, iface, m.arg(1), false)
+            for name in m.arg(2).items() { t.forget(m.path, iface, name.str()) }
+            .Some(iface)
+        },
+        _ => .None,
+    }
+}
+pub fn Store.forget(mut t: Store, path: str, iface: str, name: str) {
+    for f in mut t.faces { if f.path == path && f.iface == iface { f.props.retain { p => p.0 != name } } }
+}
+
+/// Los objetos que tienen una interfaz, ordenados por ruta.
+pub fn Store.paths(t: Store, iface: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in t.faces { if f.iface == iface { out.push(f.path.clone()) } }
+    out.sort_by { a, b => a.cmp(b) }
+    out
+}
+pub fn Store.has(t: Store, path: str, iface: str) -> bool {
+    for f in t.faces { if f.path == path && f.iface == iface { return true } }
+    false
+}
+/// Una propiedad, o un texto vacío si no está.
+pub fn Store.get(t: Store, path: str, iface: str, name: str) -> Val {
+    for f in t.faces {
+        if f.path != path || f.iface != iface { continue }
+        for p in f.props { if p.0 == name { return p.1.clone() } }
+    }
+    s("")
+}
+pub fn Store.knows(t: Store, path: str, iface: str, name: str) -> bool {
+    for f in t.faces {
+        if f.path == path && f.iface == iface { return f.props.any { p => p.0 == name } }
+    }
+    false
+}
+
+test "la copia local sigue las señales y tolera tipos equivocados" {
+    let t = Store.new()
+    t.merge("/a", "x", dict([("n", u(1)), ("t", s("hola"))]), true)
+    let m = Msg { kind: SIGNAL, path: "/a", iface: PROPS, member: "PropertiesChanged", body: [s("x"), dict([("n", u(2))]), strings(["t"])] }
+    assert t.signal(m) is .Some(_)
+    assert t.get("/a", "x", "n").num() == 2.0 && !t.knows("/a", "x", "t")
+    // Un servicio que manda cualquier cosa no rompe nada.
+    let odd = Msg { kind: SIGNAL, path: "/a", iface: PROPS, member: "PropertiesChanged", body: [u(3)] }
+    let _ = t.signal(odd)
+    t.load(strings(["no", "son", "objetos"]))
+    assert t.paths("x").len() == 0 && t.get("/a", "x", "n").num() == 0.0
+}

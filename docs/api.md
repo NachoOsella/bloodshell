@@ -108,6 +108,8 @@ Eventos: `on_click`, `on_right_click`, `on_middle_click`, `on_wheel(pasos)`, `on
 | `idle_inhibit(true)` | Mientras tanto la pantalla no se apaga. |
 | `time.format("%H:%M")`, `time.date()`, `time.now()`, `time.epoch(año, mes, día)` | En una vista se actualizan solas. |
 
+Batería, energía, red, Bluetooth, medios, notificaciones y bandeja: [servicios de D-Bus](api/servicios-dbus.md).
+
 ## Servicios
 
 `system`, `audio` y los demás están en [su página](api/servicios.md).

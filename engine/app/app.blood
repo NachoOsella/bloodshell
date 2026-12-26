@@ -144,6 +144,9 @@ pub fn App.dispatch(mut a: App, handler: u32, move args: Vec<lua.Value>) needs {
 priv fn App.deliver(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     if a.news.is_empty() { return }
     let news = std.mem.replace(mut a.news, bs.value.News.new())
+    for i in move news.images {
+        if move i.1 is .Some(px) { a.pictures.put(i.0, px.w, px.h, move px.rgba) } else { a.pictures.drop_raw(i.0) }
+    }
     for v in news.values { let _ = a.call("__set_service", [bs.value.s(v.0), bs.value.obj(v.1.clone())]) }
     for e in news.events { let _ = a.call("__event", e.1) }
     for c in news.calls { a.dispatch(c.0, c.1.clone()) }
@@ -403,6 +406,7 @@ priv fn App.run_tweens(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.
 /// Cuánto se puede dormir. Sin timers ni recarga pendiente, hasta que pase algo.
 priv fn App.sleep(a: App) -> Option<u64> needs { std.sys.Clock } {
     let first = std.num.min(a.reload_at ?? std.u64.MAX, a.input.deadline() ?? std.u64.MAX)
+    first = std.num.min(first, a.hub.deadline() ?? std.u64.MAX)
     for t in a.timers { first = std.num.min(first, t.due) }
     first = std.num.min(first, a.next_step())
     for w in a.windows { if w.closing { first = std.num.min(first, (w.leave_by * 1.0e6).to_u64() + 1_000_000) } }
@@ -470,6 +474,7 @@ pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, 
             a.reload()
         }
         a.run_timers()
+        a.hub.tick(mut a.poll, mut a.news)
         a.run_tweens()
         a.repeat_key()
         a.flush()

@@ -181,7 +181,7 @@ end
 
 -- Un servicio vive en Blood. Leer un valor adentro de una vista o de un `watch` lo arranca; cuando
 -- nadie más lo lee, se detiene. `methods` son los pedidos que acepta.
-local services = {}
+local services, methods_of = {}, {}
 local function service(name, methods, defaults)
   local values, cells, cell, set = store(name)
   for k, v in pairs(defaults or {}) do values[k] = v end
@@ -203,6 +203,7 @@ local function service(name, methods, defaults)
   end
   -- Para usarlo fuera de una vista sin que se apague.
   function known.keep() services_used[name] = "always" end
+  methods_of[name] = known
   return setmetatable({}, {
     __index = function(_, k)
       local m = known[k]
@@ -965,3 +966,32 @@ do
     return index[name:lower()] or index[name:lower():gsub("%.desktop$", "")]
   end
 end
+
+---------------------------------------------------------------- servicios de D-Bus
+
+battery = service("battery", nil, { available = false, percent = 0, state = "unknown", charging = false, plugged = false, full = false,
+  to_full = 0, to_empty = 0, health = -1, rate = 0, energy = 0, capacity = 0, on_battery = false, devices = {} })
+power = service("power", { "set_profile" }, { available = false, profile = "", profiles = {} })
+
+media = service("media", { "play_pause", "next", "previous", "stop", "seek", "set_shuffle", "set_loop" }, { players = {} })
+-- Por dónde va un reproductor, en segundos. En una vista avanza sola mientras suena.
+function methods_of.media.position(p)
+  local at = p.position
+  if p.status == "Playing" then
+    local tick = owner and second.at
+    at = at + ((tick and math.max(tick, p.position_at) or __time()) - p.position_at) * p.rate
+  end
+  return p.length > 0 and math.min(at, p.length) or at
+end
+
+notifications = service("notifications", { "dismiss", "expire", "invoke" }, { available = false, list = {} })
+bluetooth = service("bluetooth", { "set_enabled", "scan", "connect", "disconnect", "pair", "forget" },
+  { available = false, enabled = false, discovering = false, devices = {} })
+tray = service("tray", { "activate", "secondary", "context_menu", "scroll", "open_menu", "open_submenu", "menu_click", "close_menu" },
+  { items = {}, menus = {} })
+
+-- El tráfico se mide cada 2 segundos: es una parte aparte para que solo corra si alguien lo muestra.
+network = group("network", { traffic = { down = 0, up = 0, down_history = {}, up_history = {}, gateway = "" } },
+  { "set_enabled", "scan", "connect", "disconnect", "forget" },
+  { available = false, enabled = false, wifi_connected = false, wired_connected = false, ssid = "", strength = 0, interface = "",
+    address = "", networks = {}, busy = false, scanning = false, state = "" })

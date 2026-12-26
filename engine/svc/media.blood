@@ -1,0 +1,181 @@
+/// Reproductores de música y video, por MPRIS.
+namespace bs.media
+
+priv const PREFIX: str = "org.mpris.MediaPlayer2."
+priv const ROOT: str = "org.mpris.MediaPlayer2"
+priv const PLAYER: str = "org.mpris.MediaPlayer2.Player"
+priv const PATH: str = "/org/mpris/MediaPlayer2"
+priv const RULES: [str; 3] = [
+    "type='signal',path='/org/mpris/MediaPlayer2',interface='org.freedesktop.DBus.Properties'",
+    "type='signal',path='/org/mpris/MediaPlayer2',interface='org.mpris.MediaPlayer2.Player',member='Seeked'",
+    "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0namespace='org.mpris.MediaPlayer2'",
+]
+
+/// `position` son microsegundos en el momento `at`, en segundos desde 1970.
+priv struct Player { name: str, owner: str, position: f64, at: f64, track: str }
+
+/// Las propiedades se guardan con el nombre del reproductor en lugar de una ruta.
+pub struct Media { priv players: Vec<Player>, priv store: bs.dbus.Store }
+pub fn Media.new() -> Media { Media { players: [], store: bs.dbus.Store.new() } }
+pub fn Media.reset(mut x: Media) {
+    x.players.clear()
+    x.store.clear()
+}
+
+priv fn ask(what: str, arg: str) -> bs.dbus.Ask { bs.dbus.Ask { who: .Media, what: what.clone(), arg: arg.clone() } }
+priv fn now() -> f64 needs { std.sys.Clock } { std.time.wall_ns().to_f64() / 1.0e9 }
+
+pub fn Media.up(mut x: Media, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    x.reset()
+    for r in RULES { b.listen(mut l, r, true) }
+    b.ask_bus(mut l, "ListNames", [], ask("names", ""))
+}
+pub fn Media.down(mut x: Media, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    for r in RULES { b.listen(mut l, r, false) }
+    x.reset()
+}
+
+priv fn Media.add(mut x: Media, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, name: str) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    x.drop(name)
+    x.players.push(Player { name: name.clone(), owner: "", position: 0.0, at: now(), track: "" })
+    b.ask_bus(mut l, "GetNameOwner", [bs.dbus.s(name)], ask("owner", name))
+    b.get_all(mut l, name, PATH, ROOT, ask("root", name))
+    b.get_all(mut l, name, PATH, PLAYER, ask("player", name))
+}
+priv fn Media.drop(mut x: Media, name: str) {
+    x.players.retain { p => p.name != name }
+    x.store.drop(name)
+}
+priv fn Media.ask_position(_x: Media, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, name: str) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    b.call(mut l, bs.dbus.To { dest: name.clone(), path: PATH, iface: bs.dbus.PROPS, member: "Get" }, [bs.dbus.s(PLAYER), bs.dbus.s("Position")], ask("position", name), bs.dbus.TIMEOUT)
+}
+priv fn Media.place(mut x: Media, name: str, micros: f64) needs { std.sys.Clock } {
+    let t = now()
+    for p in mut x.players {
+        if p.name != name { continue }
+        p.position = micros
+        p.at = t
+    }
+}
+
+pub fn Media.reply(mut x: Media, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a: bs.dbus.Ask, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    if a.what == "names" {
+        for n in m.arg(0).items() { if n.str().starts_with(PREFIX) { x.add(mut b, mut l, n.str()) } }
+        return x.publish(mut news)
+    }
+    if m.kind == bs.dbus.ERROR || !x.players.any({ p => p.name == a.arg }) { return }
+    match a.what {
+        "owner" => for p in mut x.players { if p.name == a.arg { p.owner = m.arg(0).str() } },
+        "root" => x.store.merge(a.arg, ROOT, m.arg(0), true),
+        "player" => {
+            x.store.merge(a.arg, PLAYER, m.arg(0), true)
+            x.place(a.arg, x.store.get(a.arg, PLAYER, "Position").num())
+        },
+        "position" => x.place(a.arg, m.arg(0).num()),
+        _ => {},
+    }
+    x.publish(mut news)
+}
+
+pub fn Media.signal(mut x: Media, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    if bs.dbus.owner_change(m) is .Some(c) {
+        if !c.0.starts_with(PREFIX) { return }
+        if c.1.len() > 0 { x.add(mut b, mut l, c.0) } else { x.drop(c.0) }
+        return x.publish(mut news)
+    }
+    if m.path != PATH { return }
+    let names: Vec<str> = []
+    for p in x.players { if p.owner == m.sender { names.push(p.name.clone()) } }
+    for name in names {
+        if m.member == "Seeked" {
+            x.place(name, m.arg(0).num())
+            continue
+        }
+        if m.member != "PropertiesChanged" { continue }
+        let iface = m.arg(0).str()
+        x.store.merge(name, iface, m.arg(1), false)
+        // Hay reproductores que solo avisan que algo cambió, sin decir a qué.
+        if m.arg(2).items().len() > 0 { b.get_all(mut l, name, PATH, iface, ask(if iface == ROOT { "root" } else { "player" }, name)) }
+        if iface != PLAYER { continue }
+        x.track(name)
+        x.ask_position(mut b, mut l, name)
+    }
+    if x.players.len() > 0 { x.publish(mut news) }
+}
+
+/// Una pista nueva empieza de cero sin esperar a que el reproductor conteste dónde va.
+priv fn Media.track(mut x: Media, name: str) needs { std.sys.Clock } {
+    let meta = x.store.get(name, PLAYER, "Metadata")
+    let id = "${meta.at("mpris:trackid").str()} ${meta.at("xesam:url").str()} ${meta.at("xesam:title").str()}"
+    let fresh = false
+    for p in mut x.players {
+        if p.name != name || p.track == id { continue }
+        p.track = id.clone()
+        fresh = true
+    }
+    if fresh { x.place(name, 0.0) }
+}
+
+priv fn Media.flag(x: Media, name: str, prop: str, absent: bool) -> bool {
+    if x.store.knows(name, PLAYER, prop) { x.store.get(name, PLAYER, prop).yes() } else { absent }
+}
+
+pub fn Media.publish(x: Media, mut news: bs.value.News) {
+    let list: Vec<lua.Value> = []
+    for p in x.players {
+        let n = p.name.clone()
+        if !x.store.has(n, PLAYER) { continue }
+        let meta = x.store.get(n, PLAYER, "Metadata")
+        let artists = ""
+        for a in meta.at("xesam:artist").items() { artists = if artists.len() > 0 { "$artists, ${a.str()}" } else { a.str() } }
+        let length = meta.at("mpris:length").num() / 1.0e6
+        let rate = x.store.get(n, PLAYER, "Rate").num()
+        let control = x.flag(n, "CanControl", true)
+        list.push(bs.value.obj([
+            ("id", bs.value.s(n[PREFIX.len()..n.len()])), ("name", bs.value.s(n)), ("identity", bs.value.s(x.store.get(n, ROOT, "Identity").str())),
+            ("desktop_entry", bs.value.s(x.store.get(n, ROOT, "DesktopEntry").str())), ("title", bs.value.s(meta.at("xesam:title").str())), ("artist", bs.value.s(artists)),
+            ("album", bs.value.s(meta.at("xesam:album").str())), ("art", bs.value.s(meta.at("mpris:artUrl").str())), ("length", .Num(length)),
+            ("status", bs.value.s(x.store.get(n, PLAYER, "PlaybackStatus").str())), ("position", .Num(p.position / 1.0e6)), ("position_at", .Num(p.at)),
+            ("rate", .Num(if rate > 0.0 { rate } else { 1.0 })), ("shuffle", .Bool(x.flag(n, "Shuffle", false))), ("loop", bs.value.s(x.store.get(n, PLAYER, "LoopStatus").str())),
+            ("can_shuffle", .Bool(control && x.store.knows(n, PLAYER, "Shuffle"))), ("can_loop", .Bool(control && x.store.knows(n, PLAYER, "LoopStatus"))),
+            ("can_next", .Bool(control && x.flag(n, "CanGoNext", false))), ("can_previous", .Bool(control && x.flag(n, "CanGoPrevious", false))),
+            ("can_play", .Bool(control && (x.flag(n, "CanPlay", false) || x.flag(n, "CanPause", false)))), ("can_seek", .Bool(control && x.flag(n, "CanSeek", false))),
+        ]))
+    }
+    news.set("media", [("players", bs.value.list(list))])
+}
+
+pub fn Media.call(mut x: Media, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, method: str, args: [lua.Value], mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    let name = "$PREFIX${bs.convert.text_at(args, 0)}"
+    if !x.players.any({ p => p.name == name }) { return }
+    let to = bs.dbus.To { dest: name.clone(), path: PATH, iface: PLAYER, member: "" }
+    match method {
+        "play_pause" | "next" | "previous" | "stop" => {
+            to.member = match method { "play_pause" => "PlayPause", "next" => "Next", "previous" => "Previous", _ => "Stop" }
+            b.tell(mut l, to, [])
+        },
+        "seek" => {
+            let micros = std.num.max(bs.convert.num_at(args, 1).to_f64(), 0.0) * 1.0e6
+            let track = x.store.get(name, PLAYER, "Metadata").at("mpris:trackid").str()
+            if bs.dbus.is_path(track) {
+                to.member = "SetPosition"
+                b.tell(mut l, to, [bs.dbus.o(track), bs.dbus.x(micros.to_i64())])
+            } else {
+                to.member = "Seek"
+                b.tell(mut l, to, [bs.dbus.x((micros - x.at(name)).to_i64())])
+            }
+            x.place(name, micros)
+            x.publish(mut news)
+        },
+        "set_shuffle" => b.set_prop(mut l, to, "Shuffle", bs.dbus.b(args.len() > 1 && bs.convert.truthy(args[1])), ask("", "")),
+        "set_loop" => b.set_prop(mut l, to, "LoopStatus", bs.dbus.s(bs.convert.text_at(args, 1)), ask("", "")),
+        _ => {},
+    }
+}
+
+/// Por dónde va ahora, en microsegundos.
+priv fn Media.at(x: Media, name: str) -> f64 needs { std.sys.Clock } {
+    let playing = x.store.get(name, PLAYER, "PlaybackStatus").str() == "Playing"
+    for p in x.players { if p.name == name { return if playing { p.position + (now() - p.at) * 1.0e6 } else { p.position } } }
+    0.0
+}
