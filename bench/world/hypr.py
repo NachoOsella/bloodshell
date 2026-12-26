@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Un Hyprland de mentira: contesta por sus dos sockets con un escritorio fijo y avisa los cambios.
+"""A fake Hyprland: it answers on its two sockets with a fixed desktop and reports the changes.
 
-Sirve para que las dos barras vean lo mismo dentro de Sway. Se maneja escribiendo líneas en
-$XDG_RUNTIME_DIR/hypr.ctl, por ejemplo `workspace 3` o `raw urgent>>a1`.
+It lets both bars see the same thing inside Sway. It is driven by writing lines to
+$XDG_RUNTIME_DIR/hypr.ctl, for example `workspace 3` or `raw urgent>>a1`.
 """
 import asyncio
 import json
@@ -15,7 +15,7 @@ os.makedirs(folder, exist_ok=True)
 
 
 def real_outputs():
-    """Los monitores del compositor de verdad, con los nombres de Sway."""
+    """The real compositor's monitors, with Sway's names."""
     if sig := os.environ.get("BENCH_HYPR"):
         found = json.loads(subprocess.check_output(["hyprctl", "-i", sig, "-j", "monitors"]))
         return [{"name": m["name"], "scale": m["scale"], "current_mode": m, "rect": m} for m in found]
@@ -26,11 +26,11 @@ outputs = real_outputs()
 listeners, log = [], open(f"{run}/hypr.log", "a", buffering=1)
 active = 2
 clients = [
-    # dirección, clase, título, escritorio, x, y, ancho, alto, flotante
+    # address, class, title, workspace, x, y, width, height, floating
     ("a1", "foot", "nvim — bloodshell", 1, 5, 35, 760, 900, False),
-    ("a2", "zen", "Documentación — Zen Browser", 2, 5, 35, 900, 900, False),
+    ("a2", "zen", "Documentation — Zen Browser", 2, 5, 35, 900, 900, False),
     ("a3", "foot", "~/dev", 2, 910, 35, 620, 900, False),
-    ("a4", "org.gnome.Nautilus", "Descargas", 2, 400, 200, 700, 480, True),
+    ("a4", "org.gnome.Nautilus", "Downloads", 2, 400, 200, 700, 480, True),
     ("a5", "discord", "Discord", 4, 5, 35, 1500, 900, False),
 ]
 
@@ -44,7 +44,7 @@ def monitors():
     for i, o in enumerate(outputs):
         mode, scale = o["current_mode"], o["scale"]
         out.append({
-            "id": i, "name": o["name"], "description": "Pantalla", "make": "", "model": "", "serial": "", "width": mode["width"], "height": mode["height"],
+            "id": i, "name": o["name"], "description": "Screen", "make": "", "model": "", "serial": "", "width": mode["width"], "height": mode["height"],
             "refreshRate": 60.0, "x": o["rect"]["x"], "y": o["rect"]["y"], "activeWorkspace": ws(active if i == 0 else 6), "specialWorkspace": {"id": 0, "name": ""},
             "reserved": [0, 30, 0, 0], "scale": scale, "transform": 0, "focused": i == 0, "dpmsStatus": True, "vrr": False, "disabled": False, "availableModes": []})
     return out
@@ -102,7 +102,7 @@ async def request(reader, writer):
 
 async def events(reader, writer):
     listeners.append(writer)
-    await reader.read()  # vuelve cuando el otro lado cierra
+    await reader.read()  # returns when the other side closes
     listeners.remove(writer)
 
 

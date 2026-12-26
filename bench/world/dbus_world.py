@@ -1,6 +1,6 @@
 #!/usr/bin/python3
-"""Los programas de D-Bus del mundo de mentira, sobre los de tests/dbus/fakes.py. `test.Fake.Run`
-del bus de sesión corre código acá: así un escenario cambia la batería o pone música."""
+"""The D-Bus programs of the fake world, on top of the ones in tests/dbus/fakes.py. `test.Fake.Run`
+on the session bus runs code here: that way a scenario can change the battery or play music."""
 import os
 import sys
 
@@ -19,7 +19,7 @@ class UPower(f.UPower):
 
 f.UPower = UPower
 f.start_upower()
-# Quickshell no da por lista a una batería hasta tener todas sus propiedades.
+# Quickshell does not take a battery as ready until it has all its properties.
 blank = dict(Type=dbus.UInt32(0), PowerSupply=False, IsPresent=False, State=dbus.UInt32(0), Percentage=D(0), TimeToEmpty=dbus.Int64(0), TimeToFull=dbus.Int64(0),
              EnergyRate=D(0), Energy=D(0), EnergyFull=D(0), Capacity=D(0), IconName="", NativePath="", Model="")
 for o in [f.display, *f.upower.devices.values()]:
@@ -40,22 +40,22 @@ for path, name, icon, paired, connected, battery in (
     if battery:
         o.faces[f.BZ + ".Battery1"] = {"Percentage": dbus.Byte(battery)}
 
-f.Station.order = [("/net/connman/iwd/0/3/casa", -5000), ("/net/connman/iwd/0/3/cafe", -7300)]
+f.Station.order = [("/net/connman/iwd/0/3/home", -5000), ("/net/connman/iwd/0/3/cafe", -7300)]
 f.start_iwd()
 for o in f.iwd.children.values():
     net = o.faces.get(f.IW + ".Network")
     if net:
-        net["Name"] = {"casa": "Casa 5G", "cafe": "Cafe libre"}[net["Name"]]
-        if net["Name"] == "Casa 5G":
+        net["Name"] = {"home": "Home 5G", "cafe": "Open cafe"}[net["Name"]]
+        if net["Name"] == "Home 5G":
             net.update(Connected=True, KnownNetwork=dbus.ObjectPath("/net/connman/iwd/known"))
-f.station.faces[f.IW + ".Station"].update(State="connected", ConnectedNetwork=dbus.ObjectPath("/net/connman/iwd/0/3/casa"))
+f.station.faces[f.IW + ".Station"].update(State="connected", ConnectedNetwork=dbus.ObjectPath("/net/connman/iwd/0/3/home"))
 
 length = 215_000_000
-meta = sv({"mpris:trackid": dbus.ObjectPath("/pista/1"), "xesam:title": "Noche de tormenta", "xesam:artist": dbus.Array(["Los Andantes"], signature="s"),
-           "xesam:album": "El camino que queda", "mpris:length": dbus.Int64(length), "mpris:artUrl": os.environ.get("WORLD_COVER", "")})
+meta = sv({"mpris:trackid": dbus.ObjectPath("/track/1"), "xesam:title": "Stormy night", "xesam:artist": dbus.Array(["The Wanderers"], signature="s"),
+           "xesam:album": "The road ahead", "mpris:length": dbus.Int64(length), "mpris:artUrl": os.environ.get("WORLD_COVER", "")})
 player = f.Player("spotify", Metadata=meta, PlaybackStatus="Paused", Position=dbus.Int64(60_000_000), CanGoPrevious=True)
 
 open(os.environ["XDG_RUNTIME_DIR"] + "/dbus.ready", "w").close()
-# Los fakes corren en su módulo: ahí queda también lo de acá.
+# The fakes run in their own module, so this is kept there too.
 f.__dict__["player"] = player
 GLib.MainLoop().run()
