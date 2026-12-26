@@ -4,11 +4,21 @@ Quickshell vs. bloodshell with the same content, on the same machine, alternatin
 one for each way of drawing, and they are not mixed.
 
 <!-- summary -->
-> [!NOTE]
-> What follows is a **rehearsal** (`--quick`): 5 startups and one run of each scenario, at scale 1.25, in a container
-> without a graphics card. Everything draws in software, which is the worst case of OpenGL, Vulkan and `--gpu`.
-> Quickshell 0.3.2 is the Nixpkgs build, not the Arch package. Other work was running on the machine during part of it,
-> and the engine is the one from before "Less work per frame and per change". The complete run has not been done yet.
+> [!IMPORTANT]
+> **Where bloodshell loses**, at scale 1.25, on an Intel Arc and inside Hyprland. These are the ones that repeat in every run
+> or that matter for use; [the complete list](#where-bloodshell-loses) is before the tables.
+>
+> - **Drawing with the CPU: opening two menus with a shortcut.** System takes 83.7 ms against 66.3 of Quickshell software, in
+>   every run. The control center, 83.6 against 67.0, although the runs overlap. The other menus open sooner than in Quickshell.
+> - **Drawing with the CPU: 20 notifications in a row.** Hyprland uses the card more: 1.85% of the time against 1.38%.
+> - **Drawing with the card: 60 changes per second.** The bar uses 10.6% of a core against 9.21% of Quickshell Vulkan. The runs
+>   overlap, and against OpenGL it wins.
+> - **Drawing with the card: 20 notifications in a row.** Hyprland uses the card 1.52% of the time against 1.17% of both
+>   Quickshells, and bloodshell has more memory of the card than Quickshell OpenGL, 37.4 MB against 30.0.
+>
+> **The run was cut short.** At scale 1.25 there are 20 startups and 5 runs of each scenario. At scale 1 there are only the
+> startup and the repainted pixels. **Not measured:** the use and the menus at scale 1, two monitors, reloading, long use, and the
+> startup with an empty disk cache, that needs root.
 <!-- /summary -->
 
 ## How to repeat it
@@ -93,190 +103,372 @@ In all of them the compositor draws with the graphics card. Before the tables go
 
 <!-- data -->
 
-## Goals
+## Where bloodshell loses
 
-| Scale | Measure | Goal | bloodshell | Quickshell as it comes | Best Quickshell | Met |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1.25 | Memory (PSS) | 4× less | 12.7 MB | 199 MB, 15.6× less | 99.1 MB, 7.8× less (software) | yes |
-| 1.25 | Startup | 3× less | 32.2 ms | 317 ms, 9.8× less | 229 ms, 7.1× less (software) | yes |
-| 1.25 | CPU, 10 changes/s | 3× less | 2.04% | 13.9%, 6.8× less | 5.39%, 2.6× less (software) | **no**, yes against the default |
-| 1.25 | Idle CPU | under 0.3% | 0.02% | 0.68% | 0.16% (software) | yes |
-| 1.25 | Open a menu with click, p95 | 30 ms or less, and less than Quickshell | 17.7 ms | 78.8 ms, 4.5× less | 33.8 ms, 1.9× less (software) | yes |
-| 1.25 | Open a menu with shortcut, p95 | 30 ms or less, and less than Quickshell | 18.2 ms | 132 ms, 7.2× less | 81.7 ms, 4.5× less (software) | yes |
+In 17 of the 288 comparisons of medians, each program with the ones of its group. "In every run" says whether its best run was worse than the worst one of Quickshell.
 
-![bloodshell and the best Quickshell at scale 1.25](benchmarks/full-1.25.svg)
-
-![The five programs at scale 1.25](benchmarks/programs-1.25.svg)
+| Comparison | Scale | Where | What | bloodshell | Quickshell | Difference | In every run |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Drawing with the CPU | 1.25 | 20 notifications in a row | Card, Hyprland | 1.85% | 1.38% (Quickshell software) | 1.3× more | yes |
+| Drawing with the CPU | 1.25 | Open control center, click | Time | 33.9 ms | 33.8 ms (Quickshell software) | about equal | the runs overlap |
+| Drawing with the CPU | 1.25 | Open control center, shortcut | Time | 83.6 ms | 67.0 ms (Quickshell software) | 1.2× more | the runs overlap |
+| Drawing with the CPU | 1.25 | Open system, shortcut | Time | 83.7 ms | 66.3 ms (Quickshell software) | 1.3× more | yes |
+| Drawing with the graphics card | 1.25 | 10 changes per second | CPU of Hyprland | 4.42% | 4.27% (Quickshell OpenGL) | about equal | the runs overlap |
+| Drawing with the graphics card | 1.25 | 10 changes per second | CPU of Hyprland | 4.42% | 3.76% (Quickshell Vulkan) | 1.2× more | the runs overlap |
+| Drawing with the graphics card | 1.25 | 60 changes per second | CPU of the bar | 10.6% | 9.21% (Quickshell Vulkan) | 1.2× more | the runs overlap |
+| Drawing with the graphics card | 1.25 | 60 changes per second | CPU of both | 13.4% | 12.9% (Quickshell Vulkan) | about equal | the runs overlap |
+| Drawing with the graphics card | 1.25 | Pointer along the bar | CPU of Hyprland | 5.18% | 5.11% (Quickshell OpenGL) | about equal | the runs overlap |
+| Drawing with the graphics card | 1.25 | Clicking in the calculator | CPU of Hyprland | 4.87% | 4.30% (Quickshell OpenGL) | 1.1× more | the runs overlap |
+| Drawing with the graphics card | 1.25 | Marking a region of the screen | CPU of Hyprland | 5.49% | 5.31% (Quickshell OpenGL) | about equal | the runs overlap |
+| Drawing with the graphics card | 1.25 | Marking a region of the screen | CPU of Hyprland | 5.49% | 5.32% (Quickshell Vulkan) | about equal | the runs overlap |
+| Drawing with the graphics card | 1.25 | 20 notifications in a row | CPU of Hyprland | 3.50% | 2.88% (Quickshell OpenGL) | 1.2× more | the runs overlap |
+| Drawing with the graphics card | 1.25 | 20 notifications in a row | CPU of Hyprland | 3.50% | 3.24% (Quickshell Vulkan) | 1.1× more | the runs overlap |
+| Drawing with the graphics card | 1.25 | 20 notifications in a row | Card, Hyprland | 1.52% | 1.17% (Quickshell OpenGL) | 1.3× more | yes |
+| Drawing with the graphics card | 1.25 | 20 notifications in a row | Card, Hyprland | 1.52% | 1.17% (Quickshell Vulkan) | 1.3× more | yes |
+| Drawing with the graphics card | 1.25 | 20 notifications in a row | Memory of the card | 37.4 MB | 30.0 MB (Quickshell OpenGL) | 1.2× more | yes |
 
 ## Machine
 
 | What | Measured with |
 | --- | --- |
-| Processor | Intel(R) Xeon(R) Processor @ 2.60GHz, 4 cores |
-| Graphics card | none |
-| Rendering of Quickshell and the compositor | software |
-| System | Ubuntu 24.04.5 LTS, Linux 6.18.44-fc-v5705 |
-| Compositor | sway version 1.12 |
-| Quickshell | Quickshell 0.3.2 (revision tag-v0.3.2, distributed by Nixpkgs) |
-| bloodshell | 838bdf2 |
+| Processor | Intel(R) Core(TM) Ultra 9 288V, 8 cores |
+| Graphics card | 00:02.0 VGA compatible controller: Intel Corporation Core Ultra 200V Series Processors Arc Graphics 130V/140V GPU (rev 04) |
+| The compositor draws with | graphics card |
+| System | Arch Linux, Linux 7.3.9-arch1-1 |
+| Compositor | Hyprland 0.57.2 built from branch v0.57.2 at commit 11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947 clean (VERSION: bump to 0.57.2). |
+| Quickshell | Quickshell 0.3.2 (revision , distributed by Arch Linux) |
+| bloodshell | 30688f0 |
 | Dotfiles | 929caf7 |
-| Idle and changes per run | 10 s and 5 s |
-| Date | 2026-12-26 14:28 |
+| Idle and changes per run | 60 s and 10 s |
+| Date | 2026-12-26 12:39 |
 
-## Times
+## Drawing with the CPU
+
+bloodshell against Quickshell software.
+
+### Drawing with the CPU: scale 1.25
+
+| Measure | Goal | bloodshell | Quickshell software | Met |
+| --- | --- | --- | --- | --- |
+| Memory (PSS) | 4× less | 20.6 MB | 115 MB, 5.6× less | yes |
+| Startup | 3× less | 49.6 ms | 182 ms, 3.7× less | yes |
+| CPU of the bar, 10 changes/s | 3× less | 3.00% | 7.33%, 2.4× less | **no** |
+| Idle CPU of the bar | under 0.3% | 0.05% | 0.32%, 5.8× less | yes |
+| Open a menu with click, p95 | 30 ms or less, and less than Quickshell | 33.9 ms | 49.7 ms, 1.5× less | **no** |
+| Open a menu with shortcut, p95 | 30 ms or less, and less than Quickshell | 83.7 ms | 67.4 ms, 1.2× more | **no** |
 
 In milliseconds: median and, in parentheses, p95.
 
-| Scale | ms | bloodshell | bloodshell --gpu | Quickshell OpenGL | Quickshell Vulkan | Quickshell software |
+| ms | bloodshell | Quickshell software |
+| --- | --- | --- |
+| Startup | 49.6 (50.2) | 182 (216) |
+| From a workspace change to the bar | 33.3 (33.9) | 33.5 (34.1) |
+| Open a menu with click | 16.9 (33.9) | 33.7 (49.7) |
+| Open a menu with shortcut | 17.1 (83.7) | 59.7 (67.4) |
+
+![CPU of the bar and of Hyprland in each scenario](benchmarks/cpu-use-1.25.svg)
+
+![Use of the graphics card by the bar and by Hyprland](benchmarks/cpu-card-1.25.svg)
+
+Median of the runs and, in parentheses, p95. CPU is a percentage of one core; card, of the time.
+
+| Scenario | Program | CPU of the bar, % | CPU of Hyprland, % | CPU of both, % | Card, bar, % | Card, Hyprland, % | PSS, MB | Memory of the card, MB |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Idle | bloodshell | 0.05 (0.07) | 0.02 (0.02) | 0.07 (0.09) | 0.00 (0.00) | 0.00 (0.00) | 20.6 (20.6) | 0.00 (0.00) |
+| Idle | Quickshell software | 0.32 (0.33) | 0.02 (0.02) | 0.34 (0.34) | 0.00 (0.00) | 0.00 (0.00) | 115 (117) | 0.00 (0.00) |
+| 10 changes per second | bloodshell | 3.00 (3.13) | 5.01 (5.79) | 8.12 (8.79) | 0.00 (0.00) | 1.48 (1.49) | 20.7 (20.7) | 0.00 (0.00) |
+| 10 changes per second | Quickshell software | 7.33 (7.83) | 5.48 (5.68) | 12.6 (13.5) | 0.00 (0.00) | 1.55 (1.56) | 115 (117) | 0.00 (0.00) |
+| 60 changes per second | bloodshell | 9.32 (9.79) | 3.48 (4.69) | 12.9 (14.0) | 0.00 (0.00) | 1.45 (1.45) | 20.7 (20.7) | 0.00 (0.00) |
+| 60 changes per second | Quickshell software | 11.5 (11.8) | 5.59 (5.72) | 17.1 (17.5) | 0.00 (0.00) | 1.55 (1.56) | 115 (117) | 0.00 (0.00) |
+| Music | bloodshell | 0.38 (0.43) | 0.21 (0.26) | 0.58 (0.69) | 0.00 (0.00) | 0.04 (0.04) | 20.7 (20.7) | 0.00 (0.00) |
+| Music | Quickshell software | 5.87 (6.15) | 5.05 (5.32) | 10.9 (11.5) | 0.00 (0.00) | 1.56 (1.58) | 115 (117) | 0.00 (0.00) |
+| Pointer along the bar | bloodshell | 1.02 (1.28) | 4.96 (5.49) | 5.94 (6.77) | 0.00 (0.00) | 1.35 (1.35) | 20.7 (20.7) | 0.00 (0.00) |
+| Pointer along the bar | Quickshell software | 4.61 (5.00) | 5.84 (6.21) | 10.5 (10.6) | 0.00 (0.00) | 1.46 (1.46) | 114 (118) | 0.00 (0.00) |
+| Changing the volume | bloodshell | 1.77 (1.98) | 3.78 (4.07) | 5.65 (5.80) | 0.00 (0.00) | 1.09 (1.09) | 20.8 (20.8) | 0.00 (0.00) |
+| Changing the volume | Quickshell software | 4.31 (4.36) | 4.20 (4.38) | 8.54 (8.70) | 0.00 (0.00) | 1.30 (1.32) | 114 (118) | 0.00 (0.00) |
+| Clicking in the calculator | bloodshell | 3.06 (3.45) | 5.57 (5.76) | 8.83 (8.91) | 0.00 (0.00) | 1.59 (1.59) | 21.2 (21.2) | 0.00 (0.00) |
+| Clicking in the calculator | Quickshell software | 10.1 (10.5) | 12.1 (12.6) | 22.2 (23.1) | 0.00 (0.00) | 2.20 (2.21) | 134 (135) | 0.00 (0.00) |
+| Scrolling the clipboard | bloodshell | 3.51 (3.72) | 3.64 (3.67) | 7.19 (7.33) | 0.00 (0.00) | 1.04 (1.05) | 22.3 (22.5) | 0.00 (0.00) |
+| Scrolling the clipboard | Quickshell software | 14.7 (15.3) | 9.03 (9.14) | 23.8 (24.3) | 0.00 (0.00) | 3.12 (3.14) | 136 (137) | 0.00 (0.00) |
+| Marking a region of the screen | bloodshell | 6.38 (6.72) | 6.18 (6.97) | 12.8 (13.3) | 0.00 (0.00) | 6.05 (6.06) | 48.2 (48.5) | 0.00 (0.00) |
+| Marking a region of the screen | Quickshell software | 43.1 (44.3) | 14.6 (15.4) | 58.0 (59.3) | 0.00 (0.00) | 9.01 (9.05) | 151 (153) | 0.00 (0.00) |
+| 20 notifications in a row | bloodshell | 3.69 (3.87) | 4.68 (5.34) | 8.55 (8.99) | 0.00 (0.00) | 1.85 (1.86) | 44.0 (44.3) | 0.00 (0.00) |
+| 20 notifications in a row | Quickshell software | 10.7 (11.9) | 7.09 (7.21) | 17.8 (19.1) | 0.00 (0.00) | 1.38 (1.39) | 146 (148) | 0.00 (0.00) |
+
+![Time to open each menu](benchmarks/cpu-menus-1.25.svg)
+
+<details><summary>Each menu, in ms, and what is inside</summary>
+
+| Menu | With | bloodshell | Quickshell software |
+| --- | --- | --- | --- |
+| control center | click | 33.9 (83.7) | 33.8 (49.7) |
+| control center | shortcut | 83.6 (83.7) | 67.0 (67.0) |
+| notifications | click | 16.8 (16.9) | 33.5 (33.7) |
+| notifications | shortcut | 16.9 (16.9) | 50.7 (67.2) |
+| power | click | 16.9 (17.1) | 33.6 (34.5) |
+| power | shortcut | 16.8 (17.2) | 50.1 (50.8) |
+| calculator | shortcut | 17.2 (17.7) | 67.2 (67.7) |
+| clipboard | shortcut | 17.2 (33.8) | 51.8 (67.4) |
+| network | click | 16.9 (17.2) | 33.5 (34.2) |
+| network | shortcut | 17.2 (34.1) | 53.0 (67.5) |
+| sound | click | 17.0 (17.2) | 33.7 (33.9) |
+| sound | shortcut | 17.1 (34.4) | 66.8 (67.0) |
+| bluetooth | click | 17.0 (17.4) | 33.8 (35.6) |
+| bluetooth | shortcut | 16.9 (17.1) | 67.3 (67.6) |
+| energy | click | 17.0 (17.1) | 34.4 (52.4) |
+| energy | shortcut | 16.9 (17.1) | 49.6 (50.6) |
+| system | shortcut | 83.7 (84.1) | 66.3 (67.0) |
+| media | click | 16.9 (17.5) | 33.9 (34.1) |
+| media | shortcut | 17.0 (17.2) | 66.5 (67.1) |
+| calendar | click | 16.9 (17.0) | 33.8 (35.0) |
+| calendar | shortcut | 17.0 (17.4) | 50.0 (67.2) |
+
+| Inside | bloodshell | Quickshell software |
+| --- | --- | --- |
+| Private memory, MB | 19.1 | 94.7 |
+| Threads | 1.00 | 13.0 |
+| Libraries loaded | 28.0 | 151 |
+| Processes started | 0.00 | 1.00 |
+| Wakeups/s | 1.03 | 10.1 |
+| Wakeups/s, 10 changes per second | 145 | 703 |
+| Wakeups/s, marking a region | 168 | 2,946 |
+| Idle, frames/s | 0.00 | 0.00 |
+| Idle, pixels/s | 0 | 0 |
+| 10 changes per second, frames/s | 60.0 | 60.0 |
+| 10 changes per second, pixels/s | 163,104 | 4,377,600 |
+| Music, frames/s | 1.70 | 60.0 |
+| Music, pixels/s | 4,641 | 4,377,600 |
+
+</details>
+
+### Drawing with the CPU: scale 1
+
+| Measure | Goal | bloodshell | Quickshell software | Met |
+| --- | --- | --- | --- | --- |
+| Startup | 3× less | 55.0 ms | 190 ms, 3.4× less | yes |
+
+In milliseconds: median and, in parentheses, p95.
+
+| ms | bloodshell | Quickshell software |
+| --- | --- | --- |
+| Startup | 55.0 (60.3) | 190 (218) |
+
+Median of the runs and, in parentheses, p95. CPU is a percentage of one core; card, of the time.
+
+Not measured.
+
+<details><summary>Each menu, in ms, and what is inside</summary>
+
+Not measured.
+
+| Inside | bloodshell | Quickshell software |
+| --- | --- | --- |
+| Idle, frames/s | 0.00 | 0.10 |
+| Idle, pixels/s | 0 | 45 |
+| 10 changes per second, frames/s | 60.0 | 60.0 |
+| 10 changes per second, pixels/s | 102,520 | 70,950 |
+| Music, frames/s | 1.50 | 60.0 |
+| Music, pixels/s | 2,515 | 103,451 |
+
+</details>
+
+## Drawing with the graphics card
+
+bloodshell --gpu against Quickshell OpenGL and, separately, Quickshell Vulkan.
+
+### Drawing with the graphics card: scale 1.25
+
+| Measure | Goal | bloodshell --gpu | Quickshell OpenGL | Met | Quickshell Vulkan | Met |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1.25 | Startup | 32.2 (32.3) | 74.5 (78.9) | 317 (326) | 287 (298) | 229 (234) |
-| 1.25 | Startup with an empty disk cache | 77.1 (82.8) | 250 (252) | 875 (906) | 859 (932) | 509 (516) |
-| 1.25 | From a workspace change to the bar | 32.1 (32.2) | 32.1 (32.2) | 48.1 (48.6) | 48.3 (48.6) | 32.3 (32.4) |
-| 1.25 | From saving the config to the bar | 75.6 (75.9) | 75.5 (76.1) | 164 (177) | 161 (173) | 163 (175) |
-| 1.25 | Open a menu with click | 17.0 (17.7) | 17.0 (17.7) | 65.4 (78.8) | 33.0 (66.5) | 32.8 (33.8) |
-| 1.25 | Open a menu with shortcut | 16.9 (18.2) | 17.1 (120) | 97.7 (132) | 81.6 (82.7) | 65.7 (81.7) |
+| Memory (PSS) | 4× less | 50.7 MB | 160 MB, 3.2× less | **no** | 161 MB, 3.2× less | **no** |
+| Startup | 3× less | 82.7 ms | 233 ms, 2.8× less | **no** | 199 ms, 2.4× less | **no** |
+| CPU of the bar, 10 changes/s | 3× less | 4.19% | 8.45%, 2.0× less | **no** | 6.63%, 1.6× less | **no** |
+| Idle CPU of the bar | under 0.3% | 0.07% | 0.61%, 9.0× less | yes | 0.59%, 8.7× less | yes |
+| Open a menu with click, p95 | 30 ms or less, and less than Quickshell | 33.4 ms | 83.2 ms, 2.5× less | **no** | 67.4 ms, 2.0× less | **no** |
+| Open a menu with shortcut, p95 | 30 ms or less, and less than Quickshell | 33.7 ms | 83.4 ms, 2.5× less | **no** | 67.0 ms, 2.0× less | **no** |
 
-## CPU
+In milliseconds: median and, in parentheses, p95.
 
-Percentage of one core, with the children. Median of the runs and, in parentheses, p95.
+| ms | bloodshell --gpu | Quickshell OpenGL | Quickshell Vulkan |
+| --- | --- | --- | --- |
+| Startup | 82.7 (83.2) | 233 (266) | 199 (233) |
+| From a workspace change to the bar | 33.2 (33.8) | 49.5 (50.9) | 49.7 (50.9) |
+| Open a menu with click | 16.7 (33.4) | 66.5 (83.2) | 50.2 (67.4) |
+| Open a menu with shortcut | 16.9 (33.7) | 66.5 (83.4) | 50.4 (67.0) |
 
-| Scale | Scenario | bloodshell | bloodshell --gpu | Quickshell OpenGL | Quickshell Vulkan | Quickshell software |
+![CPU of the bar and of Hyprland in each scenario](benchmarks/gpu-use-1.25.svg)
+
+![Use of the graphics card by the bar and by Hyprland](benchmarks/gpu-card-1.25.svg)
+
+Median of the runs and, in parentheses, p95. CPU is a percentage of one core; card, of the time.
+
+| Scenario | Program | CPU of the bar, % | CPU of Hyprland, % | CPU of both, % | Card, bar, % | Card, Hyprland, % | PSS, MB | Memory of the card, MB |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Idle | bloodshell --gpu | 0.07 (0.08) | 0.02 (0.02) | 0.09 (0.10) | 0.00 (0.00) | 0.00 (0.00) | 50.7 (50.8) | 8.91 (8.91) |
+| Idle | Quickshell OpenGL | 0.61 (0.64) | 0.22 (0.24) | 0.84 (0.86) | 0.07 (0.07) | 0.05 (0.05) | 160 (161) | 14.2 (14.2) |
+| Idle | Quickshell Vulkan | 0.59 (0.61) | 0.23 (0.24) | 0.81 (0.85) | 0.04 (0.04) | 0.05 (0.05) | 161 (162) | 108 (108) |
+| 10 changes per second | bloodshell --gpu | 4.19 (4.46) | 4.42 (4.70) | 8.56 (9.16) | 0.75 (0.76) | 1.26 (1.26) | 50.8 (50.8) | 8.79 (8.80) |
+| 10 changes per second | Quickshell OpenGL | 8.45 (9.08) | 4.27 (4.37) | 12.7 (12.8) | 1.63 (1.65) | 1.26 (1.27) | 160 (161) | 18.1 (18.1) |
+| 10 changes per second | Quickshell Vulkan | 6.63 (7.25) | 3.76 (4.44) | 10.4 (11.5) | 1.01 (1.01) | 1.26 (1.27) | 161 (162) | 108 (108) |
+| 60 changes per second | bloodshell --gpu | 10.6 (11.8) | 2.95 (3.65) | 13.4 (15.4) | 0.76 (0.76) | 1.26 (1.27) | 50.8 (50.9) | 8.79 (8.80) |
+| 60 changes per second | Quickshell OpenGL | 11.9 (12.3) | 4.65 (4.84) | 16.4 (16.9) | 1.45 (1.46) | 1.26 (1.26) | 160 (161) | 20.4 (20.4) |
+| 60 changes per second | Quickshell Vulkan | 9.21 (11.4) | 3.63 (4.95) | 12.9 (16.3) | 1.01 (1.01) | 1.27 (1.27) | 161 (162) | 108 (108) |
+| Music | bloodshell --gpu | 0.50 (0.51) | 0.21 (0.22) | 0.71 (0.72) | 0.02 (0.02) | 0.03 (0.04) | 50.8 (50.9) | 8.78 (8.79) |
+| Music | Quickshell OpenGL | 6.47 (6.88) | 4.14 (4.31) | 10.5 (11.0) | 1.82 (1.85) | 1.27 (1.27) | 160 (161) | 18.4 (18.4) |
+| Music | Quickshell Vulkan | 5.78 (5.82) | 4.03 (4.38) | 9.69 (10.2) | 1.00 (1.00) | 1.27 (1.28) | 161 (162) | 108 (108) |
+| Pointer along the bar | bloodshell --gpu | 1.64 (1.72) | 5.18 (5.51) | 6.83 (7.23) | 0.31 (0.31) | 1.28 (1.29) | 50.8 (50.9) | 8.80 (8.81) |
+| Pointer along the bar | Quickshell OpenGL | 5.97 (6.10) | 5.11 (5.50) | 11.1 (11.5) | 1.19 (1.20) | 1.33 (1.33) | 160 (161) | 18.5 (18.5) |
+| Pointer along the bar | Quickshell Vulkan | 5.12 (5.16) | 5.22 (5.37) | 10.2 (10.5) | 0.65 (0.65) | 1.33 (1.33) | 161 (161) | 108 (108) |
+| Changing the volume | bloodshell --gpu | 2.33 (2.42) | 3.65 (3.83) | 5.97 (6.25) | 0.37 (0.37) | 1.01 (1.01) | 50.8 (50.9) | 9.12 (9.12) |
+| Changing the volume | Quickshell OpenGL | 5.77 (5.91) | 3.66 (3.92) | 9.43 (9.83) | 1.05 (1.06) | 1.20 (1.21) | 168 (169) | 26.0 (26.0) |
+| Changing the volume | Quickshell Vulkan | 4.87 (5.08) | 3.95 (4.12) | 8.76 (9.20) | 0.82 (0.82) | 1.20 (1.20) | 166 (166) | 202 (202) |
+| Clicking in the calculator | bloodshell --gpu | 3.92 (3.97) | 4.87 (5.24) | 8.81 (9.16) | 0.95 (0.96) | 1.32 (1.33) | 50.8 (50.9) | 10.7 (10.7) |
+| Clicking in the calculator | Quickshell OpenGL | 8.56 (8.81) | 4.30 (4.84) | 12.7 (13.6) | 2.12 (2.18) | 1.78 (1.79) | 173 (178) | 39.2 (39.2) |
+| Clicking in the calculator | Quickshell Vulkan | 7.99 (9.04) | 4.96 (6.02) | 12.9 (15.1) | 1.37 (1.38) | 1.78 (1.79) | 168 (168) | 218 (218) |
+| Scrolling the clipboard | bloodshell --gpu | 3.09 (3.12) | 2.64 (2.75) | 5.76 (5.84) | 0.60 (0.60) | 0.92 (0.92) | 50.8 (50.9) | 13.3 (13.4) |
+| Scrolling the clipboard | Quickshell OpenGL | 9.12 (9.64) | 4.94 (5.52) | 13.9 (15.0) | 2.15 (2.16) | 2.39 (2.40) | 173 (179) | 41.0 (41.0) |
+| Scrolling the clipboard | Quickshell Vulkan | 8.90 (9.45) | 5.63 (6.20) | 14.5 (15.6) | 1.58 (1.58) | 2.39 (2.39) | 171 (172) | 216 (216) |
+| Marking a region of the screen | bloodshell --gpu | 5.78 (6.03) | 5.49 (5.67) | 11.3 (11.7) | 1.23 (1.24) | 5.59 (5.60) | 73.6 (74.3) | 41.2 (41.3) |
+| Marking a region of the screen | Quickshell OpenGL | 9.71 (11.1) | 5.31 (5.87) | 14.7 (16.6) | 5.50 (5.51) | 5.60 (5.62) | 185 (188) | 82.5 (82.5) |
+| Marking a region of the screen | Quickshell Vulkan | 8.26 (9.23) | 5.32 (5.96) | 14.1 (15.1) | 5.00 (5.02) | 5.59 (5.60) | 181 (182) | 250 (250) |
+| 20 notifications in a row | bloodshell --gpu | 3.43 (3.94) | 3.50 (3.85) | 6.85 (7.79) | 0.75 (0.75) | 1.52 (1.55) | 73.7 (74.4) | 37.4 (38.0) |
+| 20 notifications in a row | Quickshell OpenGL | 9.53 (10.3) | 2.88 (3.19) | 12.4 (13.5) | 1.32 (1.37) | 1.17 (1.17) | 191 (195) | 30.0 (30.0) |
+| 20 notifications in a row | Quickshell Vulkan | 8.90 (9.41) | 3.24 (3.54) | 12.2 (12.9) | 0.79 (0.82) | 1.17 (1.18) | 182 (183) | 108 (108) |
+
+![Time to open each menu](benchmarks/gpu-menus-1.25.svg)
+
+<details><summary>Each menu, in ms, and what is inside</summary>
+
+| Menu | With | bloodshell --gpu | Quickshell OpenGL | Quickshell Vulkan |
+| --- | --- | --- | --- | --- |
+| control center | click | 33.4 (83.7) | 83.0 (83.2) | 66.5 (67.4) |
+| control center | shortcut | 33.5 (33.7) | 66.6 (82.8) | 66.2 (67.1) |
+| notifications | click | 16.8 (16.9) | 49.8 (66.7) | 49.6 (49.8) |
+| notifications | shortcut | 16.7 (17.0) | 50.3 (83.3) | 49.4 (50.0) |
+| power | click | 16.7 (17.0) | 66.2 (83.1) | 66.0 (67.1) |
+| power | shortcut | 16.6 (16.9) | 66.2 (82.9) | 66.0 (67.0) |
+| calculator | shortcut | 16.8 (17.3) | 66.7 (83.4) | 66.5 (66.9) |
+| clipboard | shortcut | 17.0 (17.2) | 66.1 (66.5) | 49.8 (50.4) |
+| network | click | 16.8 (16.9) | 66.6 (67.2) | 49.9 (50.1) |
+| network | shortcut | 17.1 (33.4) | 99.4 (100) | 51.0 (82.7) |
+| sound | click | 16.8 (16.9) | 67.0 (82.9) | 50.0 (50.2) |
+| sound | shortcut | 16.8 (33.5) | 82.3 (82.8) | 50.1 (66.4) |
+| bluetooth | click | 16.7 (16.7) | 66.1 (66.7) | 50.0 (50.3) |
+| bluetooth | shortcut | 16.6 (33.1) | 66.2 (83.1) | 66.4 (67.0) |
+| energy | click | 16.7 (16.9) | 81.8 (83.3) | 66.7 (83.5) |
+| energy | shortcut | 16.6 (16.9) | 82.9 (83.4) | 49.9 (66.9) |
+| system | shortcut | 33.5 (83.6) | 66.7 (82.6) | 49.7 (66.7) |
+| media | click | 16.7 (16.8) | 66.4 (66.6) | 50.0 (50.4) |
+| media | shortcut | 16.9 (17.0) | 66.0 (83.1) | 50.7 (66.5) |
+| calendar | click | 16.6 (16.9) | 82.1 (82.8) | 66.1 (66.6) |
+| calendar | shortcut | 16.7 (16.9) | 66.3 (66.7) | 49.9 (65.6) |
+
+| Inside | bloodshell --gpu | Quickshell OpenGL | Quickshell Vulkan |
+| --- | --- | --- | --- |
+| Private memory, MB | 33.6 | 125 | 138 |
+| Threads | 5.00 | 20.0 | 19.0 |
+| Libraries loaded | 62.0 | 172 | 164 |
+| Processes started | 0.00 | 1.00 | 1.00 |
+| Wakeups/s | 1.05 | 39.9 | 37.4 |
+| Wakeups/s, 10 changes per second | 202 | 834 | 742 |
+| Wakeups/s, marking a region | 229 | 1,263 | 1,048 |
+| Idle, frames/s | 0.00 | 2.60 | 2.50 |
+| Idle, pixels/s | 0 | 189,696 | 182,400 |
+| 10 changes per second, frames/s | 60.0 | 60.0 | 60.0 |
+| 10 changes per second, pixels/s | 163,104 | 4,377,600 | 4,377,600 |
+| Music, frames/s | 1.80 | 60.0 | 60.0 |
+| Music, pixels/s | 4,878 | 4,377,600 | 4,377,600 |
+
+</details>
+
+### Drawing with the graphics card: scale 1
+
+| Measure | Goal | bloodshell --gpu | Quickshell OpenGL | Met | Quickshell Vulkan | Met |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1.25 | Idle | 0.02 (0.02) | 0.03 (0.03) | 0.68 (0.68) | 0.67 (0.67) | 0.16 (0.16) |
-| 1.25 | 10 changes per second | 2.04 (2.04) | 5.27 (5.27) | 13.9 (13.9) | 15.1 (15.1) | 5.39 (5.39) |
-| 1.25 | 60 changes per second | 5.95 (5.95) | 8.97 (8.97) | 17.4 (17.4) | 18.9 (18.9) | 8.20 (8.20) |
-| 1.25 | Music | 0.22 (0.22) | 0.31 (0.31) | 10.4 (10.4) | 14.5 (14.5) | 4.95 (4.95) |
-| 1.25 | Pointer along the bar | 0.91 (0.91) | 2.41 (2.41) | 9.23 (9.23) | 10.7 (10.7) | 3.90 (3.90) |
-| 1.25 | Changing the volume | 1.14 (1.14) | 2.52 (2.52) | 10.9 (10.9) | 11.9 (11.9) | 3.93 (3.93) |
-| 1.25 | Clicking in the calculator | 2.25 (2.25) | 8.79 (8.79) | 34.9 (34.9) | 38.3 (38.3) | 6.97 (6.97) |
-| 1.25 | Scrolling the clipboard | 2.26 (2.26) | 12.7 (12.7) | 40.1 (40.1) | 42.4 (42.4) | 11.1 (11.1) |
-| 1.25 | Marking a region of the screen | 4.43 (4.43) | 29.9 (29.9) | 225 (225) | 253 (253) | 30.9 (30.9) |
-| 1.25 | 20 notifications in a row | 2.50 (2.50) | 11.3 (11.3) | 18.9 (18.9) | 19.1 (19.1) | 7.50 (7.50) |
-| 1.25 | Two monitors, idle | 0.03 (0.03) | 0.02 (0.02) | 0.11 (0.11) | 0.11 (0.11) | 0.12 (0.12) |
-| 1.25 | Two monitors, 10 changes per second | 2.93 (2.93) | 9.58 (9.58) | 24.5 (24.5) | 27.1 (27.1) | 7.40 (7.40) |
+| Startup | 3× less | 86.8 ms | 239 ms, 2.8× less | **no** | 215 ms, 2.5× less | **no** |
 
-## Memory
+In milliseconds: median and, in parentheses, p95.
 
-PSS with the children, in MB, at the end of each scenario of the same life.
+| ms | bloodshell --gpu | Quickshell OpenGL | Quickshell Vulkan |
+| --- | --- | --- | --- |
+| Startup | 86.8 (90.1) | 239 (278) | 215 (235) |
 
-| Scale | Scenario | bloodshell | bloodshell --gpu | Quickshell OpenGL | Quickshell Vulkan | Quickshell software |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1.25 | Idle | 12.7 (12.7) | 117 (117) | 199 (199) | 177 (177) | 99.1 (99.1) |
-| 1.25 | 10 changes per second | 11.0 (11.0) | 117 (117) | 201 (201) | 177 (177) | 99.2 (99.2) |
-| 1.25 | 60 changes per second | 11.1 (11.1) | 117 (117) | 201 (201) | 178 (178) | 99.7 (99.7) |
-| 1.25 | Music | 11.2 (11.2) | 116 (116) | 200 (200) | 181 (181) | 99.6 (99.6) |
-| 1.25 | Pointer along the bar | 13.6 (13.6) | 116 (116) | 198 (198) | 181 (181) | 99.9 (99.9) |
-| 1.25 | Changing the volume | 13.7 (13.7) | 116 (116) | 231 (231) | 195 (195) | 100 (100) |
-| 1.25 | Clicking in the calculator | 15.8 (15.8) | 118 (118) | 243 (243) | 208 (208) | 102 (102) |
-| 1.25 | Scrolling the clipboard | 18.4 (18.4) | 123 (123) | 243 (243) | 209 (209) | 104 (104) |
-| 1.25 | Marking a region of the screen | 48.8 (48.8) | 164 (164) | 280 (280) | 255 (255) | 121 (121) |
-| 1.25 | 20 notifications in a row | 39.6 (39.6) | 155 (155) | 223 (223) | 209 (209) | 112 (112) |
-| 1.25 | Two monitors, idle | 13.5 (13.5) | 117 (117) | 249 (249) | 205 (205) | 106 (106) |
-| 1.25 | Two monitors, 10 changes per second | 14.4 (14.4) | 117 (117) | 234 (234) | 204 (204) | 107 (107) |
+Median of the runs and, in parentheses, p95. CPU is a percentage of one core; card, of the time.
 
-| Scale | Idle | bloodshell | bloodshell --gpu | Quickshell OpenGL | Quickshell Vulkan | Quickshell software |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1.25 | Private memory, MB | 11.6 | 115 | 190 | 171 | 92.3 |
-| 1.25 | Threads | 2.00 | 11.0 | 21.0 | 22.0 | 11.0 |
-| 1.25 | Libraries loaded | 32.0 | 67.0 | 155 | 150 | 134 |
-| 1.25 | Processes started | 0.00 | 0.00 | 1.00 | 1.00 | 1.00 |
+Not measured.
 
-## What it costs the compositor
+<details><summary>Each menu, in ms, and what is inside</summary>
 
-CPU of Sway, as a percentage of one core.
+Not measured.
 
-| Scale | Scenario | bloodshell | bloodshell --gpu | Quickshell OpenGL | Quickshell Vulkan | Quickshell software |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1.25 | Idle | 0.00 (0.00) | 0.00 (0.00) | 0.07 (0.07) | 0.07 (0.07) | 0.00 (0.00) |
-| 1.25 | 10 changes per second | 1.00 (1.00) | 0.98 (0.98) | 1.66 (1.66) | 1.61 (1.61) | 1.71 (1.71) |
-| 1.25 | 60 changes per second | 1.00 (1.00) | 0.92 (0.92) | 1.64 (1.64) | 1.61 (1.61) | 1.72 (1.72) |
-| 1.25 | Music | 0.02 (0.02) | 0.02 (0.02) | 1.40 (1.40) | 1.66 (1.66) | 1.78 (1.78) |
-| 1.25 | Pointer along the bar | 1.22 (1.22) | 1.18 (1.18) | 1.76 (1.76) | 1.82 (1.82) | 1.77 (1.77) |
-| 1.25 | Changing the volume | 0.82 (0.82) | 0.78 (0.78) | 1.58 (1.58) | 1.66 (1.66) | 1.53 (1.53) |
-| 1.25 | Clicking in the calculator | 1.41 (1.41) | 1.39 (1.39) | 3.15 (3.15) | 3.19 (3.19) | 3.50 (3.50) |
-| 1.25 | Scrolling the clipboard | 1.80 (1.80) | 1.82 (1.82) | 7.95 (7.95) | 8.05 (8.05) | 8.41 (8.41) |
-| 1.25 | Marking a region of the screen | 1.74 (1.74) | 2.09 (2.09) | 13.2 (13.2) | 13.6 (13.6) | 15.9 (15.9) |
-| 1.25 | 20 notifications in a row | 1.23 (1.23) | 1.33 (1.33) | 2.74 (2.74) | 2.69 (2.69) | 2.70 (2.70) |
-| 1.25 | Two monitors, idle | 0.00 (0.00) | 0.00 (0.00) | 0.00 (0.00) | 0.00 (0.00) | 0.00 (0.00) |
-| 1.25 | Two monitors, 10 changes per second | 1.22 (1.22) | 1.45 (1.45) | 2.55 (2.55) | 2.64 (2.64) | 2.23 (2.23) |
+| Inside | bloodshell --gpu | Quickshell OpenGL | Quickshell Vulkan |
+| --- | --- | --- | --- |
+| Idle, frames/s | 0.00 | 2.50 | 2.50 |
+| Idle, pixels/s | 0 | 144,000 | 144,000 |
+| 10 changes per second, frames/s | 60.0 | 60.0 | 60.0 |
+| 10 changes per second, pixels/s | 102,691 | 3,456,000 | 3,456,000 |
+| Music, frames/s | 1.50 | 60.0 | 60.0 |
+| Music, pixels/s | 2,515 | 3,456,000 | 3,456,000 |
 
-## Wakeups
+</details>
 
-Times per second that it wakes up the processor.
+## Without touching anything
 
-| Scale | Scenario | bloodshell | bloodshell --gpu | Quickshell OpenGL | Quickshell Vulkan | Quickshell software |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1.25 | Idle | 1.00 (1.00) | 1.00 (1.00) | 60.5 (60.5) | 96.0 (96.0) | 11.2 (11.2) |
-| 1.25 | 10 changes per second | 133 (133) | 940 (940) | 1,213 (1,213) | 2,236 (2,236) | 714 (714) |
-| 1.25 | 60 changes per second | 188 (188) | 1,013 (1,013) | 1,370 (1,370) | 2,395 (2,395) | 841 (841) |
-| 1.25 | Music | 16.4 (16.4) | 34.0 (34.0) | 1,366 (1,366) | 2,199 (2,199) | 676 (676) |
-| 1.25 | Pointer along the bar | 119 (119) | 461 (461) | 1,058 (1,058) | 1,631 (1,631) | 668 (668) |
-| 1.25 | Changing the volume | 102 (102) | 527 (527) | 1,502 (1,502) | 2,249 (2,249) | 577 (577) |
-| 1.25 | Clicking in the calculator | 143 (143) | 964 (964) | 1,365 (1,365) | 2,352 (2,352) | 757 (757) |
-| 1.25 | Scrolling the clipboard | 55.8 (55.8) | 368 (368) | 1,340 (1,340) | 2,331 (2,331) | 721 (721) |
-| 1.25 | Marking a region of the screen | 180 (180) | 1,099 (1,099) | 1,449 (1,449) | 2,079 (2,079) | 3,192 (3,192) |
-| 1.25 | 20 notifications in a row | 88.8 (88.8) | 644 (644) | 874 (874) | 1,395 (1,395) | 447 (447) |
-| 1.25 | Two monitors, idle | 0.90 (0.90) | 0.90 (0.90) | 4.20 (4.20) | 5.10 (5.10) | 7.50 (7.50) |
-| 1.25 | Two monitors, 10 changes per second | 134 (134) | 1,729 (1,729) | 2,304 (2,304) | 4,346 (4,346) | 826 (826) |
+What each one does when installed: bloodshell draws with the CPU and Quickshell with OpenGL. It is not a comparison of engines that work in the same way.
 
-## Opening each menu
+| Scale | Measure | bloodshell | Quickshell OpenGL | bloodshell uses |
+| --- | --- | --- | --- | --- |
+| 1.25 | Idle: CPU of the bar | 0.05% | 0.61% | 11.2× less |
+| 1.25 | Idle: CPU of Hyprland | 0.02% | 0.22% | 12.4× less |
+| 1.25 | Idle: CPU of both | 0.07% | 0.84% | 11.3× less |
+| 1.25 | Idle: Card, bar | 0.00% | 0.07% |  |
+| 1.25 | Idle: Card, Hyprland | 0.00% | 0.05% | 47.5× less |
+| 1.25 | Idle: PSS | 20.6 MB | 160 MB | 7.8× less |
+| 1.25 | Idle: Memory of the card | 0.00 MB | 14.2 MB |  |
+| 1.25 | 10 changes per second: CPU of the bar | 3.00% | 8.45% | 2.8× less |
+| 1.25 | 10 changes per second: CPU of Hyprland | 5.01% | 4.27% | 1.2× more |
+| 1.25 | 10 changes per second: CPU of both | 8.12% | 12.7% | 1.6× less |
+| 1.25 | 10 changes per second: Card, bar | 0.00% | 1.63% |  |
+| 1.25 | 10 changes per second: Card, Hyprland | 1.48% | 1.26% | 1.2× more |
+| 1.25 | 10 changes per second: PSS | 20.7 MB | 160 MB | 7.7× less |
+| 1.25 | 10 changes per second: Memory of the card | 0.00 MB | 18.1 MB |  |
+| 1.25 | Marking a region of the screen: CPU of the bar | 6.38% | 9.71% | 1.5× less |
+| 1.25 | Marking a region of the screen: CPU of Hyprland | 6.18% | 5.31% | 1.2× more |
+| 1.25 | Marking a region of the screen: CPU of both | 12.8% | 14.7% | 1.2× less |
+| 1.25 | Marking a region of the screen: Card, bar | 0.00% | 5.50% |  |
+| 1.25 | Marking a region of the screen: Card, Hyprland | 6.05% | 5.60% | 1.1× more |
+| 1.25 | Marking a region of the screen: Memory of the card | 0.00 MB | 82.5 MB |  |
+| 1.25 | Startup | 49.6 ms | 233 ms | 4.7× less |
+| 1.25 | From a workspace change to the bar | 33.3 ms | 49.5 ms | 1.5× less |
+| 1.25 | Open a menu with click | 16.9 ms | 66.5 ms | 3.9× less |
+| 1.25 | Open a menu with shortcut | 17.1 ms | 66.5 ms | 3.9× less |
+| 1 | Startup | 55.0 ms | 239 ms | 4.3× less |
 
-From the click, or from launching the shortcut's command, until the screen changes. Median and p95, in ms.
+## Clients of the card that closed
 
-![Time to open each menu](benchmarks/menus-1.25.svg)
-
-| Scale | Menu | With | bloodshell | bloodshell --gpu | Quickshell OpenGL | Quickshell Vulkan | Quickshell software |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 1.25 | control center | click | 17.2 (17.2) | 17.0 (17.0) | 78.8 (78.8) | 66.5 (66.5) | 33.3 (33.3) |
-| 1.25 | control center | shortcut | 16.9 (16.9) | 17.0 (17.0) | 104 (104) | 82.4 (82.4) | 81.5 (81.5) |
-| 1.25 | notifications | click | 16.4 (16.4) | 16.3 (16.3) | 48.9 (48.9) | 32.9 (32.9) | 32.8 (32.8) |
-| 1.25 | notifications | shortcut | 16.3 (16.3) | 16.3 (16.3) | 97.2 (97.2) | 64.8 (64.8) | 64.6 (64.6) |
-| 1.25 | power | click | 17.2 (17.2) | 17.1 (17.1) | 65.0 (65.0) | 32.7 (32.7) | 32.5 (32.5) |
-| 1.25 | power | shortcut | 17.1 (17.1) | 17.2 (17.2) | 132 (132) | 81.4 (81.4) | 64.9 (64.9) |
-| 1.25 | calculator | shortcut | 17.2 (17.2) | 17.3 (17.3) | 97.6 (97.6) | 81.7 (81.7) | 62.4 (62.4) |
-| 1.25 | clipboard | shortcut | 18.2 (18.2) | 18.4 (18.4) | 98.6 (98.6) | 82.7 (82.7) | 66.4 (66.4) |
-| 1.25 | network | click | 17.7 (17.7) | 17.7 (17.7) | 65.6 (65.6) | 49.1 (49.1) | 33.4 (33.4) |
-| 1.25 | network | shortcut | 17.5 (17.5) | 17.6 (17.6) | 97.8 (97.8) | 81.6 (81.6) | 65.4 (65.4) |
-| 1.25 | sound | click | 17.0 (17.0) | 17.0 (17.0) | 65.7 (65.7) | 33.3 (33.3) | 33.2 (33.2) |
-| 1.25 | sound | shortcut | 16.9 (16.9) | 16.9 (16.9) | 97.7 (97.7) | 81.5 (81.5) | 81.7 (81.7) |
-| 1.25 | bluetooth | click | 16.7 (16.7) | 16.6 (16.6) | 48.9 (48.9) | 32.9 (32.9) | 32.8 (32.8) |
-| 1.25 | bluetooth | shortcut | 16.6 (16.6) | 16.7 (16.7) | 97.4 (97.4) | 81.0 (81.0) | 81.5 (81.5) |
-| 1.25 | energy | click | 17.4 (17.4) | 17.4 (17.4) | 65.9 (65.9) | 50.2 (50.2) | 33.8 (33.8) |
-| 1.25 | energy | shortcut | 17.3 (17.3) | 17.4 (17.4) | 98.0 (98.0) | 82.1 (82.1) | 66.0 (66.0) |
-| 1.25 | system | shortcut | 16.8 (16.8) | 120 (120) | 101 (101) | 82.3 (82.3) | 68.4 (68.4) |
-| 1.25 | media | click | 16.5 (16.5) | 16.4 (16.4) | 65.2 (65.2) | 33.0 (33.0) | 32.6 (32.6) |
-| 1.25 | media | shortcut | 16.4 (16.4) | 16.6 (16.6) | 97.5 (97.5) | 81.3 (81.3) | 64.7 (64.7) |
-| 1.25 | calendar | click | 16.6 (16.6) | 16.5 (16.5) | 65.4 (65.4) | 33.0 (33.0) | 32.6 (32.6) |
-| 1.25 | calendar | shortcut | 16.5 (16.5) | 16.5 (16.5) | 88.2 (88.2) | 81.5 (81.5) | 61.0 (61.0) |
-
-## Repainted pixels
-
-What each one declares to the compositor.
-
-| Scale | Scenario | bloodshell | bloodshell --gpu | Quickshell OpenGL | Quickshell Vulkan | Quickshell software |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1.25 | Idle, frames/s | 0.00 | 0.20 | 0.80 | 5.00 | 0.20 |
-| 1.25 | Idle, pixels/s | 0 | 540 | 58,368 | 364,800 | 14,592 |
-| 1.25 | 10 changes per second, frames/s | 62.0 | 62.0 | 61.8 | 61.8 | 61.8 |
-| 1.25 | 10 changes per second, pixels/s | 164,784 | 164,784 | 4,508,928 | 4,508,928 | 4,508,928 |
-| 1.25 | Music, frames/s | 2.20 | 1.80 | 61.8 | 61.8 | 61.8 |
-| 1.25 | Music, pixels/s | 5,718 | 4,704 | 4,508,928 | 4,508,928 | 4,508,928 |
-
-## Long use
-
-Workspace changes, notifications, music and the 12 menus in a row, in rounds. PSS / private, in MB.
-
-![Memory during long use](benchmarks/long.svg)
-
-| Program | Minutes | At start | Minute 1 | Halfway | At end | Descriptors | Rounds |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| bloodshell | 2 | 11.3 / 10.0 | 18.4 / 17.0 | 18.4 / 17.0 | 20.5 / 19.4 | 21 → 21 | 12 |
-| bloodshell --gpu | 2 | 116 / 114 | 140 / 138 | 140 / 138 | 144 / 143 | 22 → 22 | 11 |
-| Quickshell OpenGL | 2 | 219 / 213 | 276 / 270 | 276 / 270 | 290 / 284 | 45 → 45 | 10 |
-| Quickshell software | 2 | 95.3 / 90.1 | 106 / 101 | 106 / 101 | 114 / 108 | 47 → 47 | 11 |
-
-## No change on screen
-
-The control screenshot did not see the change in: Quickshell OpenGL, pointer along the bar at 1.25, Quickshell software, pointer along the bar at 1.25, bloodshell --gpu, pointer along the bar at 1.25, bloodshell, pointer along the bar at 1.25.
+In these scenarios some client of the card closed while measuring. It is looked at four times per second, so up to the last quarter of a second of each one is not counted: Quickshell Vulkan, 20 notifications in a row.
 
 <!-- /data -->
+
+## Conclusion
+
+At scale 1.25, in medians, inside Hyprland on an Intel Arc. "CPU of both" is the bar and Hyprland.
+
+1. **Drawing with the CPU, how much better or worse is bloodshell than Quickshell?** Better in almost everything: 5.6× less
+   memory (20.6 against 115 MB), 3.7× less startup (49.6 against 182 ms) and 1.5× less CPU of both with 10 changes per
+   second (8.12 against 12.6%). With large surfaces it is further apart, 4.5× less marking a region (12.8 against 58.0%). The
+   reaction to a change is the same, 33 ms. It is worse opening system and the control center with a shortcut.
+2. **Drawing with the card?** Better, by less. Against OpenGL: 3.2× less memory (50.7 against 160 MB), 2.8× less startup (82.7
+   against 233 ms), 1.5× less CPU of both and 2.2× less use of the card by the bar with 10 changes per second. Against Vulkan:
+   3.2× less memory, 2.4× less startup, 1.2× less CPU of both and 1.3× less use of the card. With 60 changes per second
+   it is about equal to Vulkan in CPU. The goals of 4× less memory and 3× less startup are not met against either.
+3. **On this Arc, when `--gpu` and when the CPU?**
+   - **Bar at rest: the CPU.** Both spend almost nothing (0.07 and 0.09% of a core, 0% of the card), but `--gpu` takes 50.7 MB
+     and 8.9 of the card instead of 20.6, and starts in 82.7 ms instead of 49.6.
+   - **Small changes: the CPU.** With 10 per second the CPU of both is about equal (8.12 and 8.56%), and `--gpu` also makes the bar use
+     the card 0.75% of the time. It only takes 0.22 points off Hyprland.
+   - **Large animated surfaces: `--gpu`, if CPU is what matters.** It takes 12% off the CPU of both marking a region (12.8 to
+     11.3%) and 20% off scrolling, in every run, and 20% off notifications, where the runs touch. In exchange the card works more, 6.8% of the time against 6.1%
+     marking a region, and there are 73.6 MB instead of 48.2. Which one spends less battery was not measured.
+
+   For a bar of every day, the default is still the CPU.

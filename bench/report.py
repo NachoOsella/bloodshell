@@ -44,6 +44,9 @@ for r in rows:
     for field in ("card", "compositor_card"):
         if r.get(field):  # the engines of the card are added up, like the cores of the processor
             r[field + "_pct"] = sum(v for k, v in r[field].items() if k != "closed")
+# A run that was cut short can leave a scenario with one program: there is nothing to compare it with.
+alone = {(r["scale"], r["scenario"]) for r in rows} - {(r["scale"], r["scenario"]) for r in rows for q in rows if (r["scale"], r["scenario"]) == (q["scale"], q["scenario"]) and r["name"] != q["name"]}
+rows = [r for r in rows if (r["scale"], r["scenario"]) not in alone]
 scales = [s for s in ("1.25", "1") if any(r["scale"] == s for r in rows)]
 
 
@@ -83,6 +86,8 @@ def reactions(scale, name):
 
 
 def table(head, body):
+    if not body:
+        return "Not measured.\n"
     return "\n".join(["| " + " | ".join(head) + " |", "|" + " --- |" * len(head), *("| " + " | ".join(r) + " |" for r in body)]) + "\n"
 
 
