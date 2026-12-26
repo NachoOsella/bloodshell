@@ -61,7 +61,8 @@ pub fn Edit.show(mut e: Edit, mut t: bs.tree.Tree, mut fonts: bs.text.Cache, sca
             e.click_x = .None
             e.all = false
             let id = fonts.line(n.style(scale), n.visible_text())
-            let want = (x * scale * 64.0).to_i32()
+            let room = ((n.rw - n.pad_l - n.pad_r) * scale).to_i32()
+            let want = (x * scale * 64.0).to_i32() - indent(n, fonts.at(id).width, room) * 64
             let step: u64 = if n.password { 3 } else { 1 }
             e.caret = e.text.len()
             for g in fonts.at(id).glyphs {
@@ -73,6 +74,17 @@ pub fn Edit.show(mut e: Edit, mut t: bs.tree.Tree, mut fonts: bs.text.Cache, sca
         }
         n.caret = e.caret.to_i32()
         n.all_marked = e.all
+    }
+}
+
+/// Lo que se corre un texto que entra entero en el campo, según `text_align`. En píxeles reales.
+pub fn indent(n: bs.tree.Node, width: i32, room: i32) -> i32 {
+    // El último píxel es del cursor.
+    let spare = std.num.max(room - (width >> 6) - 2, 0)
+    match n.halign {
+        .End => spare,
+        .Center => spare / 2,
+        _ => 0,
     }
 }
 

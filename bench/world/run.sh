@@ -27,6 +27,14 @@ python3 "$here/hypr.py" & pids+=($!)
 for py in /usr/bin/python3 /usr/bin/python3.[0-9]*[0-9]; do "$py" -c 'import dbus, gi' 2> /dev/null && break; done
 # iwd-client.py, de la config de Quickshell, los pide con `python3` a secas.
 mkdir -p "$XDG_RUNTIME_DIR/bin"; ln -s "$(command -v "$py")" "$XDG_RUNTIME_DIR/bin/python3"; cp "$here/hyprctl.py" "$XDG_RUNTIME_DIR/bin/hyprctl"; export PATH=$XDG_RUNTIME_DIR/bin:$PATH
+# Brillo: bloodshell mira la carpeta y Quickshell le pregunta a `brightnessctl`.
+export BLOODSHELL_BACKLIGHT=$XDG_RUNTIME_DIR/luz
+mkdir -p "$BLOODSHELL_BACKLIGHT/intel"; echo 400 > "$BLOODSHELL_BACKLIGHT/intel/max_brightness"; echo 240 > "$BLOODSHELL_BACKLIGHT/intel/brightness"
+cp "$here/brightnessctl.sh" "$XDG_RUNTIME_DIR/bin/brightnessctl"
+export XDG_CACHE_HOME=$XDG_RUNTIME_DIR/cache
+if command -v cliphist > /dev/null; then
+  for t in "https://wiki.archlinux.org/title/Wayland" "git rebase --interactive origin/main" "El camino que queda"; do printf %s "$t" | cliphist store; sleep 0.01; done
+fi
 cat > "$XDG_RUNTIME_DIR/system.conf" << CONF
 <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
 <busconfig><type>system</type><listen>unix:path=$XDG_RUNTIME_DIR/system</listen><auth>EXTERNAL</auth>

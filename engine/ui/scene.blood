@@ -102,7 +102,9 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
                 let line = fonts.at(id)
                 let pitch = bs.text.pitch(line.ascent + line.descent, n.leading, scale) * scale
                 let high = pitch.ceil().to_i32()
-                let top = inner.y + ((inner.h.to_f32() - pitch * rows) * 0.5 + pitch * r.to_f32() + 0.5).floor().to_i32()
+                // Lo que agrega `leading` va arriba de cada renglón, como en Qt.
+                let extra = pitch - pitch / std.num.max(n.leading, 0.1)
+                let top = inner.y + ((inner.h.to_f32() - pitch * rows) * 0.5 + pitch * r.to_f32() + extra + 0.5).floor().to_i32()
                 let spare = inner.w * 64 - line.width
                 let tx = inner.x * 64 + (match n.halign {
                     .Center => spare / 2,
@@ -182,7 +184,7 @@ priv fn emit_input(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner:
         at = fonts.at(k).width
     }
     let shift = std.num.max((at >> 6) + 2 - inner.w, 0)
-    let x = inner.x - shift
+    let x = inner.x - shift + bs.edit.indent(n, width, inner.w)
     if n.all_marked {
         push(mut out, Item { what: .Fill, rect: bs.paint.Rect { x, y: top, w: (width >> 6) + 1, h: high }, clip, color: fade(n.mark_bg, opacity) })
     }
