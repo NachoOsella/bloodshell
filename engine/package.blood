@@ -18,6 +18,7 @@ Package {
                 "csrc/windows.c",
                 "csrc/auth.c",
                 "csrc/gen/cursor-shape-v1.c",
+                "csrc/gen/ext-background-effect-v1.c",
                 "csrc/gen/ext-foreign-toplevel-list-v1.c",
                 "csrc/gen/ext-image-capture-source-v1.c",
                 "csrc/gen/ext-image-copy-capture-v1.c",

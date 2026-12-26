@@ -20,6 +20,7 @@
 #include "gen/hyprland-focus-grab-v1.h"
 #include "gen/idle-inhibit-unstable-v1.h"
 #include "gen/viewporter.h"
+#include "gen/ext-background-effect-v1.h"
 #include "gen/wlr-layer-shell-unstable-v1.h"
 #include "gen/xdg-output-unstable-v1.h"
 #include "gen/xdg-shell.h"
@@ -81,6 +82,7 @@ typedef struct {
     struct wp_fractional_scale_v1 *frac;
     struct wl_callback *frame;
     struct zwp_idle_inhibitor_v1 *inhibit;
+    struct ext_background_effect_surface_v1 *effect;
     struct ext_session_lock_surface_v1 *lock;
     int32_t pw, ph;
 } Surface;
@@ -102,6 +104,7 @@ static struct wp_cursor_shape_manager_v1 *cursor_mgr;
 static struct wp_cursor_shape_device_v1 *cursor_dev;
 static struct zwp_idle_inhibit_manager_v1 *inhibit_mgr;
 static struct hyprland_focus_grab_manager_v1 *grab_mgr;
+static struct ext_background_effect_manager_v1 *effect_mgr;
 static struct hyprland_focus_grab_v1 *grab;
 static struct ext_session_lock_manager_v1 *lock_mgr;
 static struct ext_session_lock_v1 *lock;
@@ -344,6 +347,10 @@ static const struct wl_seat_listener seat_listener = {seat_caps, seat_name};
 static void wm_ping(void *d, struct xdg_wm_base *b, uint32_t serial) { xdg_wm_base_pong(b, serial); }
 static const struct xdg_wm_base_listener wm_listener = {wm_ping};
 
+// The compositor says whether it blurs. If it does not, what is asked has no effect.
+static void effect_can(void *d, struct ext_background_effect_manager_v1 *m, uint32_t flags) {}
+static const struct ext_background_effect_manager_v1_listener effect_listener = {effect_can};
+
 static uint32_t least(uint32_t a, uint32_t b) { return a < b ? a : b; }
 static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t v) {
 #define IS(x) (strcmp(iface, x##_interface.name) == 0)
@@ -359,6 +366,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (IS(zwp_idle_inhibit_manager_v1)) inhibit_mgr = BIND(zwp_idle_inhibit_manager_v1, 1);
     else if (IS(ext_session_lock_manager_v1)) lock_mgr = BIND(ext_session_lock_manager_v1, 1);
     else if (IS(hyprland_focus_grab_manager_v1)) grab_mgr = BIND(hyprland_focus_grab_manager_v1, 1);
+    else if (IS(ext_background_effect_manager_v1)) { effect_mgr = BIND(ext_background_effect_manager_v1, 1); ext_background_effect_manager_v1_add_listener(effect_mgr, &effect_listener, NULL); }
     else if (IS(wl_seat) && !seat) { seat = BIND(wl_seat, 8); wl_seat_add_listener(seat, &seat_listener, NULL); }
     else if (IS(wl_output)) {
         for (int i = 1; i < MAX_OUTPUTS; i++) if (!outputs[i].out) {
@@ -609,6 +617,7 @@ void bs_surf_free(uint32_t id) {
     if (s->inhibit) zwp_idle_inhibitor_v1_destroy(s->inhibit);
     if (s->frac) wp_fractional_scale_v1_destroy(s->frac);
     if (s->viewport) wp_viewport_destroy(s->viewport);
+    if (s->effect) ext_background_effect_surface_v1_destroy(s->effect);
     if (s->popup) xdg_popup_destroy(s->popup);
     if (s->xdg) xdg_surface_destroy(s->xdg);
     if (s->layer) zwlr_layer_surface_v1_destroy(s->layer);
@@ -641,6 +650,17 @@ void bs_surf_opaque(uint32_t id, int32_t w, int32_t h) {
     struct wl_region *r = wl_compositor_create_region(compositor);
     wl_region_add(r, 0, 0, w, h);
     wl_surface_set_opaque_region(surfaces[id].surf, r);
+    wl_region_destroy(r);
+}
+// Blurs what is behind these boxes (x, y, width, height), in logical coordinates. It is seen from the next
+// commit. Without the protocol it does nothing.
+void bs_surf_blur(uint32_t id, const int32_t *boxes, uint64_t n) {
+    Surface *s = &surfaces[id];
+    if (!s->surf || !effect_mgr) return;
+    if (!s->effect) s->effect = ext_background_effect_manager_v1_get_background_effect(effect_mgr, s->surf);
+    struct wl_region *r = wl_compositor_create_region(compositor);
+    for (uint64_t i = 0; i + 3 < n; i += 4) if (boxes[i + 2] > 0 && boxes[i + 3] > 0) wl_region_add(r, boxes[i], boxes[i + 1], boxes[i + 2], boxes[i + 3]);
+    ext_background_effect_surface_v1_set_blur_region(s->effect, r);
     wl_region_destroy(r);
 }
 void bs_surf_commit(uint32_t id, uint32_t buf) {
