@@ -13,17 +13,18 @@ pub struct Desk {
     priv bluetooth: bs.bluetooth.Bluetooth
     priv network: bs.network.Network
     priv tray: bs.tray.Tray
+    priv polkit: bs.polkit.Polkit
 }
 
 pub fn Desk.new() -> Desk {
     Desk {
         system: bs.dbus.Bus.new(.SystemBus), session: bs.dbus.Bus.new(.SessionBus), on: [],
         battery: bs.battery.Battery.new(), power: bs.power.Power.new(), media: bs.media.Media.new(), notes: bs.notes.Notes.new(),
-        bluetooth: bs.bluetooth.Bluetooth.new(), network: bs.network.Network.new(), tray: bs.tray.Tray.new(),
+        bluetooth: bs.bluetooth.Bluetooth.new(), network: bs.network.Network.new(), tray: bs.tray.Tray.new(), polkit: bs.polkit.Polkit.new(),
     }
 }
 
-priv const SYSTEM: [str; 4] = ["battery", "power", "bluetooth", "network"]
+priv const SYSTEM: [str; 5] = ["battery", "power", "bluetooth", "network", "polkit"]
 priv const SESSION: [str; 3] = ["media", "notifications", "tray"]
 
 priv fn on_system(name: str) -> bool {
@@ -43,6 +44,7 @@ pub fn Desk.set(mut d: Desk, mut l: bs.poll.Loop, name: str, on: bool, mut news:
     if on {
         d.on.push(name.clone())
         if name == "network" { d.network.start(mut l, mut news) }
+        if name == "polkit" { d.polkit.start() }
         if on_system(name) { d.system.open(mut l) } else { d.session.open(mut l) }
         d.up(mut l, name)
         return
@@ -67,6 +69,7 @@ priv fn Desk.up(mut d: Desk, mut l: bs.poll.Loop, name: str) needs { bs.native.S
         "bluetooth" => d.bluetooth.up(mut d.system, mut l),
         "network" => d.network.up(mut d.system, mut l),
         "tray" => d.tray.up(mut d.session, mut l),
+        "polkit" => d.polkit.up(mut d.system, mut l),
         _ => {},
     }
 }
@@ -83,11 +86,12 @@ priv fn Desk.down(mut d: Desk, mut l: bs.poll.Loop, name: str, mut news: bs.valu
             d.network.stop(mut l)
         },
         "tray" => d.tray.down(mut d.session, mut l, mut news),
+        "polkit" => d.polkit.down(mut d.system, mut l),
         _ => {},
     }
 }
 /// Se cayó la conexión: lo que se sabía ya no vale.
-priv fn Desk.lost(mut d: Desk, name: str, mut news: bs.value.News) needs { bs.native.Sys } {
+priv fn Desk.lost(mut d: Desk, mut l: bs.poll.Loop, name: str, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
     match name {
         "battery" => d.battery.reset(),
         "power" => d.power.reset(),
@@ -96,6 +100,7 @@ priv fn Desk.lost(mut d: Desk, name: str, mut news: bs.value.News) needs { bs.na
         "bluetooth" => d.bluetooth.reset(),
         "network" => d.network.reset(),
         "tray" => d.tray.reset(mut news),
+        "polkit" => d.polkit.reset(mut l),
         _ => {},
     }
     d.publish(name, mut news)
@@ -109,6 +114,7 @@ priv fn Desk.publish(d: Desk, name: str, mut news: bs.value.News) needs { bs.nat
         "bluetooth" => d.bluetooth.publish(mut news),
         "network" => d.network.publish(mut news),
         "tray" => d.tray.publish(mut news),
+        "polkit" => d.polkit.publish(mut news),
         _ => {},
     }
 }
@@ -124,7 +130,7 @@ pub fn Desk.ready(mut d: Desk, mut l: bs.poll.Loop, owner: bs.poll.Owner, mut ne
     if was == is { return }
     for name in d.on.clone() {
         if on_system(name) != system { continue }
-        if is { d.up(mut l, name) } else { d.lost(name, mut news) }
+        if is { d.up(mut l, name) } else { d.lost(mut l, name, mut news) }
     }
 }
 
@@ -138,6 +144,7 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
                 .Bluetooth => d.bluetooth.reply(ask, g.msg, mut news),
                 .Network => d.network.reply(mut d.system, mut l, ask, g.msg, mut news),
                 .Tray => d.tray.reply(mut d.session, mut l, ask, g.msg, mut news),
+                .Polkit => d.polkit.reply(mut d.system, mut l, ask, g.msg, mut news),
                 _ => {},
             }
             continue
@@ -156,6 +163,7 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
                 "bluetooth" => d.bluetooth.signal(mut d.system, mut l, g.msg, mut news),
                 "network" => d.network.signal(mut d.system, mut l, g.msg, mut news),
                 "tray" => d.tray.signal(mut d.session, mut l, g.msg, mut news),
+                "polkit" => d.polkit.signal(mut d.system, mut l, g.msg, mut news),
                 _ => {},
             }
         }
@@ -164,6 +172,8 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
 
 /// El kernel avisó que cambió la red.
 pub fn Desk.links(mut d: Desk, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Fs } { d.network.changed(mut news) }
+/// Habló el ayudante de polkit.
+pub fn Desk.helper(mut d: Desk, mut l: bs.poll.Loop, fd: i32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } { d.polkit.ready(mut d.system, mut l, fd, mut news) }
 
 /// Otro programa nos pide algo.
 priv fn Desk.method(mut d: Desk, mut l: bs.poll.Loop, system: bool, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
@@ -171,6 +181,7 @@ priv fn Desk.method(mut d: Desk, mut l: bs.poll.Loop, system: bool, m: bs.dbus.M
     if !system && d.on.contains("notifications") && d.notes.method(mut d.session, mut l, m, mut news) { return }
     if !system && d.on.contains("tray") && d.tray.method(mut d.session, mut l, m) { return }
     if system && d.on.contains("network") && d.network.method(mut d.system, mut l, m) { return }
+    if system && d.on.contains("polkit") && d.polkit.method(mut d.system, mut l, m, mut news) { return }
     let why = "bloodshell no tiene ${m.iface}.${m.member} en ${m.path}"
     if system { d.system.refuse(mut l, m, UNKNOWN, why) } else { d.session.refuse(mut l, m, UNKNOWN, why) }
 }
@@ -184,6 +195,7 @@ pub fn Desk.call(mut d: Desk, mut l: bs.poll.Loop, service: str, method: str, ar
         "bluetooth" => d.bluetooth.call(mut d.system, mut l, method, args, mut news),
         "network" => d.network.call(mut d.system, mut l, method, args, mut news),
         "tray" => d.tray.call(mut d.session, mut l, method, args, mut news),
+        "polkit" => d.polkit.call(mut d.system, mut l, method, args, mut news),
         _ => {},
     }
 }

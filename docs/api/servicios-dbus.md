@@ -111,7 +111,51 @@ uno: hay programas que lo llenan recién ahí.
 
 Si ya hay otro `StatusNotifierWatcher` se usa su lista, y se ocupa su lugar cuando termine.
 
+## polkit
+
+bloodshell es el agente de la sesión mientras alguien lea `polkit` o llame a `polkit.keep()`: cuando un
+programa necesita permisos, el pedido llega acá. Puede haber uno solo por sesión; si ya hay otro (por
+ejemplo `hyprpolkitagent`), `available` queda en falso y llega el evento `"error"(texto)`. Hay que cerrar
+el otro antes de arrancar bloodshell.
+
+`polkit.request` es `nil` cuando no hay nada que contestar. Si llegan varios, espera cada uno su turno.
+
+| Campo | Qué es |
+| --- | --- |
+| `id`, `action` | Un número distinto por pedido, y el nombre de la acción de polkit |
+| `message`, `icon` | Para qué hace falta, en el idioma de la sesión, y un ícono que puede ser `""` |
+| `user` | Quién se identifica: la persona si alcanza con ella, si no el primer administrador |
+| `prompt`, `echo` | Qué escribir y si se puede mostrar. `prompt` es `""` mientras se comprueba |
+| `error`, `info` | Lo último que avisó PAM. Con una contraseña equivocada vuelve a preguntar |
+
+`respond(texto)` contesta y `cancel()` rechaza el pedido.
+
+```lua
+polkit.keep()
+overlay {
+  name = "polkit", width = 380, keyboard = "exclusive",
+  visible = function() return polkit.request ~= nil end,
+  view = function()
+    local r = polkit.request
+    if not r then return col {} end
+    return col { pad = 16, gap = 8, bg = "#282828",
+      text { r.message, lines = 4 }, text { r.error, color = "#ea6962" },
+      input { key = "clave" .. r.id, focus = true, password = not r.echo, placeholder = r.prompt, on_submit = polkit.respond },
+      button { text = "Cancelar", on_click = function() polkit.cancel() end },
+    }
+  end,
+}
+```
+
+La contraseña va por una tubería a `polkit-agent-helper-1`, el programa de polkit que la comprueba con PAM, o
+al socket `/run/polkit/agent-helper.socket` que lo reemplaza desde polkit 127. No aparece en `stats`,
+`inspect`, registros ni argumentos, no se puede copiar desde el campo, y un `input` con `password` sin
+`text` se borra al enviarlo. El motor pisa con ceros la copia que escribe; las de la máquina de Lua se
+liberan pero no se pisan, así que conviene pasarla directo a `respond` y no guardarla en un `state`.
+
 ## Pruebas
 
 `tests/dbus/run.sh` levanta los dos buses y un programa falso por servicio, y prueba en los dos sentidos, con
-mensajes cortados y mal formados. `tests/dbus/run.sh media tray` corre solo esas.
+mensajes cortados y mal formados. `tests/dbus/run.sh media tray` corre solo esas. La de `polkit` pone un
+ayudante falso en `/run` y tapa el verdadero, todo adentro de un espacio de montaje propio (`unshare`):
+el sistema no se entera.

@@ -47,6 +47,7 @@ pub fn Hub.ready(mut h: Hub, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: bs.
         .Apps => h.apps.ready(mut l, w, mut news),
         .SystemBus | .SessionBus => h.desk.ready(mut l, w.owner, mut news),
         .Links => h.desk.links(mut news),
+        .Polkit => h.desk.helper(mut l, w.fd, mut news),
         .Clipboard => h.clipboard.ready(mut l, w, mut news),
         _ => return false,
     }

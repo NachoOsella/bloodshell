@@ -5,6 +5,7 @@
 #endif
 #include <errno.h>
 #include <fcntl.h>
+#include <pwd.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdint.h>
@@ -93,6 +94,12 @@ int32_t bs_kill(int32_t pid, int32_t sig) { return pid > 1 ? kill(pid, sig) : -1
 static int32_t moved(ssize_t n) { return n >= 0 ? (int32_t)n : errno == EAGAIN || errno == EINTR ? -1 : -2; }
 int32_t bs_read(int32_t fd, uint8_t *out, size_t cap) { return moved(read(fd, out, cap)); }
 int32_t bs_write(int32_t fd, const uint8_t *src, size_t len) { return moved(write(fd, src, len)); }
+// Escribe un secreto y borra la copia que recibió, aunque no haya entrado.
+int32_t bs_write_secret(int32_t fd, uint8_t *src, size_t len) {
+    int32_t n = moved(write(fd, src, len));
+    explicit_bzero(src, len);
+    return n;
+}
 void bs_close(int32_t fd) { if (fd >= 0) close(fd); }
 
 static int address(struct sockaddr_un *a, const uint8_t *path, size_t len) {
@@ -160,4 +167,12 @@ int32_t bs_disk(const uint8_t *path, size_t len, int64_t *out, size_t n) {
 }
 int32_t bs_page_size(void) { return (int32_t)sysconf(_SC_PAGESIZE); }
 int32_t bs_uid(void) { return (int32_t)getuid(); }
+// Largo del nombre de un usuario, o 0 si no existe. Pasa por NSS: no todos están en /etc/passwd.
+int32_t bs_user_name(uint32_t uid, uint8_t *out, size_t cap) {
+    char buf[4096];
+    struct passwd pw, *found = NULL;
+    if (getpwuid_r(uid, &pw, buf, sizeof buf, &found) || !found || strlen(pw.pw_name) > cap) return 0;
+    memcpy(out, pw.pw_name, strlen(pw.pw_name));
+    return (int32_t)strlen(pw.pw_name);
+}
 void bs_process_setup(void) { signal(SIGPIPE, SIG_IGN); }

@@ -677,7 +677,10 @@ end
 
 function __set_service(name, values)
   local s = services[name]
-  if s then for k, v in pairs(values) do s.set(k, v) end end
+  for k, v in pairs(s and values or {}) do
+    if v == false and s.optional == k then v = nil end
+    s.set(k, v)
+  end
 end
 
 -- Cuántas veces corrió cada ventana y cada componente, para `bloodshell stats`.
@@ -989,6 +992,10 @@ bluetooth = service("bluetooth", { "set_enabled", "scan", "connect", "disconnect
   { available = false, enabled = false, discovering = false, devices = {} })
 tray = service("tray", { "activate", "secondary", "context_menu", "scroll", "open_menu", "open_submenu", "menu_click", "close_menu" },
   { items = {}, menus = {} })
+
+polkit = service("polkit", { "respond", "cancel" }, { available = false })
+-- Sin pedidos `polkit.request` es nil. Blood manda `false`: un nil no viaja en una tabla.
+services.polkit.optional = "request"
 
 -- El tráfico se mide cada 2 segundos: es una parte aparte para que solo corra si alguien lo muestra.
 network = group("network", { traffic = { down = 0, up = 0, down_history = {}, up_history = {}, gateway = "" } },

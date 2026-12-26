@@ -148,6 +148,8 @@ pub extern service Sys {
     fn kill(pid: i32, sig: i32) -> i32 = "bs_kill";
     fn read(fd: i32, mut out: [u8]) -> i32 = "bs_read";
     fn write(fd: i32, src: [u8]) -> i32 = "bs_write";
+    /// `src` queda en ceros.
+    fn write_secret(fd: i32, mut src: [u8]) -> i32 = "bs_write_secret";
     fn close(fd: i32) = "bs_close";
     fn unix_connect(path: [u8]) -> i32 = "bs_unix_connect";
     fn unix_listen(path: [u8]) -> i32 = "bs_unix_listen";
@@ -160,6 +162,7 @@ pub extern service Sys {
     fn disk(path: [u8], mut out: [i64]) -> i32 = "bs_disk";
     fn page_size() -> i32 = "bs_page_size";
     fn uid() -> i32 = "bs_uid";
+    fn user_name(uid: u32, mut out: [u8]) -> i32 = "bs_user_name";
     fn net_watch() -> i32 = "bs_net_watch";
     fn net_drain(fd: i32) = "bs_net_drain";
     fn net_address(name: [u8], mut out: [u8]) -> i32 = "bs_net_address";

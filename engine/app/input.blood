@@ -236,7 +236,9 @@ priv fn App.press(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.
             return
         },
         .Submit => if a.windows[i].edit.on.submit != 0 {
-            a.dispatch(a.windows[i].edit.on.submit, [bs.value.s(a.windows[i].edit.text)])
+            a.windows[i].dirty = true
+            let submit = a.windows[i].edit.on.submit
+            a.dispatch(submit, [bs.value.s(a.windows[i].edit.take())])
             return
         },
         .Paste => {
