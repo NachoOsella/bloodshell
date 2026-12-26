@@ -152,9 +152,16 @@ pub fn Hypr.ready(mut h: Hypr, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: b
         return
     }
     if h.events.fd < 0 { return }
-    h.fields = state_of(text)
+    let old = std.mem.replace(mut h.fields, state_of(text))
     h.fields.push(("urgent", h.calling(text)))
-    h.snapshot(mut news)
+    // Most of it is the same as the last time, and comparing it here is much cheaper than in Lua.
+    let new: Vec<(str, lua.Value)> = []
+    for f in h.fields {
+        let known = false
+        for o in old { if o.0 == f.0 && o.1 == f.1 { known = true } }
+        if !known { new.push((f.0.clone(), f.1.clone())) }
+    }
+    if new.len() > 0 { news.set("hypr", new) }
     if h.all {
         h.windows = windows_of(text)
         h.show_windows(mut news)

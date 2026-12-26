@@ -459,12 +459,18 @@ int32_t bs_wl_pump(void) {
     return wl_display_dispatch_pending(dpy) < 0 ? -1 : 0;
 }
 
-int32_t bs_wl_flush(void) { return wl_display_flush(dpy) < 0 && errno != EAGAIN ? -1 : 0; }
+// Sends what is pending. Returns -1 if the connection was cut, or 1 if there are events to look at before
+// sleeping: a graphics driver reads from the same connection while it swaps, and may leave some of ours behind.
+int32_t bs_wl_flush(void) {
+    if (wl_display_dispatch_pending(dpy) < 0 || (wl_display_flush(dpy) < 0 && errno != EAGAIN)) return -1;
+    return q_head != q_tail;
+}
 int32_t bs_wl_roundtrip(void) { return wl_display_roundtrip(dpy) < 0 ? -1 : 0; }
 void bs_wl_close(void) { if (dpy) wl_display_disconnect(dpy); dpy = NULL; }
 
 struct wl_display *bs_shared_display(void) { return dpy; }
 struct wl_seat *bs_shared_seat(void) { return seat; }
+struct wl_surface *bs_shared_surface(uint32_t id) { return id < MAX_SURFACES ? surfaces[id].surf : NULL; }
 struct wl_shm *bs_shared_shm(void) { return shm; }
 struct wl_output *bs_shared_output(int32_t id, int32_t *transform) {
     if (id <= 0 || id >= MAX_OUTPUTS) return NULL;

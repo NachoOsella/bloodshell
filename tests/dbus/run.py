@@ -438,8 +438,10 @@ def test_polkit():
         fake(f"begin('{c}')")
     fake("cancel('four')")
     check("polkit cancels one that was waiting", ended("four"), "org.freedesktop.PolicyKit1.Error.Cancelled")
+    third = request()["id"]
     fake("cancel('three')")
     check("and the one on screen", ended("three"), "org.freedesktop.PolicyKit1.Error.Cancelled")
+    check("the last one asks", lambda: (request()["id"] > third, request()["prompt"]), (True, "Paßword:"))
     ipc("call", "polkit", "respond", "x\npass\\word ë")
     check("a line break is not another answer", part("error"), ("Not that one",))
     ipc("call", "polkit", "cancel")
@@ -514,7 +516,7 @@ try:
     fake("start_rival()", "session")
     os.environ.pop("XDG_SESSION_ID", None)
     os.environ["BS_LOG"] = f"{tmp}/helper"
-    shell = subprocess.Popen([BIN, "run", os.path.join(HERE, "config")])
+    shell = subprocess.Popen([BIN, "run", *os.environ.get("BLOODSHELL_ARGS", "").split(), os.path.join(HERE, "config")])
     started.append(shell)
     wait(lambda: subprocess.run([BIN, "ipc", "call", "t", "events"], capture_output=True).returncode == 0, "bloodshell startup")
     only = sys.argv[1:]

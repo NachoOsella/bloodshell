@@ -85,7 +85,7 @@ pub fn App.live_ready(mut a: App, job: u32, ok: bool) needs { bs.native.Wl, std.
     let grown = a.pictures.put_live(s.src, s.key(), image.Image { w: size[0].to_u32(), h: size[1].to_u32(), pixels: rgba }, s.w, s.h, s.radius, (size[2].to_u32(), size[3].to_u32()))
     for w in mut a.windows {
         if !w.shots.contains(s) { continue }
-        w.dirty = true
+        w.touch()
         // Now it is known how big it is: a node that did not say its size gets one.
         if grown { w.rebuild = true }
     }

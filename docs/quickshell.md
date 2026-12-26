@@ -35,6 +35,8 @@ bloodshell config is Lua, and has what this engine draws and connects to.
   [`system`](api/system.md) (CPU, memory, temperatures, disks, processes), [`brightness`](api/system.md#brightness),
   network traffic, and the [clipboard](api/programs.md#clipboard).
 - **Wi-Fi through iwd**, without NetworkManager.
+- **Drawing without the graphics card**, or with it: Quickshell always loads a driver. Here it is a choice, `--gpu`, and
+  if the card stops working the CPU takes over.
 - **An error stays where it happened.** A view that fails, or that never ends, leaves the others running, and Lua cannot
   block the drawing for longer than its limit.
 - **`toast_stack`**, `list` with thousands of rows, and `bar_layout`, already made.

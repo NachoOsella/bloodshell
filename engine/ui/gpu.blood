@@ -1,0 +1,286 @@
+/// Drawing with the graphics card, only with `--gpu`. It takes the same draw list as the CPU and the same
+/// rectangles, and gives the same picture. What the shader does not know (free-form paths, graphs, turned text,
+/// the shadow of a drawing) the CPU draws once and it is kept as an image.
+namespace bs.gpu
+
+/// How many numbers describe a box, and the size of the fixed textures. The same as in `csrc/gpu.c`.
+priv const FIELDS: u64 = 28
+priv const ATLAS: i32 = 1024
+priv const RAMPS: i32 = 64
+/// Letters larger than this do not go into the shared texture.
+priv const BIG: i32 = 256
+/// What the images can take before letting go of the ones nobody has drawn in a while.
+priv const MAX_BYTES: u64 = 16 << 20
+
+/// What a box is, as the shader numbers it.
+priv const BOX: f32 = 0.0
+priv const LETTER: f32 = 1.0
+priv const IMAGE: f32 = 2.0
+priv const SHADOW: f32 = 3.0
+priv const LINE: f32 = 4.0
+priv const ARC: f32 = 5.0
+
+/// Where a letter is in the shared texture, or in `image` if it has colors of its own.
+@derive(Copy)
+priv struct Letter { x: i32, y: i32, w: i32, h: i32, left: i32, top: i32, image: u32 }
+@derive(Copy)
+priv struct Image { id: u32, bytes: u64, seen: u64 }
+
+pub struct Painter {
+    /// Whether windows are drawn here.
+    pub on: bool = false
+    /// The driver stopped working: windows go back to the CPU.
+    pub broken: bool = false
+    /// The card, as the driver calls it.
+    pub name: str = ""
+    priv boxes: Vec<f32> = []
+    /// The image that the pending boxes use, or 0.
+    priv image: u32 = 0
+    priv letters: Map<u64, Letter> = Map.new()
+    priv images: Map<u64, Image> = Map.new()
+    priv ramps: Map<u64, i32> = Map.new()
+    /// The next free place for a letter: they go in rows.
+    priv x: i32 = 0
+    priv y: i32 = 0
+    priv high: i32 = 0
+    pub bytes: u64 = 0
+    priv turn: u64 = 0
+}
+
+pub fn Painter.new() -> Painter { Painter {} }
+
+/// Opens the driver. If it cannot be used, `on` stays false and the text says why.
+pub fn Painter.open(mut p: Painter) -> str needs { bs.native.Wl } {
+    let out = Vec.filled<u8>(128, 0)
+    let n = bs.native.Wl.gpu_open(mut out)
+    let text = std.text.from_utf8_lossy(out.view_of()[0..n.abs().to_u64()])
+    p.on = n >= 0
+    if p.on { p.name = text.clone() }
+    text
+}
+
+pub fn Painter.close(mut p: Painter) needs { bs.native.Wl } {
+    bs.native.Wl.gpu_close()
+    p = Painter {}
+}
+
+/// The driver draws with the CPU too: there is no card, or it has no driver.
+pub fn Painter.is_software(p: Painter) -> bool { p.name.contains("llvmpipe") || p.name.contains("softpipe") || p.name.contains("SwiftShader") }
+
+/// Between frames: lets go of the images that have gone unused the longest.
+pub fn Painter.trim(mut p: Painter) needs { bs.native.Wl } {
+    p.turn += 1
+    if p.bytes <= MAX_BYTES { return }
+    let old: Vec<(u64, u64)> = []
+    for (key, i) in p.images.entries() { if i.seen + 2 < p.turn { old.push((i.seen, key)) } }
+    old.sort_by { a, b => a.0.cmp(b.0) }
+    for (_seen, key) in old {
+        if p.bytes <= MAX_BYTES / 2 { break }
+        if p.images.remove(key) is .Some(i) {
+            bs.native.Wl.gpu_image_free(i.id)
+            p.bytes -= i.bytes
+        }
+    }
+}
+
+priv fn Painter.send(mut p: Painter) needs { bs.native.Wl } {
+    if p.boxes.len() == 0 { return }
+    bs.native.Wl.gpu_draw(p.boxes, p.image)
+    p.boxes.clear()
+    p.image = 0
+}
+
+/// Boxes go together in one call as long as they do not need different images.
+priv fn Painter.uses(mut p: Painter, image: u32) needs { bs.native.Wl } {
+    if image == p.image { return }
+    if p.image != 0 { p.send() }
+    p.image = image
+}
+
+@derive(Copy)
+priv struct Look { color: u32, alpha: f32 = 1.0, turn: [f32; 4] = [0.0, 0.0, 0.0, -1.0], span: bs.paint.Rect = bs.paint.Rect {} }
+
+priv fn Painter.push(mut p: Painter, quad: bs.paint.Rect, shape: bs.paint.Rect, kind: f32, radius: f32, border: f32, more: [f32; 4], look: Look) {
+    for r in [quad, shape] { for v in [r.x, r.y, r.w, r.h] { p.boxes.push(v.to_f32()) } }
+    let c = bs.paint.premul(look.color)
+    for sh in [16u32, 8, 0, 24] { p.boxes.push(((c >> sh) & 255).to_f32() / 255.0) }
+    for v in [kind, radius, border, look.alpha] { p.boxes.push(v) }
+    for v in more { p.boxes.push(v) }
+    for v in [look.span.x, look.span.y, look.span.w, look.span.h] { p.boxes.push(v.to_f32()) }
+    for v in look.turn { p.boxes.push(v) }
+}
+
+/// The image under a key, uploading it if it is not there. 0 if there is none yet.
+priv fn Painter.find(mut p: Painter, key: u64) -> u32 {
+    let .Some(i) = p.images.get_cloned(key) else { return 0 }
+    i.seen = p.turn
+    p.images.insert(key, i)
+    i.id
+}
+priv fn Painter.keep(mut p: Painter, key: u64, px: [u32], w: i32, h: i32) -> u32 needs { bs.native.Wl } {
+    let id = bs.native.Wl.gpu_image(px, w, h)
+    let bytes = px.len() * 4
+    if id != 0 {
+        p.images.insert(key, Image { id, bytes, seen: p.turn })
+        p.bytes += bytes
+    }
+    id
+}
+
+/// The row of a gradient's colors.
+priv fn Painter.ramp(mut p: Painter, g: bs.effects.Gradient) -> f32 needs { bs.native.Wl } {
+    let key: u64 = 3
+    for c in g.colors { key = bs.text.hash_u64(key, c.to_u64()) }
+    if p.ramps.get_cloned(key) is .Some(row) { return row.to_f32() }
+    if p.ramps.len() >= RAMPS.to_u64() {
+        // What is pending still needs the old ones.
+        p.send()
+        p.ramps = Map.new()
+    }
+    let row = p.ramps.len().to_i32()
+    bs.native.Wl.gpu_ramp(row, bs.effects.steps(g))
+    p.ramps.insert(key, row)
+    row.to_f32()
+}
+
+priv fn Painter.look(mut p: Painter, it: bs.scene.Item) -> Look needs { bs.native.Wl } {
+    let look = Look { color: it.color }
+    if it.gradient is .Some(g) {
+        if g.colors.len() == 0 { return look }
+        let (sin, cos) = bs.effects.turn_of(g.angle)
+        let w = std.num.max(it.span.w, 1).to_f32()
+        let h = std.num.max(it.span.h, 1).to_f32()
+        let length = if g.radial { 0.0 } else { std.num.max(w * sin.abs() + h * cos.abs(), 1.0) }
+        look.turn = [sin, cos, length, p.ramp(g)]
+        look.span = it.span
+        look.alpha = (it.color >> 24).to_f32() / 255.0
+    }
+    look
+}
+
+/// Draws again everything that touches `area`, as `bs.scene.draw`.
+pub fn Painter.draw(mut p: Painter, items: [bs.scene.Item], mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, area: bs.paint.Rect) needs { bs.native.Wl, bs.native.Type } {
+    bs.native.Wl.gpu_clear(area.x, area.y, area.w, area.h)
+    for it in items {
+        let q = it.area.intersect(it.clip).intersect(area)
+        if q.is_empty() { continue }
+        match it.what {
+            .BoxShadow => p.shadow(it, q),
+            _ => if it.drawn_apart() || it.what is .Text && it.style is .Some(s) && s.size > BIG * 64 { p.apart(it, mut fonts, pictures, q) } else { p.plain(it, mut fonts, pictures, q) },
+        }
+    }
+    p.send()
+}
+
+priv fn Painter.plain(mut p: Painter, it: bs.scene.Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, q: bs.paint.Rect) needs { bs.native.Wl, bs.native.Type } {
+    let none: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    match it.what {
+        .Fill => {
+            let look = p.look(it)
+            p.push(q, it.rect, BOX, it.radius, 0.0, none, look)
+        },
+        .Frame => {
+            let look = p.look(it)
+            p.push(q, it.rect, BOX, it.radius, it.border, none, look)
+        },
+        .Segment => {
+            let look = p.look(it)
+            p.push(q, it.rect, LINE, 0.0, it.border, [it.points[0], it.points[1], it.points[2], it.points[3]], look)
+        },
+        .Arc => {
+            let look = p.look(it)
+            p.push(q, it.rect, ARC, it.points[4], it.border, [it.points[0], it.points[1], it.points[2], it.points[3]], look)
+        },
+        .Image => {
+            let .Some(k) = pictures.get(it.image) else { return }
+            let pic = pictures.at(k)
+            let key = bs.text.hash_u64(9, pic.serial)
+            let id = p.find(key)
+            if id == 0 { id = p.keep(key, pic.px, pic.w, pic.h) }
+            if id == 0 { return }
+            p.uses(id)
+            p.push(q, it.rect, IMAGE, 0.0, 0.0, none, Look { color: 0, alpha: (it.color >> 24).to_f32() / 255.0 })
+        },
+        .Text => if it.style is .Some(s) {
+            let look = p.look(it)
+            let line = fonts.line(s, it.text)
+            for i in 0..fonts.at(line).glyphs.len() {
+                let g = fonts.at(line).glyphs[i]
+                let at = it.tx + g.x
+                let px = at >> 6
+                if px > q.right() + 64 || px + (g.advance >> 6) < q.x - 64 { continue }
+                let l = p.letter(mut fonts, g.font, s.size, g.gid, (at & 63) >> 4)
+                let r = bs.paint.Rect { x: px + l.left, y: it.ty - l.top - (g.y >> 6), w: l.w, h: l.h }
+                let seen = r.intersect(q)
+                if seen.is_empty() { continue }
+                if l.image != 0 {
+                    p.uses(l.image)
+                    p.push(seen, r, IMAGE, 0.0, 0.0, none, Look { color: 0, alpha: (it.color >> 24).to_f32() / 255.0 })
+                } else { p.push(seen, r, LETTER, 0.0, 0.0, [l.x.to_f32(), l.y.to_f32(), 0.0, 0.0], look) }
+            }
+        },
+        _ => {},
+    }
+}
+
+priv fn Painter.letter(mut p: Painter, mut fonts: bs.text.Cache, font: i32, size: i32, gid: u32, sub: i32) -> Letter needs { bs.native.Wl, bs.native.Type } {
+    let key = bs.text.glyph_key(font, size, gid, sub)
+    if p.letters.get_cloned(key) is .Some(l) { return l }
+    let g = fonts.glyph(font, size, gid, sub)
+    let l = Letter { x: 0, y: 0, w: g.w, h: g.h, left: g.left, top: g.top, image: 0 }
+    if g.w > 0 && g.color {
+        l.image = bs.native.Wl.gpu_image(fonts.colors_of(g), g.w, g.h)
+    } else if g.w > 0 && g.w < ATLAS && g.h < ATLAS {
+        if p.x + g.w > ATLAS {
+            p.x = 0
+            p.y += p.high + 1
+            p.high = 0
+        }
+        if p.y + g.h > ATLAS {
+            // Full: it starts again, with what is on screen from now on.
+            p.send()
+            for (_k, old) in p.letters.entries() { if old.image != 0 { bs.native.Wl.gpu_image_free(old.image) } }
+            p.letters = Map.new()
+            p.x = 0
+            p.y = 0
+            p.high = 0
+        }
+        l.x = p.x
+        l.y = p.y
+        bs.native.Wl.gpu_letter(fonts.bits_of(g), l.x, l.y, l.w, l.h)
+        p.x += g.w + 1
+        p.high = std.num.max(p.high, g.h)
+    } else { l.w = 0 }
+    p.letters.insert(key, l)
+    l
+}
+
+/// The shadow of a box: one blurred corner of each size is enough, and it serves any color.
+priv fn Painter.shadow(mut p: Painter, it: bs.scene.Item, q: bs.paint.Rect) needs { bs.native.Wl } {
+    let t = bs.effects.shadow_tile(it.rect, it.radius, it.blur)
+    let key: u64 = 5
+    for v in [t.w, t.h, (it.radius * 64.0).to_i32(), (it.blur * 64.0).to_i32()] { key = bs.text.hash_u64(key, v.to_u64()) }
+    let id = p.find(key)
+    if id == 0 {
+        let tile = t.draw(0xffffffff)
+        id = p.keep(key, tile.px, tile.w, tile.h)
+    }
+    if id == 0 { return }
+    p.uses(id)
+    p.push(q, it.rect, SHADOW, it.hole_radius, 0.0, [t.far.to_f32(), t.w.to_f32(), t.h.to_f32(), 0.0], Look { color: it.color, span: it.hole })
+}
+
+/// What the CPU draws. It is kept whole, not only what is being repainted, to use it again as it is.
+priv fn Painter.apart(mut p: Painter, it: bs.scene.Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, q: bs.paint.Rect) needs { bs.native.Wl, bs.native.Type } {
+    let all = it.area.intersect(it.clip)
+    let key = bs.text.hash_u64(it.hash, 7)
+    let id = p.find(key)
+    if id == 0 {
+        let layer = bs.paint.Canvas.layer(all)
+        bs.scene.draw_item(it, mut fonts, pictures, mut layer, all)
+        id = p.keep(key, layer.px, layer.w, layer.h)
+    }
+    if id == 0 { return }
+    p.uses(id)
+    p.push(q, all, IMAGE, 0.0, 0.0, [0.0, 0.0, 0.0, 0.0], Look { color: 0 })
+}

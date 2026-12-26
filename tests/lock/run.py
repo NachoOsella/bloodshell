@@ -46,7 +46,7 @@ def policy(*lines):
 
 
 def start(config=f"{tmp}/bs"):
-    p = subprocess.Popen([BIN, "run", config], stderr=open(f"{tmp}/log", "a"))
+    p = subprocess.Popen([BIN, "run", *os.environ.get("BLOODSHELL_ARGS", "").split(), config], stderr=open(f"{tmp}/log", "a"))
     end = time.time() + 5
     while subprocess.run([BIN, "ipc", "call", "t", "state"], capture_output=True).returncode:
         assert time.time() < end, "did not start"

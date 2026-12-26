@@ -5,7 +5,7 @@ You need a Wayland compositor with `wlr-layer-shell`: Hyprland, Sway, niri or an
 ## Install
 
 You need [Blood](https://github.com/anomalyco/blood) 0.0.23 and, on Arch,
-`wayland libxkbcommon freetype2 harfbuzz fontconfig libpipewire gcc pkgconf python`:
+`wayland libxkbcommon freetype2 harfbuzz fontconfig libpipewire libglvnd gcc pkgconf python`:
 
 ```sh
 tools/build.sh
@@ -83,6 +83,17 @@ From here, it's a good idea to copy something from `examples/` and change it, wi
 | Hyprland, in `hyprland.conf` | `exec-once = bloodshell run` |
 | Sway | `exec bloodshell run` |
 | niri | `spawn-at-startup "bloodshell" "run"` |
+
+## Drawing with the graphics card
+
+`bloodshell run --gpu` draws with OpenGL ES 3 instead of the CPU. The config does not change and the picture is the
+same. `bloodshell stats` says which of the two is in use.
+
+The driver takes far more memory than bloodshell itself and adds to the startup, so it is off unless you ask for it. It
+is worth trying with large surfaces that move all the time on a 4K monitor. If there is no usable driver, or it stops
+working while the bar runs, bloodshell says so and goes on drawing on the CPU.
+
+## Shortcuts
 
 What the config registers with `ipc.on` is called from a compositor shortcut. With the full example, in Sway:
 

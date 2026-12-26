@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Measures a program inside a test session. bench/run calls it; it writes one JSON line per measurement."""
-import argparse, json, os, signal, subprocess, sys, time
+"""What bench/lib/full.py measures of a process and its children: CPU, graphics card, memory, wakeups and the time until it shows."""
+import os, signal, subprocess, sys, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PIXELWAIT = os.path.join(ROOT, "build/bench/pixelwait")
@@ -47,9 +47,87 @@ def reaped_ns(pids):
     return total
 
 
+def fdinfo(pid):
+    """What the kernel publishes of each descriptor of the card that the process has open."""
+    try:
+        fds = os.listdir(f"/proc/{pid}/fdinfo")
+    except OSError:
+        return
+    for fd in fds:
+        try:
+            info = dict(l.strip().split(":", 1) for l in open(f"/proc/{pid}/fdinfo/{fd}") if l.startswith("drm-") and ":" in l)
+        except OSError:  # it was closed in the meantime
+            continue
+        if "drm-client-id" in info:
+            yield info
+
+
+def clients(pids):
+    """The clients of the card, once each: a client can have several descriptors, also in several processes."""
+    return {(i.get("drm-pdev", "").strip(), i["drm-client-id"].strip()): i for p in pids for i in fdinfo(p)}
+
+
+def engines(info, prefix):
+    """The values of `drm-PREFIX-ENGINE`, by engine."""
+    return {k[len(prefix) + 5:]: int(v.split()[0]) for k, v in info.items() if k.startswith(f"drm-{prefix}-") and not k.startswith("drm-engine-capacity-")}
+
+
+# A client of our own for each card, that never draws. It tells whether this kernel publishes the time and, with xe,
+# it is the clock everything else is divided by.
+PROBES = [os.open(f"/dev/dri/{n}", os.O_RDWR) for n in sorted(os.listdir("/dev/dri") if os.path.isdir("/dev/dri") else []) if n.startswith("render") and os.access(f"/dev/dri/{n}", os.R_OK | os.W_OK)]
+
+
+def published():
+    return any(engines(i, "engine") or engines(i, "cycles") for i in fdinfo(os.getpid()))
+
+
+class Card:
+    """How long these processes keep each engine of the card busy, from here until `use`.
+
+    With i915 the kernel gives nanoseconds (drm-engine-*); with xe, cycles and how many there were (drm-cycles-* and
+    drm-total-cycles-*). With Vulkan, Quickshell has a client for each window, and a notification is born and dies in
+    between: that is why it also looks every quarter of a second. What a client used after the last look is lost."""
+
+    def __init__(self, pids):
+        self.pids, self.known, self.over = pids, published(), threading.Event()
+        self.first = self.last = {}
+        self.ns, self.clock = time.monotonic_ns(), self.clocks()
+        self.look()
+        self.first = dict(self.last)
+        self.eye = threading.Thread(target=self.watch, daemon=True)
+        self.eye.start()
+
+    def clocks(self):
+        return {i.get("drm-pdev", "").strip(): engines(i, "total-cycles") for i in fdinfo(os.getpid())}
+
+    def look(self):
+        self.now = {k: engines(i, "cycles") or engines(i, "engine") for k, i in clients(self.pids).items()}
+        self.known = self.known and all(self.now.values())
+        self.last = {**self.last, **self.now}
+
+    def watch(self):
+        while not self.over.wait(0.25):
+            self.look()
+
+    def use(self, pids):
+        """Percentage of the time, by engine, or None if the kernel does not say. `closed`: how many clients closed."""
+        self.over.set()
+        self.eye.join()
+        self.pids = pids
+        self.look()
+        ns, clock = time.monotonic_ns() - self.ns, self.clocks()
+        if not self.known:
+            return None
+        out = {"closed": len(self.last) - len(self.now)}
+        for key, busy in self.last.items():
+            for engine, v in busy.items():
+                there_were = clock.get(key[0], {}).get(engine, 0) - self.clock.get(key[0], {}).get(engine, 0) or ns
+                out[engine] = out.get(engine, 0) + 100 * (v - self.first.get(key, {}).get(engine, 0)) / there_were
+        return out
+
+
 def memory(pids):
     out = {"pss_kb": 0, "private_kb": 0}
-    gpu = {}
     for p in pids:
         try:
             for line in open(f"/proc/{p}/smaps_rollup"):
@@ -60,16 +138,8 @@ def memory(pids):
                     out["private_kb"] += int(v.split()[0])
         except OSError:
             pass
-        # GPU memory: the kernel reports it per client, and a client can have several descriptors.
-        try:
-            for fd in os.listdir(f"/proc/{p}/fdinfo"):
-                info = dict(l.split(":", 1) for l in open(f"/proc/{p}/fdinfo/{fd}") if l.startswith("drm-") and ":" in l)
-                if "drm-client-id" in info:
-                    gpu[info["drm-client-id"]] = sum(int(v.split()[0]) for k, v in info.items() if k.startswith("drm-resident-"))
-        except (OSError, ValueError):
-            pass
-    if gpu:
-        out["gpu_kb"] = sum(gpu.values())
+    if published():
+        out["gpu_kb"] = sum(sum(engines(i, "resident").values()) for i in clients(pids).values())
     return out
 
 
@@ -86,10 +156,21 @@ def wakeups(pids):
     return n
 
 
-def start(cmd, hz):
-    env = dict(os.environ, BENCH_HZ=str(hz))
+def shape(pids):
+    """How many threads there are, and how many libraries they loaded."""
+    threads, libs = 0, set()
+    for p in pids:
+        try:
+            threads += len(os.listdir(f"/proc/{p}/task"))
+            libs |= {l.split(maxsplit=5)[5].strip() for l in open(f"/proc/{p}/maps") if ".so" in l}
+        except OSError:
+            pass
+    return {"threads": threads, "libraries": len(libs)}
+
+
+def start(cmd, env={}):
     log = open(os.environ.get("BENCH_LOG", "/dev/null"), "a")
-    return subprocess.Popen(cmd, env=env, stdout=log, stderr=log, start_new_session=True)
+    return subprocess.Popen(cmd, env={**os.environ, **env}, stdout=log, stderr=log, start_new_session=True)
 
 
 def stop(proc):
@@ -104,56 +185,16 @@ def stop(proc):
         proc.wait()
 
 
-def shot():
-    return subprocess.run(["grim", "-g", os.environ.get("BENCH_STRIP", "0,0 1500x30"), "-t", "ppm", "-"], capture_output=True, check=True).stdout
-
-
-def startup(cmd, pixel, color, other=False):
-    w = subprocess.Popen([PIXELWAIT, *pixel, color, "10000", *(["different"] if other else [])], stdout=subprocess.PIPE, text=True)
+def startup(cmd, env, pixel, color):
+    w = subprocess.Popen([PIXELWAIT, *pixel, color, "30000", "different"], stdout=subprocess.PIPE, text=True)
     first = w.stdout.readline().strip()
     if first != "ready":
         sys.exit(f"the control pixel is not usable: {first}")
     t0 = time.monotonic_ns()
-    proc = start(cmd, 0)
+    proc = start(cmd, env)
     seen = w.stdout.readline().strip()
     w.wait()
     stop(proc)
     if not seen.isdigit():
         sys.exit("the bar never appeared")
     return {"ms": (int(seen) - t0) / 1e6}
-
-
-def steady(cmd, hz, seconds, settle):
-    proc = start(cmd, hz)
-    time.sleep(settle)
-    if proc.poll() is not None:
-        sys.exit("the program closed by itself")
-    before = shot()
-    pids, comp = tree(proc.pid), [int(os.environ["BENCH_COMP_PID"])]
-    c0, s0, w0, t0 = cpu_ns(pids), cpu_ns(comp), wakeups(pids), time.monotonic_ns()
-    time.sleep(seconds)
-    dt = time.monotonic_ns() - t0
-    c1, s1, w1 = cpu_ns(pids), cpu_ns(comp), wakeups(pids)
-    out = {"cpu_pct": 100 * (c1 - c0) / dt, "compositor_pct": 100 * (s1 - s0) / dt, "wakeups_s": (w1 - w0) * 1e9 / dt}
-    out.update(memory(tree(proc.pid)))
-    # With changes running, the screen must be different; at rest, it must be the same.
-    out["changed"] = shot() != before
-    if out["changed"] != (hz > 0):
-        sys.exit(f"screenshot control: expected changed={hz > 0} and got {out['changed']}")
-    stop(proc)
-    return out
-
-
-if __name__ == "__main__":
-    a = argparse.ArgumentParser()
-    a.add_argument("scenario", choices=["startup", "steady"])
-    a.add_argument("name")
-    a.add_argument("--hz", type=int, default=0)
-    a.add_argument("--seconds", type=float, default=10)
-    a.add_argument("--settle", type=float, default=2)
-    a.add_argument("--pixel", default="600,3")
-    a.add_argument("--color", default="1d2021")
-    a.add_argument("cmd", nargs="+")
-    o = a.parse_args()
-    r = startup(o.cmd, o.pixel.split(","), o.color) if o.scenario == "startup" else steady(o.cmd, o.hz, o.seconds, o.settle)
-    print(json.dumps({"name": o.name, "scenario": o.scenario, "hz": o.hz, **r}), flush=True)

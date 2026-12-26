@@ -1,0 +1,42 @@
+-- One of each thing that can be drawn, and a few that change only their own piece of the window.
+defaults { font = "sans-serif", size = 16, color = "#d4be98" }
+local s = state { step = 0 }
+local function box(t) t.w, t.h = t.w or 60, 40; return row(t) end
+window {
+  name = "all", anchor = { "top", "left" }, width = 960, height = 400,
+  view = function()
+    local arc = { "arc", 180, 50, 20, -0.1, 0.1 + s.step * 0.1, "#d3869b", 4 }
+    return col { pad = 16, gap = 12, bg = "#1d2021e0", radius = 14, w_frac = 1, h_frac = 1,
+      row { gap = 12,
+        box { bg = "#ea6962", radius = 9, border = "#d4be98", border_width = 2 },
+        box { bg = "#a9b66580", radius = 20 },
+        box { bg = { "#7daea3", "#d3869b", "#d8a657", angle = 30 }, radius = 9 },
+        box { bg = { "#e78a4e", "#e78a4e00", radial = true }, opacity = 0.7 },
+        box { bg = "#504945", radius = 9, shadow = { y = 4, blur = 12, color = "#000000" } },
+        box { border = { "#7daea3", "#d3869b" }, border_width = 3, radius = 9 },
+        text { "opacity", opacity = 0.5 },
+        text { "gradient", color = { "#7daea3", "#ea6962", angle = 90 }, size = 24 },
+        text { "shadow", shadow = { x = 2, y = 2, blur = 4 }, size = 24 },
+      },
+      row { gap = 12, h = 120,
+        canvas { w = 260, h = 120, draw = {
+          { "rect", 4, 4, 40, 30, "#a9b665", 6 },
+          { "circle", 24, 70, 18, { "#ffffff", "#dfe3f5" }, shadow = { y = 4, blur = 12, color = "#00000055" } },
+          { "line", 60, 10, 120, 100, { "#ea6962", "#7daea3" }, 5 },
+          { "arc", 180, 50, 34, 0, 0.7, "#7daea3", 8 }, arc,
+          { "polygon", { 60, 110, 90, 60, 120, 110 }, "#d8a657" },
+          { "text", 220, 90, "turned", "#d4be98", rotate = 30, size = 18 },
+        } },
+        graph { points = { 0.1, 0.6, 0.3, 0.9, s.step / 10 }, w = 160, h = 100, color = "#a9b665", fill = "#a9b66540" },
+        image { paths.runtime .. "/picture.ppm", w = 160, h = 100, radius = 12, fit = "cover" },
+        text { "😀 ✅ ñandú", size = 20 },
+      },
+      row { gap = 8,
+        text { "step " .. s.step, size = 30, weight = 700 },
+        row { w = 40 + s.step * 20, h = 20, bg = "#d8a657", radius = 10 },
+        row { w = 40, h = 20, bg = s.step % 2 == 0 and "#ea6962" or "#a9b665" },
+      },
+    }
+  end,
+}
+ipc.on("t", "step", function(n) s.step = tonumber(n) end)

@@ -16,7 +16,9 @@ local function effect(e) effects[#effects + 1] = e end
 local owner = nil
 local dirty, dirty_count = {}, 0
 local handlers, next_handler = {}, 1
-local services_used = {}
+-- Services kept on, how many of their values somebody reads, and in which ones that has changed.
+local services_used, readers, moved = {}, {}, {}
+local function always(name) services_used[name], moved[name] = "always", true end
 
 local function new_owner(run)
   return { run = run, cells = {}, ids = {}, used = 0, parts = {}, runs = 0 }
@@ -33,6 +35,8 @@ local function read(cell)
   if owner and not cell.subs[owner] then
     cell.subs[owner] = true
     cell.count = cell.count + 1
+    local name = cell.service
+    if name and cell.count == 1 then readers[name], moved[name] = (readers[name] or 0) + 1, true end
     owner.cells[cell] = true
   end
 end
@@ -42,6 +46,8 @@ local function forget(o)
     if cell.subs[o] then
       cell.subs[o] = nil
       cell.count = cell.count - 1
+      local name = cell.service
+      if name and cell.count == 0 then readers[name], moved[name] = readers[name] - 1, true end
     end
   end
   o.cells = {}
@@ -249,10 +255,10 @@ local function service(name, methods, defaults)
   function known.on(event, f)
     events[event] = events[event] or {}
     events[event][#events[event] + 1] = f
-    services_used[name] = "always"
+    always(name)
   end
   -- To use it outside a view without it turning off.
-  function known.keep() services_used[name] = "always" end
+  function known.keep() always(name) end
   methods_of[name] = known
   return setmetatable({}, {
     __index = function(_, k)
@@ -753,11 +759,10 @@ function __flush()
   effects = {}
 
   -- A service lives while someone reads it.
-  for name, s in pairs(services) do
-    local used = services_used[name] == "always"
-    if not used then
-      for _, c in pairs(s.cells) do if c.count > 0 then used = true; break end end
-    end
+  local last = moved
+  moved = {}
+  for name in pairs(last) do
+    local used = services_used[name] == "always" or (readers[name] or 0) > 0
     if used ~= (running[name] or false) then
       running[name] = used or nil
       out.effects[#out.effects + 1] = { op = "service", name = name, on = used }
@@ -1191,7 +1196,7 @@ local function group(name, parts, methods, defaults)
   end
   local out = {}
   -- keep("cpu") keeps that part on even if nobody reads it; keep() alone keeps the main service.
-  function out.keep(part) if part then services_used[name .. "." .. part] = "always" else main.keep() end end
+  function out.keep(part) if part then always(name .. "." .. part) else main.keep() end end
   return setmetatable(out, {
     __index = function(_, k) return (where[k] or main)[k] end,
     __newindex = function(_, k) error(name .. "." .. tostring(k) .. " is read-only", 2) end,
