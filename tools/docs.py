@@ -57,7 +57,7 @@ for name, text in widgets.items():
 app = "".join(read(f"engine/app/{f}.blood") for f in ("window", "windows", "input"))
 specs = set(re.findall(r'\b(?:field\w*|size)\([\w.\[\]]*spec, "(\w+)"', app)) - {"window", "kind"}
 stack = lua[lua.index("function toast_stack"):lua.index("local PLAIN")]
-declared = lua[lua.index("local function sync_windows"):lua.index("-- vueltas")]
+declared = lua[lua.index("local function sync_windows"):lua.index("-- turns")]
 specs |= set(re.findall(r"\bspec\.(\w+)", stack + declared)) - {"index", "kind"} | {"anchor"}
 compare("windows.md", listed(read("docs/api/windows.md")), specs)
 compare("windows.md", set(sections("windows")) - {"Properties of all of them"}, {"window", "popup", "overlay", "toast_stack"})
