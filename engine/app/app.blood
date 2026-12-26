@@ -57,7 +57,7 @@ pub fn log(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("bloodshe
 /// Variables que la config puede leer con `env`.
 priv fn environment() -> Vec<(str, str)> needs { std.sys.Env } {
     let vars: Vec<(str, str)> = []
-    for name in ["HOME", "USER", "LANG", "PATH", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "XDG_CURRENT_DESKTOP", "BENCH_HZ"] {
+    for name in ["HOME", "USER", "LANG", "PATH", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_STATE_HOME", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "XDG_CURRENT_DESKTOP", "BENCH_HZ"] {
         if std.sys.Env.var(name) is .Some(v) { vars.push((name.clone(), v)) }
     }
     vars

@@ -110,6 +110,4 @@ Eventos: `on_click`, `on_right_click`, `on_middle_click`, `on_wheel(pasos)`, `on
 
 ## Servicios
 
-Leer un campo en una vista o en un `watch` arranca el servicio; cuando nadie lo lee se detiene.
-`servicio.keep()` lo deja siempre prendido. Los pedidos no devuelven nada: el resultado se ve
-cuando cambia el campo.
+`system`, `audio` y los demás están en [su página](api/servicios.md).

@@ -158,5 +158,6 @@ int32_t bs_disk(const uint8_t *path, size_t len, int64_t *out, size_t n) {
     out[1] = (int64_t)((s.f_blocks - s.f_bfree) * s.f_frsize);
     return 0;
 }
+int32_t bs_page_size(void) { return (int32_t)sysconf(_SC_PAGESIZE); }
 int32_t bs_uid(void) { return (int32_t)getuid(); }
 void bs_process_setup(void) { signal(SIGPIPE, SIG_IGN); }

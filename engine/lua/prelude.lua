@@ -884,3 +884,84 @@ function time.epoch(year, month, day, hour, min) return __epoch(year, month, day
 hypr = service("hypr", { "dispatch", "query" }, { available = false, monitors = {}, workspaces = {}, window = {}, urgent = {}, focused_monitor = "", active_workspace = 0 })
 
 json = { decode = function(text) return __json(text) end }
+
+-- Varios servicios bajo un mismo nombre: cada campo arranca solo la parte que lo mide.
+-- `parts` dice qué campos tiene cada una, con su valor inicial; Blood la conoce como "nombre.parte".
+-- Los métodos y los campos de `defaults` son del servicio principal, "nombre".
+local function group(name, parts, methods, defaults)
+  local main, where = service(name, methods, defaults), {}
+  for part, fields in pairs(parts) do
+    local s = service(name .. "." .. part, nil, fields)
+    for k in pairs(fields) do where[k] = s end
+  end
+  local out = {}
+  -- keep("cpu") deja prendida esa parte aunque nadie la lea; keep() sola, el servicio principal.
+  function out.keep(part) if part then services_used[name .. "." .. part] = "always" else main.keep() end end
+  return setmetatable(out, {
+    __index = function(_, k) return (where[k] or main)[k] end,
+    __newindex = function(_, k) error(name .. "." .. tostring(k) .. " es de solo lectura", 2) end,
+  })
+end
+
+system = group("system", {
+  cpu = { cpu = 0, cores = {}, cpu_history = {} },
+  load = { load = { 0, 0, 0 } },
+  memory = { memory = { used = 0, total = 0, ratio = 0, swap_used = 0, swap_total = 0 } },
+  uptime = { uptime = 0 },
+  kernel = { kernel = "" },
+  sensors = { sensors = {} },
+  disk = { disk = { used = 0, total = 0 } },
+  processes = { processes = {} },
+}, { "top_memory" })
+
+brightness = service("brightness", { "set" }, { available = false, percent = 0, error = "" })
+
+audio = service("audio", { "set_volume", "set_muted", "set_mic_volume", "set_mic_muted", "set_node_volume", "set_node_muted", "set_default" },
+  { available = false, volume = 0, muted = false, mic_volume = 0, mic_muted = false, nodes = {}, error = "" })
+
+do
+  local service = service("apps", { "launch" }, { list = {} })
+  local values = services.apps.values
+  local folders, icons, count, index, seen = nil, {}, 0, {}, nil
+  local extra = {}
+  apps = setmetatable({}, {
+    __index = function(_, k) return extra[k] or service[k] end,
+    __newindex = function(_, k) error("apps." .. tostring(k) .. " es de solo lectura", 2) end,
+  })
+
+  -- Si se instala o se borra un programa, lo que se sabía de íconos y nombres ya no vale.
+  local function fresh()
+    if values.list ~= seen then folders, icons, count, index, seen = nil, {}, 0, {}, values.list end
+  end
+  -- La ruta del ícono, o nil. Con una ruta completa responde la misma, si existe.
+  function extra.icon(name)
+    if not name or name == "" then return end
+    fresh()
+    local path = icons[name]
+    if path == nil then
+      local home = env.HOME or ""
+      folders = folders or __icon_folders(home, env.XDG_CONFIG_HOME or home .. "/.config",
+        (env.XDG_DATA_HOME or home .. "/.local/share") .. ":" .. (env.XDG_DATA_DIRS or "/usr/local/share:/usr/share"))
+      path = __icon(folders, (name:gsub("^file://", "")))
+      if count == 512 then icons, count = {}, 0 end
+      icons[name], count = path, count + 1
+    end
+    return path ~= "" and path or nil
+  end
+  -- El programa de una ventana o de una notificación: por id, clase, nombre u orden, sin mirar mayúsculas (salvo con tilde).
+  function extra.find(name)
+    if not name or name == "" then return end
+    local list = service.list
+    fresh()
+    if not next(index) then
+      local function put(k, app) k = k:lower(); if k ~= "" and not index[k] then index[k] = app end end
+      for _, app in ipairs(list) do put(app.id, app) end
+      for _, app in ipairs(list) do put(app.class, app) end
+      for _, app in ipairs(list) do put(app.name, app) end
+      -- org.gnome.Nautilus también es "nautilus".
+      for _, app in ipairs(list) do put(app.id:match("([^.]*)$"), app) end
+      for _, app in ipairs(list) do put(app.exec:match("^\"?([^%s\"]*)"):match("([^/]*)$"), app) end
+    end
+    return index[name:lower()] or index[name:lower():gsub("%.desktop$", "")]
+  end
+end

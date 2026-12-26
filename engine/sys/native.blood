@@ -154,6 +154,25 @@ pub extern service Sys {
     fn clock_fd() -> i32 = "bs_clock_fd";
     fn clock_set(fd: i32, at: i64) = "bs_clock_set";
     fn disk(path: [u8], mut out: [i64]) -> i32 = "bs_disk";
+    fn page_size() -> i32 = "bs_page_size";
     fn uid() -> i32 = "bs_uid";
     fn setup() = "bs_process_setup";
+    // Ver `csrc/audio.c`.
+    fn audio_open() -> i32 = "bs_audio_open";
+    fn audio_close() = "bs_audio_close";
+    fn audio_pump() -> i32 = "bs_audio_pump";
+    fn audio_node(i: i32, mut out: AudioNode) -> i32 = "bs_audio_node";
+    fn audio_text(i: i32, which: i32, mut out: [u8]) -> i32 = "bs_audio_text";
+    fn audio_default(which: i32, mut out: [u8]) -> i32 = "bs_audio_default";
+}
+
+/// Un nodo de PipeWire (ver `csrc/audio.c`).
+@repr(C)
+@derive(Copy)
+pub struct AudioNode {
+    pub id: u32 = 0
+    pub kind: i32 = 0
+    pub volume: f32 = 0.0
+    pub muted: i32 = 0
+    pub is_virtual: i32 = 0
 }
