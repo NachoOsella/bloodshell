@@ -1200,7 +1200,7 @@ end
 
 -- All the windows are a separate part: Hyprland is asked for them only if someone reads them.
 hypr = group("hypr", { windows = { windows = {} } }, { "dispatch", "query" },
-  { available = false, monitors = {}, workspaces = {}, window = {}, urgent = {}, focused_monitor = "", active_workspace = 0 })
+  { available = false, lua = false, monitors = {}, workspaces = {}, window = {}, urgent = {}, focused_monitor = "", active_workspace = 0 })
 
 system = group("system", {
   cpu = { cpu = 0, cores = {}, cpu_history = {} },

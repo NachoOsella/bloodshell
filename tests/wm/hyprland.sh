@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# wm against the fake Hyprland of the test bench: bench/lib/session.sh 1 bash tests/wm/hyprland.sh
+# wm against the fake Hyprland of the test bench, with its config in Lua, or the classic one with HYPR_CLASSIC=1:
+#   bench/lib/session.sh 1 bash tests/wm/hyprland.sh
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/../lib.sh"
 export HYPRLAND_INSTANCE_SIGNATURE=fake XDG_CURRENT_DESKTOP=Hyprland
@@ -13,7 +14,9 @@ echo "raw urgent>>a1" > "$XDG_RUNTIME_DIR/hypr.ctl"
 until_is "asks for attention" "* 1!1@*" call all
 call focus 2
 call go 9
-until_is "go by id and by name" $'/dispatch workspace 2\n/dispatch workspace 9' cat "$XDG_RUNTIME_DIR/hypr.log"
+if [[ ${HYPR_CLASSIC:-} ]]; then went=$'/dispatch workspace 2\n/dispatch workspace 9'
+else went=$'/dispatch hl.dsp.focus({workspace = 2})\n/dispatch hl.dsp.focus({workspace = 9})'; fi
+until_is "go by id and by name" "$went" cat "$XDG_RUNTIME_DIR/hypr.log"
 call command togglefloating
 until_is "a command" $'*\n/dispatch togglefloating' cat "$XDG_RUNTIME_DIR/hypr.log"
 check "nobody asked for the windows" "" "$(call windows)"

@@ -109,7 +109,7 @@ pub fn Hub.call(mut h: Hub, mut l: bs.poll.Loop, service: str, method: str, args
         "hypr" => if method == "dispatch" { h.hypr.ask(mut l, "/dispatch ${bs.convert.text_at(args, 0)}", bs.hypr.NOBODY) } else { h.hypr.ask(mut l, bs.convert.text_at(args, 0), bs.convert.num_at(args, 1).to_u32()) },
         "wm" => if args.len() > 0 {
             let order = if method == "command" { h.wm.command(mut l, bs.convert.text_at(args, 0)) } else { h.wm.focus(mut l, args[0]) }
-            if order.len() > 0 { h.hypr.ask(mut l, order, bs.hypr.NOBODY) }
+            if order.len() > 0 { if method == "command" { h.hypr.ask(mut l, "/dispatch $order", bs.hypr.NOBODY) } else { h.hypr.go(mut l, order) } }
         },
         "brightness" => h.brightness.write(mut l, bs.convert.num_at(args, 0).to_f64(), mut news),
         "audio" => h.audio.call(mut l, method, args, mut news),

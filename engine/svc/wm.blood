@@ -224,8 +224,8 @@ pub fn Wm.publish(w: Wm, mut news: bs.value.News) {
     ])
 }
 
-/// Goes to a desktop by its id, or by its name if it is a text. Returns the command for Hyprland, which
-/// is sent by the `hypr` service.
+/// Goes to a desktop by its id, or by its name if it is a text. In Hyprland it is the `hypr` service that
+/// goes: it returns where to.
 pub fn Wm.focus(mut w: Wm, mut l: bs.poll.Loop, to: lua.Value) -> str needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
     let idle = w.kind == Kind.None
     if idle { w.connect(mut l) }
@@ -235,7 +235,7 @@ pub fn Wm.focus(mut w: Wm, mut l: bs.poll.Loop, to: lua.Value) -> str needs { bs
     let order = ""
     match w.kind {
         .None => {},
-        .Hyprland => order = "/dispatch workspace ${if to is .Num(_) && id >= 0.0 { "${id.to_i64()}" } else if to is .Num(_) { "name:$name" } else { name }}",
+        .Hyprland => order = "${if to is .Num(_) && id >= 0.0 { "${id.to_i64()}" } else if to is .Num(_) { "name:$name" } else { name }}",
         .Sway => if name.len() > 0 {
             w.stream.queue(bs.sway.message(bs.sway.RUN, "workspace --no-auto-back-and-forth ${bs.sway.quoted(name)}"))
             let _ = w.stream.push()
@@ -260,11 +260,11 @@ priv fn tell_niri(text: str) needs { bs.native.Sys, std.sys.Env } {
     bs.native.Sys.close(fd)
 }
 
-/// A command in the compositor's own language. Like `focus`, it returns the one for Hyprland.
+/// A command in the compositor's own language. It returns the one for Hyprland.
 pub fn Wm.command(mut w: Wm, mut l: bs.poll.Loop, text: str) -> str needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
     if w.kind == Kind.None { w.connect(mut l) }
     match w.kind {
-        .Hyprland => return "/dispatch $text",
+        .Hyprland => return text.clone(),
         .Sway => {
             w.stream.queue(bs.sway.message(bs.sway.RUN, text))
             let _ = w.stream.push()

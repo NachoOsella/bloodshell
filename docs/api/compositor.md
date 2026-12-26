@@ -79,6 +79,7 @@ button { text = hypr.window.title, on_click = function() hypr.dispatch("togglefl
 | `active_workspace`, `focused_monitor` | The `id` of the workspace and the name of the focused monitor. |
 | `urgent` | The `id`s of workspaces with a window that asks for attention. |
 | `submap` | The key map in use, or `nil` if it has not changed yet. |
-| `dispatch(command)` | Like `hyprctl dispatch`. |
+| `lua` | Its config is in Lua, and then its commands are too. |
+| `dispatch(command)` | Like `hyprctl dispatch`: `"togglefloating"`, or with the config in Lua `"hl.dsp.focus({workspace = 3})"`. |
 | `query(request, f)` | Sends the request as is to the socket (`"j/clients"`) and calls `f(text)`. |
 | `on(event, f)` | Any event from [socket 2](https://wiki.hypr.land/IPC/), by its name: `f(data)`. |
