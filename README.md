@@ -1,50 +1,50 @@
 <p align="center">
-  <img src="docs/cover/header.svg" width="920" alt="bloodshell: barras, menús, avisos y overlays para Wayland. Motor en Blood, configuración en Lua.">
+  <img src="docs/cover/header.svg" width="920" alt="bloodshell: bars, menus, notifications and overlays for Wayland. Engine in Blood, configuration in Lua.">
 </p>
 
 <p align="center">
-  <a href="docs/getting-started.md">Empezar</a> ·
+  <a href="docs/getting-started.md">Getting started</a> ·
   <a href="docs/api.md">API</a> ·
-  <a href="examples">Ejemplos</a> ·
+  <a href="examples">Examples</a> ·
   <a href="docs/benchmarks.md">Benchmarks</a> ·
-  <a href="docs/status.md">Estado</a>
+  <a href="docs/status.md">Status</a>
 </p>
 
-bloodshell es un toolkit para armar el escritorio en Wayland: la barra, los menús, las notificaciones, los
-indicadores de volumen y brillo, el lanzador. La interfaz se escribe en Lua y se ve al guardar, sin compilar. El
-motor es un solo binario, escrito en [Blood](https://github.com/anomalyco/blood).
+bloodshell is a toolkit for building the desktop on Wayland: the bar, the menus, the notifications, the volume and
+brightness indicators, the launcher. The interface is written in Lua and you see it as soon as you save, without
+compiling. The engine is a single binary, written in [Blood](https://github.com/anomalyco/blood).
 
 <p align="center">
-  <img src="docs/cover/bar.png" width="920" alt="Una barra con escritorios, música, estado y hora; debajo, el menú de música y dos notificaciones.">
+  <img src="docs/cover/bar.png" width="920" alt="A bar with workspaces, music, status and time; below it, the music menu and two notifications.">
 </p>
 
-## Rendimiento
+## Performance
 
 <p align="center">
-  <img src="docs/benchmarks/overview.svg" width="920" alt="Memoria, arranque, CPU y tiempo de apertura de menús de bloodshell contra Quickshell. Los números están en docs/benchmarks.md.">
+  <img src="docs/benchmarks/overview.svg" width="920" alt="Memory, startup, CPU and menu opening time of bloodshell vs. Quickshell. The numbers are in docs/benchmarks.md.">
 </p>
 
-Las dos barras muestran lo mismo, en la misma máquina y alternando el orden. La config completa es una de uso
-diario: la de Quickshell sin modificar y la misma pasada a bloodshell. La comparación es contra el mejor de los dos
-modos de Quickshell, OpenGL y Vulkan.
+Both bars show the same thing, on the same machine and alternating the order. The full config is the everyday one:
+Quickshell's, unmodified, and the same one ported to bloodshell. The comparison is against the better of Quickshell's
+two modes, OpenGL and Vulkan.
 
-<!-- alcance -->
+<!-- scope -->
 > [!NOTE]
-> Son números **preliminares**, de pocas repeticiones, y **medidos sin placa de video**: Quickshell 0.3.2 dibujó por
-> software, que es su peor caso. Con GPU, la diferencia de CPU puede ser menor. Las tablas, el método y los datos
-> crudos están en [benchmarks](docs/benchmarks.md).
-<!-- /alcance -->
+> The numbers are **preliminary**, based on a few repetitions, and **measured without a graphics card**: Quickshell
+> 0.3.2 drew in software, which is its worst case. With a GPU, the CPU difference may be smaller. The tables, the
+> method and the raw data are in [benchmarks](docs/benchmarks.md).
+<!-- /scope -->
 
-Para medirlo en tu máquina, sin tocar la sesión abierta:
+To measure it on your machine, without touching the open session:
 
 ```sh
-bench/run --quick --gpu --only minimal --out bench/results/mi-maquina.jsonl
-bench/report.py bench/results/mi-maquina.jsonl
+bench/run --quick --gpu --only minimal --out bench/results/my-machine.jsonl
+bench/report.py bench/results/my-machine.jsonl
 ```
 
-## Instalar
+## Install
 
-Hace falta un compositor con `wlr-layer-shell` y Blood 0.0.23. En Arch:
+You need a compositor with `wlr-layer-shell` and Blood 0.0.23. On Arch:
 
 ```sh
 sudo pacman -S --needed wayland libxkbcommon freetype2 harfbuzz fontconfig libpipewire gcc pkgconf python
@@ -53,15 +53,15 @@ tools/build.sh
 sudo install -m755 build/bloodshell /usr/local/bin/bloodshell
 ```
 
-Y para verlo andar:
+To see it running:
 
 ```sh
 bloodshell run examples/full
 ```
 
-## Una barra
+## A bar
 
-Esto, en `~/.config/bloodshell/init.lua`, es una barra entera en cada monitor:
+This, in `~/.config/bloodshell/init.lua`, is a complete bar on each monitor:
 
 ```lua
 defaults { font = "sans-serif", size = 13, color = "#d8dee9" }
@@ -79,82 +79,82 @@ window {
 }
 ```
 
-No hay suscripciones ni refrescos: el motor anota qué datos leyó cada vista y rehace solo esa cuando cambian. Leer
-`battery` prende el servicio de batería; si nadie lo lee, no corre.
+There are no subscriptions or refreshes: the engine records which data each view read and rebuilds only that view when
+they change. Reading `battery` turns on the battery service; if nobody reads it, it does not run.
 
-[Empezar](docs/getting-started.md) sigue desde acá: estado propio, botones, atajos y arranque con el escritorio.
+[Getting started](docs/getting-started.md) picks up from here: its own state, buttons, shortcuts and startup with the
+desktop.
 
-## Qué trae
+## What it includes
 
-- **Ventanas.** Barras, menús que se cierran al hacer clic afuera, overlays y avisos, por monitor, con escala
-  fraccionaria nativa.
-- **Widgets.** Filas, columnas, listas, campos de texto, deslizadores, imágenes, íconos SVG, gráficos y
-  animaciones.
-- **Escritorio.** Escritorios y ventanas de Hyprland, Sway y niri.
-- **Equipo.** Sonido, brillo, batería, red, Bluetooth, CPU, memoria y discos.
-- **Programas.** Notificaciones, bandeja, reproductores de música, lanzador, portapapeles, captura de pantalla y
-  permisos de polkit.
-- **Recarga en vivo.** Se ve al guardar. Si la config nueva falla sigue la anterior, con el archivo y la línea del
-  error en pantalla.
-- **Fallas contenidas.** Un error o un bucle infinito en una vista no tira a las demás.
+- **Windows.** Bars, menus that close on an outside click, overlays and notifications, per monitor, with native
+  fractional scaling.
+- **Widgets.** Rows, columns, lists, text fields, sliders, images, SVG icons, charts and animations.
+- **Desktop.** Workspaces and windows from Hyprland, Sway and niri.
+- **Hardware.** Sound, brightness, battery, network, Bluetooth, CPU, memory and disks.
+- **Apps.** Notifications, tray, music players, launcher, clipboard, screenshots and polkit permissions.
+- **Live reload.** Changes show up on save. If the new config fails, the previous one keeps running, with the file and
+  the line of the error on screen.
+- **Contained failures.** An error or an infinite loop in one view does not bring down the others.
 
 <p align="center">
-  <img src="docs/cover/menus.png" width="920" alt="Tres menús: centro de control, red y sonido.">
+  <img src="docs/cover/menus.png" width="920" alt="Three menus: control center, network and sound.">
 </p>
 
-## Cómo rinde
+## How it performs
 
-- **Un proceso y un bucle.** Nada se consulta cada tanto si el sistema puede avisar. Sin cambios no hay cuadro.
-- **Se dibuja con la CPU**, en memoria compartida. No carga un controlador de video para mostrar texto.
-- **Se repinta lo que cambió.** Un número nuevo cuesta el rectángulo de ese número, no la barra.
-- **Las animaciones van al ritmo del monitor**, y al terminar no queda nada despierto.
+- **One process and one loop.** Nothing is polled at intervals when the system can notify it. Without changes there is
+  no frame.
+- **Drawing is done on the CPU**, in shared memory. It does not load a video driver to show text.
+- **Only what changed is repainted.** A new number costs the rectangle of that number, not the whole bar.
+- **Animations run at the monitor's refresh rate**, and when they finish, nothing is left awake.
 
-Cada elección, con lo que se midió para tomarla, está en [decisiones](docs/decisions.md).
+Each choice, with what was measured to make it, is in [decisions](docs/decisions.md).
 
-## Órdenes
+## Commands
 
 | | |
 | --- | --- |
-| `bloodshell run [carpeta]` | Corre la config. Sin carpeta, `~/.config/bloodshell`. |
-| `bloodshell check [carpeta]` | La prueba sin abrir ventanas. |
-| `bloodshell reload` | La vuelve a leer. |
-| `bloodshell ipc call <grupo> <función>` | Llama a una función de la config, por ejemplo desde un atajo. |
-| `bloodshell inspect` | El árbol de cada ventana, con medidas. |
-| `bloodshell stats` | Cuadros, píxeles, memoria y tiempo de Lua por ventana. |
+| `bloodshell run [folder]` | Runs the config. Without a folder, `~/.config/bloodshell`. |
+| `bloodshell check [folder]` | Tests the config without opening windows. |
+| `bloodshell reload` | Reads it again. |
+| `bloodshell ipc call <group> <function>` | Calls a function of the config, for example from a shortcut. |
+| `bloodshell inspect` | The tree of each window, with measurements. |
+| `bloodshell stats` | Frames, pixels, memory and Lua time per window. |
 
-## Compatibilidad
+## Compatibility
 
 | Compositor | |
 | --- | --- |
-| Sway | Es donde corren todas las pruebas. |
-| Hyprland | Servicio completo, probado contra un Hyprland simulado. Falta en uno real. |
-| niri | Experimental: escritorios, ventana activa y monitores. |
+| Sway | Where all the tests run. |
+| Hyprland | Full service, tested against a simulated Hyprland. Not yet tested on a real one. |
+| niri | Experimental: workspaces, active window and monitors. |
 
 > [!WARNING]
-> bloodshell es nuevo, y Blood está en pre-alpha. La API de Lua puede cambiar entre versiones. Qué está probado, con
-> qué y qué falta: [estado](docs/status.md).
+> bloodshell is new, and Blood is pre-alpha. The Lua API may change between versions. What has been tested, with what,
+> and what is missing: [status](docs/status.md).
 
-## Documentación
+## Documentation
 
-- [Empezar](docs/getting-started.md): instalar, la primera barra y qué hacer cuando algo no sale.
-- [API de Lua](docs/api.md): ventanas, widgets y servicios, cada uno con un ejemplo que se prueba solo.
-- [Ejemplos](examples): `minimal`, `full` y `sway`.
-- [Benchmarks](docs/benchmarks.md) · [Decisiones](docs/decisions.md) · [Capas de C](docs/ffi.md) · [Estado](docs/status.md)
+- [Getting started](docs/getting-started.md): installing, the first bar, and what to do when something goes wrong.
+- [Lua API](docs/api.md): windows, widgets and services, each with an example that is tested automatically.
+- [Examples](examples): `minimal`, `full` and `sway`.
+- [Benchmarks](docs/benchmarks.md) · [Decisions](docs/decisions.md) · [C layers](docs/ffi.md) · [Status](docs/status.md)
 
-## Colaborar
+## Contributing
 
-Un error se resuelve antes con la versión del compositor, la salida de `bloodshell run` y la config más corta que
-lo repita. Si es de dibujo, sumá `bloodshell inspect`.
+A bug is resolved faster with the compositor version, the output of `bloodshell run` and the shortest config that
+repeats it. If it is a drawing problem, add `bloodshell inspect`.
 
-Antes de cada commit tienen que pasar los dos; necesitan además `shellcheck` y `sway`:
+Both must pass before each commit; they also need `shellcheck` and `sway`:
 
 ```sh
-tools/ci.sh        # revisa, prueba, compila y comprueba ejemplos y documentación
-tests/all.sh     # pruebas integrales, cada una en un Sway sin pantalla
+tools/ci.sh        # checks, tests, builds and verifies examples and documentation
+tests/all.sh     # integration tests, each one in a headless Sway
 ```
 
-El motor está en `engine/`, la máquina de Lua en `vendor/lua` y el banco de rendimiento en `bench/`.
+The engine is in `engine/`, the Lua VM in `vendor/lua` and the performance bench in `bench/`.
 
-## Licencia
+## License
 
-[MIT](LICENSE). Las tipografías de los gráficos, en `bench/fonts`, son OFL.
+[MIT](LICENSE). The typefaces of the charts, in `bench/fonts`, are OFL.
