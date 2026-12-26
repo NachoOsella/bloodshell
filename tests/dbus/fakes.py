@@ -4,6 +4,7 @@ import os
 import sys
 
 import dbus
+import dbus.lowlevel
 import dbus.service
 from dbus.mainloop.glib import DBusGMainLoop
 from gi.repository import GLib
@@ -301,6 +302,102 @@ def start_iwd():
         Net(system, "/net/connman/iwd/0/3/" + name, {IW + ".Network": {"Name": name, "Type": kind, "Connected": False, "Device": dbus.ObjectPath(station.path)}}, iwd)
     Known(system, "/net/connman/iwd/known", {IW + ".KnownNetwork": {"Name": "home"}}, iwd)
     system.request_name(IW)
+
+
+# ------------------------------------------------------------------ NetworkManager
+NM = "org.freedesktop.NetworkManager"
+NMP = "/org/freedesktop/NetworkManager"
+U = dbus.UInt32
+
+
+class NmRoot(Obj):
+    count = 0
+
+    @dbus.service.method(NM, in_signature="ooo", out_signature="o")
+    def ActivateConnection(self, profile, device, point):
+        return self.join(nm.children[profile], point)
+
+    @dbus.service.method(NM, in_signature="a{sa{sv}}oo", out_signature="oo")
+    def AddAndActivateConnection(self, settings, device, point):
+        ssid = nm.children[point].faces[NM + ".AccessPoint"]["Ssid"]
+        profile = nm_profile(ssid, settings.get("802-11-wireless-security", {}).get("psk"))
+        return profile.path, self.join(profile, point)
+
+    def join(self, profile, point):
+        NmRoot.count += 1
+        path = f"{NMP}/ActiveConnection/{self.count}"
+        Obj(nm_bus, path, {NM + ".Connection.Active": {"State": U(1), "Connection": dbus.ObjectPath(profile.path)}}, nm)
+        wifi.put(NM + ".Device", "State", U(50))
+        GLib.timeout_add(250, self.finish, path, profile, point)
+        return path
+
+    def finish(self, path, profile, point):
+        calls.append(("psk", str(profile.psk)))
+        good = profile.psk in (None, "right password")
+        send = dbus.lowlevel.SignalMessage(path, NM + ".Connection.Active", "StateChanged")
+        send.append(U(2 if good else 4), U(1 if good else 9), signature="uu")
+        nm_bus.send_message(send)
+        wifi.put(NM + ".Device.Wireless", "ActiveAccessPoint", dbus.ObjectPath(point if good else "/"))
+        wifi.put(NM + ".Device", "ActiveConnection", dbus.ObjectPath(path if good else "/"))
+        wifi.put(NM + ".Device", "State", U(100 if good else 30))
+        if good:
+            nm.children[path].put(NM + ".Connection.Active", "State", U(2))
+        else:
+            nm.children[path].gone()
+
+    @dbus.service.method(NM, in_signature="o")
+    def DeactivateConnection(self, path):
+        nm.children[path].gone()
+        wifi.put(NM + ".Device", "State", U(30))
+
+
+class NmWifi(Obj):
+    @dbus.service.method(NM + ".Device.Wireless", in_signature="a{sv}")
+    def RequestScan(self, options):
+        GLib.timeout_add(250, lambda: self.put(NM + ".Device.Wireless", "LastScan", dbus.Int64(5)))
+
+
+class NmProfile(Obj):
+    ssid, psk = b"", None
+
+    @dbus.service.method(NM + ".Settings.Connection", out_signature="a{sa{sv}}")
+    def GetSettings(self):
+        # Like the real one: without the password.
+        return dbus.Dictionary({"connection": sv({"id": "x", "uuid": "1234"}), "802-11-wireless": sv({"ssid": dbus.ByteArray(self.ssid)}),
+                                "802-11-wireless-security": sv({"key-mgmt": "wpa-psk"})}, signature="sa{sv}")
+
+    @dbus.service.method(NM + ".Settings.Connection", in_signature="a{sa{sv}}")
+    def Update(self, settings):
+        assert settings["connection"]["uuid"] == "1234" and settings["802-11-wireless-security"]["key-mgmt"] == "wpa-psk"
+        self.psk = str(settings["802-11-wireless-security"]["psk"])
+
+    @dbus.service.method(NM + ".Settings.Connection")
+    def Delete(self):
+        calls.append("Delete")
+        self.gone()
+
+
+def nm_profile(ssid, psk):
+    NmRoot.count += 1
+    new = NmProfile.__new__(NmProfile)
+    new.ssid, new.psk = bytes(ssid), psk and str(psk)
+    new.__init__(nm_bus, f"{NMP}/Settings/{NmRoot.count}", {NM + ".Settings.Connection": {"Unsaved": False}}, nm)
+    return new
+
+
+def start_nm():
+    global nm, nm_bus, nm_root, wifi
+    nm_bus = dbus.bus.BusConnection(os.environ["DBUS_SYSTEM_BUS_ADDRESS"])
+    nm = Manager(nm_bus, "/org/freedesktop")
+    nm_root = NmRoot(nm_bus, NMP, {NM: {"WirelessEnabled": True, "Connectivity": U(4)}}, nm)
+    points = []
+    # The same network from two antennas, an open one, a company one and a hidden one.
+    for i, (ssid, strength, flags, rsn) in enumerate((("house", 60, 1, 0x188), ("house", 90, 1, 0x588), ("Café ß", 40, 0, 0), ("work", 30, 1, 0x288), ("", 99, 1, 0x188))):
+        points.append(Obj(nm_bus, f"{NMP}/AccessPoint/{i}", {NM + ".AccessPoint": {"Ssid": dbus.ByteArray(ssid.encode()), "Strength": dbus.Byte(strength), "Flags": U(flags), "WpaFlags": U(0), "RsnFlags": U(rsn)}}, nm))
+    aps = dbus.Array([dbus.ObjectPath(p.path) for p in points], signature="o")
+    wifi = NmWifi(nm_bus, NMP + "/Devices/3", {NM + ".Device": {"Interface": "wlan7", "Managed": True, "State": U(30), "ActiveConnection": dbus.ObjectPath("/")},
+                                               NM + ".Device.Wireless": {"AccessPoints": aps, "ActiveAccessPoint": dbus.ObjectPath("/"), "LastScan": dbus.Int64(1)}}, nm)
+    nm_bus.request_name(NM)
 
 
 # ------------------------------------------------------------------ tray

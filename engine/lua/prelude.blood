@@ -1223,7 +1223,7 @@ services.polkit.optional = "request"
 network = group("network", { traffic = { down = 0, up = 0, down_history = {}, up_history = {}, gateway = "" } },
   { "set_enabled", "scan", "connect", "disconnect", "forget" },
   { available = false, enabled = false, wifi_connected = false, wired_connected = false, ssid = "", strength = 0, interface = "",
-    address = "", networks = {}, busy = false, scanning = false, state = "" })
+    address = "", networks = {}, busy = false, scanning = false, state = "", connectivity = "unknown" })
 clipboard = service("clipboard", { "copy", "read" }, { text = "" })
 -- What text fields use.
 function __paste() clipboard.read(function(text) if text ~= "" then effect { op = "insert", text = text } end end) end

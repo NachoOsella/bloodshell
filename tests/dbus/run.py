@@ -253,6 +253,48 @@ def test_network():
         field("measures traffic", "network", "down_history", lambda v: len(v) > 0, seconds=6)
 
 
+def test_nm():
+    """NetworkManager, with iwd running underneath, as when it uses it."""
+    field("without it, nothing is known", "network", "connectivity", "unknown")
+    fake("start_nm()")
+    nets = lambda: {n["name"]: n for n in get("network", "networks")}
+    field("it takes over: one per name, by signal", "network", "networks", lambda v: [(n["name"], n["type"], round(n["strength"], 2)) for n in v] == [("house", "psk", 0.9), ("Café ß", "open", 0.4), ("work", "8021x", 0.3)])
+    field("what is on the other side", "network", "connectivity", "full")
+    house = nets()["house"]["path"]
+    ipc("events")
+    ipc("call", "network", "connect", house, "bad password")
+    field("connecting", "network", "state", "connecting")
+    check("says that the password is wrong", lambda: [e[2] for e in json.loads(ipc("events"))], ["Wrong password"])
+    check("and does not keep it", lambda: (fake("calls[-1]"), nets()["house"]["known"]), ("'Delete'", False))
+    ipc("call", "network", "connect", house, "right password")
+    field("connected", "network", "ssid", "house")
+    field("finishes the request", "network", "busy", False)
+    check("saved", lambda: (nets()["house"]["known"], nets()["house"]["connected"]), (True, True))
+    ipc("call", "network", "disconnect")
+    field("disconnected", "network", "wifi_connected", False)
+    field("no requests", "network", "busy", False)
+    ipc("call", "network", "connect", house)
+    field("the saved one does not need a password", "network", "ssid", "house")
+    field("no requests", "network", "busy", False)
+    ipc("call", "network", "connect", house, "another one")
+    check("a saved one with a new password", lambda: fake("calls[-1]"), "('psk', 'another one')")
+    check("it fails, but what was saved stays", lambda: (get("network", "busy"), nets()["house"]["known"], [e[2] for e in json.loads(ipc("events"))]), lambda v: v[:2] == (False, True))
+    ipc("call", "network", "connect", nets()["Café ß"]["path"])
+    field("an open one", "network", "ssid", "Café ß")
+    field("no requests", "network", "busy", False)
+    ipc("call", "network", "scan")
+    field("scanning", "network", "scanning", True)
+    field("finishes scanning", "network", "scanning", False)
+    ipc("call", "network", "forget", house)
+    check("forgets", lambda: nets()["house"]["known"], False)
+    field("no requests", "network", "busy", False)
+    ipc("call", "network", "set_enabled", "?false")
+    field("off", "network", "enabled", False)
+    fake("nm_bus.release_name(NM)")
+    field("if it leaves, iwd is back", "network", "networks", lambda v: [n["name"] for n in v] != ["house", "Café ß", "work"])
+    field("and nothing is known again", "network", "connectivity", "unknown")
+
+
 def test_tray():
     fake("start_tray('path')", "session")
     items = field("icon by path", "tray", "items", lambda v: len(v) == 1)
@@ -463,7 +505,7 @@ def start_fakes():
     fakes.stdout.readline()
 
 
-TESTS = [test_queue, test_battery, test_power, test_media, test_notifications, test_bluetooth, test_network, test_tray, test_weird, test_polkit, test_restart]
+TESTS = [test_queue, test_battery, test_power, test_media, test_notifications, test_bluetooth, test_network, test_nm, test_tray, test_weird, test_polkit, test_restart]
 
 try:
     os.environ["DBUS_SYSTEM_BUS_ADDRESS"], system_daemon = bus("system")
