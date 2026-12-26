@@ -28,3 +28,20 @@ mayores como `{ name, memory }`.
 
 `available`, `percent` (0 a 100) y `error`, con el motivo si el último pedido no se pudo cumplir.
 `brightness.set(50)` acepta de 1 a 100: escribe directo si hay permiso y si no usa `brightnessctl`.
+
+## `audio`
+
+PipeWire, con los volúmenes de 0 a 1,5 en la escala de `wpctl` y de los controles.
+
+| Campo | |
+| --- | --- |
+| `available` | `false` si PipeWire no está. Se conecta solo cuando aparece. |
+| `volume`, `muted` | De la salida predeterminada. |
+| `mic_volume`, `mic_muted` | Del micrófono predeterminado. |
+| `sink`, `source` | `id` de esos dos nodos, o `nil`. |
+| `nodes` | `{ id, kind, name, description, nick, app, volume, muted, virtual }`. `kind` es `sink`, `source`, `stream` (un programa que suena), `capture` (uno que graba) o `video` (pantalla o cámara compartida). |
+| `error` | Por qué falló el último pedido. |
+
+Pedidos: `set_volume(v)`, `set_muted(b)`, `set_mic_volume(v)`, `set_mic_muted(b)`,
+`set_node_volume(id, v)`, `set_node_muted(id, b)` y `set_default(id)`. Los hace `wpctl`, que viene con
+WirePlumber.

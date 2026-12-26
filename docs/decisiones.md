@@ -43,3 +43,16 @@ puede volver al paquete original cuando Blood lo traiga.
 Al recargar se crea una máquina de Lua limpia. Pasar el estado viejo exigiría adivinar qué valores
 siguen teniendo sentido con el código nuevo. Lo que publican los servicios sí se conserva, y las
 ventanas que siguen existiendo reusan su superficie, así que no parpadean.
+
+## El sonido se mira con libpipewire y se cambia con `wpctl`
+
+Con dos salidas y un micrófono virtuales, 200 cambios de volumen seguidos:
+
+| | Memoria (PSS) | CPU por cambio | Datos por cambio |
+| --- | --- | --- | --- |
+| `pw-dump --monitor` | 1,8 a 2,5 MB, en otro proceso | 0,6 ms, más leer el JSON | 12 KB |
+| `csrc/audio.c` | 0,6 a 1,3 MB, en el mismo | 0,4 ms con todo | nada que interpretar |
+
+Una placa real publica bastante más que un nodo virtual, y `pw-dump` repite el objeto entero en cada
+cambio. Los pedidos sí van por `wpctl`: tarda unos 7 ms, sabe cuándo el volumen se guarda en la placa y
+no en el nodo, y se corre de a uno, así que arrastrar un control no acumula procesos.

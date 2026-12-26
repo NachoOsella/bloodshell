@@ -1,0 +1,220 @@
+/// El sonido. `csrc/audio.c` mira PipeWire y avisa; los pedidos los hace `wpctl`, que sabe cuándo el
+/// volumen va en el nodo y cuándo en la placa.
+namespace bs.audio
+
+/// Un archivo nuevo en la carpeta de los sockets.
+priv const CREATED: u32 = 0x100
+
+priv struct Node { id: u32, kind: str, name: str, description: str, nick: str, app: str, volume: f64, muted: bool, is_virtual: bool }
+/// Un pedido a `wpctl`: "set-volume", "set-mute" o "set-default".
+priv struct Ask { verb: str, id: u32, value: f64 }
+
+pub struct Audio {
+    priv fd: i32
+    /// Sin PipeWire se espera a que aparezca su socket, y un segundo más a que atienda.
+    priv dir_fd: i32
+    priv retry_fd: i32
+    priv nodes: Vec<Node>
+    priv sink: u32
+    priv source: u32
+    priv child: bs.native.Child
+    /// El primero es el que está corriendo.
+    priv asks: Vec<Ask>
+    priv error: str
+}
+pub fn Audio.new() -> Audio {
+    Audio { fd: -1, dir_fd: -1, retry_fd: -1, nodes: [], sink: 0, source: 0, child: bs.native.Child {}, asks: [], error: "" }
+}
+
+pub fn Audio.start(mut a: Audio, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
+    if a.fd < 0 && a.dir_fd < 0 && a.retry_fd < 0 { a.connect(mut l) }
+    a.publish(mut news)
+}
+
+priv fn Audio.connect(mut a: Audio, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
+    a.fd = bs.native.Sys.audio_open()
+    if a.fd >= 0 { return l.watch(a.fd, .Audio, 0) }
+    let dir = std.sys.Env.var("PIPEWIRE_RUNTIME_DIR") ?? std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/run"
+    a.dir_fd = bs.native.Sys.inotify()
+    let _ = bs.native.Sys.inotify_add(a.dir_fd, dir, CREATED)
+    l.watch(a.dir_fd, .Audio, 0)
+}
+
+priv fn shut(mut l: bs.poll.Loop, fd: i32) needs { bs.native.Sys, std.sys.Poll } {
+    l.forget(fd)
+    bs.native.Sys.close(fd)
+}
+
+pub fn Audio.stop(mut a: Audio, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    if a.fd >= 0 {
+        l.forget(a.fd)
+        bs.native.Sys.audio_close()
+    }
+    if a.dir_fd >= 0 { shut(mut l, a.dir_fd) }
+    if a.retry_fd >= 0 { shut(mut l, a.retry_fd) }
+    a.fd = -1
+    a.dir_fd = -1
+    a.retry_fd = -1
+    a.nodes.clear()
+}
+
+priv fn Audio.retry(mut a: Audio, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    a.retry_fd = bs.native.Sys.clock_fd()
+    bs.native.Sys.clock_set(a.retry_fd, std.time.wall_ns() / 1_000_000_000 + 1)
+    l.watch(a.retry_fd, .Audio, 0)
+}
+
+pub fn Audio.ready(mut a: Audio, mut l: bs.poll.Loop, fd: i32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env } {
+    if fd == a.child.pidfd { return a.finished(mut l, mut news) }
+    if fd == a.fd {
+        let what = bs.native.Sys.audio_pump()
+        if what > 0 { a.read() }
+        if what < 0 {
+            // PipeWire se reinició.
+            a.stop(mut l)
+            a.retry(mut l)
+        }
+        if what != 0 { a.publish(mut news) }
+        return
+    }
+    if fd == a.retry_fd {
+        shut(mut l, fd)
+        a.retry_fd = -1
+        return a.connect(mut l)
+    }
+    if fd != a.dir_fd { return }
+    let buf: [u8; 4096] = [0u8; 4096]
+    let n = bs.native.Sys.read(fd, mut buf)
+    if n <= 0 || !std.text.from_utf8_lossy(buf[0..n.to_u64()]).contains("pipewire-0") { return }
+    shut(mut l, fd)
+    a.dir_fd = -1
+    a.retry(mut l)
+}
+
+priv fn text(i: i32, which: i32) -> str needs { bs.native.Sys } {
+    let buf: [u8; 512] = [0u8; 512]
+    let n = bs.native.Sys.audio_text(i, which, mut buf)
+    std.text.from_utf8_lossy(buf[0..n.to_u64()])
+}
+
+/// El id del nodo predeterminado. PipeWire lo da por nombre.
+priv fn Audio.default_node(a: Audio, which: i32) -> u32 needs { bs.native.Sys } {
+    let buf: [u8; 512] = [0u8; 512]
+    let n = bs.native.Sys.audio_default(which, mut buf)
+    let name = bs.convert.field_text(bs.value.parse(std.text.from_utf8_lossy(buf[0..n.to_u64()])), "name")
+    if name.len() == 0 { return 0 }
+    for x in a.nodes { if x.name == name { return x.id } }
+    0
+}
+
+priv fn Audio.read(mut a: Audio) needs { bs.native.Sys } {
+    a.nodes.clear()
+    let n = bs.native.AudioNode {}
+    let i: i32 = 0
+    while bs.native.Sys.audio_node(i, mut n) != 0 {
+        a.nodes.push(Node {
+            id: n.id, kind: match n.kind { 1 => "sink", 2 => "source", 3 => "stream", 4 => "capture", _ => "video" },
+            name: text(i, 0), description: text(i, 1), nick: text(i, 2), app: text(i, 3),
+            // Sin la cola de decimales que deja la raíz cúbica.
+            volume: (n.volume.to_f64() * 1000.0).round() / 1000.0, muted: n.muted != 0, is_virtual: n.is_virtual != 0,
+        })
+        i += 1
+    }
+    a.sink = a.default_node(0)
+    a.source = a.default_node(1)
+}
+
+/// Mientras se arrastra un control, lo pedido manda sobre lo que PipeWire todavía no aplicó.
+priv fn Audio.wanted(a: Audio, verb: str, id: u32, now: f64) -> f64 {
+    let v = now
+    for x in a.asks { if x.id == id && x.verb == verb { v = x.value } }
+    v
+}
+
+pub fn Audio.publish(a: Audio, mut news: bs.value.News) {
+    let list: Vec<lua.Value> = []
+    let fields: Vec<(str, lua.Value)> = [
+        ("available", .Bool(a.fd >= 0)), ("volume", .Num(0.0)), ("muted", .Bool(false)), ("mic_volume", .Num(0.0)), ("mic_muted", .Bool(false)),
+        ("sink", if a.sink > 0 { .Num(a.sink.to_f64()) } else { .Nil }), ("source", if a.source > 0 { .Num(a.source.to_f64()) } else { .Nil }),
+        ("error", bs.value.s(a.error)),
+    ]
+    for n in a.nodes {
+        let volume = a.wanted("set-volume", n.id, n.volume)
+        let muted = a.wanted("set-mute", n.id, if n.muted { 1.0 } else { 0.0 }) != 0.0
+        if n.id == a.sink {
+            fields[1].1 = .Num(volume)
+            fields[2].1 = .Bool(muted)
+        }
+        if n.id == a.source {
+            fields[3].1 = .Num(volume)
+            fields[4].1 = .Bool(muted)
+        }
+        list.push(bs.value.obj([
+            ("id", .Num(n.id.to_f64())), ("kind", bs.value.s(n.kind)), ("name", bs.value.s(n.name)), ("description", bs.value.s(n.description)),
+            ("nick", bs.value.s(n.nick)), ("app", bs.value.s(n.app)), ("volume", .Num(volume)), ("muted", .Bool(muted)), ("virtual", .Bool(n.is_virtual)),
+        ]))
+    }
+    fields.push(("nodes", bs.value.list(list)))
+    news.set("audio", fields)
+}
+
+pub fn Audio.call(mut a: Audio, mut l: bs.poll.Loop, method: str, args: [lua.Value], mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    let first = bs.convert.num_at(args, 0)
+    let last = if args.len() == 0 { 0.0 } else { if args[args.len() - 1] is .Num(n) { n } else if bs.convert.truthy(args[args.len() - 1]) { 1.0 } else { 0.0 } }
+    match method {
+        "set_volume" => a.ask(mut l, "set-volume", a.sink, last, mut news),
+        "set_muted" => a.ask(mut l, "set-mute", a.sink, last, mut news),
+        "set_mic_volume" => a.ask(mut l, "set-volume", a.source, last, mut news),
+        "set_mic_muted" => a.ask(mut l, "set-mute", a.source, last, mut news),
+        "set_node_volume" => a.ask(mut l, "set-volume", first.to_u32(), last, mut news),
+        "set_node_muted" => a.ask(mut l, "set-mute", first.to_u32(), last, mut news),
+        "set_default" => a.ask(mut l, "set-default", first.to_u32(), 0.0, mut news),
+        _ => {},
+    }
+}
+
+/// Un solo `wpctl` por vez. De los que esperan queda uno por nodo y por cosa: el último.
+priv fn Audio.ask(mut a: Audio, mut l: bs.poll.Loop, verb: str, id: u32, value: f64, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    if id == 0 { return }
+    let v = if verb == "set-volume" { std.num.clamp(value, 0.0, 1.5) } else { value }
+    for i in 1..a.asks.len() {
+        if a.asks[i].id == id && a.asks[i].verb == verb {
+            a.asks[i].value = v
+            return a.publish(mut news)
+        }
+    }
+    a.asks.push(Ask { verb: verb.clone(), id, value: v })
+    if a.asks.len() == 1 { a.run(mut l) }
+    a.publish(mut news)
+}
+
+priv fn Audio.run(mut a: Audio, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    while a.asks.len() > 0 {
+        let x = a.asks[0]
+        let argv = "wpctl\0${x.verb}\0${x.id}\0"
+        if x.verb == "set-volume" { argv = "$argv${std.text.show((x.value * 1000.0).round() / 1000.0)}\0" }
+        if x.verb == "set-mute" { argv = "$argv${x.value.to_i64()}\0" }
+        let child = bs.native.Child {}
+        if bs.native.Sys.spawn(argv, 0, mut child) >= 0 {
+            a.child = child
+            return l.watch(child.pidfd, .Audio, 1)
+        }
+        a.error = "falta wpctl, que viene con WirePlumber"
+        a.asks.drop_front(1)
+    }
+}
+
+priv fn Audio.finished(mut a: Audio, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    let code = bs.native.Sys.reap(a.child.pid)
+    if code < 0 { return }
+    shut(mut l, a.child.pidfd)
+    a.child = bs.native.Child {}
+    a.asks.drop_front(1)
+    // El valor nuevo llega por PipeWire. Si falló no llega nada, y hay que volver al real.
+    let error = if code == 0 { "" } else { "wpctl no pudo cambiar el sonido" }
+    if code != 0 || error != a.error {
+        a.error = error
+        a.publish(mut news)
+    }
+    a.run(mut l)
+}

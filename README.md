@@ -6,7 +6,7 @@ cambia el Lua, sin recompilar.
 
 ## Compilar
 
-Hace falta Blood 0.0.23 y, en Arch: `wayland libxkbcommon freetype2 harfbuzz fontconfig gcc pkgconf`.
+Hace falta Blood 0.0.23 y, en Arch: `wayland libxkbcommon freetype2 harfbuzz fontconfig libpipewire gcc pkgconf`.
 
 ```sh
 tools/ci.sh                     # revisa, prueba y deja el binario en build/bloodshell

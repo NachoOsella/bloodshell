@@ -807,4 +807,7 @@ system = group("system", {
 }, { "top_memory" })
 
 brightness = service("brightness", { "set" }, { available = false, percent = 0, error = "" })
+
+audio = service("audio", { "set_volume", "set_muted", "set_mic_volume", "set_mic_muted", "set_node_volume", "set_node_muted", "set_default" },
+  { available = false, volume = 0, muted = false, mic_volume = 0, mic_muted = false, nodes = {}, error = "" })
 "##
