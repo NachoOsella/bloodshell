@@ -400,7 +400,8 @@ end
 -- Virtualizada: arma solo las filas que se ven, así que cada una mide `row` de alto; puede ser una
 -- función(elemento, i) si no son todas iguales. `selected` se mantiene a la vista.
 list = component(function(p)
-  local m = remember(function() return state { first = 0 } end)
+  local m = remember(function() return { first = 0, moved = state { n = 0 } } end)
+  local _ = m.moved.n
   local n, gap, tall = #p.items, p.gap or 0, p.row
   -- top[i] es dónde empieza la fila i; top[n + 1], el final contando un espacio de más.
   local top, least = { 0 }, nil
@@ -412,12 +413,17 @@ list = component(function(p)
   local step = (least or 1) + gap
   local out = {
     h = math.min(p.h, math.max(top[n + 1] - gap, 0)), w = p.w, grow = p.grow, scroll_step = step,
-    on_scroll = function(y) m.first = math.floor(y / step) * step end,
+    on_scroll = function(y) m.first = math.floor(y / step) * step; m.moved.n = m.moved.n + 1 end,
     reveal = p.selected and top[p.selected + 1] and { top[p.selected], top[p.selected + 1] - top[p.selected] - gap } or nil,
   }
   -- Mientras el desplazamiento no cruce un múltiplo de `step` no se vuelve a ejecutar: se arma una
   -- fila de más abajo.
-  local from = math.min(m.first, math.max(top[n + 1] - gap - p.h, 0))
+  local from = m.first
+  -- El motor se corre solo hasta la elegida cuando cambia: acá se hace la misma cuenta.
+  local at = out.reveal and out.reveal[1]
+  if at and at ~= m.at then from = math.min(math.max(from, at + out.reveal[2] - p.h), at) end
+  from = math.max(math.min(from, top[n + 1] - gap - p.h), 0)
+  m.at, m.first = at, math.floor(from / step) * step
   local first = 1
   while first < n and top[first + 1] <= from do first = first + 1 end
   out[1] = { t = "row", h = top[first] or 0 }
