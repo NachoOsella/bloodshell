@@ -291,7 +291,7 @@ priv fn App.apply(mut a: App, turn: bs.runtime.Turn) needs { bs.native.Wl, bs.na
     for w in mut a.windows {
         if !turn.touched.contains(w.id) { continue }
         w.rebuild = true
-        w.dirty = true
+        w.touch()
     }
 }
 
@@ -489,7 +489,7 @@ priv fn App.leave_card(mut a: App) needs { bs.native.Wl, std.sys.Stdio } {
     log("the graphics card stopped working: drawing on the CPU")
     for w in mut a.windows {
         w.release()
-        w.dirty = true
+        w.touch()
         w.waiting = false
     }
     a.painter.close()

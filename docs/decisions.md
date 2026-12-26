@@ -4,14 +4,14 @@ Each one says what was chosen, what was measured, and what is still to review.
 
 ## The parts of a view that change go in `component`
 
-Blood's Lua VM is the main cost: in the minimal bar with 10 changes per second, about 70% of the instructions
+Blood's Lua VM is the main cost: in a 25-element bar with 10 changes per second, about 70% of the instructions
 (callgrind) belong to the interpreter, not to drawing. Running the whole bar again cost 0.78% CPU; with the numbers and
 the counter in `component`, 0.55%.
 
 ## Nodes are not copied
 
 The constructors (`row`, `text`...) mark and return the same table the config wrote, and Blood flattens lists and skips
-`false`/`nil` when converting. With that, the minimal bar dropped from 0.55% to 0.51% CPU. The downside: the same table
+`false`/`nil` when converting. With that, that bar dropped from 0.55% to 0.51% CPU. The downside: the same table
 cannot be used in two places in the tree.
 
 ## Its own canvas plus two or three buffers
@@ -19,6 +19,21 @@ cannot be used in two places in the tree.
 Drawing goes to a canvas in shared memory, and from there only the rectangles that the free buffer lacks are copied
 into it. Reading from shared memory to blend transparencies would force redrawing, in each buffer, what changed in the
 previous one. It costs one more buffer of memory per window.
+
+## A box that moves repaints only its edge
+
+The changes come from comparing two draw lists. When a plain box or a frame changes only its place or its size, what both
+have in common looks the same, so only the strips around it are repainted. Marking a region of a 1920x1200 screen, with
+its four dark boxes, went from 64% to 4% of a core at 60 positions per second. A test compares 300 random changes
+against drawing everything.
+
+## A frame that only fades colors is not laid out again
+
+With 10 workspace changes per second, callgrind counted 608 million instructions in 10 seconds. The layout was computed
+twice per frame although only colors were moving, every blended pixel was a function call, and after each change Lua
+walked every value of every service to know which ones were still being read. Now an animation says whether it changed a
+size, a row of one color is mixed once, each service counts its readers, and what Hyprland answers is compared in Blood
+before going to Lua. That leaves 466 million, 23% less. The captures of the whole config are the same as before.
 
 ## Effects are drawn on a layer the size of what is repainted
 

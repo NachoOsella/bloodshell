@@ -78,6 +78,8 @@ pub struct Window {
     /// The reloaded config has not asked for it again yet.
     pub stale: bool = false
     has_root: bool = false
+    /// Each node is where it belongs: only colors have moved since the last layout.
+    laid: bool = false
     /// The layout was just computed: what is under the pointer may be something else.
     pub settled: bool = false
     /// In a lock window, how many letters the password has. Its field shows only that.
@@ -109,7 +111,13 @@ pub fn Window.set_root(mut w: Window, root: lua.Value) {
     w.root = root.clone()
     w.has_root = true
     w.rebuild = true
+    w.touch()
+}
+
+/// It has to be laid out and drawn again. An animation sets only `dirty`: it says itself if it changes a size.
+pub fn Window.touch(mut w: Window) {
     w.dirty = true
+    w.laid = false
 }
 
 /// Buffer size: the protocol asks to round the logical size by the scale.
@@ -121,14 +129,14 @@ pub fn Window.configure(mut w: Window, cw: i32, ch: i32) needs { bs.native.Wl } 
     w.release()
     w.w = cw
     w.h = ch
-    w.dirty = true
+    w.touch()
 }
 
 pub fn Window.rescale(mut w: Window, scale: i32) needs { bs.native.Wl } {
     if w.scale == scale { return }
     w.release()
     w.scale = scale
-    w.dirty = true
+    w.touch()
     w.waiting = false
 }
 
@@ -154,7 +162,7 @@ pub fn Window.detach(mut w: Window) needs { bs.native.Wl } {
     w.h = 0
     w.waiting = false
     w.resizing = false
-    w.dirty = true
+    w.touch()
 }
 
 /// Clicks land only on what is drawn; between one thing and the next they pass through.
@@ -206,9 +214,11 @@ pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text
     }
     if w.want_w < 0.0 || w.want_h < 0.0 {
         let _ = w.look.resolve(mut w.tree, now_ms)
-        let (mw, mh) = w.tree.want(mut fonts, bs.tree.Ctx { scale: w.factor() }, w.want_w)
-        w.ask_w = std.num.max(mw.ceil(), 1.0).to_i32()
-        w.ask_h = std.num.max((if w.want_h < 0.0 { mh } else { w.want_h }).ceil(), 1.0).to_i32()
+        if !w.laid || w.look.reshaped {
+            let (mw, mh) = w.tree.want(mut fonts, bs.tree.Ctx { scale: w.factor() }, w.want_w)
+            w.ask_w = std.num.max(mw.ceil(), 1.0).to_i32()
+            w.ask_h = std.num.max((if w.want_h < 0.0 { mh } else { w.want_h }).ceil(), 1.0).to_i32()
+        }
     } else {
         w.ask_w = w.want_w.to_i32()
         w.ask_h = w.want_h.to_i32()
@@ -246,10 +256,14 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     let .Some(slot) = (if painter.on { Option.Some(0u64) } else { w.free_buffer(cw, ch) }) else { return }
     w.dirty = false
     w.resume_at = 0.0
-    w.stats.layouts += 1
     let moving = w.look.resolve(mut w.tree, now_ms)
-    if w.typed is .Some(n) { w.tree.mask(n) } else { w.edit.show(mut w.tree, mut fonts, scale) }
-    w.tree.layout(mut fonts, bs.tree.Ctx { scale }, w.w.to_f32(), w.h.to_f32())
+    if !w.laid || w.look.reshaped {
+        w.stats.layouts += 1
+        if w.typed is .Some(n) { w.tree.mask(n) } else { w.edit.show(mut w.tree, mut fonts, scale) }
+        w.tree.layout(mut fonts, bs.tree.Ctx { scale }, w.w.to_f32(), w.h.to_f32())
+        w.laid = true
+        w.look.reshaped = false
+    }
     if w.look.follow(mut w.tree, now_ms) { moving = true }
     w.settled = true
     let whole = bs.paint.Rect { w: cw, h: ch }

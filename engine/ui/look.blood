@@ -32,6 +32,8 @@ pub struct State {
     /// `on_expire` of the countdowns that finished.
     pub expired: Vec<u32>
     priv round: u64
+    /// An animation changed a width: the tree has to be laid out again. Whoever does it turns this off.
+    pub reshaped: bool
     /// Nodes under the pointer, from the deepest to the root.
     pub hover: Vec<u64>
     /// Node pressed, or 0.
@@ -39,7 +41,7 @@ pub struct State {
     pub pressed_button: i32
 }
 
-pub fn State.new() -> State { State { tracks: Map.new(), counts: Map.new(), spots: Map.new(), expired: [], round: 0, hover: [], pressed: 0, pressed_button: 0 } }
+pub fn State.new() -> State { State { tracks: Map.new(), counts: Map.new(), spots: Map.new(), expired: [], round: 0, reshaped: false, hover: [], pressed: 0, pressed_button: 0 } }
 
 pub fn ease(kind: bs.tree.Ease, t: f64) -> f64 {
     let k = std.num.clamp(t, 0.0, 1.0)
@@ -165,6 +167,7 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
             v.frac = std.num.max(left, 0.0).to_f32() * (if n.w_frac >= 0.0 { n.w_frac } else { 1.0 })
             s.counts.insert(n.id, c)
         }
+        if n.now_w != v.w || n.now_frac != v.frac { s.reshaped = true }
         n.now_w = v.w
         n.now_frac = v.frac
         n.now_bg = v.bg
@@ -215,7 +218,7 @@ test "a color change animates and ends at the requested value" {
     assert s.resolve(mut t, 10.0)
     assert t.nodes[0].now_bg == 0xff000000
     assert s.resolve(mut t, 60.0)
-    assert t.nodes[0].now_bg != 0xff000000 && t.nodes[0].now_bg != 0xffffffff
+    assert t.nodes[0].now_bg != 0xff000000 && t.nodes[0].now_bg != 0xffffffff && !s.reshaped
     assert !s.resolve(mut t, 110.0)
     assert t.nodes[0].now_bg == 0xffffffff
 }
@@ -225,7 +228,7 @@ test "a countdown stops under the pointer and reports only once" {
     let _ = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { countdown: 100.0, on: bs.tree.Handlers { expire: 7 } })
     let s = State.new()
     let _ = s.resolve(mut t, 0.0)
-    assert s.resolve(mut t, 50.0) && t.nodes[0].now_frac == 0.5
+    assert s.resolve(mut t, 50.0) && t.nodes[0].now_frac == 0.5 && s.reshaped
     s.hover = [t.nodes[0].id]
     assert !s.resolve(mut t, 60.0)
     let _ = s.resolve(mut t, 900.0)

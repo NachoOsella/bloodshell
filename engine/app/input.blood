@@ -95,7 +95,7 @@ priv fn App.set_hover(mut a: App, i: u64, path: [u64]) needs { bs.native.Wl, std
         if n.on.hover != 0 { calls.push((n.on.hover, now)) }
         styled = true
     }
-    if styled && a.windows[i].tree.hovers { a.windows[i].dirty = true }
+    if styled && a.windows[i].tree.hovers { a.windows[i].touch() }
     for c in calls { a.dispatch(c.0, [.Bool(c.1)]) }
 }
 
@@ -121,7 +121,7 @@ pub fn App.button(mut a: App, button: i32, down: bool) needs { bs.native.Wl, std
         if down {
             a.windows[i].look.pressed = id
             a.windows[i].look.pressed_button = button
-            a.windows[i].dirty = true
+            a.windows[i].touch()
             if n.kind is .Input && a.windows[i].typed.is_none() {
                 a.windows[i].edit.focus(n)
                 a.windows[i].edit.click(fx - n.pad_l)
@@ -145,7 +145,7 @@ priv fn App.unpress(mut a: App, surface: u32) {
     for w in mut a.windows {
         if w.surface == surface && w.look.pressed != 0 {
             w.look.pressed = 0
-            w.dirty = true
+            w.touch()
         }
     }
 }
@@ -182,7 +182,7 @@ pub fn App.wheel(mut a: App, dx: f64, dy: f64) needs { bs.native.Wl, std.sys.Clo
             let crossed = (to / step).floor() != (n.scroll_y / step).floor()
             let handler = n.on.scroll
             a.windows[i].tree.nodes[k].scroll_y = to
-            a.windows[i].dirty = true
+            a.windows[i].touch()
             if crossed { a.dispatch(handler, [.Num(to.to_f64())]) }
             return
         }
@@ -227,16 +227,16 @@ priv fn App.press(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.
     match a.windows[i].edit.key(name, text, ev.c) {
         .Ignored => {},
         .Moved => {
-            a.windows[i].dirty = true
+            a.windows[i].touch()
             return
         },
         .Changed => {
-            a.windows[i].dirty = true
+            a.windows[i].touch()
             a.dispatch(a.windows[i].edit.on.change, [bs.value.s(a.windows[i].edit.text)])
             return
         },
         .Submit => if a.windows[i].edit.on.submit != 0 {
-            a.windows[i].dirty = true
+            a.windows[i].touch()
             let submit = a.windows[i].edit.on.submit
             a.dispatch(submit, [bs.value.s(a.windows[i].edit.take())])
             return
@@ -263,7 +263,7 @@ pub fn App.insert(mut a: App, text: str) needs { bs.native.Wl, std.sys.Clock, st
     if a.lock.on { return }
     let .Some(i) = a.key_target() else { return }
     if !a.windows[i].edit.insert(text) { return }
-    a.windows[i].dirty = true
+    a.windows[i].touch()
     a.dispatch(a.windows[i].edit.on.change, [bs.value.s(a.windows[i].edit.text)])
 }
 
