@@ -438,8 +438,14 @@ end)
 
 ---------------------------------------------------------------- windows
 
-local declared, monitors = {}, {}
+local declared, screens = {}, {}
 local shown = {}
+-- monitors.list: the ones plugged in, for the views that show all of them.
+local plugged = state { list = {} }
+monitors = setmetatable({}, {
+  __index = function(_, k) if k == "list" then return plugged.list end end,
+  __newindex = function(_, k) error("monitors." .. tostring(k) .. " is read-only", 2) end,
+})
 
 local function declare(kind, spec)
   spec.kind = kind
@@ -522,7 +528,7 @@ local PLAIN = { string = true, number = true, boolean = true }
 local function sync_windows()
   local want = {}
   for _, spec in ipairs(declared) do
-    for i, m in ipairs(monitors) do
+    for i, m in ipairs(screens) do
       if spec.each == "monitor" or spec.monitor == m.name or not spec.monitor and i == 1 then
         want[(spec.kind == "lock" and "!lock" or spec.index) .. "@" .. m.name] = { spec = spec, monitor = m }
       end
@@ -538,7 +544,12 @@ local function sync_windows()
   for id, w in pairs(want) do
     local s = shown[id]
     if s then
-      s.monitor = w.monitor
+      -- The same one can come back with another size or scale.
+      if not same(s.monitor, w.monitor) then
+        s.monitor = w.monitor
+        mark(s.gate)
+        if s.open then mark(s.view) end
+      end
     else
       s = { id = id, spec = w.spec, monitor = w.monitor, open = false }
       s.gate = new_owner(function()
@@ -555,7 +566,7 @@ local function sync_windows()
 end
 
 function __monitors(list)
-  monitors = list
+  screens, plugged.list = list, list
   sync_windows()
 end
 

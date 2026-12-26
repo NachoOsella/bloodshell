@@ -67,6 +67,11 @@ pub struct PopupSpec {
     pub dx: i32 = 0
     pub dy: i32 = 0
     pub grab: i32 = 0
+    /// Edge of the box it hangs from, towards where it opens, and what it may do if it does not fit, as
+    /// xdg_positioner numbers them.
+    pub anchor: i32 = 2
+    pub gravity: i32 = 2
+    pub adjust: i32 = 9
 }
 
 /// In 1/64 of a pixel.
@@ -96,6 +101,8 @@ pub extern service Wl {
     fn close() = "bs_wl_close";
     fn next(mut ev: Event) -> i32 = "bs_wl_next";
     fn event_text(mut out: [u8]) -> i32 = "bs_wl_text";
+    fn output_info(id: u32, mut out: [i32]) = "bs_output_info";
+    fn output_text(id: u32, which: i32, mut out: [u8]) -> i32 = "bs_output_text";
     fn features() -> i32 = "bs_wl_features";
     fn surf_layer(spec: LayerSpec, namespace_name: [u8]) -> u32 = "bs_surf_layer";
     fn surf_layer_apply(id: u32, spec: LayerSpec) = "bs_surf_layer_apply";
@@ -107,6 +114,7 @@ pub extern service Wl {
     fn surf_dest(id: u32, w: i32, h: i32) = "bs_surf_dest";
     fn surf_opaque(id: u32, w: i32, h: i32) = "bs_surf_opaque";
     fn surf_blur(id: u32, boxes: [i32]) = "bs_surf_blur";
+    fn surf_input(id: u32, boxes: [i32]) = "bs_surf_input";
     fn surf_commit(id: u32, buffer: u32) = "bs_surf_commit";
     fn surf_inhibit(id: u32, on: i32) = "bs_surf_inhibit";
     fn buf_new(w: i32, h: i32) -> u32 = "bs_buf_new";

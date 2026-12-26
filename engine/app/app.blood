@@ -7,7 +7,22 @@ priv struct Tween { id: u32, start: u64, ms: f64, ease: bs.tree.Ease }
 
 @derive(Copy)
 priv struct Timer { id: u32, due: u64, every: u64 }
-pub struct Output { pub id: u32, pub name: str, pub w: i32, pub h: i32, pub scale: i32 }
+pub struct Output {
+    pub id: u32
+    pub name: str
+    pub w: i32
+    pub h: i32
+    pub scale: i32
+    pub x: i32 = 0
+    pub y: i32 = 0
+    /// Hertz times 1000.
+    pub refresh: i32 = 0
+    /// Its width in pixels.
+    pub pixels: i32 = 0
+    pub make: str = ""
+    pub model: str = ""
+    pub about: str = ""
+}
 
 pub struct App {
     pub rt: bs.runtime.Runtime
@@ -75,7 +90,11 @@ pub fn start(c: bs.config.Config) -> bs.runtime.Runtime needs { std.sys.Clock, s
 pub fn monitors(outputs: [Output]) -> lua.Value {
     let list: Vec<lua.Value> = []
     for o in outputs {
-        list.push(bs.value.obj([("name", bs.value.s(o.name)), ("width", .Num(o.w.to_f64())), ("height", .Num(o.h.to_f64()))]))
+        let scale = if o.pixels > 0 && o.w > 0 { (o.pixels.to_f64() / o.w.to_f64() * 120.0).round() / 120.0 } else { o.scale.to_f64() }
+        list.push(bs.value.obj([
+            ("name", bs.value.s(o.name)), ("width", .Num(o.w.to_f64())), ("height", .Num(o.h.to_f64())), ("x", .Num(o.x.to_f64())), ("y", .Num(o.y.to_f64())),
+            ("scale", .Num(scale)), ("refresh", .Num(o.refresh.to_f64() / 1000.0)), ("make", bs.value.s(o.make)), ("model", bs.value.s(o.model)), ("description", bs.value.s(o.about)),
+        ]))
     }
     bs.value.list(list)
 }
@@ -310,12 +329,23 @@ priv fn event_text() -> str needs { bs.native.Wl } {
     std.text.from_utf8_lossy(buf.view_of()[0..std.num.max(n, 0).to_u64()])
 }
 
+priv fn output_text(id: u32, which: i32) -> str needs { bs.native.Wl } {
+    let buf: [u8; 128] = [0u8; 128]
+    let n = bs.native.Wl.output_text(id, which, mut buf)
+    std.text.from_utf8_lossy(buf[0..n.to_u64()])
+}
+
 priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll } {
     match ev.kind {
         bs.native.EV_OUTPUT => {
-            let id = ev.id
-            a.outputs.retain { o => o.id != id }
-            a.outputs.push(Output { id, name: event_text(), w: ev.a, h: ev.b, scale: ev.c })
+            let more: [i32; 5] = [0, 0, 0, 0, 0]
+            bs.native.Wl.output_info(ev.id, mut more)
+            let new = Output {
+                id: ev.id, name: event_text(), w: ev.a, h: ev.b, scale: ev.c, x: more[0], y: more[1], refresh: more[2], pixels: more[3],
+                make: output_text(ev.id, 0), model: output_text(ev.id, 1), about: output_text(ev.id, 2),
+            }
+            // In its place: the first one is where the windows that do not say a monitor go.
+            if a.outputs.find_index({ o => o.id == new.id }) is .Some(i) { a.outputs[i] = new } else { a.outputs.push(new) }
             a.outputs_changed = true
         },
         bs.native.EV_OUTPUT_GONE => {

@@ -63,19 +63,46 @@ pub fn App.hide(mut a: App, id: str) needs { bs.native.Wl, std.sys.Clock } {
 pub fn App.sweep(mut a: App) needs { bs.native.Wl } {
     if a.gone.len() == 0 { return }
     let gone = std.mem.replace(mut a.gone, [])
-    for pass in [true, false] {
-        for w in mut a.windows {
-            if w.popup == pass && gone.contains(w.id) && w.surface != 0 {
-                w.release()
-                bs.native.Wl.surf_free(w.surface)
-            }
-        }
+    // A menu may hang from another one: the deepest goes first. One left without a parent opens again if it
+    // comes back.
+    let menus: Vec<(u64, u64)> = []
+    for i in 0..a.windows.len() {
+        if !a.windows[i].popup || a.windows[i].surface == 0 { continue }
+        let up = a.parents(i)
+        if gone.contains(a.windows[i].id) || up.any({ p => gone.contains(a.windows[p].id) }) { menus.push((up.len(), i)) }
+    }
+    menus.sort_by { x, y => y.0.cmp(x.0) }
+    for m in menus {
+        let old = a.windows[m.1].surface
+        a.windows[m.1].detach()
+        bs.native.Wl.surf_free(old)
+    }
+    for w in mut a.windows {
+        if w.popup || !gone.contains(w.id) || w.surface == 0 { continue }
+        w.release()
+        bs.native.Wl.surf_free(w.surface)
     }
     a.windows.retain { w => !gone.contains(w.id) }
     if a.awake { a.keep_awake() }
     let used: Vec<u64> = []
     for w in a.windows { w.uses(mut used) }
     a.pictures.keep(used)
+}
+
+/// The windows a menu hangs from: its parent, the parent of that one, and so on.
+pub fn App.parents(a: App, i: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let at = i
+    for _step in 0..8 {
+        if !a.windows[at].popup { break }
+        let name = bs.convert.field_text(a.windows[at].spec, "parent")
+        let monitor = a.windows[at].monitor.clone()
+        let .Some(up) = a.windows.find_index({ p => p.monitor == monitor && bs.convert.field_text(p.spec, "name") == name }) else { break }
+        if up == i || out.contains(up) { break }
+        out.push(up)
+        at = up
+    }
+    out
 }
 
 /// `margin = 8`, or `margin = { top = 8, right = 8 }`.
@@ -94,30 +121,97 @@ priv fn layer_spec(outputs: [Output], w: bs.window.Window) -> bs.native.LayerSpe
         layer: layer_of(bs.convert.field_text(w.spec, "layer")),
         anchor: bits,
         exclusive: if zone is .Some(z) {
-            match z { .Bool(on) => if on { w.ask_h } else { 0 }, .Num(n) => n.to_i32(), _ => 0 }
+            // A bar on the side reserves its width.
+            match z { .Bool(on) => if !on { 0 } else if bits & 3 == 3 && bits & 12 != 12 { w.ask_w } else { w.ask_h }, .Num(n) => n.to_i32(), _ => 0 }
         } else { 0 },
         // A side anchored to both edges is measured by the compositor.
         w: if bits & 12 == 12 { 0 } else { w.ask_w },
         h: if bits & 3 == 3 { 0 } else { w.ask_h },
         top: margin(w.spec, "top"), right: margin(w.spec, "right"), bottom: margin(w.spec, "bottom"), left: margin(w.spec, "left"),
         keyboard: keyboard_of(bs.convert.field_text(w.spec, "keyboard")),
-        passthrough: if bs.convert.field_true(w.spec, "click_through") { 1 } else { 0 },
+        passthrough: if w.sieve() { 2 } else if bs.convert.field_true(w.spec, "click_through") { 1 } else { 0 },
     }
 }
 
-/// Where a menu hangs: centered below the `anchor_to` node of the `parent` window.
+/// Which side of its node a menu opens on. Unless it says so: below, or beside if the bar is vertical.
+priv fn side_of(w: bs.window.Window, parent: bs.window.Window) -> str {
+    let side = bs.convert.field_text(w.spec, "side")
+    if side.len() > 0 { return side }
+    if parent.popup { return "right" }
+    match bs.convert.anchors(parent.spec) { 7 => "right", 11 => "left", _ => "bottom" }
+}
+
+/// The edge and the corners of xdg_positioner on one side: centered, at the start and at the end.
+priv const ON_BOTTOM: [i32; 3] = [2, 6, 8]
+priv const ON_TOP: [i32; 3] = [1, 5, 7]
+priv const ON_LEFT: [i32; 3] = [3, 5, 6]
+priv const ON_RIGHT: [i32; 3] = [4, 7, 8]
+
+/// Hangs a menu of size `w` by `h` from a box, on the `side` of it and lined up with `align`.
+pub fn hang(side: str, align: str, box: bs.native.PopupSpec, offset: i32) -> bs.native.PopupSpec {
+    let p = box
+    let a: u64 = match align { "start" => 1, "end" => 2, _ => 0 }
+    // Lined up with an edge, it grows towards the other one.
+    let g: u64 = match a { 0 => 0, 1 => 2, _ => 1 }
+    match side {
+        "top" => {
+            p.anchor = ON_TOP[a]
+            p.gravity = ON_TOP[g]
+            p.dy = -offset
+        },
+        "left" => {
+            p.anchor = ON_LEFT[a]
+            p.gravity = ON_LEFT[g]
+            p.dx = -offset
+        },
+        "right" => {
+            p.anchor = ON_RIGHT[a]
+            p.gravity = ON_RIGHT[g]
+            p.dx = offset
+        },
+        _ => {
+            p.anchor = ON_BOTTOM[a]
+            p.gravity = ON_BOTTOM[g]
+            p.dy = offset
+        },
+    }
+    // If it does not fit it slides along the edge, and flips to the other side.
+    p.adjust = if side == "left" || side == "right" { 2 | 4 } else { 1 | 8 }
+    p
+}
+test "a menu lines up with the edge asked for and grows away from it" {
+    let box = bs.native.PopupSpec {}
+    let below = hang("bottom", "", box, 4)
+    assert below.anchor == 2 && below.gravity == 2 && below.dy == 4 && below.adjust == 9
+    let start = hang("bottom", "start", box, 0)
+    assert start.anchor == 6 && start.gravity == 8
+    let side = hang("right", "end", box, 4)
+    assert side.anchor == 8 && side.gravity == 7 && side.dx == 4 && side.adjust == 6
+}
+
+/// Where a menu hangs: beside the `anchor_to` node of the `parent` window.
 priv fn App.popup_spec(a: App, w: bs.window.Window) -> Option<(u32, bs.native.PopupSpec)> {
     let want = "${bs.convert.field_text(w.spec, "parent")}@${w.monitor}"
     let key = bs.convert.field_text(w.spec, "anchor_to")
     for p in a.windows {
         if p.surface == 0 || p.w == 0 || p.closing { continue }
         if bs.convert.field_text(p.spec, "name") == bs.convert.field_text(w.spec, "parent") && p.monitor == w.monitor || p.id == want {
-            let box = p.tree.find(key) ?? bs.tree.Box { x: p.w.to_f32() * 0.5, y: 0.0, w: 1.0, h: p.h.to_f32() }
-            // The anchor covers the height of the bar: the menu always opens flush against its edge.
-            return .Some((p.surface, bs.native.PopupSpec {
-                ax: std.num.max(box.x, 0.0).to_i32(), ay: 0, aw: std.num.max(box.w, 1.0).to_i32(), ah: p.h, w: w.ask_w, h: w.ask_h,
-                dy: bs.convert.field_num(w.spec, "offset", 0.0).to_i32(), grab: 0,
-            }))
+            let side = side_of(w, p)
+            let beside = side == "left" || side == "right"
+            let box = p.tree.find(key) ?? bs.tree.Box { x: if beside { 0.0 } else { p.w.to_f32() * 0.5 }, y: if beside { p.h.to_f32() * 0.5 } else { 0.0 }, w: 1.0, h: 1.0 }
+            let at = bs.native.PopupSpec {
+                ax: std.num.max(box.x, 0.0).to_i32(), ay: std.num.max(box.y, 0.0).to_i32(), aw: std.num.max(box.w, 1.0).to_i32(), ah: std.num.max(box.h, 1.0).to_i32(),
+                w: w.ask_w, h: w.ask_h,
+            }
+            // The box covers the thickness of the bar: the menu always opens flush against its edge.
+            if beside {
+                at.ax = 0
+                at.aw = p.w
+            } else {
+                at.ay = 0
+                at.ah = p.h
+            }
+            return .Some((p.surface, hang(side, bs.convert.field_text(w.spec, "align"), at, bs.convert.field_num(w.spec, "offset", 0.0).to_i32())))
         }
     }
     .None

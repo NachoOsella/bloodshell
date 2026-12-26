@@ -287,14 +287,18 @@ pub fn App.closed_popup(mut a: App, surface: u32) needs { bs.native.Wl, std.sys.
 pub fn App.sync_grab(mut a: App) needs { bs.native.Wl } {
     let want: Vec<u32> = []
     let layer: i32 = -1
-    for w in a.windows {
-        if a.lock.on || !w.popup || w.closing || w.surface == 0 || !bs.convert.field_true(w.spec, "keyboard") { continue }
+    for i in 0..a.windows.len() {
+        let w = a.windows[i]
+        if a.lock.on || !w.popup || w.closing || w.surface == 0 { continue }
+        // A menu inside another one also counts as inside.
+        let up = a.parents(i)
+        if !bs.convert.field_true(w.spec, "keyboard") && !up.any({ p => a.windows[p].popup && bs.convert.field_true(a.windows[p].spec, "keyboard") }) { continue }
         want.push(w.surface)
-        for p in a.windows {
-            if !p.popup && p.monitor == w.monitor && p.surface != 0 && bs.convert.field_text(p.spec, "name") == bs.convert.field_text(w.spec, "parent") {
-                want.push(p.surface)
-                layer = layer_of(bs.convert.field_text(p.spec, "layer"))
-            }
+        for k in up {
+            let p = a.windows[k]
+            if p.surface == 0 || want.contains(p.surface) { continue }
+            want.push(p.surface)
+            if !p.popup { layer = layer_of(bs.convert.field_text(p.spec, "layer")) }
         }
     }
     if want == a.grabbed { return }

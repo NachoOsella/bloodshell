@@ -43,6 +43,8 @@ pub struct Window {
     items: Vec<bs.scene.Item> = []
     /// What the compositor was asked to blur behind it.
     blur: Vec<i32> = []
+    /// With `click_through = "background"`, the boxes that take clicks.
+    solid: Vec<i32> = []
     canvas: Option<bs.paint.Canvas> = .None
     buffers: Vec<Buffer> = []
     /// The tree changed: it has to be converted again.
@@ -133,6 +135,7 @@ pub fn Window.release(mut w: Window) needs { bs.native.Wl } {
 pub fn Window.detach(mut w: Window) needs { bs.native.Wl } {
     w.release()
     w.blur = []
+    w.solid = []
     w.surface = 0
     w.w = 0
     w.h = 0
@@ -140,6 +143,9 @@ pub fn Window.detach(mut w: Window) needs { bs.native.Wl } {
     w.resizing = false
     w.dirty = true
 }
+
+/// Clicks land only on what is drawn; between one thing and the next they pass through.
+pub fn Window.sieve(w: Window) -> bool { bs.convert.field_text(w.spec, "click_through") == "background" }
 
 /// Adds the images this window has on screen.
 pub fn Window.uses(w: Window, mut out: Vec<u64>) { for it in w.items { if it.image != 0 { out.push(it.image) } } }
@@ -246,6 +252,14 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     if other {
         bs.native.Wl.surf_blur(w.surface, blur)
         w.blur = blur
+    }
+    if w.sieve() {
+        let solid = bs.scene.solid(w.tree)
+        if first || !solid.view_of().eq(w.solid.view_of()) {
+            bs.native.Wl.surf_input(w.surface, solid)
+            w.solid = solid
+            other = true
+        }
     }
     if damage.len() == 0 && !other {
         w.stats.empty += 1

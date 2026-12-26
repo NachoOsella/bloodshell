@@ -72,7 +72,14 @@ static Slot *push(uint32_t kind, uint32_t id) {
 #define MAX_SURFACES 64
 #define MAX_BUFFERS 192
 
-typedef struct { struct wl_output *out; struct zxdg_output_v1 *logical; int32_t lw, lh; uint32_t name; int32_t w, h, scale, transform; char label[64]; } Output;
+typedef struct {
+    struct wl_output *out;
+    struct zxdg_output_v1 *logical;
+    int32_t x, y, lw, lh;  // logical
+    uint32_t name;
+    int32_t w, h, scale, transform, refresh;
+    char label[64], make[64], model[64], desc[128];
+} Output;
 typedef struct {
     struct wl_surface *surf;
     struct zwlr_layer_surface_v1 *layer;
@@ -127,9 +134,15 @@ static uint32_t surface_id(struct wl_surface *s) {
 
 // --- monitors ---
 static void out_geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph,
-                         int32_t sp, const char *mk, const char *md, int32_t t) { ((Output *)d)->transform = t; }
+                         int32_t sp, const char *mk, const char *md, int32_t t) {
+    Output *out = d;
+    out->transform = t;
+    if (!out->logical) { out->x = x; out->y = y; }
+    strncpy(out->make, mk, sizeof out->make - 1);
+    strncpy(out->model, md, sizeof out->model - 1);
+}
 static void out_mode(void *d, struct wl_output *o, uint32_t flags, int32_t w, int32_t h, int32_t r) {
-    if (flags & WL_OUTPUT_MODE_CURRENT) { ((Output *)d)->w = w; ((Output *)d)->h = h; }
+    if (flags & WL_OUTPUT_MODE_CURRENT) { ((Output *)d)->w = w; ((Output *)d)->h = h; ((Output *)d)->refresh = r; }
 }
 static void out_done(void *d, struct wl_output *wo) {
     Output *o = d;
@@ -140,10 +153,10 @@ static void out_done(void *d, struct wl_output *wo) {
 }
 static void out_scale(void *d, struct wl_output *o, int32_t f) { ((Output *)d)->scale = f; }
 static void out_name(void *d, struct wl_output *o, const char *n) { strncpy(((Output *)d)->label, n, 63); }
-static void out_desc(void *d, struct wl_output *o, const char *n) {}
+static void out_desc(void *d, struct wl_output *o, const char *n) { strncpy(((Output *)d)->desc, n, sizeof(((Output *)d)->desc) - 1); }
 static const struct wl_output_listener output_listener = {out_geometry, out_mode, out_done, out_scale, out_name, out_desc};
 
-static void logical_position(void *d, struct zxdg_output_v1 *o, int32_t x, int32_t y) {}
+static void logical_position(void *d, struct zxdg_output_v1 *o, int32_t x, int32_t y) { ((Output *)d)->x = x; ((Output *)d)->y = y; }
 static void logical_size(void *d, struct zxdg_output_v1 *o, int32_t w, int32_t h) { ((Output *)d)->lw = w; ((Output *)d)->lh = h; }
 static void logical_done(void *d, struct zxdg_output_v1 *o) {}
 static void logical_name(void *d, struct zxdg_output_v1 *o, const char *n) {}
@@ -153,6 +166,24 @@ static void watch_logical(Output *o) {
     if (!output_mgr || !o->out || o->logical) return;
     o->logical = zxdg_output_manager_v1_get_xdg_output(output_mgr, o->out);
     zxdg_output_v1_add_listener(o->logical, &logical_listener, o);
+}
+
+// Position, hertz times 1000 and size in pixels, as it is mounted. Without that output it writes nothing.
+void bs_output_info(uint32_t id, int32_t *out, size_t n) {
+    if (id >= MAX_OUTPUTS || !outputs[id].out || n < 5) return;
+    Output *o = &outputs[id];
+    int turned = o->transform & 1;
+    out[0] = o->x; out[1] = o->y; out[2] = o->refresh;
+    out[3] = turned ? o->h : o->w; out[4] = turned ? o->w : o->h;
+}
+// `which`: 0 maker, 1 model, 2 description. Length of the text.
+int32_t bs_output_text(uint32_t id, int32_t which, uint8_t *out, size_t cap) {
+    if (id >= MAX_OUTPUTS || !outputs[id].out) return 0;
+    const char *t = which == 0 ? outputs[id].make : which == 1 ? outputs[id].model : outputs[id].desc;
+    size_t n = strlen(t);
+    if (n > cap) n = cap;
+    memcpy(out, t, n);
+    return (int32_t)n;
 }
 
 // --- click outside the menus, without Hyprland's grab ---
@@ -487,7 +518,7 @@ typedef struct {
     int32_t output, layer, anchor, exclusive, w, h;
     int32_t top, right, bottom, left;
     int32_t keyboard;     // 0 none, 1 exclusive, 2 on demand
-    int32_t passthrough;  // 1: clicks pass through
+    int32_t passthrough;  // 1: clicks pass through; 2: Blood says where with bs_surf_input
 } LayerSpec;
 
 static void layer_state(Surface *s, const LayerSpec *o) {
@@ -496,9 +527,11 @@ static void layer_state(Surface *s, const LayerSpec *o) {
     zwlr_layer_surface_v1_set_exclusive_zone(s->layer, o->exclusive);
     zwlr_layer_surface_v1_set_margin(s->layer, o->top, o->right, o->bottom, o->left);
     zwlr_layer_surface_v1_set_keyboard_interactivity(s->layer, (uint32_t)o->keyboard);
-    struct wl_region *r = o->passthrough ? wl_compositor_create_region(compositor) : NULL;
-    wl_surface_set_input_region(s->surf, r);
-    if (r) wl_region_destroy(r);
+    if (o->passthrough != 2) {
+        struct wl_region *r = o->passthrough ? wl_compositor_create_region(compositor) : NULL;
+        wl_surface_set_input_region(s->surf, r);
+        if (r) wl_region_destroy(r);
+    }
     wl_surface_commit(s->surf);
 }
 uint32_t bs_surf_layer(const LayerSpec *o, const uint8_t *ns, size_t ns_len) {
@@ -535,32 +568,32 @@ static void popup_done(void *d, struct xdg_popup *p) { push(EV_CLOSED, (uint32_t
 static void popup_moved(void *d, struct xdg_popup *p, uint32_t token) {}
 static const struct xdg_popup_listener popup_listener = {popup_configure, popup_done, popup_moved};
 
-typedef struct { int32_t ax, ay, aw, ah, w, h, dx, dy, grab; } PopupSpec;
+typedef struct { int32_t ax, ay, aw, ah, w, h, dx, dy, grab, anchor, gravity, adjust; } PopupSpec;
 
 static struct xdg_positioner *positioner(const PopupSpec *p) {
     struct xdg_positioner *q = xdg_wm_base_create_positioner(wm_base);
     xdg_positioner_set_size(q, p->w, p->h);
     xdg_positioner_set_anchor_rect(q, p->ax, p->ay, p->aw > 0 ? p->aw : 1, p->ah > 0 ? p->ah : 1);
-    xdg_positioner_set_anchor(q, XDG_POSITIONER_ANCHOR_BOTTOM);
-    xdg_positioner_set_gravity(q, XDG_POSITIONER_GRAVITY_BOTTOM);
+    xdg_positioner_set_anchor(q, (uint32_t)p->anchor);
+    xdg_positioner_set_gravity(q, (uint32_t)p->gravity);
     xdg_positioner_set_offset(q, p->dx, p->dy);
-    xdg_positioner_set_constraint_adjustment(q, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
-                                                XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y);
+    xdg_positioner_set_constraint_adjustment(q, (uint32_t)p->adjust);
     return q;
 }
-// Popup hanging from a layer surface. The anchor is in the parent's logical coordinates.
+// Popup hanging from a layer surface or from another popup. The anchor is in the parent's logical coordinates.
 uint32_t bs_surf_popup(uint32_t parent, const PopupSpec *p) {
-    if (!wm_base || !surfaces[parent].layer) return 0;
+    Surface *up = &surfaces[parent];
+    if (!wm_base || !(up->layer || up->xdg)) return 0;
     uint32_t id = surface_new();
     if (!id) return 0;
     Surface *s = &surfaces[id];
     s->xdg = xdg_wm_base_get_xdg_surface(wm_base, s->surf);
     xdg_surface_add_listener(s->xdg, &xdg_listener, (void *)(uintptr_t)id);
     struct xdg_positioner *q = positioner(p);
-    s->popup = xdg_surface_get_popup(s->xdg, NULL, q);
+    s->popup = xdg_surface_get_popup(s->xdg, up->xdg, q);
     xdg_positioner_destroy(q);
     xdg_popup_add_listener(s->popup, &popup_listener, (void *)(uintptr_t)id);
-    zwlr_layer_surface_v1_get_popup(surfaces[parent].layer, s->popup);
+    if (up->layer) zwlr_layer_surface_v1_get_popup(up->layer, s->popup);
     if (p->grab && seat && input_serial) xdg_popup_grab(s->popup, seat, input_serial);
     wl_surface_commit(s->surf);
     return id;
@@ -652,15 +685,26 @@ void bs_surf_opaque(uint32_t id, int32_t w, int32_t h) {
     wl_surface_set_opaque_region(surfaces[id].surf, r);
     wl_region_destroy(r);
 }
+static struct wl_region *region(const int32_t *boxes, uint64_t n) {
+    struct wl_region *r = wl_compositor_create_region(compositor);
+    for (uint64_t i = 0; i + 3 < n; i += 4) if (boxes[i + 2] > 0 && boxes[i + 3] > 0) wl_region_add(r, boxes[i], boxes[i + 1], boxes[i + 2], boxes[i + 3]);
+    return r;
+}
 // Blurs what is behind these boxes (x, y, width, height), in logical coordinates. It is seen from the next
 // commit. Without the protocol it does nothing.
 void bs_surf_blur(uint32_t id, const int32_t *boxes, uint64_t n) {
     Surface *s = &surfaces[id];
     if (!s->surf || !effect_mgr) return;
     if (!s->effect) s->effect = ext_background_effect_manager_v1_get_background_effect(effect_mgr, s->surf);
-    struct wl_region *r = wl_compositor_create_region(compositor);
-    for (uint64_t i = 0; i + 3 < n; i += 4) if (boxes[i + 2] > 0 && boxes[i + 3] > 0) wl_region_add(r, boxes[i], boxes[i + 1], boxes[i + 2], boxes[i + 3]);
+    struct wl_region *r = region(boxes, n);
     ext_background_effect_surface_v1_set_blur_region(s->effect, r);
+    wl_region_destroy(r);
+}
+// Only these boxes take clicks, from the next commit on.
+void bs_surf_input(uint32_t id, const int32_t *boxes, uint64_t n) {
+    if (!surfaces[id].surf) return;
+    struct wl_region *r = region(boxes, n);
+    wl_surface_set_input_region(surfaces[id].surf, r);
     wl_region_destroy(r);
 }
 void bs_surf_commit(uint32_t id, uint32_t buf) {

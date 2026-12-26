@@ -8,7 +8,7 @@ changes.
 | | |
 | --- | --- |
 | `name` | Name for `bloodshell inspect`, and so a menu can say which window it hangs from. |
-| `view` | `function(monitor)` that returns the node to draw. `monitor` has `name`, `width` and `height`. |
+| `view` | `function(monitor)` that returns the node to draw. `monitor` is one of [`monitors.list`](#monitors). |
 | `visible` | `function(monitor)` or a fixed value. Without it, it is always in view. |
 | `each` | `"monitor"`: one per monitor. |
 | `monitor` | Or the name of one. Without `each` or `monitor` it goes on the first one. |
@@ -29,11 +29,11 @@ window {
 | --- | --- |
 | `anchor` | List of edges: `top`, `bottom`, `left`, `right`. With two opposite ones it stretches, and the compositor sets that size; with none it sits in the center. |
 | `margin` | A number or `{ top, right, bottom, left }`. Counted from the space another bar already reserved. |
-| `reserve` | `true` reserves its height so windows do not cover it. A number reserves that amount: useful for a bar on the side. |
+| `reserve` | `true` reserves its height, or its width if the bar is vertical, so windows do not cover it. A number reserves that amount. |
 | `layer` | `background`, `bottom`, `top` (the usual one) or `overlay`. |
 | `keyboard` | `none` (the usual one), `on_demand` or `exclusive`. |
 | `on_key` | `function(key, text)`: `"a"`, `"Escape"`, `"Return"`, `"ctrl+n"`, `"shift+Tab"`. It does not receive what an `input` edits. |
-| `click_through` | Clicks pass through to what is behind. |
+| `click_through` | `true`: clicks pass through to what is behind. `"background"`: only where nothing is drawn, so one full-screen window can hold several loose pieces. |
 | `namespace` | The name the compositor's rules see it by. Otherwise, `bloodshell`. |
 
 ## `overlay`
@@ -49,8 +49,8 @@ overlay {
 
 ## `popup`
 
-A menu that hangs from another window, centered under one of its nodes. If it does not fit on the screen, it is
-shifted.
+A menu that hangs from another window, beside one of its nodes: below a horizontal bar, and to the side of a
+vertical one or of another menu. If it does not fit on the screen it is shifted, or it opens on the opposite side.
 
 ```lua
 local ui = state { open = false }
@@ -70,8 +70,10 @@ popup {
 
 | | |
 | --- | --- |
-| `parent` | The `name` of the window it hangs from. It has to be on the same monitor: if the bar is `each`, the menu too. |
-| `anchor_to` | The `key` of the node it opens under, or `function(monitor)`. Without it, the center. |
+| `parent` | The `name` of the window it hangs from: a bar, or another menu, to make a submenu. It has to be on the same monitor: if the bar is `each`, the menu too. |
+| `anchor_to` | The `key` of the node it opens beside, or `function(monitor)`. Without it, the center. |
+| `side` | `"top"`, `"bottom"`, `"left"` or `"right"`, if the usual one does not fit the design. |
+| `align` | Which edge of the node it lines up with: `"start"`, `"center"` (the usual one) or `"end"`. |
 | `offset` | Distance from the bar's edge. |
 | `keyboard` | `true`: keys go to the menu while it is open, and a click outside closes it. |
 | `on_close` | A click outside happened, or Escape if there is no `on_key`. Closing it is up to the config: change what `visible` reads. |
@@ -98,3 +100,19 @@ toast_stack {
 | `gap` | Space between toasts: 6. |
 | `ms` | How long they take to enter, leave and rearrange: 200. |
 | `slide` | From how many pixels to the right they enter: 24. |
+
+## `monitors`
+
+`monitors.list` has the ones that are plugged in, and a view that reads it runs again when one arrives, leaves or
+changes size. It is also what `view` receives.
+
+```lua
+window { name = "info", view = function() return text { #monitors.list .. " monitors" } end }
+```
+
+| | |
+| --- | --- |
+| `name` | `"eDP-1"`. |
+| `width`, `height`, `x`, `y` | In logical pixels. |
+| `scale`, `refresh` | 1.25, and 60 for 60 Hz. |
+| `make`, `model`, `description` | What the monitor says about itself, for a config that follows it from one port to another. |

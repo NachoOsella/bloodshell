@@ -285,6 +285,32 @@ priv fn emit_text(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner: 
     for it in move items { push(mut out, move it) }
 }
 
+/// The boxes that something is drawn on or that handle the pointer, as x, y, width and height. What is inside
+/// one of them is already covered.
+pub fn solid(t: bs.tree.Tree) -> Vec<i32> {
+    let out: Vec<i32> = []
+    if t.nodes.len() > 0 { find_solid(t, 0, 0.0, 0.0, mut out) }
+    out
+}
+priv fn find_solid(t: bs.tree.Tree, i: u32, up_x: f32, up_y: f32, mut out: Vec<i32>) {
+    let n = t.nodes[i.to_u64()]
+    if n.now_opacity <= 0.0 { return }
+    let dx = up_x + n.now_dx
+    let dy = up_y + n.now_dy
+    let drawn = n.now_bg >> 24 != 0 || gradient_of(n.effects, 0) is .Some(_) || n.now_border >> 24 != 0 && n.border_w > 0.0
+    if drawn || n.on.any_pointer() || n.kind is .Text | .Image | .Canvas | .Graph | .Input && n.rw >= 1.0 {
+        let x = n.x + dx - n.hit_l
+        let y = n.y + dy - n.hit_t
+        for v in [x.floor().to_i32(), y.floor().to_i32(), (n.rw + n.hit_l + n.hit_r).ceil().to_i32(), (n.rh + n.hit_t + n.hit_b).ceil().to_i32()] { out.push(v) }
+        return
+    }
+    let c = n.first
+    while c != bs.tree.NONE {
+        find_solid(t, c, dx, dy, mut out)
+        c = t.nodes[c.to_u64()].next
+    }
+}
+
 /// The boxes with `blur`, as x, y, width and height in logical pixels. Rounded corners go row by row.
 pub fn blurred(t: bs.tree.Tree) -> Vec<i32> {
     let out: Vec<i32> = []

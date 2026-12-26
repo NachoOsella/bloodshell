@@ -61,8 +61,11 @@ specs = set(re.findall(r'\b(?:field\w*|size)\([\w.\[\]]*spec, "(\w+)"', app)) - 
 stack = lua[lua.index("function toast_stack"):lua.index("local PLAIN")]
 declared = lua[lua.index("local function sync_windows"):lua.index("-- turns")]
 specs |= set(re.findall(r"\bspec\.(\w+)", stack + declared)) - {"index", "kind"} | {"anchor"}
-compare("windows.md", listed(read("docs/api/windows.md")), specs)
-compare("windows.md", set(sections("windows")) - {"Properties of all of them"}, {"window", "popup", "overlay", "toast_stack"})
+screen = read("engine/app/app.blood")
+screen = set(re.findall(r'\("(\w+)", ', screen[screen.index("pub fn monitors("):screen.index("pub fn App.output_id")]))
+compare("windows.md, monitors", listed(sections("windows")["monitors"]), screen)
+compare("windows.md", listed(read("docs/api/windows.md").replace(sections("windows")["monitors"], "")), specs)
+compare("windows.md", set(sections("windows")) - {"Properties of all of them"}, {"window", "popup", "overlay", "toast_stack", "monitors"})
 
 # ---------------------------------------------------------------- services
 def table(text):
