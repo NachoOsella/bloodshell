@@ -99,7 +99,7 @@ pub extern service Wl {
     fn surf_layer(spec: LayerSpec, namespace_name: [u8]) -> u32 = "bs_surf_layer";
     fn surf_layer_apply(id: u32, spec: LayerSpec) = "bs_surf_layer_apply";
     fn surf_popup(parent: u32, spec: PopupSpec) -> u32 = "bs_surf_popup";
-    fn surf_popup_move(id: u32, spec: PopupSpec) = "bs_surf_popup_move";
+    fn surf_popup_move(id: u32, spec: PopupSpec) -> i32 = "bs_surf_popup_move";
     fn surf_free(id: u32) = "bs_surf_free";
     fn surf_frame(id: u32) = "bs_surf_frame";
     fn surf_damage(id: u32, x: i32, y: i32, w: i32, h: i32) = "bs_surf_damage";
@@ -116,6 +116,7 @@ pub extern service Wl {
     fn grab_add(id: u32) = "bs_grab_add";
     fn grab_commit() = "bs_grab_commit";
     fn grab_end() = "bs_grab_end";
+    fn outside(layer: i32) = "bs_outside";
     fn capture(output: i32, path: [u8]) -> u32 = "bs_capture";
 }
 

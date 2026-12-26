@@ -1,0 +1,118 @@
+/// El protocolo de niri: un objeto JSON por renglón. Al conectarse manda todo, y después lo que cambia.
+namespace bs.niri
+
+priv struct Space { id: f64, idx: f64, name: str, monitor: str, active: bool, focused: bool, urgent: bool }
+priv struct Window { id: f64, title: str, app: str, space: f64, focused: bool }
+
+pub fn Niri.new() -> Niri { Niri {} }
+pub struct Niri {
+    priv spaces: Vec<Space> = []
+    priv windows: Vec<Window> = []
+}
+
+/// Los números de `convert` son de 32 bits, y acá los ids no paran de crecer.
+priv fn number(v: lua.Value, name: str) -> f64 {
+    if bs.convert.field(v, name) is .Some(x) { if x is .Num(n) { return n } }
+    0.0
+}
+
+priv fn window(v: lua.Value) -> Window {
+    Window { id: number(v, "id"), title: bs.convert.field_text(v, "title"), app: bs.convert.field_text(v, "app_id"), space: number(v, "workspace_id"), focused: bs.convert.field_true(v, "is_focused") }
+}
+
+/// Anota un renglón. Devuelve si cambió algo de lo que se publica.
+pub fn Niri.event(mut n: Niri, line: lua.Value) -> bool {
+    let .Table(entries) = line else { return false }
+    if entries.len() == 0 { return false }
+    let e = entries[0].value
+    let nil = lua.Value.Nil
+    match bs.convert.text(entries[0].key) {
+        "WorkspacesChanged" => {
+            n.spaces.clear()
+            for w in bs.value.items(bs.convert.field(e, "workspaces") ?? nil) {
+                n.spaces.push(Space {
+                    id: number(w, "id"), idx: number(w, "idx"), name: bs.convert.field_text(w, "name"), monitor: bs.convert.field_text(w, "output"),
+                    active: bs.convert.field_true(w, "is_active"), focused: bs.convert.field_true(w, "is_focused"), urgent: bs.convert.field_true(w, "is_urgent"),
+                })
+            }
+            n.spaces.sort_by { a, b => if a.monitor < b.monitor || a.monitor == b.monitor && a.idx < b.idx { .Less } else { .Greater } }
+        },
+        "WorkspaceActivated" => {
+            let id = number(e, "id")
+            let focused = bs.convert.field_true(e, "focused")
+            let monitor = ""
+            for s in n.spaces { if s.id == id { monitor = s.monitor.clone() } }
+            for s in mut n.spaces {
+                if s.monitor == monitor { s.active = s.id == id }
+                if focused { s.focused = s.id == id }
+            }
+        },
+        "WorkspaceUrgencyChanged" => for s in mut n.spaces { if s.id == number(e, "id") { s.urgent = bs.convert.field_true(e, "urgent") } },
+        "WindowsChanged" => {
+            n.windows.clear()
+            for w in bs.value.items(bs.convert.field(e, "windows") ?? nil) { n.windows.push(window(w)) }
+        },
+        "WindowOpenedOrChanged" => {
+            let w = window(bs.convert.field(e, "window") ?? nil)
+            n.windows.retain { x => x.id != w.id }
+            if w.focused { for x in mut n.windows { x.focused = false } }
+            n.windows.push(w)
+        },
+        "WindowClosed" => {
+            let id = number(e, "id")
+            n.windows.retain { x => x.id != id }
+        },
+        "WindowFocusChanged" => {
+            let id = number(e, "id")
+            for x in mut n.windows { x.focused = x.id == id }
+        },
+        _ => return false,
+    }
+    true
+}
+
+pub fn Niri.state(n: Niri) -> bs.wm.State {
+    let s = bs.wm.State {}
+    for w in n.windows {
+        if w.focused {
+            s.title = w.title.clone()
+            s.app = w.app.clone()
+        }
+    }
+    for x in n.spaces {
+        let count: u32 = 0
+        for w in n.windows { if w.space == x.id { count += 1 } }
+        // Los que no tienen nombre se muestran por su posición, como hace niri.
+        s.spaces.push(bs.wm.Space {
+            id: x.id, name: if x.name.len() > 0 { x.name.clone() } else { "${x.idx.to_i64()}" }, monitor: x.monitor.clone(),
+            focused: x.focused, visible: x.active, urgent: x.urgent, windows: count,
+        })
+    }
+    s
+}
+
+/// El pedido para ir a un escritorio: por id, o por posición o nombre si es un texto.
+pub fn focus(to: lua.Value) -> str {
+    let reference = if to is .Num(id) { "{\"Id\":${id.to_i64()}}" } else {
+        let name = bs.convert.text(to)
+        let index: Option<i64> = try std.num.parse_i64(name)
+        if index.is_some() { "{\"Index\":$name}" } else { "{\"Name\":\"${name.replace("\\", "\\\\").replace("\"", "\\\"")}\"}" }
+    }
+    "{\"Action\":{\"FocusWorkspace\":{\"reference\":$reference}}}\n"
+}
+
+test "los renglones de niri 26.04 arman los escritorios y la ventana activa" {
+    let n = Niri {}
+    for line in [
+        "{\"WorkspacesChanged\":{\"workspaces\":[{\"id\":7,\"idx\":2,\"name\":null,\"output\":\"DP-1\",\"is_urgent\":false,\"is_active\":false,\"is_focused\":false,\"active_window_id\":null},{\"id\":3,\"idx\":1,\"name\":\"casa\",\"output\":\"DP-1\",\"is_urgent\":false,\"is_active\":true,\"is_focused\":true,\"active_window_id\":2},{\"id\":4,\"idx\":1,\"name\":null,\"output\":\"HDMI-1\",\"is_urgent\":false,\"is_active\":true,\"is_focused\":false,\"active_window_id\":null}]}}",
+        "{\"WindowsChanged\":{\"windows\":[{\"id\":2,\"title\":\"Uno\",\"app_id\":\"foot\",\"pid\":1,\"workspace_id\":3,\"is_focused\":true,\"is_floating\":false,\"is_urgent\":false}]}}",
+        "{\"WorkspaceActivated\":{\"id\":7,\"focused\":true}}", "{\"WindowFocusChanged\":{\"id\":null}}", "{\"WorkspaceUrgencyChanged\":{\"id\":3,\"urgent\":true}}",
+    ] { assert n.event(bs.value.parse(line)) }
+    assert !n.event(bs.value.parse("{\"OverviewOpenedOrClosed\":{\"is_open\":false}}")) && !n.event(bs.value.parse("{\"Ok\":\"Handled\"}")) && !n.event(bs.value.parse("basura"))
+    let s = n.state()
+    assert s.spaces.len() == 3 && s.spaces[0].name == "casa" && s.spaces[1].name == "2" && s.title == ""
+    assert s.spaces[0].urgent && !s.spaces[0].visible && s.spaces[0].windows == 1
+    // Activar uno en un monitor no toca lo que se ve en el otro.
+    assert s.spaces[1].focused && s.spaces[1].visible && s.spaces[2].visible && !s.spaces[2].focused
+    assert focus(.Num(7.0)).contains("{\"Id\":7}") && focus(bs.value.s("2")).contains("{\"Index\":2}") && focus(bs.value.s("casa")).contains("{\"Name\":\"casa\"}")
+}

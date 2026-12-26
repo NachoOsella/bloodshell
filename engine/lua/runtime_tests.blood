@@ -81,3 +81,37 @@ test "un bucle infinito o un error en una vista no tumban a las demás" {
         assert rt.flush()?.trees.len() == 2
     }
 }
+
+test "una lista arma las filas donde está la elegida" {
+    provide { std.sys.Host } {
+        let rt = boot("s = state { at = 1, n = 100 }
+            window { name = 'w', view = function()
+                local all = {}
+                for i = 1, s.n do all[i] = i end
+                low, high = 1000, 0
+                return list { items = all, row = 10, h = 50, selected = s.at, render = function(i)
+                    low, high = math.min(low, i), math.max(high, i)
+                    return text { i }
+                end }
+            end }
+            function set(k, v) s[k] = v end")?
+        let _ = rt.flush()?
+        assert field(mut rt, "low")? == .Num(1.0)
+        // Entra por abajo: de la 56 a la 60, y una de más.
+        let _ = rt.call("set", [bs.value.s("at"), .Num(60.0)])?
+        let _ = rt.flush()?
+        assert field(mut rt, "low")? == .Num(56.0) && field(mut rt, "high")? == .Num(62.0)
+        let _ = rt.call("set", [bs.value.s("at"), .Num(58.0)])?
+        let _ = rt.flush()?
+        assert field(mut rt, "low")? == .Num(56.0)
+        let _ = rt.call("set", [bs.value.s("at"), .Num(3.0)])?
+        let _ = rt.flush()?
+        assert field(mut rt, "low")? == .Num(3.0)
+        // Al achicarse y volver a crecer queda arriba, como el desplazamiento del motor.
+        let _ = rt.call("set", [bs.value.s("n"), .Num(4.0)])?
+        let _ = rt.flush()?
+        let _ = rt.call("set", [bs.value.s("n"), .Num(100.0)])?
+        let _ = rt.flush()?
+        assert field(mut rt, "low")? == .Num(1.0)
+    }
+}
