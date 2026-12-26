@@ -24,7 +24,9 @@ pub fn App.show(mut a: App, spec: lua.Value) needs { bs.native.Wl } {
         w.want_h = fresh.want_h
         w.rebuild = true
         w.dirty = true
-        if w.surface != 0 && !w.popup { bs.native.Wl.surf_layer_apply(w.surface, layer_spec(a.outputs, w)) }
+        if w.app {
+            bs.native.Wl.surf_app_text(w.surface, 0, bs.convert.field_text(spec, "title"))
+        } else if w.surface != 0 && !w.popup { bs.native.Wl.surf_layer_apply(w.surface, layer_spec(a.outputs, w)) }
         return
     }
     if locks { return }
@@ -268,9 +270,14 @@ pub fn App.app_ask(mut a: App, e: lua.Value) needs { bs.native.Wl } {
 /// Tells Lua how the compositor left a normal window.
 pub fn App.app_configured(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let .Some(i) = a.windows.find_index({ w => w.app && w.surface == ev.id }) else { return }
+    a.windows[i].state = ev.c
+    a.tell_app(i)
+}
+pub fn App.tell_app(mut a: App, i: u64) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let w = a.windows[i]
+    if !w.app || w.w == 0 { return }
     let _ = a.call("__app", [bs.value.s(w.id), bs.value.obj([
-        ("focused", .Bool(ev.c & 1 != 0)), ("maximized", .Bool(ev.c & 2 != 0)), ("fullscreen", .Bool(ev.c & 4 != 0)),
+        ("focused", .Bool(w.state & 1 != 0)), ("maximized", .Bool(w.state & 2 != 0)), ("fullscreen", .Bool(w.state & 4 != 0)),
         ("width", .Num(w.w.to_f64())), ("height", .Num(w.h.to_f64())),
     ])])
 }

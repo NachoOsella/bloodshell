@@ -61,13 +61,26 @@ ipc.on("menu", "toggle", function(name) return "open: " .. (name or "none") end)
 | --- | --- |
 | `ipc.on(group, command, f)` | Called by `bloodshell ipc call menu toggle red`. Arguments arrive as text, and what it returns is printed. Used for the compositor's keyboard shortcuts. |
 
+## The session
+
+```lua
+local away = idle { after = 300, run = function(on) print(on and "nobody is there" or "somebody is back") end }
+shortcut { name = "launcher", description = "Opens the launcher", on_press = function() print("open") end }
+idle_inhibit(false)
+```
+
+| | |
+| --- | --- |
+| `idle { after, run }` | `run(true)` when nobody has touched the keyboard or the pointer for `after` seconds, and `run(false)` when somebody comes back. It returns something with `idle`, which a view can read, and `stop()`. A program that keeps the screen on, such as a video, also counts as somebody; with `ignore_inhibitors = true` it does not. |
+| `shortcut { name, on_press, on_release }` | A key that works from anywhere, without starting a process each time. Hyprland says which one: `bind = SUPER, R, global, bloodshell:launcher`, or `hl.dsp.global("bloodshell:launcher")` in Lua. `description` is what `hyprctl globalshortcuts` shows. Other compositors do not have this: bind the key to `bloodshell ipc`. |
+| `idle_inhibit(on)` | While it is `true`, the screen does not turn off or lock by itself. Needs an open window. |
+
 ## Everything else
 
 ```lua
 local w, h = image_size("/usr/share/pixmaps/debian-logo.png")
 print(env.HOME, w, h, json.decode('{ "a": [1, 2] }').a[1])
 capture("eDP-1", env.XDG_RUNTIME_DIR .. "/screenshot.ppm", function(ok) print(ok) end)
-idle_inhibit(false)
 ```
 
 | | |
@@ -76,5 +89,4 @@ idle_inhibit(false)
 | `json.decode(text)` | `nil` if it is malformed. |
 | `image_size(path)` | Width and height, or 0, 0. |
 | `capture(monitor, path, f)` | Saves what is shown on a monitor as PPM and reports with `f(ok)`. |
-| `idle_inhibit(on)` | While it is `true`, the screen does not turn off or lock by itself. Needs an open window. |
 | `require(module)` | Another file of the config: [how they are searched](../api.md). |

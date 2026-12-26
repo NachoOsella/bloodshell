@@ -22,6 +22,7 @@
 #include "gen/viewporter.h"
 #include "gen/ext-background-effect-v1.h"
 #include "gen/wlr-layer-shell-unstable-v1.h"
+#include "gen/keyboard-shortcuts-inhibit-unstable-v1.h"
 #include "gen/xdg-decoration-unstable-v1.h"
 #include "gen/xdg-output-unstable-v1.h"
 #include "gen/xdg-shell.h"
@@ -88,6 +89,7 @@ typedef struct {
     struct xdg_popup *popup;
     struct xdg_toplevel *top;
     struct zxdg_toplevel_decoration_v1 *border;
+    struct zwp_keyboard_shortcuts_inhibitor_v1 *shortcuts;
     int32_t state;  // of a normal window: 1 focused, 2 maximized, 4 full screen
     struct wp_viewport *viewport;
     struct wp_fractional_scale_v1 *frac;
@@ -109,6 +111,7 @@ static struct wl_keyboard *keyboard;
 static struct zwlr_layer_shell_v1 *layer_shell;
 static struct xdg_wm_base *wm_base;
 static struct zxdg_decoration_manager_v1 *border_mgr;
+static struct zwp_keyboard_shortcuts_inhibit_manager_v1 *shortcuts_mgr;
 static struct zxdg_output_manager_v1 *output_mgr;
 static struct wp_viewporter *viewporter;
 static struct wp_fractional_scale_manager_v1 *frac_mgr;
@@ -395,6 +398,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (IS(wl_shm)) shm = BIND(wl_shm, 1);
     else if (IS(zwlr_layer_shell_v1)) layer_shell = BIND(zwlr_layer_shell_v1, 4);
     else if (IS(xdg_wm_base)) { wm_base = BIND(xdg_wm_base, 3); xdg_wm_base_add_listener(wm_base, &wm_listener, NULL); }
+    else if (IS(zwp_keyboard_shortcuts_inhibit_manager_v1)) shortcuts_mgr = BIND(zwp_keyboard_shortcuts_inhibit_manager_v1, 1);
     else if (IS(zxdg_decoration_manager_v1)) border_mgr = BIND(zxdg_decoration_manager_v1, 1);
     else if (IS(zxdg_output_manager_v1) && v >= 3) { output_mgr = BIND(zxdg_output_manager_v1, 3); for (int i = 1; i < MAX_OUTPUTS; i++) watch_logical(&outputs[i]); }
     else if (IS(wp_viewporter)) viewporter = BIND(wp_viewporter, 1);
@@ -419,6 +423,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else {
         bs_capture_global(r, name, iface, v);
         bs_clipboard_global(r, name, iface, v);
+        bs_session_global(r, name, iface, v);
         bs_windows_global(r, name, iface, v);
     }
 }
@@ -707,6 +712,7 @@ void bs_surf_free(uint32_t id) {
     if (s->frac) wp_fractional_scale_v1_destroy(s->frac);
     if (s->viewport) wp_viewport_destroy(s->viewport);
     if (s->effect) ext_background_effect_surface_v1_destroy(s->effect);
+    if (s->shortcuts) zwp_keyboard_shortcuts_inhibitor_v1_destroy(s->shortcuts);
     if (s->popup) xdg_popup_destroy(s->popup);
     if (s->border) zxdg_toplevel_decoration_v1_destroy(s->border);
     if (s->top) xdg_toplevel_destroy(s->top);
@@ -757,6 +763,14 @@ void bs_surf_blur(uint32_t id, const int32_t *boxes, uint64_t n) {
     struct wl_region *r = region(boxes, n);
     ext_background_effect_surface_v1_set_blur_region(s->effect, r);
     wl_region_destroy(r);
+}
+// While this surface has the keyboard, the compositor's own shortcuts reach it like any other key.
+void bs_surf_shortcuts(uint32_t id, int32_t on) {
+    Surface *s = &surfaces[id];
+    if (!s->surf || !shortcuts_mgr || !seat || on == (s->shortcuts != NULL)) return;
+    if (on) { s->shortcuts = zwp_keyboard_shortcuts_inhibit_manager_v1_inhibit_shortcuts(shortcuts_mgr, s->surf, seat); return; }
+    zwp_keyboard_shortcuts_inhibitor_v1_destroy(s->shortcuts);
+    s->shortcuts = NULL;
 }
 // Only these boxes take clicks, from the next commit on.
 void bs_surf_input(uint32_t id, const int32_t *boxes, uint64_t n) {

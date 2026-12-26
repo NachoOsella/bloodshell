@@ -15,6 +15,7 @@ void bs_shared_event(uint32_t kind, uint32_t id, int32_t a);
 // Each layer looks at the protocols the compositor announces and keeps its own.
 void bs_capture_global(struct wl_registry *r, uint32_t name, const char *iface, uint32_t version);
 void bs_clipboard_global(struct wl_registry *r, uint32_t name, const char *iface, uint32_t version);
+void bs_session_global(struct wl_registry *r, uint32_t name, const char *iface, uint32_t version);
 void bs_windows_global(struct wl_registry *r, uint32_t name, const char *iface, uint32_t version);
 enum {
     EV_CLIPBOARD = 17,  // a=1 if the copied data has text
@@ -23,5 +24,7 @@ enum {
     EV_CAPTURE,         // id=request, a=1 if it was saved
     EV_WINDOWS,         // some window that is not ours changed
     EV_LOCK,            // a=1 the session was locked, 0 the compositor refused or ended the lock
+    EV_IDLE,            // id=function, a=1 nobody touches anything, 0 somebody came back
+    EV_SHORTCUT,        // id=function, a=1 pressed, 0 released
 };
 #endif

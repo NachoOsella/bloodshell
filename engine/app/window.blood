@@ -27,6 +27,8 @@ pub struct Window {
     pub popup: bool = false
     /// A normal window, like the ones of any program.
     pub app: bool = false
+    /// Of a normal window: 1 focused, 2 maximized, 4 full screen.
+    pub state: i32 = 0
     /// Sizes the config asked for, or `bs.tree.AUTO` if they come from the content.
     pub want_w: f32 = bs.tree.AUTO
     pub want_h: f32 = bs.tree.AUTO

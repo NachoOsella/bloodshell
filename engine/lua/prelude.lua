@@ -83,6 +83,19 @@ local function handler(f)
   return id
 end
 
+-- One that belongs to no view: it lasts until `release`.
+local function outside(f)
+  local before = owner
+  owner = nil
+  local id = f and handler(f) or 0
+  owner = before
+  return id
+end
+
+local function release(...)
+  for _, id in ipairs { ... } do if id ~= 0 then handlers[id] = nil end end
+end
+
 local function execute(o, ...)
   forget(o)
   o.used = 0
@@ -777,15 +790,12 @@ function Timer:stop()
 end
 function timer(a, f)
   local spec = type(a) == "table" and a or { after = a, run = f }
-  local before = owner
-  owner = nil
   local t = setmetatable({}, Timer)
   local again = spec.every ~= nil
-  t.id = handler(function()
+  t.id = outside(function()
     if not again then handlers[t.id] = nil; t.id = nil end
     spec.run()
   end)
-  owner = before
   effect { op = "timer", id = t.id, ms = spec.every or spec.after, again = again }
   return t
 end
@@ -804,15 +814,12 @@ function Tween:stop()
 end
 function animate(spec)
   local from, to = spec.from or 0, spec.to or 1
-  local before = owner
-  owner = nil
   local t = setmetatable({}, Tween)
-  t.id = handler(function(k, over)
+  t.id = outside(function(k, over)
     if over then handlers[t.id] = nil; t.id = nil end
     spec.step(from + (to - from) * k)
     if over and spec.done then spec.done() end
   end)
-  owner = before
   effect { op = "animate", id = t.id, ms = spec.ms or 200, ease = spec.ease }
   return t
 end
@@ -837,19 +844,6 @@ end
 ---------------------------------------------------------------- processes and files
 
 local next_job = 1
-local function outside(f)
-  local before = owner
-  owner = nil
-  local id = f and handler(f) or 0
-  owner = before
-  return id
-end
-
--- A function that is used until `done` says no: after that its number is released.
-local function release(...)
-  for _, id in ipairs { ... } do if id ~= 0 then handlers[id] = nil end end
-end
-
 function __once(f)
   local id
   id = outside(function(...) release(id); f(...) end)
@@ -884,6 +878,33 @@ function exec(cmd, f)
   if f then return spawn { cmd = cmd, on_exit = f } end
   effect { op = "spawn", id = next_job, cmd = cmd }
   next_job = next_job + 1
+end
+
+-- idle { after = 300, run = f(idle) }: `run` hears when nobody has touched anything for that many seconds, and
+-- when somebody comes back. It returns `self.idle`, which a view can read, and `self:stop()`.
+function idle(spec)
+  local now = state { idle = false }
+  local id = outside(function(on)
+    now.idle = on
+    if spec.run then spec.run(on) end
+  end)
+  effect { op = "idle", id = id, after = spec.after, own = spec.ignore_inhibitors and true or false }
+  local function stop()
+    if not id then return end
+    effect { op = "idle_stop", id = id }
+    release(id)
+    id, now.idle = nil, false
+  end
+  return setmetatable({}, { __index = function(_, k) if k == "idle" then return now.idle elseif k == "stop" then return stop end end })
+end
+
+-- shortcut { name, description, on_press, on_release }: a key that works from anywhere. It is Hyprland that says
+-- which one, with the `global` dispatcher and "bloodshell:name".
+function shortcut(spec)
+  effect { op = "shortcut", name = spec.name, description = spec.description or spec.name, id = outside(function(down)
+    local f = down and spec.on_press or not down and spec.on_release
+    if f then f() end
+  end) }
 end
 
 -- capture("eDP-1", "/path.ppm", f(ok)): saves what is shown on that monitor.

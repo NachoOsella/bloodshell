@@ -32,6 +32,7 @@ window {
 | `reserve` | `true` reserves its height, or its width if the bar is vertical, so windows do not cover it. A number reserves that amount. |
 | `layer` | `background`, `bottom`, `top` (the usual one) or `overlay`. |
 | `keyboard` | `none` (the usual one), `on_demand` or `exclusive`. |
+| `inhibit_shortcuts` | `true`: while it has the keyboard, the compositor's own shortcuts reach `on_key` instead of doing their thing. For a window that asks for a new key binding. |
 | `on_key` | `function(key, text)`: `"a"`, `"Escape"`, `"Return"`, `"ctrl+n"`, `"shift+Tab"`. It does not receive what an `input` edits. |
 | `click_through` | `true`: clicks pass through to what is behind. `"background"`: only where nothing is drawn, so one full-screen window can hold several loose pieces. |
 | `namespace` | The name the compositor's rules see it by. Otherwise, `bloodshell`. |

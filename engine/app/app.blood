@@ -51,6 +51,8 @@ pub struct App {
     stepped: u64
     /// Requested captures: their number and the function that waits for the result.
     captures: Vec<(u32, u32)>
+    /// Surfaces that get the compositor's own shortcuts too.
+    deaf: Vec<u32>
     /// The config asked that the screen not turn off.
     awake: bool
     /// The compositor asked for a frame since the last turn.
@@ -192,6 +194,19 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
             for o in a.outputs { if o.name == name { job = bs.native.Wl.capture(o.id.to_i32(), bs.convert.field_text(e, "path")) } }
             if job != 0 { a.captures.push((job, handler)) } else { a.dispatch(handler, [.Bool(false)]) }
         },
+        "idle" => {
+            let ms = (std.num.max(bs.convert.field_num(e, "after", 0.0), 0.1).to_f64() * 1000.0).to_u32()
+            if bs.native.Wl.idle_add(id, ms, if bs.convert.field_true(e, "own") { 1 } else { 0 }) != 0 { log("idle: the compositor does not say when nobody is there") }
+        },
+        "idle_stop" => bs.native.Wl.idle_remove(id),
+        "shortcut" => {
+            let name = bs.convert.field_text(e, "name")
+            match bs.native.Wl.shortcut_add(id, name, bs.convert.field_text(e, "description")) {
+                0 => {},
+                -1 => log("shortcut `$name`: only Hyprland has these; elsewhere bind the key to `bloodshell ipc`"),
+                _ => a.report("there are two shortcuts called `$name`"),
+            }
+        },
         "idle_inhibit" => {
             a.awake = bs.convert.field_true(e, "on")
             a.keep_awake()
@@ -291,6 +306,8 @@ priv fn App.reload(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Cloc
     a.procs.orphan()
     a.timers.clear()
     a.awake = false
+    a.captures.clear()
+    bs.native.Wl.session_clear()
     a.tweens.clear()
     for w in a.watched { a.files.remove(w.0) }
     a.watched.clear()
@@ -309,6 +326,7 @@ priv fn App.reload(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Cloc
         if !a.wants(turn, name) { a.hub.set(mut a.poll, name, false, mut a.news) }
     }
     a.keep_awake()
+    for i in 0..a.windows.len() { a.tell_app(i) }
     log("config reloaded")
 }
 
@@ -388,6 +406,7 @@ priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, bs.nati
             for c in a.captures.clone() { if c.0 == id { a.dispatch(c.1, [.Bool(ev.a != 0)]) } }
             a.captures.retain { c => c.0 != id }
         },
+        bs.native.EV_IDLE | bs.native.EV_SHORTCUT => a.dispatch(ev.id, [.Bool(ev.a != 0)]),
         bs.native.EV_GRAB_CLEARED => for s in a.grabbed.clone() { a.closed_popup(s) },
         _ => a.hub.event(mut a.poll, ev, mut a.news),
     }
@@ -502,7 +521,7 @@ pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, 
     let a = App {
         rt: bs.runtime.Runtime.new("monospace")?, config, poll, ipc, fonts: bs.text.Cache.new(), windows: [], outputs: [],
         pictures: bs.pictures.Pictures.new(), hub: bs.hub.Hub.new(), procs: bs.procs.Procs.new(), files: bs.files.Files.new(), news: bs.value.News.new(),
-        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, gone: [],
+        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, gone: [],
     }
     // A broken config at startup does not close the program: it shows the error and waits for a fix.
     a.rt = start(a.config) catch { e => {

@@ -37,6 +37,8 @@ pub const EV_CLIPBOARD_LOST: u32 = 19
 pub const EV_CAPTURE: u32 = 20
 pub const EV_WINDOWS: u32 = 21
 pub const EV_LOCK: u32 = 22
+pub const EV_IDLE: u32 = 23
+pub const EV_SHORTCUT: u32 = 24
 
 @repr(C)
 @derive(Copy)
@@ -119,8 +121,13 @@ pub extern service Wl {
     fn surf_opaque(id: u32, w: i32, h: i32) = "bs_surf_opaque";
     fn surf_blur(id: u32, boxes: [i32]) = "bs_surf_blur";
     fn surf_input(id: u32, boxes: [i32]) = "bs_surf_input";
+    fn surf_shortcuts(id: u32, on: i32) = "bs_surf_shortcuts";
     fn surf_commit(id: u32, buffer: u32) = "bs_surf_commit";
     fn surf_inhibit(id: u32, on: i32) = "bs_surf_inhibit";
+    fn idle_add(id: u32, ms: u32, own: i32) -> i32 = "bs_idle_add";
+    fn idle_remove(id: u32) = "bs_idle_remove";
+    fn shortcut_add(id: u32, name: [u8], about: [u8]) -> i32 = "bs_shortcut_add";
+    fn session_clear() = "bs_session_clear";
     fn buf_new(w: i32, h: i32) -> u32 = "bs_buf_new";
     fn buf_busy(id: u32) -> i32 = "bs_buf_busy";
     fn buf_free(id: u32) = "bs_buf_free";
