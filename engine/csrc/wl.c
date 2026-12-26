@@ -457,11 +457,13 @@ uint32_t bs_surf_popup(uint32_t parent, const PopupSpec *p) {
     wl_surface_commit(s->surf);
     return id;
 }
-void bs_surf_popup_move(uint32_t id, const PopupSpec *p) {
-    if (!surfaces[id].popup || xdg_popup_get_version(surfaces[id].popup) < 3) return;
+// 0 si el compositor no sabe mover un popup abierto (Sway 1.9): hay que cerrarlo y abrir otro.
+int bs_surf_popup_move(uint32_t id, const PopupSpec *p) {
+    if (!surfaces[id].popup || xdg_popup_get_version(surfaces[id].popup) < 3) return 0;
     struct xdg_positioner *q = positioner(p);
     xdg_popup_reposition(surfaces[id].popup, q, 0);
     xdg_positioner_destroy(q);
+    return 1;
 }
 
 void bs_surf_free(uint32_t id) {

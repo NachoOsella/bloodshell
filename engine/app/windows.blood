@@ -132,8 +132,13 @@ pub fn App.arrange(mut a: App, now_ms: f64) needs { bs.native.Wl, bs.native.Type
                 if a.awake { a.keep_awake() }
             },
             .Resize => if a.windows[i].popup {
-                let .Some((_, spec)) = a.popup_spec(a.windows[i]) else { continue }
-                bs.native.Wl.surf_popup_move(a.windows[i].surface, spec)
+                let .Some((parent, spec)) = a.popup_spec(a.windows[i]) else { continue }
+                if bs.native.Wl.surf_popup_move(a.windows[i].surface, spec) == 0 {
+                    let old = a.windows[i].surface
+                    a.windows[i].detach()
+                    a.windows[i].surface = bs.native.Wl.surf_popup(parent, spec)
+                    bs.native.Wl.surf_free(old)
+                }
             } else {
                 bs.native.Wl.surf_layer_apply(a.windows[i].surface, layer_spec(a.outputs, a.windows[i]))
             },

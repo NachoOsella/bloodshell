@@ -119,6 +119,17 @@ pub fn Window.release(mut w: Window) needs { bs.native.Wl } {
     w.items = []
 }
 
+/// Deja la superficie que tenía: la próxima empieza de cero.
+pub fn Window.detach(mut w: Window) needs { bs.native.Wl } {
+    w.release()
+    w.surface = 0
+    w.w = 0
+    w.h = 0
+    w.waiting = false
+    w.resizing = false
+    w.dirty = true
+}
+
 /// Suma las imágenes que esta ventana tiene en pantalla.
 pub fn Window.uses(w: Window, mut out: Vec<u64>) { for it in w.items { if it.image != 0 { out.push(it.image) } } }
 

@@ -1,6 +1,6 @@
 -- Una ventana de cada tipo, para abrirlas y cerrarlas por IPC.
 defaults { font = "monospace", size = 14, color = "#d4be98" }
-local ui = state { popup = false, overlay = false, toasts = {}, tween = 0 }
+local ui = state { popup = false, overlay = false, toasts = {}, tween = 0, extra = 0 }
 local n = 0
 
 window {
@@ -17,7 +17,8 @@ popup {
     return col { bg = "#1d2021", border = "#3c3836", radius = 3, pad = 10, gap = 8, animate = 120, enter = { opacity = 0, y = -6 }, exit = { opacity = 0, y = -6 },
       text { "Un menú con ícono 🔔 y texto 🎉" }, input { placeholder = "escribí" },
       row { wrap = true, gap = 6, button { text = "Responder", bg = "#333e34", pad = 6 }, button { text = "Marcar como leído", bg = "#32302f", pad = 6 }, button { text = "Archivar", bg = "#32302f", pad = 6 } },
-      meter { value = ui.tween, color = "#a9b665", track = "#3c3836" } }
+      meter { value = ui.tween, color = "#a9b665", track = "#3c3836" },
+      ui.extra > 0 and row { key = "extra", h = ui.extra, bg = "#32302f" } or nil }
   end,
 }
 overlay {
@@ -41,6 +42,7 @@ toast_stack {
 }
 
 ipc.on("t", "popup", function() ui.popup = not ui.popup end)
+ipc.on("t", "extra", function(h) ui.extra = tonumber(h) end)
 ipc.on("t", "close", function() ui.popup = false end)
 ipc.on("t", "overlay", function() ui.overlay = not ui.overlay end)
 ipc.on("t", "toast", function(ms)
