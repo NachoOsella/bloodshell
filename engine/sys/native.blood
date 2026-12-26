@@ -106,6 +106,7 @@ pub extern service Wl {
     fn surf_damage(id: u32, x: i32, y: i32, w: i32, h: i32) = "bs_surf_damage";
     fn surf_dest(id: u32, w: i32, h: i32) = "bs_surf_dest";
     fn surf_opaque(id: u32, w: i32, h: i32) = "bs_surf_opaque";
+    fn surf_blur(id: u32, boxes: [i32]) = "bs_surf_blur";
     fn surf_commit(id: u32, buffer: u32) = "bs_surf_commit";
     fn surf_inhibit(id: u32, on: i32) = "bs_surf_inhibit";
     fn buf_new(w: i32, h: i32) -> u32 = "bs_buf_new";
