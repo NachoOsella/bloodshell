@@ -1,13 +1,13 @@
 # Servicios de D-Bus
 
 Siguen las reglas de [los demás servicios](../api.md#servicios): arrancan cuando alguien los lee, se
-detienen cuando nadie los usa y nunca consultan cada tanto. Hay una sola
+detienen cuando nadie los usa y nunca consultan cada tanto (salvo el tráfico, que se mide). Hay una sola
 conexión por bus. Si el bus se cae o manda algo mal formado, se cierra esa conexión, los campos vuelven
 a su valor vacío y se reintenta a 1, 2, 4… hasta 60 segundos.
 
 Los buses salen de `DBUS_SESSION_BUS_ADDRESS` y `DBUS_SYSTEM_BUS_ADDRESS`. Para probar sin tocar los
 propios alcanza con apuntarlas a otro bus. Todos los servicios con evento `"error"` pasan un texto para
-mostrar: `power.on("error", function(mensaje) ... end)`.
+mostrar: `network.on("error", function(mensaje) ... end)`.
 
 ## battery (UPower)
 
@@ -25,6 +25,25 @@ mostrar: `power.on("error", function(mensaje) ... end)`.
 
 Campos `available`, `profile` y `profiles` (lista de nombres). `power.set_profile(nombre)`. Evento
 `"error"`. Usa el nombre nuevo del servicio y, si no está, `net.hadess.PowerProfiles`.
+
+## network (iwd y el kernel)
+
+| Campo | Qué es |
+| --- | --- |
+| `available`, `enabled` | Hay placa Wi-Fi, y está prendida |
+| `wifi_connected`, `wired_connected`, `ssid`, `strength` | La fuerza va de 0 a 1 (-100 a -50 dBm) |
+| `state` | El estado de iwd: `connected`, `connecting`, `roaming`, `disconnected`... |
+| `interface`, `address` | Interfaz en uso (el cable primero) y su IPv4 |
+| `networks` | `path`, `name`, `type` (`psk`, `open`, `8021x`), `known`, `connected`, `strength`; de más a menos señal |
+| `busy`, `scanning` | Hay un pedido en curso; está buscando |
+| `down`, `up`, `down_history`, `up_history`, `gateway` | Bits por segundo de la interfaz por la que se sale, y las últimas 30 muestras |
+
+`set_enabled(b)`, `scan()`, `connect(path, contraseña)`, `disconnect()`, `forget(path)`. Va un pedido por
+vez: otro mientras tanto da `"error"`. La contraseña se le entrega solo a iwd, solo para esa red, y se
+olvida al terminar el pedido. Las redes `8021x` hay que darlas de alta en iwd.
+
+El tráfico se lee cada 2 segundos y solo mientras se muestra. Para dejarlo siempre prendido,
+`network.keep("traffic")`; `network.keep()` no lo incluye.
 
 ## bluetooth (BlueZ)
 

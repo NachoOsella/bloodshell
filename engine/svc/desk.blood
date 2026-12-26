@@ -11,17 +11,18 @@ pub struct Desk {
     priv media: bs.media.Media
     priv notes: bs.notes.Notes
     priv bluetooth: bs.bluetooth.Bluetooth
+    priv network: bs.network.Network
 }
 
 pub fn Desk.new() -> Desk {
     Desk {
         system: bs.dbus.Bus.new(.SystemBus), session: bs.dbus.Bus.new(.SessionBus), on: [],
         battery: bs.battery.Battery.new(), power: bs.power.Power.new(), media: bs.media.Media.new(), notes: bs.notes.Notes.new(),
-        bluetooth: bs.bluetooth.Bluetooth.new(),
+        bluetooth: bs.bluetooth.Bluetooth.new(), network: bs.network.Network.new(),
     }
 }
 
-priv const SYSTEM: [str; 3] = ["battery", "power", "bluetooth"]
+priv const SYSTEM: [str; 4] = ["battery", "power", "bluetooth", "network"]
 priv const SESSION: [str; 2] = ["media", "notifications"]
 
 priv fn on_system(name: str) -> bool {
@@ -34,12 +35,13 @@ pub fn owns(name: str) -> bool {
     false
 }
 
-pub fn Desk.set(mut d: Desk, mut l: bs.poll.Loop, name: str, on: bool, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env } {
+pub fn Desk.set(mut d: Desk, mut l: bs.poll.Loop, name: str, on: bool, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     let was = d.on.contains(name)
     if on && was { return d.publish(name, mut news) }
     if on == was { return }
     if on {
         d.on.push(name.clone())
+        if name == "network" { d.network.start(mut l, mut news) }
         if on_system(name) { d.system.open(mut l) } else { d.session.open(mut l) }
         d.up(mut l, name)
         return
@@ -62,6 +64,7 @@ priv fn Desk.up(mut d: Desk, mut l: bs.poll.Loop, name: str) needs { bs.native.S
         "media" => d.media.up(mut d.session, mut l),
         "notifications" => d.notes.up(mut d.session, mut l),
         "bluetooth" => d.bluetooth.up(mut d.system, mut l),
+        "network" => d.network.up(mut d.system, mut l),
         _ => {},
     }
 }
@@ -84,6 +87,7 @@ priv fn Desk.lost(mut d: Desk, name: str, mut news: bs.value.News) needs { bs.na
         "media" => d.media.reset(),
         "notifications" => d.notes.lost(),
         "bluetooth" => d.bluetooth.reset(),
+        "network" => d.network.reset(),
         _ => {},
     }
     d.publish(name, mut news)
@@ -95,6 +99,7 @@ priv fn Desk.publish(d: Desk, name: str, mut news: bs.value.News) needs { bs.nat
         "media" => d.media.publish(mut news),
         "notifications" => d.notes.publish(mut news),
         "bluetooth" => d.bluetooth.publish(mut news),
+        "network" => d.network.publish(mut news),
         _ => {},
     }
 }
@@ -122,6 +127,7 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
                 .Power => d.power.reply(mut d.system, mut l, ask, g.msg, mut news),
                 .Media => d.media.reply(mut d.session, mut l, ask, g.msg, mut news),
                 .Bluetooth => d.bluetooth.reply(ask, g.msg, mut news),
+                .Network => d.network.reply(mut d.system, mut l, ask, g.msg, mut news),
                 _ => {},
             }
             continue
@@ -138,16 +144,21 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
                 "media" => d.media.signal(mut d.session, mut l, g.msg, mut news),
                 "notifications" => d.notes.signal(g.msg, mut news),
                 "bluetooth" => d.bluetooth.signal(mut d.system, mut l, g.msg, mut news),
+                "network" => d.network.signal(mut d.system, mut l, g.msg, mut news),
                 _ => {},
             }
         }
     }
 }
 
+/// El kernel avisó que cambió la red.
+pub fn Desk.links(mut d: Desk, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Fs } { d.network.changed(mut news) }
+
 /// Otro programa nos pide algo.
 priv fn Desk.method(mut d: Desk, mut l: bs.poll.Loop, system: bool, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     if m.member == "Ping" && m.iface == "org.freedesktop.DBus.Peer" { return if system { d.system.reply(mut l, m, []) } else { d.session.reply(mut l, m, []) } }
     if !system && d.on.contains("notifications") && d.notes.method(mut d.session, mut l, m, mut news) { return }
+    if system && d.on.contains("network") && d.network.method(mut d.system, mut l, m) { return }
     let why = "bloodshell no tiene ${m.iface}.${m.member} en ${m.path}"
     if system { d.system.refuse(mut l, m, UNKNOWN, why) } else { d.session.refuse(mut l, m, UNKNOWN, why) }
 }
@@ -159,6 +170,7 @@ pub fn Desk.call(mut d: Desk, mut l: bs.poll.Loop, service: str, method: str, ar
         "media" => d.media.call(mut d.session, mut l, method, args, mut news),
         "notifications" => d.notes.call(mut d.session, mut l, method, args, mut news),
         "bluetooth" => d.bluetooth.call(mut d.system, mut l, method, args, mut news),
+        "network" => d.network.call(mut d.system, mut l, method, args, mut news),
         _ => {},
     }
 }

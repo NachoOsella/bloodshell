@@ -795,3 +795,22 @@ end
 notifications = service("notifications", { "dismiss", "expire", "invoke" }, { available = false, list = {} })
 bluetooth = service("bluetooth", { "set_enabled", "scan", "connect", "disconnect", "pair", "forget" },
   { available = false, enabled = false, discovering = false, devices = {} })
+
+-- El tráfico se mide cada 2 segundos: es un servicio aparte para que solo corra si alguien lo muestra.
+local TRAFFIC = { down = 0, up = 0, down_history = {}, up_history = {}, gateway = "" }
+local traffic = service("traffic", nil, TRAFFIC)
+do
+  local link = service("network", { "set_enabled", "scan", "connect", "disconnect", "forget" },
+    { available = false, enabled = false, wifi_connected = false, wired_connected = false, ssid = "", strength = 0, interface = "",
+      address = "", networks = {}, busy = false, scanning = false, state = "" })
+  local keep = link.keep
+  -- keep("traffic") deja andando también la medición.
+  function methods_of.network.keep(what)
+    keep()
+    if what == "traffic" then traffic.keep() end
+  end
+  network = setmetatable({}, {
+    __index = function(_, k) return (TRAFFIC[k] ~= nil and traffic or link)[k] end,
+    __newindex = getmetatable(link).__newindex,
+  })
+end

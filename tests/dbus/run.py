@@ -183,6 +183,38 @@ def test_bluetooth():
     field("apagado", "bluetooth", "enabled", False)
 
 
+def test_network():
+    fake("start_iwd()")
+    nets = field("redes por señal", "network", "networks", lambda v: [n["name"] for n in v] == ["casa", "cafe"])
+    check("señal", lambda: [round(n["strength"], 2) for n in nets], [0.9, 0.2])
+    home = nets[0]["path"]
+    ipc("call", "network", "connect", home, "clave secreta")
+    field("conectado", "network", "ssid", "casa")
+    field("termina el pedido", "network", "busy", False)
+    check("el agente vive lo justo", lambda: fake("calls[-3:]"), "['agente anotado', ('contraseña', 'clave secreta'), 'agente borrado']")
+    field("quedó conocida", "network", "networks", lambda v: v[0]["known"] and v[0]["connected"])
+    ipc("call", "network", "disconnect")
+    field("desconectado", "network", "wifi_connected", False)
+    field("sin pedidos", "network", "busy", False)
+    ipc("events")
+    fake("asked = dbus.ObjectPath('/otra')")
+    ipc("call", "network", "connect", home, "clave secreta")
+    ipc("call", "network", "scan")
+    errors = []
+    check("errores", lambda: errors.extend(e[2] for e in json.loads(ipc("events"))) or sorted(errors), ["A Wi-Fi operation is already in progress", "Operation aborted"])
+    check("no entrega la clave de otra red", lambda: fake("calls[-2]"), "('agente', 'net.connman.iwd.Agent.Error.Canceled')")
+    ipc("call", "network", "scan")
+    field("buscando", "network", "scanning", True)
+    field("terminó de buscar", "network", "busy", False)
+    ipc("call", "network", "forget", home)
+    check("olvida", lambda: "Forget" in fake("calls"), True)
+    field("sin pedidos", "network", "busy", False)
+    ipc("call", "network", "set_enabled", "?false")
+    field("apagado", "network", "enabled", False)
+    if get("network", "gateway"):
+        field("mide el tráfico", "network", "down_history", lambda v: len(v) > 0, seconds=6)
+
+
 def rubbish(path):
     """Un bus falso que saluda bien y después manda basura, mensajes cortados o se calla."""
     if os.path.exists(path):
@@ -233,7 +265,7 @@ def start_fakes():
     fakes.stdout.readline()
 
 
-TESTS = [test_battery, test_power, test_media, test_notifications, test_bluetooth, test_restart]
+TESTS = [test_battery, test_power, test_media, test_notifications, test_bluetooth, test_network, test_restart]
 
 try:
     os.environ["DBUS_SYSTEM_BUS_ADDRESS"], system_daemon = bus("system")

@@ -7,29 +7,32 @@ pub struct Hub {
     priv clock: bs.clock.Clock
     priv hypr: bs.hypr.Hypr
     priv desk: bs.desk.Desk
+    priv traffic: bs.links.Traffic
 }
 
-pub fn Hub.new() -> Hub { Hub { on: [], clock: bs.clock.Clock.new(), hypr: bs.hypr.Hypr.new(), desk: bs.desk.Desk.new() } }
+pub fn Hub.new() -> Hub { Hub { on: [], clock: bs.clock.Clock.new(), hypr: bs.hypr.Hypr.new(), desk: bs.desk.Desk.new(), traffic: bs.links.Traffic.new() } }
 pub fn Hub.running(h: Hub) -> [str] { h.on }
 
 /// Prende o apaga un servicio. Prender uno que ya corre vuelve a publicar lo que sabe.
-pub fn Hub.set(mut h: Hub, mut l: bs.poll.Loop, name: str, on: bool, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env } {
+pub fn Hub.set(mut h: Hub, mut l: bs.poll.Loop, name: str, on: bool, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     let was = h.on.contains(name)
     if on && !was { h.on.push(name.clone()) }
     if !on { h.on.retain { x => x != name } }
     match name {
         "minute" | "second" => h.clock.set(mut l, name, on, mut news),
         "hypr" => if on { h.hypr.start(mut l, mut news) } else { h.hypr.stop(mut l) },
+        "traffic" => if on && was { h.traffic.publish(mut news) } else { h.traffic.set(on, mut news) },
         _ => if bs.desk.owns(name) { h.desk.set(mut l, name, on, mut news) },
     }
 }
 
 /// Atiende un descriptor. Devuelve `false` si no es de ningún servicio.
-pub fn Hub.ready(mut h: Hub, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: bs.value.News) -> bool needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env } {
+pub fn Hub.ready(mut h: Hub, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: bs.value.News) -> bool needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     match w.owner {
         .Clock => h.clock.ready(mut news),
         .Hypr | .HyprAsk => h.hypr.ready(mut l, w, mut news),
         .SystemBus | .SessionBus => h.desk.ready(mut l, w.owner, mut news),
+        .Links => h.desk.links(mut news),
         _ => return false,
     }
     true
@@ -48,11 +51,16 @@ pub fn Hub.call(mut h: Hub, mut l: bs.poll.Loop, service: str, method: str, args
 pub fn Hub.snapshot(mut h: Hub, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Clock } {
     if h.on.contains("hypr") { h.hypr.snapshot(mut news) }
     h.desk.snapshot(mut news)
+    if h.on.contains("traffic") { h.traffic.publish(mut news) }
     if h.on.contains("minute") || h.on.contains("second") { h.clock.publish(mut news) }
 }
 
 /// Cuándo hay que llamar a `tick` aunque no llegue nada: un pedido que vence o una reconexión.
-pub fn Hub.deadline(h: Hub) -> Option<u64> { h.desk.deadline() }
-pub fn Hub.tick(mut h: Hub, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env } {
+pub fn Hub.deadline(h: Hub) -> Option<u64> {
+    let first = std.num.min(h.desk.deadline() ?? std.u64.MAX, h.traffic.deadline() ?? std.u64.MAX)
+    if first == std.u64.MAX { .None } else { .Some(first) }
+}
+pub fn Hub.tick(mut h: Hub, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     h.desk.tick(mut l, mut news)
+    if (h.traffic.deadline() ?? std.u64.MAX) <= std.sys.Clock.now() { h.traffic.tick(mut news) }
 }

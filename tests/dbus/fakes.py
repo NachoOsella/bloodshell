@@ -199,6 +199,87 @@ def start_bluez():
     system.request_name(BZ)
 
 
+# ------------------------------------------------------------------ iwd
+IW = "net.connman.iwd"
+
+
+class Station(Obj):
+    order = [("/net/connman/iwd/0/3/casa", -5500), ("/net/connman/iwd/0/3/cafe", -9000)]
+
+    @dbus.service.method(IW + ".Station", out_signature="a(on)")
+    def GetOrderedNetworks(self):
+        return dbus.Array([(dbus.ObjectPath(p), dbus.Int16(s)) for p, s in self.order], signature="(on)")
+
+    @dbus.service.method(IW + ".Station", async_callbacks=("ok", "bad"))
+    def Scan(self, ok, bad):
+        self.put(IW + ".Station", "Scanning", True)
+
+        def later():
+            self.put(IW + ".Station", "Scanning", False)
+            ok()
+        GLib.timeout_add(200, later)
+
+    @dbus.service.method(IW + ".Station")
+    def Disconnect(self):
+        del self.faces[IW + ".Station"]["ConnectedNetwork"]
+        self.PropertiesChanged(IW + ".Station", sv({"State": "disconnected"}), ["ConnectedNetwork"])
+
+
+class Net(Obj):
+    @dbus.service.method(IW + ".Network", async_callbacks=("ok", "bad"))
+    def Connect(self, ok, bad):
+        def failed(e):
+            calls.append(("agente", e.get_dbus_name()))
+            GLib.timeout_add(300, lambda: bad(dbus.DBusException("Operation aborted", name=IW + ".Aborted")))
+
+        def got(password):
+            calls.append(("contraseña", str(password)))
+            self.put(IW + ".Network", "KnownNetwork", dbus.ObjectPath("/net/connman/iwd/known"))
+            station.put(IW + ".Station", "ConnectedNetwork", dbus.ObjectPath(self.path))
+            station.put(IW + ".Station", "State", "connected")
+            ok()
+        if not agent:
+            return bad(dbus.DBusException("No Agent registered", name=IW + ".NoAgent"))
+        system.call_async(agent[0], agent[1], IW + ".Agent", "RequestPassphrase", "o", (asked or self.path,), got, failed)
+
+
+class Agents(dbus.service.Object):
+    @dbus.service.method(IW + ".AgentManager", in_signature="o", sender_keyword="who")
+    def RegisterAgent(self, path, who):
+        global agent
+        agent = (who, path)
+        calls.append("agente anotado")
+
+    @dbus.service.method(IW + ".AgentManager", in_signature="o")
+    def UnregisterAgent(self, path):
+        global agent
+        agent = None
+        calls.append("agente borrado")
+
+
+class Known(Obj):
+    @dbus.service.method(IW + ".KnownNetwork")
+    def Forget(self):
+        calls.append("Forget")
+
+
+agent = asked = None
+
+
+def start_iwd():
+    global iwd, station
+    # BlueZ e iwd publican sus objetos en "/": cada uno va por su conexión.
+    global system
+    system = dbus.bus.BusConnection(os.environ["DBUS_SYSTEM_BUS_ADDRESS"])
+    iwd = Manager(system)
+    Agents(system, "/net/connman/iwd")
+    station = Station(system, "/net/connman/iwd/0/3", {IW + ".Device": {"Name": "wlan9", "Powered": True, "Mode": "station"}, IW + ".Station": {"State": "disconnected", "Scanning": False}}, iwd)
+    for name, kind in (("casa", "psk"), ("cafe", "open")):
+        Net(system, "/net/connman/iwd/0/3/" + name, {IW + ".Network": {"Name": name, "Type": kind, "Connected": False, "Device": dbus.ObjectPath(station.path)}}, iwd)
+    Known(system, "/net/connman/iwd/known", {IW + ".KnownNetwork": {"Name": "casa"}}, iwd)
+    system.request_name(IW)
+
+
 # ------------------------------------------------------------------ manejo desde la prueba
 class Fake(dbus.service.Object):
     @dbus.service.method("test.Fake", in_signature="s", out_signature="s")
