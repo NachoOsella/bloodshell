@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Abre y cierra 500 veces cada tipo de ventana, y saca y pone un monitor 60 veces. Cada caso corre en
-# su propio Sway, todos a la vez. Falla si la segunda mitad termina con más memoria privada que la
-# primera, con más descriptors o con una ventana de más. Uso: tests/open-close.sh [VECES]
+# Opens and closes each kind of window 500 times, and unplugs and plugs a monitor 60 times. Each case runs in
+# its own Sway, all at once. It fails if the second half ends with more private memory than the
+# first, with more descriptors or with one more window. Usage: tests/open-close.sh [TIMES]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 times=${1:-500}
@@ -34,7 +34,7 @@ once() {
       $bs ipc call t close; sleep 0.03 ;;
   esac
 }
-# La primera mitad llena las cachés: con menos vueltas, lo que crece no dice nada.
+# The first half fills the caches: with fewer rounds, what grows says nothing.
 [[ $kind == monitor ]] && times=$((times < 60 ? times : 60))
 half=$((times / 2))
 for ((i = 0; i < half; i++)); do once; done

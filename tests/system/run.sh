@@ -1,26 +1,26 @@
 #!/usr/bin/env bash
-# system: cada parte arranca al leerla, mide de verdad y se apaga al dejar de leerla.
+# system: each part starts when it is read, measures for real and turns off when it is no longer read.
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/../lib.sh"
 cp "$(command -v bash)" "$XDG_RUNTIME_DIR/sh-busy"
 "$XDG_RUNTIME_DIR/sh-busy" -c 'while :; do :; done' & busy=$!
 start "$root/tests/system" 3.5
-check "memoria" "$(awk '/MemTotal/{print $2}' /proc/meminfo)" "$(call get memory)"
-check "núcleo" "$(uname -r)" "$(call get kernel)"
-check "cpu con historia" "[2-9] $(nproc) *" "$(call get cpu)"
-check "solo lo que se lee" "services: system.cpu system.memory system.uptime system.kernel" "$("$bs" stats | grep services)"
-check "procesos apagados" "0 ? 0" "$(call get processes)"
+check "memory" "$(awk '/MemTotal/{print $2}' /proc/meminfo)" "$(call get memory)"
+check "kernel" "$(uname -r)" "$(call get kernel)"
+check "cpu with history" "[2-9] $(nproc) *" "$(call get cpu)"
+check "only what is read" "services: system.cpu system.memory system.uptime system.kernel" "$("$bs" stats | grep services)"
+check "processes off" "0 ? 0" "$(call get processes)"
 call detail 1
 sleep 2
 read -r count share _ <<< "$(call get processes)"
 one=$((100 / $(nproc)))
-check "procesos: uno ocupa un núcleo entero ($count, $share %)" "1" "$((count > 5 && share > one * 7 / 10 && share <= one * 12 / 10))"
+check "processes: one takes a whole core ($count, $share%)" "1" "$((count > 5 && share > one * 7 / 10 && share <= one * 12 / 10))"
 "$bs" stats | grep services
 call top
-until_is "memoria por programa" "*:*" call get top
+until_is "memory per program" "*:*" call get top
 call detail 0
 sleep 0.2
-check "se apagan solos" "*cpu*" "$("$bs" stats | grep services)"
-[[ $("$bs" stats | grep services) != *processes* ]] || check "procesos siguen prendidos" "no" "sí"
+check "they turn off by themselves" "*cpu*" "$("$bs" stats | grep services)"
+[[ $("$bs" stats | grep services) != *processes* ]] || check "processes stay on" "no" "yes"
 kill "$busy"
 finish

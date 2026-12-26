@@ -1,4 +1,4 @@
--- Una lista de ventanas, visible solo mientras `shown`.
+-- A list of windows, visible only while `shown`.
 local s = state { shown = true }
 local function names()
   local out = {}

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Todas las pruebas integrales, de a 4. Con los dotfiles, también la config completa.
+# All the integration tests, four at a time. With the dotfiles, the full config runs too.
 #   tests/all.sh [DOTFILES]
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit
 LOGS=$(mktemp -d); export LOGS; trap 'rm -rf "$LOGS"' EXIT
-# shellcheck disable=SC2317  # la llama xargs
+# shellcheck disable=SC2317  # xargs calls it
 one() {
   case $1 in
     dbus | lock) tests/"$1"/run.sh ;;
