@@ -32,11 +32,14 @@ the graphics card.
 With the current default, which draws with the graphics card, bloodshell takes 55 MB against 165 and starts in 65 ms against 239.
 With 10 workspace changes per second it uses 1.9× less CPU, compositor included. That run used Sway: see the [current comparison](docs/benchmarks.md#current-default-against-quickshell).
 
+The control center, opened with a shortcut, now takes 17 ms against 69: one frame at 60 Hz. What changed is in
+[decisions](docs/decisions.md#opening-the-control-center-in-one-frame).
+
 <!-- scope -->
 > [!NOTE]
-> Measured on an Intel Arc, inside Hyprland, at scale 1.25: 20 startups and 5 runs of each scenario. CPU is the one of the bar and
-> Hyprland together. bloodshell does not win at everything: opening the system menu or the control center with a shortcut
-> takes longer than in Quickshell. That, what was not measured, the method and the raw data are in
+> The chart: measured on an Intel Arc, inside Hyprland, at scale 1.25: 20 startups and 5 runs of each scenario. CPU is the one of the bar and
+> Hyprland together. In that run, opening the system menu or the control center with a shortcut
+> took longer than in Quickshell; both have been made faster since. That, what was not measured, the method and the raw data are in
 > [benchmarks](docs/benchmarks.md).
 <!-- /scope -->
 
