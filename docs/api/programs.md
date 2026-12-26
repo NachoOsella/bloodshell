@@ -1,11 +1,10 @@
-# Programas
+# Programs
 
-Lo que instalan, copian, avisan y dejan en la bandeja los demás programas. Cómo se usan todos:
-[servicios](services.md).
+What other programs install, copy, notify and leave in the tray. How to use all of them: [services](services.md).
 
 ## `apps`
 
-Los programas instalados, por sus archivos `.desktop`. Se actualiza solo cuando se instala o se borra uno.
+Installed programs, from their `.desktop` files. It updates by itself when one is installed or removed.
 
 ```lua
 window {
@@ -19,34 +18,34 @@ window {
 
 | | |
 | --- | --- |
-| `list` | `{ id, name, generic, comment, icon, exec, terminal, keywords, class }`, por orden alfabético y en el idioma del sistema. `class` es la clase de sus ventanas, si la declara. |
-| `launch(id)` | Lo abre. Los de terminal usan `$TERMINAL` o la primera que encuentre. |
-| `icon(nombre)` | La ruta del ícono, o `nil`. Responde en el acto. Una ruta completa también vale. |
-| `find(nombre)` | El programa de una ventana o una notificación: compara id, clase, nombre y orden. `nil` si no hay. |
-| `on("error", f)` | `f(id)`: ese no se pudo abrir. |
+| `list` | `{ id, name, generic, comment, icon, exec, terminal, keywords, class }`, in alphabetical order and in the system language. `class` is the class of its windows, if it declares one. |
+| `launch(id)` | Opens it. Terminal programs use `$TERMINAL` or the first one it finds. |
+| `icon(name)` | The icon path, or `nil`. It answers right away. A full path works too. |
+| `find(name)` | The program of a window or a notification: compares id, class, name and command. `nil` if there is none. |
+| `on("error", f)` | `f(id)`: that one could not be opened. |
 
-El tema de íconos sale de `qt6ct`, `qt5ct`, `gtk-3.0` o `gtk-4.0`, el primero que nombre uno instalado,
-y si no, Adwaita. Cambiarlo se nota al recargar la config. Buscar un ícono que falta cuesta hasta
-2 ms con Papirus; las respuestas se guardan, hasta 512.
+The icon theme comes from `qt6ct`, `qt5ct`, `gtk-3.0` or `gtk-4.0`: the first one that names an installed theme,
+and otherwise Adwaita. A change takes effect when the config is reloaded. Looking up a missing icon takes up to
+2 ms with Papirus; the answers are cached, up to 512.
 
 ## `clipboard`
 
 ```lua
-button { text = "Copiar la fecha", on_click = function() clipboard.copy(time.format("%F")) end }
+button { text = "Copy the date", on_click = function() clipboard.copy(time.format("%F")) end }
 ```
 
 | | |
 | --- | --- |
-| `text` | El texto copiado, hasta 1 MB. Vacío si es una imagen. |
-| `copy(texto)` | Sigue disponible aunque se cierre el menú que lo pidió, mientras corra bloodshell. |
-| `read(f)` | Llama una vez a `f(texto)`, sin quedarse mirando los cambios. |
+| `text` | The copied text, up to 1 MB. Empty if it is an image. |
+| `copy(text)` | Stays available even after the menu that asked for it closes, as long as bloodshell is running. |
+| `read(f)` | Calls `f(text)` once, without watching for changes. |
 | `on("error", f)` | |
 
 ## `notifications`
 
-bloodshell es el servidor de `org.freedesktop.Notifications` mientras alguien use el servicio: conviene
-`notifications.keep()`. Si otro programa ya lo es, `available` queda en falso, no se le saca el nombre y
-se ocupa su lugar cuando termine.
+bloodshell is the `org.freedesktop.Notifications` server while someone uses the service: `notifications.keep()` is
+a good idea. If another program already is one, `available` is false, bloodshell does not take the name from it,
+and bloodshell takes its place when that program exits.
 
 ```lua
 notifications.keep()
@@ -62,28 +61,28 @@ window {
 
 | | |
 | --- | --- |
-| `available` | El servidor es bloodshell. |
-| `list` | De la más nueva a la más vieja, 300 como mucho. |
-| `dismiss(id)` | La cierra porque la persona quiso. |
-| `expire(id)` | La cierra porque venció. El motor no la vence solo: eso es de la config. |
-| `invoke(id, acción)` | Avisa al programa, y la cierra si no es `resident`. |
-| `on("added", f)`, `on("updated", f)` | `f(aviso)`: llegó uno, o un programa lo reemplazó. |
+| `available` | bloodshell is the server. |
+| `list` | From newest to oldest, 300 at most. |
+| `dismiss(id)` | Closes it because the user chose to. |
+| `expire(id)` | Closes it because it expired. The engine does not expire it by itself: that is up to the config. |
+| `invoke(id, action)` | Tells the program, and closes it unless it is `resident`. |
+| `on("added", f)`, `on("updated", f)` | `f(notification)`: one arrived, or a program replaced one. |
 | `on("closed", f)` | `f(id)`. |
 
-Cada aviso tiene:
+Each notification has:
 
-- `id`, `app`, `desktop_entry`, `summary`, `category` y `time`, cuándo llegó en segundos desde 1970;
-- `body`, con el marcado de la especificación (`<b>`, `<i>`, `<a>`, `<img>`) sin tocar;
-- `icon` e `image`: un nombre, una ruta o, en `image`, un `"mem:..."` si llegaron los píxeles. Con
-  `image { src = apps.icon(n.image) or n.image }` andan los tres;
-- `urgency`: 0 baja, 1 normal, 2 crítica;
-- `actions`: lista de `{ id, label }`. `"default"` es el clic en el aviso;
-- `timeout`: lo que pidió el programa en ms. -1 lo decide la config, 0 no vence;
-- `resident`, no se cierra al usar una acción, y `transient`, no hay que guardarla.
+- `id`, `app`, `desktop_entry`, `summary`, `category` and `time`, when it arrived, in seconds since 1970;
+- `body`, with the specification's markup (`<b>`, `<i>`, `<a>`, `<img>`) untouched;
+- `icon` and `image`: a name, a path or, in `image`, a `"mem:..."` if the pixels arrived. With
+  `image { src = apps.icon(n.image) or n.image }` all three work;
+- `urgency`: 0 low, 1 normal, 2 critical;
+- `actions`: a list of `{ id, label }`. `"default"` is the click on the notification;
+- `timeout`: what the program asked for, in ms. -1 leaves it to the config, 0 never expires;
+- `resident`, it does not close when an action is used, and `transient`, it does not need to be kept.
 
 ## `tray`
 
-La bandeja: StatusNotifierItem, con sus menús.
+The tray: StatusNotifierItem, with its menus.
 
 ```lua
 window {
@@ -105,19 +104,19 @@ window {
 | | |
 | --- | --- |
 | `items` | `{ id, name, title, tooltip, icon, pixmap, status, menu, only_menu }`. |
-| `menus` | Los menús pedidos, por `id` del ícono. |
-| `activate(id, x, y)`, `secondary(id, x, y)`, `context_menu(id, x, y)` | Los clics izquierdo, del medio y derecho. |
-| `scroll(id, pasos)` | Positivo hacia abajo. |
-| `open_menu(id)`, `close_menu(id)` | Pide el menú y lo deja en `tray.menus[id]`, al día hasta que se cierra. |
-| `menu_click(id, item)` | Elige, con el `id` del renglón. |
-| `open_submenu(id, item)` | Avisa que se abrió uno: hay programas que lo llenan recién ahí. |
+| `menus` | The requested menus, by the icon's `id`. |
+| `activate(id, x, y)`, `secondary(id, x, y)`, `context_menu(id, x, y)` | Left, middle and right clicks. |
+| `scroll(id, steps)` | Positive is down. |
+| `open_menu(id)`, `close_menu(id)` | Requests the menu and leaves it in `tray.menus[id]`, kept up to date until it closes. |
+| `menu_click(id, item)` | Selects the item, using its `id`. |
+| `open_submenu(id, item)` | Reports that a submenu was opened: some programs fill it only at that point. |
 
-En un ícono, `status` es `Active`, `Passive` o `NeedsAttention`; `menu` dice si tiene, y `only_menu`, que el
-clic tiene que abrirlo. `icon` es un nombre, una ruta o un `"mem:..."`: ya considera el de atención y la carpeta
-propia del programa, y si solo mandó píxeles es igual a `pixmap`.
+On an icon, `status` is `Active`, `Passive` or `NeedsAttention`; `menu` says whether it has one, and `only_menu`
+says the click has to open it. `icon` is a name, a path or a `"mem:..."`: it already takes into account the
+attention icon and the program's own icon folder, and if it only sent pixels it equals `pixmap`.
 
-Un menú es `{ id, label, enabled, visible, separator, toggle, checked, icon, submenu, children }`, con otros
-iguales en `children`. `toggle` es `""`, `"checkmark"` o `"radio"`.
+An entry is `{ id, label, enabled, visible, separator, toggle, checked, icon, submenu, children }`, with more of
+the same in `children`. `toggle` is `""`, `"checkmark"` or `"radio"`.
 
-Si ya hay otro `StatusNotifierWatcher` se usa su lista, y se ocupa su lugar cuando termine. Un menú dibujado
-entero está en [`examples/full/tray.lua`](../../examples/full/tray.lua).
+If another `StatusNotifierWatcher` already exists, its list is used, and bloodshell takes its place when it exits.
+A fully drawn menu is in [`examples/full/tray.lua`](../../examples/full/tray.lua).

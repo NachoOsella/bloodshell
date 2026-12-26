@@ -1,13 +1,13 @@
-# Bloqueo de pantalla
+# Screen lock
 
-**Experimental y apagado.** Sin un `lock_screen` con `experimental = true` nada de esto existe. No pasó
-por una auditoría ni se probó en Hyprland. Antes de confiar en él: probalo con otra terminal abierta en un
-TTY (`Ctrl+Alt+F3`), y leé [cómo salir](#si-bloodshell-se-cae).
+**Experimental and off.** Without a `lock_screen` with `experimental = true`, none of this exists. It has not gone
+through an audit and has not been tested on Hyprland. Before relying on it, try it with another terminal open on a
+TTY (`Ctrl+Alt+F3`), and read [how to get out](#if-bloodshell-crashes).
 
 ```lua
 lock_screen {
   experimental = true,
-  view = function(monitor)                       -- una por monitor, a pantalla completa
+  view = function(monitor)                       -- one per monitor, full screen
     return col { align = "center", justify = "center", gap = 12, bg = "#1d2021",
       text { time.format("%H:%M"), size = 64 },
       input { w = 280, h = 36, grow = 0, bg = "#282828", placeholder = lock.prompt },
@@ -18,75 +18,75 @@ lock_screen {
 ipc.on("lock", "now", session_lock)              -- bloodshell ipc call lock now
 ```
 
-`session_lock()` bloquea. No hay función para desbloquear: se desbloquea solo cuando PAM acepta la contraseña.
+`session_lock()` locks the session. There is no function to unlock it: it unlocks only when PAM accepts the
+password.
 
 ## `lock`
 
-| Campo | Qué es |
+| Field | What it is |
 | --- | --- |
-| `active` | Se pidió bloquear: desde ahí hasta que se abre |
-| `locked` | El compositor confirmó que tapó todos los monitores |
-| `checking` | Se apretó Enter y se está comprobando |
-| `prompt` | Lo que pregunta PAM, casi siempre `Password:` |
-| `error`, `info` | Lo último que avisó. También por qué no se pudo bloquear |
+| `active` | Locking was requested: from then until it unlocks |
+| `locked` | The compositor confirmed it covered all monitors |
+| `checking` | Enter was pressed and it is being checked |
+| `prompt` | What PAM asks for, almost always `Password:` |
+| `error`, `info` | The last thing reported. Also why locking failed |
 
-Bloquear lleva un momento y puede fallar. Para suspender hay que esperar la confirmación:
+Locking takes a moment and can fail. To suspend, wait for the confirmation:
 
 ```lua
-watch(function() return lock.locked end, function(si) if si and suspender then exec("systemctl suspend") end end)
+watch(function() return lock.locked end, function(now) if now and want_suspend then exec("systemctl suspend") end end)
 ```
 
-## El campo
+## The field
 
-Adentro de `lock_screen`, cualquier `input` muestra la contraseña con puntos, uno por letra. No llama a
-`on_change` ni a `on_submit`, no se copia ni se pega, y la config nunca recibe el texto. No hace falta
-enfocarlo: mientras está bloqueado, todas las teclas van ahí, en cualquier monitor y aunque la vista no
-tenga campo. Enter comprueba, Escape y `Ctrl+U` borran todo.
+Inside `lock_screen`, any `input` shows the password as dots, one per letter. It does not call `on_change` or
+`on_submit`, it cannot be copied or pasted, and the config never receives the text. It does not need focus: while
+locked, all keys go there, on any monitor, even if the view has no field. Enter checks it, and Escape and `Ctrl+U`
+clear it all.
 
-- Un monitor que se conecta con la sesión bloqueada recibe su vista. Hasta que se dibuja, lo tapa el compositor.
-- Si la vista falla, o al recargar desaparece `lock_screen`, se ve una pantalla negra con el campo.
-- La vista se dibuja sobre negro: un fondo transparente no deja ver lo que hay detrás.
-- Los botones de la vista funcionan sin contraseña. Lo que pongas ahí lo puede tocar cualquiera.
+- A monitor that connects while the session is locked gets its view. Until it is drawn, the compositor covers it.
+- If the view fails, or `lock_screen` disappears when reloading, a black screen with the field is shown.
+- The view is drawn over black: a transparent background does not show what is behind it.
+- The view's buttons work without a password. Anyone can press whatever you put there.
 
-## Cómo comprueba
+## How it checks
 
-Un proceso aparte (`bloodshell verify-password`) usa el servicio `login` de PAM con el usuario de la
-sesión, y desbloquea solo si termina con código 0. No se crea ni se toca nada en `/etc`. Rigen las reglas de
-`login`: si cuenta intentos fallidos (`pam_faillock`), equivocarse acá también cuenta. Una cuenta sin
-contraseña se desbloquea sola.
+A separate process (`bloodshell verify-password`) uses PAM's `login` service with the session's user, and unlocks
+only if it exits with code 0. Nothing in `/etc` is created or touched. The `login` rules apply: if it counts failed
+attempts (`pam_faillock`), mistakes here count too. An account without a password unlocks by itself.
 
-La contraseña va por una tubería y se borra apenas se manda. No está en `stats`, `inspect`, registros,
-argumentos ni variables, y no llega a Lua.
+The password goes through a pipe and is cleared as soon as it is sent. It is not in `stats`, `inspect`, logs,
+arguments or variables, and it does not reach Lua.
 
-`session_lock()` no bloquea, y lo dice en `lock.error` y en el registro, si al compositor le falta
-`ext-session-lock-v1` o la escala fraccionaria, si no está `libpam.so.0` o el servicio `login`, o si ya hay
-otro programa bloqueando.
+`session_lock()` does not lock, and it says so in `lock.error` and in the log, if the compositor lacks
+`ext-session-lock-v1` or fractional scaling, if `libpam.so.0` or the `login` service is missing, or if another
+program is already locking.
 
-## Si bloodshell se cae
+## If bloodshell crashes
 
-**La sesión queda bloqueada.** Lo pide el protocolo, y es a propósito: un programa que se cae no puede ser
-una forma de entrar. Reiniciar bloodshell tampoco la abre. Para salir, entrá con tu usuario en otro TTY y:
+**The session stays locked.** The protocol requires it, on purpose: a program that crashes must not become a way
+in. Restarting bloodshell does not open it either. To get out, log in with your user on another TTY and:
 
-- **Sway** acepta otro bloqueador en lugar del que murió. Con el número de `ls $XDG_RUNTIME_DIR/wayland-*`:
-  `WAYLAND_DISPLAY=wayland-1 swaylock`, y desbloqueá ahí. También sirve bloodshell: si no volvió a
-  arrancar, `WAYLAND_DISPLAY=wayland-1 bloodshell run &`, y después
+- **Sway** accepts another locker in place of the one that died. Using the number from
+  `ls $XDG_RUNTIME_DIR/wayland-*`: `WAYLAND_DISPLAY=wayland-1 swaylock`, and unlock there. bloodshell also works: if
+  it did not start again, `WAYLAND_DISPLAY=wayland-1 bloodshell run &`, and then
   `WAYLAND_DISPLAY=wayland-1 bloodshell ipc call lock now`.
-- **Hyprland** lo rechaza salvo que `misc:allow_session_lock_restore` esté activo. Se puede prender desde el
-  TTY: `hyprctl --instance 0 'keyword misc:allow_session_lock_restore 1'`, y después
-  `hyprctl --instance 0 'dispatch exec hyprlock'`. Sin probar acá.
-- Si nada de eso anda, `loginctl terminate-session ID` cierra la sesión, con lo que no estuviera guardado.
+- **Hyprland** rejects it unless `misc:allow_session_lock_restore` is on. It can be turned on from the TTY:
+  `hyprctl --instance 0 'keyword misc:allow_session_lock_restore 1'`, and then
+  `hyprctl --instance 0 'dispatch exec hyprlock'`. Not tested here.
+- If none of that works, `loginctl terminate-session ID` ends the session, and anything unsaved is lost.
 
-## Límites
+## Limits
 
-- **Teclas muertas:** una letra que se escribe con dos teclas (`´` y después `a`) no entra, ni acá ni en los
-  demás `input`. Si tu contraseña tiene una, no uses este bloqueo. La `ñ` con tecla propia anda.
-- Protege de quien se sienta a la máquina, no de un programa que ya corre con tu usuario: ese puede leer el
-  teclado del proceso o reemplazar bloodshell.
-- Con huella digital, PAM puede no preguntar la contraseña hasta que venza el tiempo del lector. Lo que
-  escribas mientras tanto se manda cuando pregunte.
+- **Dead keys:** a letter typed with two keys (`´` and then `a`) does not get in, here or in any other `input`. If
+  your password has one, do not use this lock. A key with its own character, such as `ñ`, works.
+- It protects against someone sitting at the machine, not against a program already running as your user: that one
+  can read the process's keyboard input or replace bloodshell.
+- With a fingerprint reader, PAM may not ask for the password until the reader's timeout expires. Anything you type
+  in the meantime is sent when it asks.
 
-## Pruebas
+## Tests
 
-`tests/lock/run.sh` corre en un Sway sin pantalla con el PAM de verdad y una política falsa montada sobre
-`/etc/pam.d` en un espacio propio (`unshare`): el sistema no se entera, y el binario no tiene ninguna opción
-ni variable que active un verificador falso.
+`tests/lock/run.sh` runs in a headless Sway with the real PAM and a fake policy mounted over `/etc/pam.d` in its own
+namespace (`unshare`): the system does not notice, and the binary has no option or variable that enables a fake
+checker.

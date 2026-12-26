@@ -1,7 +1,7 @@
-# Estado
+# State
 
-Una vista es una función que devuelve lo que hay que mostrar. El motor anota qué datos leyó y la vuelve a
-ejecutar cuando cambia alguno: nunca hay que pedir que se redibuje.
+A view is a function that returns what has to be shown. The engine records which data it read and runs it again
+when one of them changes: you never need to ask for a redraw.
 
 ```lua
 defaults { font = "sans-serif", size = 13, color = "#d8dee9" }
@@ -17,17 +17,17 @@ end)
 
 window {
   name = "bar", anchor = { "top", "left", "right" }, height = 30,
-  view = function() return row { gap = 12, counter { name = "Uno" }, counter { name = "Dos" }, text { ui.count } } end,
+  view = function() return row { gap = 12, counter { name = "One" }, counter { name = "Two" }, text { ui.count } } end,
 }
 watch(function() return ui.count end, function(now, before) print(before, now) end)
 ```
 
 | | |
 | --- | --- |
-| `state { a = 1 }` | Una tabla vigilada. Escribir un valor igual al que había no despierta a nadie. Una lista de adentro no se vigila: para cambiarla hay que asignar una nueva. |
-| `component(función(props))` | Una parte que se vuelve a ejecutar sola, sin la vista que la contiene. Conviene para lo que cambia seguido. En una lista, `props.key` dice cuál es cuál. |
-| `remember(función)` | Un valor propio de esta instancia, que sobrevive a que la vista se vuelva a ejecutar. Hay que llamarlo siempre en el mismo orden. |
-| `watch(leer, función(nuevo, anterior))` | Avisa cuando cambia lo que devuelve `leer`. No llama al arrancar. Devuelve algo con `stop()`. |
-| `defaults { font, size, color }` | La letra de los textos que no digan otra. Va una vez, al principio. |
+| `state { a = 1 }` | A watched table. Writing a value equal to the current one wakes nobody. A list inside it is not watched: to change it, assign a new one. |
+| `component(function(props))` | A part that runs again on its own, without the view that contains it. Useful for things that change often. In a list, `props.key` says which is which. |
+| `remember(function)` | A value of its own for this instance, which survives the view running again. It must always be called in the same order. |
+| `watch(read, function(now, before))` | Reports when what `read` returns changes. Does not call on startup. Returns something with `stop()`. |
+| `defaults { font, size, color }` | The font of the texts that do not say otherwise. Goes once, at the beginning. |
 
-`state` se vacía al recargar la config.
+`state` is emptied when the config is reloaded.

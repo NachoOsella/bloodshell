@@ -1,11 +1,11 @@
-# Compositor: escritorios y ventanas
+# Compositor: workspaces and windows
 
-`wm` y `windows` sirven para una config que ande en cualquier compositor. `hypr` da lo propio de Hyprland,
-con más detalle. Cómo se usan todos: [servicios](services.md).
+`wm` and `windows` let a config work with any compositor. `hypr` gives what is specific to Hyprland, in more detail.
+How to use all of them: [services](services.md).
 
 ## `wm`
 
-Escritorios y ventana activa en Hyprland, Sway y niri.
+Workspaces and the active window in Hyprland, Sway and niri.
 
 ```lua
 window {
@@ -24,18 +24,18 @@ window {
 
 | | |
 | --- | --- |
-| `kind` | `"hyprland"`, `"sway"`, `"niri"`, o `""` si no es ninguno. |
-| `workspaces` | `{ id, name, monitor, focused, visible, urgent, windows }`. `visible` es el que se ve en su monitor, aunque el foco esté en otro, y `windows` cuántas ventanas tiene. En niri, los que no tienen nombre llevan su posición. |
-| `monitors` | `{ name, workspace, focused }`. `workspace` es el `id` del que se está viendo. |
-| `window` | `{ title, app }` de la ventana activa; vacíos si no hay. |
-| `focus_workspace(id)` | Va a ese escritorio. Con un texto va por nombre (en niri, `"2"` es la posición) y, en Hyprland y Sway, lo crea si no existe. |
+| `kind` | `"hyprland"`, `"sway"`, `"niri"`, or `""` if it is none of them. |
+| `workspaces` | `{ id, name, monitor, focused, visible, urgent, windows }`. `visible` is the one shown on its monitor, even if focus is on another, and `windows` is how many windows it has. In niri, workspaces without a name use their position. |
+| `monitors` | `{ name, workspace, focused }`. `workspace` is the `id` of the one being shown. |
+| `window` | `{ title, app }` of the active window; empty if there is none. |
+| `focus_workspace(id)` | Switches to that workspace. With a text argument it goes by name (in niri, `"2"` is the position) and, in Hyprland and Sway, creates it if it does not exist. |
 
-Si un compositor corre adentro de otro, manda el que diga `XDG_CURRENT_DESKTOP`.
+If one compositor runs inside another, the one that `XDG_CURRENT_DESKTOP` names wins.
 
 ## `windows`
 
-Las ventanas de los demás programas, en cualquier compositor con `wlr-foreign-toplevel-management`
-(Hyprland, Sway, niri y otros).
+The windows of other programs, in any compositor with `wlr-foreign-toplevel-management` (Hyprland, Sway, niri and
+others).
 
 ```lua
 window {
@@ -52,13 +52,13 @@ window {
 
 | | |
 | --- | --- |
-| `available` | `false` si el compositor no lo ofrece. |
-| `list` | `{ id, title, app, active, monitors }`, en el orden en que se abrieron. `app` es la clase, y `monitors` una lista de nombres. Sway 1.12 la deja vacía mientras la ventana está en un escritorio que no se ve. |
-| `focus(id)`, `close(id)` | Le da el foco, o le pide que se cierre. |
+| `available` | `false` if the compositor does not offer it. |
+| `list` | `{ id, title, app, active, monitors }`, in the order they were opened. `app` is the class, and `monitors` a list of names. Sway 1.12 leaves it empty while the window is on a workspace that is not shown. |
+| `focus(id)`, `close(id)` | Gives it focus, or asks it to close. |
 
 ## `hypr`
 
-Solo Hyprland, por sus dos sockets.
+Hyprland only, through its two sockets.
 
 ```lua
 button { text = hypr.window.title, on_click = function() hypr.dispatch("togglefloating") end }
@@ -66,13 +66,13 @@ button { text = hypr.window.title, on_click = function() hypr.dispatch("togglefl
 
 | | |
 | --- | --- |
-| `available` | Está corriendo y contestó. |
-| `monitors` | `{ name, x, y, width, height, scale, workspace, focused, fullscreen }`. `workspace` es el `id` del que se ve, y `fullscreen`, que ahí hay una ventana en pantalla completa. |
-| `workspaces` | `{ id, name, monitor, windows, fullscreen }`, por `id`. |
-| `window` | `{ title, class, address }` de la activa. |
-| `active_workspace`, `focused_monitor` | El `id` del escritorio y el nombre del monitor con el foco. |
-| `urgent` | Los `id` de los escritorios con una ventana que pide atención. |
-| `submap` | El mapa de teclas en uso, o `nil` si todavía no cambió. |
-| `dispatch(orden)` | Como `hyprctl dispatch`. |
-| `query(pedido, f)` | Manda el pedido tal cual al socket (`"j/clients"`) y llama a `f(texto)`. |
-| `on(evento, f)` | Cualquier evento del [socket 2](https://wiki.hypr.land/IPC/), por su nombre: `f(datos)`. |
+| `available` | It is running and answered. |
+| `monitors` | `{ name, x, y, width, height, scale, workspace, focused, fullscreen }`. `workspace` is the `id` of the one being shown, and `fullscreen` says there is a fullscreen window there. |
+| `workspaces` | `{ id, name, monitor, windows, fullscreen }`, by `id`. |
+| `window` | `{ title, class, address }` of the active one. |
+| `active_workspace`, `focused_monitor` | The `id` of the workspace and the name of the focused monitor. |
+| `urgent` | The `id`s of workspaces with a window that asks for attention. |
+| `submap` | The key map in use, or `nil` if it has not changed yet. |
+| `dispatch(command)` | Like `hyprctl dispatch`. |
+| `query(request, f)` | Sends the request as is to the socket (`"j/clients"`) and calls `f(text)`. |
+| `on(event, f)` | Any event from [socket 2](https://wiki.hypr.land/IPC/), by its name: `f(data)`. |

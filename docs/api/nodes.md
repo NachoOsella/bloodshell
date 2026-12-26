@@ -1,89 +1,88 @@
-# Nodos
+# Nodes
 
-Una vista arma un árbol de tablas: `row { gap = 8, text { "a" }, text { "b" } }`. Las propiedades van con
-nombre y los hijos, numerados. Se aceptan `nil`, `false` y listas anidadas como hijos, así que
-`cond and text { "x" }` anda. Un texto o un número suelto es un `text`. Una misma tabla no puede estar en
-dos lugares del árbol.
+A view builds a tree of tables: `row { gap = 8, text { "a" }, text { "b" } }`. Properties are named, and children
+are numbered. `nil`, `false` and nested lists are accepted as children, so `cond and text { "x" }` works. A bare
+text or number is a `text`. The same table cannot be in two places in the tree.
 
-Estas propiedades valen para cualquier nodo. Las de cada uno están en [widgets](widgets.md).
+These properties work on any node. Each widget's own are in [widgets](widgets.md).
 
 ```lua
 row {
   pad_x = 12, h = 32, radius = 8, bg = "#282828", hover_bg = "#3c3836", border = "#504945", animate = 120,
   on_click = function() exec("foot") end,
-  text { "Terminal" }, text { "abrir", show = "hover" },
+  text { "Terminal" }, text { "open", show = "hover" },
 }
 ```
 
-## Medidas
+## Sizes
 
-En píxeles lógicos. Lo que no se dice sale del contenido.
-
-| | |
-| --- | --- |
-| `w`, `h`, `width`, `height` | Ancho y alto fijos. Los largos son otro nombre de los cortos. |
-| `min_w`, `max_w`, `min_h`, `max_h` | Topes. |
-| `w_frac`, `h_frac` | Una parte del padre, de 0 a 1. |
-| `grow` | Se queda con lo que sobra, en proporción a los que también crecen. |
-| `shrink` | Cuánto cede si no entra. Los textos ceden solos; una fila que los tenga necesita `shrink = 1`. |
-| `gap` | Espacio entre hijos. |
-| `pad` | Espacio adentro: un número o `{ arriba, derecha, abajo, izquierda }`. |
-| `pad_x`, `pad_y`, `pad_left`, `pad_right`, `pad_top`, `pad_bottom` | De a uno o de a dos lados. |
-| `x`, `y` | Lo corre sin mover a los demás. |
-
-## Alineación
+In logical pixels. What is not set comes from the content.
 
 | | |
 | --- | --- |
-| `align` | Los hijos, en el otro sentido: `start`, `center`, `end`, `stretch` o `baseline`, que apoya los textos de una fila en la misma línea. Una fila arranca en `center`; lo demás, en `stretch`. |
-| `justify` | Los hijos, a lo largo: `start`, `center`, `end` o `between`. |
-| `align_self` | Lo mismo que `align`, para este nodo solo. |
-| `valign` | En vertical adentro de un `stack`. |
-| `wrap` | Una fila que sigue abajo cuando no entra. |
+| `w`, `h`, `width`, `height` | Fixed width and height. The long names are another name for the short ones. |
+| `min_w`, `max_w`, `min_h`, `max_h` | Limits. |
+| `w_frac`, `h_frac` | A share of the parent, from 0 to 1. |
+| `grow` | Takes whatever is left over, in proportion to the others that also grow. |
+| `shrink` | How much it gives up when it does not fit. Texts shrink on their own; a row that contains them needs `shrink = 1`. |
+| `gap` | Space between children. |
+| `pad` | Space inside: a number or `{ top, right, bottom, left }`. |
+| `pad_x`, `pad_y`, `pad_left`, `pad_right`, `pad_top`, `pad_bottom` | One side or two at a time. |
+| `x`, `y` | Offsets it without moving the others. |
 
-## Aspecto
-
-Los colores son `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"` o `"transparent"`.
-
-| | |
-| --- | --- |
-| `bg`, `border`, `color` | Fondo, borde y letra. `color` no pasa a los hijos. |
-| `border_width` | 1 si hay `border`. El borde va por dentro y se dibuja antes que los hijos: uno pegado al filo lo tapa. |
-| `radius` | Esquinas redondeadas. |
-| `hover_bg`, `hover_border`, `hover_color` | Con el puntero encima. Lo que está adentro de algo que atiende clics se resalta junto con eso. |
-| `press_bg` | Mientras se aprieta. |
-| `show` | `"hover"`: se ve solo con el puntero encima. `"idle"`: solo sin él. El lugar lo ocupa siempre. |
-| `opacity` | De 0 a 1, con todo lo de adentro. |
-| `clip` | No deja que los hijos se dibujen afuera. |
-| `cursor` | `default`, `pointer`, `text`, `crosshair`, `grab`, `move`, `ew` o `ns`. |
-
-## Animación
-
-El puntero y las animaciones no ejecutan Lua.
+## Alignment
 
 | | |
 | --- | --- |
-| `animate` | Milisegundos que tardan en llegar los cambios de color, ancho, opacidad, `x` e `y`. |
-| `ease` | `"out"` (la de siempre), `"in"` o `"linear"`. |
-| `enter` | De dónde viene al aparecer: `{ opacity = 0, x = 0, y = -6 }`. Necesita `animate`. |
-| `exit` | A dónde va cuando se cierra su ventana. |
-| `slide` | Milisegundos que tarda en acomodarse cuando un vecino aparece o se va. |
-| `countdown` | Baja `w_frac` hasta 0 en esos milisegundos. Se detiene con el puntero encima. |
+| `align` | The children, across the other axis: `start`, `center`, `end`, `stretch` or `baseline`, which lines up the texts of a row on the same line. A row starts at `center`; anything else, at `stretch`. |
+| `justify` | The children, along the axis: `start`, `center`, `end` or `between`. |
+| `align_self` | Same as `align`, for this node only. |
+| `valign` | Vertical, inside a `stack`. |
+| `wrap` | A row that continues below when it does not fit. |
 
-## Eventos
+## Look
 
-| | |
-| --- | --- |
-| `on_click`, `on_right_click`, `on_middle_click` | `f(x, y, ancho, alto)`: dónde fue adentro del nodo y cuánto mide. |
-| `on_wheel` | `f(pasos, pasos_horizontales)`; positivo hacia abajo. |
-| `on_hover` | `f(adentro)`, al entrar y al salir. |
-| `on_move` | `f(x, y)`, de 0 a 1. |
-| `on_drag` | `f(x, y, etapa)`, de 0 a 1. La etapa es `"start"`, `"move"` o `"end"`. |
-| `on_expire` | Terminó su `countdown`. |
-| `hit_left`, `hit_right`, `hit_top`, `hit_bottom` | Píxeles que se agranda la zona de clic hacia cada lado. |
-
-## Identidad
+Colors are `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"` or `"transparent"`.
 
 | | |
 | --- | --- |
-| `key` | Quién es, aunque cambie de lugar. Va en los elementos de una lista, para que cada uno conserve su animación, y en el nodo del que cuelga un `popup`. |
+| `bg`, `border`, `color` | Background, border and text color. `color` is not passed to children. |
+| `border_width` | 1 if there is a `border`. The border is drawn inside, before the children: a child touching the edge covers it. |
+| `radius` | Rounded corners. |
+| `hover_bg`, `hover_border`, `hover_color` | With the pointer over it. Whatever is inside something that handles clicks is highlighted along with it. |
+| `press_bg` | While it is pressed. |
+| `show` | `"hover"`: only visible with the pointer over it. `"idle"`: only without it. It always takes up its space. |
+| `opacity` | From 0 to 1, with everything inside it. |
+| `clip` | Does not let children draw outside. |
+| `cursor` | `default`, `pointer`, `text`, `crosshair`, `grab`, `move`, `ew` or `ns`. |
+
+## Animation
+
+The pointer and animations do not run Lua.
+
+| | |
+| --- | --- |
+| `animate` | Milliseconds that color, width, opacity, `x` and `y` changes take to arrive. |
+| `ease` | `"out"` (the usual one), `"in"` or `"linear"`. |
+| `enter` | Where it comes from when it appears: `{ opacity = 0, x = 0, y = -6 }`. Needs `animate`. |
+| `exit` | Where it goes when its window closes. |
+| `slide` | Milliseconds it takes to settle when a neighbor appears or leaves. |
+| `countdown` | Lowers `w_frac` to 0 over those milliseconds. Stops when the pointer is over it. |
+
+## Events
+
+| | |
+| --- | --- |
+| `on_click`, `on_right_click`, `on_middle_click` | `f(x, y, width, height)`: where it was inside the node, and the node's size. |
+| `on_wheel` | `f(steps, horizontal_steps)`; positive is down. |
+| `on_hover` | `f(inside)`, when entering and leaving. |
+| `on_move` | `f(x, y)`, from 0 to 1. |
+| `on_drag` | `f(x, y, stage)`, from 0 to 1. The stage is `"start"`, `"move"` or `"end"`. |
+| `on_expire` | Its `countdown` finished. |
+| `hit_left`, `hit_right`, `hit_top`, `hit_bottom` | Pixels the click area grows by, toward each side. |
+
+## Identity
+
+| | |
+| --- | --- |
+| `key` | Who it is, even if it changes place. Goes on the items of a list, so each one keeps its animation, and on the node that a `popup` hangs from. |

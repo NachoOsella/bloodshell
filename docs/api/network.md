@@ -1,41 +1,41 @@
-# Red
+# Network
 
-Cómo se usan todos: [servicios](services.md).
+How to use all of them: [services](services.md).
 
 ## `network`
 
-El Wi-Fi por iwd y el resto por el kernel.
+Wi-Fi through iwd, and the rest through the kernel.
 
 ```lua
 row {
   gap = 8,
-  text { network.wifi_connected and network.ssid or network.wired_connected and "Cable" or "Sin red" },
-  button { text = "Buscar redes", on_click = function() network.scan() end },
+  text { network.wifi_connected and network.ssid or network.wired_connected and "Cable" or "No network" },
+  button { text = "Scan networks", on_click = function() network.scan() end },
 }
 ```
 
 | | |
 | --- | --- |
-| `available`, `enabled` | Hay placa Wi-Fi, y está prendida. |
-| `wifi_connected`, `wired_connected`, `ssid`, `strength` | La fuerza va de 0 a 1 (-100 a -50 dBm). |
-| `state` | El estado de iwd: `connected`, `connecting`, `roaming`, `disconnected`... |
-| `interface`, `address` | Interfaz en uso (el cable primero) y su IPv4. |
-| `networks` | `{ path, name, type, known, connected, strength }`, de más a menos señal. `type` es `psk`, `open` u `8021x`. |
-| `busy`, `scanning` | Hay un pedido en curso; está buscando. |
-| `down`, `up`, `down_history`, `up_history`, `gateway` | Bits por segundo de la interfaz por la que se sale, las últimas 30 medidas y la puerta de enlace. |
-| `set_enabled(sí)`, `scan()`, `disconnect()` | |
-| `connect(path, contraseña)`, `forget(path)` | Con el `path` de una red. |
+| `available`, `enabled` | Whether there is a Wi-Fi card, and whether it is on. |
+| `wifi_connected`, `wired_connected`, `ssid`, `strength` | Strength goes from 0 to 1 (-100 to -50 dBm). |
+| `state` | iwd's state: `connected`, `connecting`, `roaming`, `disconnected`... |
+| `interface`, `address` | Interface in use (wired first) and its IPv4. |
+| `networks` | `{ path, name, type, known, connected, strength }`, from strongest to weakest signal. `type` is `psk`, `open` or `8021x`. |
+| `busy`, `scanning` | A request is in progress; it is scanning. |
+| `down`, `up`, `down_history`, `up_history`, `gateway` | Bits per second of the interface traffic leaves through, the last 30 readings, and the gateway. |
+| `set_enabled(on)`, `scan()`, `disconnect()` | |
+| `connect(path, password)`, `forget(path)` | With a network's `path`. |
 | `on("error", f)` | |
 
-Va un pedido por vez: otro mientras tanto da `"error"`. La contraseña se le entrega solo a iwd, solo para
-esa red, y se olvida al terminar. Las redes `8021x` hay que darlas de alta en iwd.
+Only one request runs at a time: another one meanwhile gives `"error"`. The password is handed only to iwd, only
+for that network, and it is forgotten when it finishes. `8021x` networks have to be added to iwd first.
 
-El tráfico se mide cada 2 segundos, solo mientras se muestra. Para dejarlo prendido, `network.keep("traffic")`;
-`network.keep()` no lo incluye.
+Traffic is measured every 2 seconds, only while it is shown. To keep it on, use `network.keep("traffic")`;
+`network.keep()` does not include it.
 
 ## `bluetooth`
 
-Por BlueZ.
+Through BlueZ.
 
 ```lua
 window {
@@ -52,11 +52,11 @@ window {
 
 | | |
 | --- | --- |
-| `available`, `enabled`, `discovering` | Hay adaptador, está prendido y está buscando. |
-| `devices` | `{ id, name, address, icon, paired, connected, trusted, pairing, busy, battery }`. `name` es `""` si el aparato no dijo cómo se llama, y `battery` falta si no la informa. |
-| `set_enabled(sí)`, `scan(sí)` | |
+| `available`, `enabled`, `discovering` | There is an adapter, it is on, and it is scanning. |
+| `devices` | `{ id, name, address, icon, paired, connected, trusted, pairing, busy, battery }`. `name` is `""` if the device did not say what it is called, and `battery` is missing if it does not report it. |
+| `set_enabled(on)`, `scan(on)` | |
 | `connect(id)`, `disconnect(id)`, `pair(id)`, `forget(id)` | |
-| `on("error", f)` | `f(mensaje, id)`. |
+| `on("error", f)` | `f(message, id)`. |
 
-No hay agente para escribir un PIN: se vinculan los aparatos que no lo piden, o los que resuelva otro agente
-que ya esté corriendo.
+There is no agent for typing a PIN: only devices that do not ask for one get paired, or those handled by another
+agent that is already running.
