@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# Una computadora de mentira para mostrarles lo mismo a las dos barras: Hyprland, batería, Wi-Fi,
-# Bluetooth, reproductor, bandeja y audio. Se corre adentro de bench/lib/session.sh:
-#   bench/lib/session.sh 1.25 bench/world/run.sh COMANDO...
+# A fake computer that shows the same thing to both bars: Hyprland, battery, Wi-Fi,
+# Bluetooth, player, tray and audio. It runs inside bench/lib/session.sh:
+#   bench/lib/session.sh 1.25 bench/world/run.sh COMMAND...
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-# Con permiso, una red propia con una placa Wi-Fi conectada. Sin él se ve la red de la máquina.
+# With permission, its own network with a connected Wi-Fi card. Without it, the machine's network shows.
 if [[ -z ${WORLD_NET:-} ]] && unshare -nm true 2> /dev/null; then
   export WORLD_NET=1
   exec unshare -nm "$0" "$@"
 elif [[ ${WORLD_NET:-} == 1 ]]; then
   export WORLD_NET=2
   mount -t sysfs s /sys
-  ip link set lo up; ip link add wlan9 type veth peer name aire
-  ip addr add 192.168.0.23/24 dev wlan9; ip link set aire up; ip link set wlan9 up
+  ip link set lo up; ip link add wlan9 type veth peer name air
+  ip addr add 192.168.0.23/24 dev wlan9; ip link set air up; ip link set wlan9 up
   ip route add default via 192.168.0.1
 fi
-export HYPRLAND_INSTANCE_SIGNATURE=mentira XDG_CURRENT_DESKTOP=Hyprland TZ=America/Argentina/Buenos_Aires
+export HYPRLAND_INSTANCE_SIGNATURE=fake XDG_CURRENT_DESKTOP=Hyprland TZ=America/Argentina/Buenos_Aires
 export XDG_STATE_HOME=$XDG_RUNTIME_DIR/state PIPEWIRE_RUNTIME_DIR=$XDG_RUNTIME_DIR
 mkdir -p "$XDG_STATE_HOME"
 pids=()
@@ -23,17 +23,17 @@ cleanup() { kill "${pids[@]}" 2> /dev/null || true; }
 trap cleanup EXIT
 python3 "$here/hypr.py" & pids+=($!)
 
-# El primer Python que tenga los módulos del sistema.
+# The first Python that has the system modules.
 for py in /usr/bin/python3 /usr/bin/python3.[0-9]*[0-9]; do "$py" -c 'import dbus, gi' 2> /dev/null && break; done
-# iwd-client.py, de la config de Quickshell, los pide con `python3` a secas.
+# iwd-client.py, from the Quickshell config, asks for a plain `python3`.
 mkdir -p "$XDG_RUNTIME_DIR/bin"; ln -s "$(command -v "$py")" "$XDG_RUNTIME_DIR/bin/python3"; cp "$here/hyprctl.py" "$XDG_RUNTIME_DIR/bin/hyprctl"; export PATH=$XDG_RUNTIME_DIR/bin:$PATH
-# Brillo: bloodshell mira la carpeta y Quickshell le pregunta a `brightnessctl`.
-export BLOODSHELL_BACKLIGHT=$XDG_RUNTIME_DIR/luz
+# Brightness: bloodshell watches the folder and Quickshell asks `brightnessctl`.
+export BLOODSHELL_BACKLIGHT=$XDG_RUNTIME_DIR/light
 mkdir -p "$BLOODSHELL_BACKLIGHT/intel"; echo 400 > "$BLOODSHELL_BACKLIGHT/intel/max_brightness"; echo 240 > "$BLOODSHELL_BACKLIGHT/intel/brightness"
 cp "$here/brightnessctl.sh" "$XDG_RUNTIME_DIR/bin/brightnessctl"
 export XDG_CACHE_HOME=$XDG_RUNTIME_DIR/cache
 if command -v cliphist > /dev/null; then
-  for t in "https://wiki.archlinux.org/title/Wayland" "git rebase --interactive origin/main" "El camino que queda"; do printf %s "$t" | cliphist store; sleep 0.01; done
+  for t in "https://wiki.archlinux.org/title/Wayland" "git rebase --interactive origin/main" "The road ahead"; do printf %s "$t" | cliphist store; sleep 0.01; done
 fi
 cat > "$XDG_RUNTIME_DIR/system.conf" << CONF
 <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
@@ -66,5 +66,5 @@ if command -v pipewire > /dev/null && [[ -z ${WORLD_SILENT:-} ]]; then
   unset XDG_CONFIG_HOME
 fi
 for _ in $(seq 250); do [[ -e $XDG_RUNTIME_DIR/hypr.ready && -e $XDG_RUNTIME_DIR/dbus.ready ]] && break; sleep 0.02; done
-[[ -e $XDG_RUNTIME_DIR/hypr.ready && -e $XDG_RUNTIME_DIR/dbus.ready ]] || { echo "el mundo de prueba no arrancó" >&2; exit 1; }
+[[ -e $XDG_RUNTIME_DIR/hypr.ready && -e $XDG_RUNTIME_DIR/dbus.ready ]] || { echo "could not start the test world" >&2; exit 1; }
 "$@"

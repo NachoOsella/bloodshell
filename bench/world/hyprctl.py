@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""El `hyprctl` del Hyprland de mentira: `hyprctl clients -j`."""
+"""The `hyprctl` of the fake Hyprland: `hyprctl clients -j`."""
 import os
 import socket
 import sys

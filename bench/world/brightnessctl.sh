@@ -1,5 +1,5 @@
 #!/bin/sh
-# El `brightnessctl` del mundo de prueba: `-m` lee y `set N%` escribe en la carpeta falsa.
+# The `brightnessctl` of the test world: `-m` reads and `set N%` writes in the fake folder.
 d=$BLOODSHELL_BACKLIGHT/intel
 max=$(cat "$d/max_brightness")
 for a in "$@"; do last=$a; done
