@@ -1,5 +1,5 @@
 /// bloodshell: toolkit para hacer shells de escritorio en Wayland. El motor va en Blood y la config en Lua.
 Workspace {
-    members: ["engine"]
+    members: ["engine", "vendor/lua"]
     toolchain: "0.0.23"
 }

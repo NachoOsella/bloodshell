@@ -1,0 +1,83 @@
+/// Qué se vuelve a ejecutar cuando cambia un dato, y qué pasa cuando la config se equivoca.
+namespace bs.runtime.tests
+
+priv fn boot(src: str) -> bs.runtime.Runtime needs { std.sys.Clock } fails { lua.Error } {
+    let rt = bs.runtime.Runtime.new("monospace")?
+    rt.load([], "$src\nfunction __peek(name) return _G[name] end")?
+    let one = bs.app.Output { id: 1, name: "A", w: 100, h: 100, scale: 1 }
+    let _ = rt.call("__monitors", [bs.app.monitors([one])])?
+    rt
+}
+
+priv fn field(mut rt: bs.runtime.Runtime, name: str) -> lua.Value needs { std.sys.Clock } fails { lua.Error } { rt.call("__peek", [bs.value.s(name)])? }
+
+priv fn has(turn: bs.runtime.Turn, op: str, key: str, want: str) -> bool {
+    for e in turn.effects { if bs.convert.field_text(e, "op") == op && bs.convert.field_text(e, key) == want { return true } }
+    false
+}
+
+test "cambiar un dato reejecuta solo lo que lo lee" {
+    provide { std.sys.Host } {
+        let rt = boot("s = state { a = 1, b = 1 }; va, vb, vw = 0, 0, 0
+            local A = component(function() va = va + 1; return text { s.a } end)
+            local B = component(function() vb = vb + 1; return text { s.b } end)
+            window { name = 'w', view = function() vw = vw + 1; return row { A(), B() } end }
+            function set(k, v) s[k] = v end")?
+        assert rt.flush()?.trees.len() == 1
+        let _ = rt.call("set", [bs.value.s("a"), .Num(2.0)])?
+        let turn = rt.flush()?
+        assert turn.trees.len() == 0 && turn.touched.len() == 1
+        assert field(mut rt, "va")? == .Num(2.0) && field(mut rt, "vb")? == .Num(1.0) && field(mut rt, "vw")? == .Num(1.0)
+        // Escribir lo mismo no despierta a nadie.
+        let _ = rt.call("set", [bs.value.s("a"), .Num(2.0)])?
+        assert rt.flush()?.touched.len() == 0
+        assert field(mut rt, "va")? == .Num(2.0)
+    }
+}
+
+test "un dato que se deja de leer deja de despertar" {
+    provide { std.sys.Host } {
+        let rt = boot("s = state { show = true, x = 1 }; n = 0
+            window { name = 'w', view = function() n = n + 1; return s.show and text { s.x } or text { 'no' } end }
+            function set(k, v) s[k] = v end")?
+        let _ = rt.flush()?
+        let _ = rt.call("set", [bs.value.s("show"), .Bool(false)])?
+        let _ = rt.flush()?
+        let _ = rt.call("set", [bs.value.s("x"), .Num(5.0)])?
+        let _ = rt.flush()?
+        assert field(mut rt, "n")? == .Num(2.0)
+    }
+}
+
+test "un servicio vive mientras alguien lo lee" {
+    provide { std.sys.Host } {
+        let rt = boot("s = state { open = false }
+            window { name = 'w', visible = function() return s.open end, view = function() return text { hypr.active_workspace } end }
+            function set(v) s.open = v end")?
+        assert !has(rt.flush()?, "service", "name", "hypr")
+        let _ = rt.call("set", [.Bool(true)])?
+        assert has(rt.flush()?, "service", "on", "true")
+        let _ = rt.call("set", [.Bool(false)])?
+        let turn = rt.flush()?
+        assert has(turn, "hide", "window", "1@A") && has(turn, "service", "on", "false")
+    }
+}
+
+test "un bucle infinito o un error en una vista no tumban a las demás" {
+    provide { std.sys.Host } {
+        let rt = boot("s = state { bad = 0 }
+            window { name = 'x', view = function() if s.bad == 1 then while true do end elseif s.bad == 2 then local t; return t.x end; return text { 'x' } end }
+            window { name = 'y', view = function() return text { 'y' .. s.bad } end }
+            function set(v) s.bad = v end")?
+        assert rt.flush()?.trees.len() == 2
+        let _ = rt.call("set", [.Num(2.0)])?
+        let turn = rt.flush()?
+        assert turn.trees.len() == 1 && has(turn, "error", "window", "1@A")
+        let _ = rt.call("set", [.Num(1.0)])?
+        let cut = rt.flush()?
+        assert cut.trees.len() == 1 && has(cut, "error", "window", "1@A")
+        // La máquina sigue viva y la vista se recupera cuando cambia lo que leyó.
+        let _ = rt.call("set", [.Num(0.0)])?
+        assert rt.flush()?.trees.len() == 2
+    }
+}

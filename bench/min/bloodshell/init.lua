@@ -1,4 +1,5 @@
 -- La misma barra mínima que bench/min/quickshell/shell.qml: 25 elementos y un contador.
+defaults { font = "JetBrainsMono Nerd Font", size = 14 }
 local s = state { n = 0 }
 local hz = tonumber(env.BENCH_HZ or "0") or 0
 if hz > 0 then

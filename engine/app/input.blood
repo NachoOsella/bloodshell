@@ -1,0 +1,305 @@
+/// Puntero y teclado: a qué nodo le toca cada cosa.
+namespace bs.app
+
+/// Botones de Linux (input-event-codes.h).
+priv const LEFT: i32 = 0x110
+priv const RIGHT: i32 = 0x111
+priv const MIDDLE: i32 = 0x112
+
+pub struct Input {
+    /// Superficie bajo el puntero, o 0.
+    over: u32 = 0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    /// Nodo que sigue un arrastre, y la ventana donde empezó.
+    drag: u64 = 0
+    drag_surface: u32 = 0
+    shape: i32 = 0
+    /// Superficie con el teclado.
+    keys: u32 = 0
+    rate: u64 = 25
+    delay: u64 = 600
+    repeat: Option<(bs.native.Event, str)> = .None
+    repeat_at: u64 = 0
+}
+
+pub fn Input.new() -> Input { Input {} }
+pub fn Input.deadline(i: Input) -> Option<u64> { if i.repeat.is_some() { .Some(i.repeat_at) } else { .None } }
+
+priv fn App.at_surface(a: App, surface: u32) -> Option<u64> {
+    if surface == 0 { return .None }
+    for i in 0..a.windows.len() { if a.windows[i].surface == surface && !a.windows[i].closing { return .Some(i) } }
+    .None
+}
+
+pub fn App.pointer_enter(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    a.input.over = ev.id
+    a.input.shape = 0
+    a.pointer_move(ev.x, ev.y)
+}
+
+pub fn App.pointer_leave(mut a: App, surface: u32) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    if a.input.over != surface { return }
+    a.input.over = 0
+    if a.at_surface(surface) is .Some(i) { a.set_hover(i, []) }
+}
+
+pub fn App.pointer_move(mut a: App, x: f64, y: f64) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    a.input.x = x.to_f32()
+    a.input.y = y.to_f32()
+    a.rehover()
+    if a.input.drag != 0 { a.drag("move") }
+}
+
+/// Recalcula qué hay bajo el puntero. También hace falta después de un cambio de diseño.
+pub fn App.rehover(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    let .Some(i) = a.at_surface(a.input.over) else { return }
+    // Mientras se arrastra, el resalte se queda donde empezó.
+    if a.input.drag != 0 { return }
+    let path = a.windows[i].tree.under(a.input.x, a.input.y)
+    let shape: i32 = 1
+    for k in path {
+        let c = a.windows[i].tree.nodes[k].cursor
+        if c != 0 {
+            shape = c
+            break
+        }
+    }
+    if shape != a.input.shape {
+        a.input.shape = shape
+        bs.native.Wl.cursor(shape)
+    }
+    a.set_hover(i, path)
+}
+
+/// Cambia los nodos resaltados de una ventana y avisa a los `on_hover` que entraron o salieron.
+priv fn App.set_hover(mut a: App, i: u64, path: [u64]) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    let ids: Vec<u64> = []
+    for k in path { ids.push(a.windows[i].tree.nodes[k].id) }
+    if ids == a.windows[i].look.hover { return }
+    let old = std.mem.replace(mut a.windows[i].look.hover, ids)
+    a.again = true
+    let calls: Vec<(u32, bool)> = []
+    let styled = false
+    for n in a.windows[i].tree.nodes {
+        let was = old.contains(n.id)
+        let now = a.windows[i].look.hover.contains(n.id)
+        if was == now { continue }
+        if n.on.hover != 0 { calls.push((n.on.hover, now)) }
+        styled = true
+    }
+    if styled && a.windows[i].tree.hovers { a.windows[i].dirty = true }
+    for c in calls { a.dispatch(c.0, [.Bool(c.1)]) }
+}
+
+pub fn App.button(mut a: App, button: i32, down: bool) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    if !down && a.input.drag != 0 && button == LEFT {
+        a.drag("end")
+        a.input.drag = 0
+        a.unpress(a.input.drag_surface)
+        a.rehover()
+        return
+    }
+    let .Some(i) = a.at_surface(a.input.over) else { return }
+    let path = a.windows[i].tree.under(a.input.x, a.input.y)
+    for k in path {
+        let n = a.windows[i].tree.nodes[k]
+        let handler = match button { LEFT => n.on.click, RIGHT => n.on.right, MIDDLE => n.on.middle, _ => 0 }
+        let drags = button == LEFT && (n.on.drag != 0 || n.kind is .Input)
+        if handler == 0 && !drags { continue }
+        let id = n.id
+        let fx = a.input.x - n.x
+        let fy = a.input.y - n.y
+        let args: Vec<lua.Value> = [.Num(fx.to_f64()), .Num(fy.to_f64()), .Num(n.rw.to_f64()), .Num(n.rh.to_f64())]
+        if down {
+            a.windows[i].look.pressed = id
+            a.windows[i].look.pressed_button = button
+            a.windows[i].dirty = true
+            if n.kind is .Input {
+                a.windows[i].edit.focus(n)
+                a.windows[i].edit.click(fx - n.pad_l)
+            }
+            if n.on.drag != 0 && button == LEFT {
+                a.input.drag = id
+                a.input.drag_surface = a.windows[i].surface
+                a.drag("start")
+            }
+            return
+        }
+        let same = a.windows[i].look.pressed == id && a.windows[i].look.pressed_button == button
+        a.unpress(a.input.over)
+        if same { a.dispatch(handler, args) }
+        return
+    }
+    if !down { a.unpress(a.input.over) }
+}
+
+priv fn App.unpress(mut a: App, surface: u32) {
+    for w in mut a.windows {
+        if w.surface == surface && w.look.pressed != 0 {
+            w.look.pressed = 0
+            w.dirty = true
+        }
+    }
+}
+
+/// `on_drag(fx, fy, etapa)`: posición de 0 a 1 dentro del nodo; etapa es "start", "move" o "end".
+priv fn App.drag(mut a: App, stage: str) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    let .Some(i) = a.at_surface(a.input.drag_surface) else {
+        a.input.drag = 0
+        return
+    }
+    for n in a.windows[i].tree.nodes {
+        if n.id != a.input.drag { continue }
+        let fx = std.num.clamp((a.input.x - n.x) / std.num.max(n.rw, 1.0), 0.0, 1.0)
+        let fy = std.num.clamp((a.input.y - n.y) / std.num.max(n.rh, 1.0), 0.0, 1.0)
+        a.dispatch(n.on.drag, [.Num(fx.to_f64()), .Num(fy.to_f64()), bs.value.s(stage)])
+        return
+    }
+}
+
+/// Primero el `on_wheel` más interno; si no hay, se desplaza el `scroll` más interno que pueda.
+pub fn App.wheel(mut a: App, dx: f64, dy: f64) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    let .Some(i) = a.at_surface(a.input.over) else { return }
+    for k in a.windows[i].tree.under(a.input.x, a.input.y) {
+        let n = a.windows[i].tree.nodes[k]
+        if n.on.wheel != 0 {
+            a.dispatch(n.on.wheel, [.Num(dy), .Num(dx)])
+            return
+        }
+        if n.kind is .Scroll {
+            let room = std.num.max(n.content_h - (n.rh - n.pad_t - n.pad_b), 0.0)
+            let to = std.num.clamp(n.scroll_y + dy.to_f32() * 60.0, 0.0, room)
+            if to == n.scroll_y { continue }
+            let step = n.scroll_step
+            let crossed = (to / step).floor() != (n.scroll_y / step).floor()
+            let handler = n.on.scroll
+            a.windows[i].tree.nodes[k].scroll_y = to
+            a.windows[i].dirty = true
+            if crossed { a.dispatch(handler, [.Num(to.to_f64())]) }
+            return
+        }
+    }
+}
+
+/// La ventana a la que le tocan las teclas: el menú con teclado más reciente, o la que tiene el foco.
+priv fn App.key_target(a: App) -> Option<u64> {
+    let i = a.windows.len()
+    while i > 0 {
+        i -= 1
+        if a.windows[i].popup && !a.windows[i].closing && a.windows[i].surface != 0 && bs.convert.field_true(a.windows[i].spec, "keyboard") { return .Some(i) }
+    }
+    a.at_surface(a.input.keys)
+}
+
+pub fn App.key(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    if ev.b == 0 {
+        if a.input.repeat is .Some((held, _)) && held.a == ev.a { a.input.repeat = .None }
+        return
+    }
+    a.input.repeat = .None
+    if ev.d != 0 && a.input.rate > 0 {
+        a.input.repeat = .Some((ev, text.clone()))
+        a.input.repeat_at = std.sys.Clock.now() + a.input.delay * 1_000_000
+    }
+    a.press(ev, text)
+}
+
+pub fn App.repeat_key(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    if a.input.repeat is .Some((ev, text)) && std.sys.Clock.now() >= a.input.repeat_at {
+        a.input.repeat_at = std.sys.Clock.now() + 1_000_000_000 / std.num.max(a.input.rate, 1)
+        a.press(ev, text.clone())
+    }
+}
+
+priv fn App.press(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    let .Some(i) = a.key_target() else { return }
+    let name = bs.keys.name(ev.a.to_u32(), ev.c, text)
+    if name.len() == 0 { return }
+    // El campo enfocado se queda con lo que edita; el resto llega a `on_key`.
+    match a.windows[i].edit.key(name, text, ev.c) {
+        .Ignored => {},
+        .Moved => {
+            a.windows[i].dirty = true
+            return
+        },
+        .Changed => {
+            a.windows[i].dirty = true
+            a.dispatch(a.windows[i].edit.on.change, [bs.value.s(a.windows[i].edit.text)])
+            return
+        },
+        .Submit => if a.windows[i].edit.on.submit != 0 {
+            a.dispatch(a.windows[i].edit.on.submit, [bs.value.s(a.windows[i].edit.text)])
+            return
+        },
+        .Paste => {
+            let _ = a.call("__paste", [])
+            return
+        },
+        .Copy(what) => {
+            let _ = a.call("__copy", [bs.value.s(what)])
+            return
+        },
+    }
+    let on_key = bs.convert.field_num(a.windows[i].spec, "on_key", 0.0).to_u32()
+    if on_key != 0 {
+        a.dispatch(on_key, [bs.value.s(name), bs.value.s(text)])
+    } else if name == "Escape" {
+        a.dismiss(i)
+    }
+}
+
+/// Inserta texto pegado en el campo enfocado.
+pub fn App.insert(mut a: App, text: str) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    let .Some(i) = a.key_target() else { return }
+    if !a.windows[i].edit.insert(text) { return }
+    a.windows[i].dirty = true
+    a.dispatch(a.windows[i].edit.on.change, [bs.value.s(a.windows[i].edit.text)])
+}
+
+/// Le avisa a la config que la ventana se tiene que cerrar.
+pub fn App.dismiss(mut a: App, i: u64) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    a.dispatch(bs.convert.field_num(a.windows[i].spec, "on_close", 0.0).to_u32(), [])
+}
+
+/// El compositor cerró un menú, o hubo un clic afuera.
+pub fn App.closed(mut a: App, surface: u32) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    let .Some(i) = a.at_surface(surface) else { return }
+    if a.windows[i].popup { a.dismiss(i) } else { a.windows[i].w = 0 }
+}
+
+/// Un clic afuera de los menús con teclado.
+pub fn App.closed_popup(mut a: App, surface: u32) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    if a.at_surface(surface) is .Some(i) && a.windows[i].popup { a.dismiss(i) }
+}
+
+/// Pide el teclado para los menús que lo necesitan y lo devuelve cuando no queda ninguno.
+pub fn App.sync_grab(mut a: App) needs { bs.native.Wl } {
+    let want: Vec<u32> = []
+    for w in a.windows {
+        if !w.popup || w.closing || w.surface == 0 || !bs.convert.field_true(w.spec, "keyboard") { continue }
+        want.push(w.surface)
+        for p in a.windows { if !p.popup && p.monitor == w.monitor && p.surface != 0 && bs.convert.field_text(p.spec, "name") == bs.convert.field_text(w.spec, "parent") { want.push(p.surface) } }
+    }
+    if want == a.grabbed { return }
+    if want.len() > 0 { bs.native.Wl.keyboard_enable() }
+    if bs.native.Wl.features() & 1 != 0 {
+        bs.native.Wl.grab_end()
+        for s in want { bs.native.Wl.grab_add(s) }
+        if want.len() > 0 { bs.native.Wl.grab_commit() }
+    } else {
+        // Sin el grab de Hyprland, el teclado lo pide la barra y las teclas van al menú abierto.
+        for s in a.grabbed { a.bar_keyboard(s, want.contains(s)) }
+        for s in want { a.bar_keyboard(s, true) }
+    }
+    a.grabbed = want
+}
+
+priv fn App.bar_keyboard(a: App, surface: u32, on: bool) needs { bs.native.Wl } {
+    for w in a.windows {
+        if w.surface != surface || w.popup { continue }
+        let spec = layer_spec(a.outputs, w)
+        if on { spec.keyboard = 1 }
+        bs.native.Wl.surf_layer_apply(w.surface, spec)
+    }
+}

@@ -1,0 +1,138 @@
+/// Abrir, medir, ubicar y cerrar ventanas.
+namespace bs.app
+
+priv fn layer_of(name: str) -> i32 { match name { "background" => 0, "bottom" => 1, "overlay" => 3, _ => 2 } }
+priv fn keyboard_of(name: str) -> i32 { match name { "exclusive" => 1, "on_demand" | "true" => 2, _ => 0 } }
+
+/// Lua pidió mostrar una ventana. La superficie se crea después, cuando se sabe cuánto mide.
+pub fn App.show(mut a: App, spec: lua.Value) needs { bs.native.Wl } {
+    let id = bs.convert.field_text(spec, "window")
+    for w in mut a.windows {
+        if w.id != id { continue }
+        // Vuelve a abrirse mientras se iba, o la config se recargó: sigue la misma superficie.
+        let fresh = bs.window.Window.new(id, spec)
+        w.stale = false
+        w.closing = false
+        w.spec = fresh.spec
+        w.want_w = fresh.want_w
+        w.want_h = fresh.want_h
+        w.rebuild = true
+        w.dirty = true
+        if w.surface != 0 && !w.popup { bs.native.Wl.surf_layer_apply(w.surface, layer_spec(a.outputs, w)) }
+        return
+    }
+    let w = bs.window.Window.new(id, spec)
+    w.scale = a.scale_for(w.monitor)
+    a.windows.push(w)
+}
+
+/// La escala que ya usa otra ventana en ese monitor evita medir dos veces.
+priv fn App.scale_for(a: App, monitor: str) -> i32 {
+    for w in a.windows { if w.monitor == monitor && w.surface != 0 { return w.scale } }
+    for o in a.outputs { if o.name == monitor { return o.scale * 120 } }
+    120
+}
+
+/// Cierra una ventana. Si su árbol tiene `exit`, primero corre esa animación.
+pub fn App.hide(mut a: App, id: str) needs { bs.native.Wl } {
+    for w in mut a.windows {
+        if w.id == id {
+            w.closing = true
+            w.dirty = true
+            if w.surface == 0 || w.w == 0 || !w.tree.leave() { a.gone.push(id.clone()) }
+        }
+    }
+    a.sweep()
+}
+
+/// Libera lo que ya terminó de irse. Un menú se cierra antes que la barra de la que cuelga.
+pub fn App.sweep(mut a: App) needs { bs.native.Wl } {
+    if a.gone.len() == 0 { return }
+    let gone = std.mem.replace(mut a.gone, [])
+    for pass in [true, false] {
+        for w in mut a.windows {
+            if w.popup == pass && gone.contains(w.id) && w.surface != 0 {
+                w.release()
+                bs.native.Wl.surf_free(w.surface)
+            }
+        }
+    }
+    a.windows.retain { w => !gone.contains(w.id) }
+    let used: Vec<u64> = []
+    for w in a.windows { w.uses(mut used) }
+    a.pictures.keep(used)
+}
+
+/// `margin = 8`, o `margin = { top = 8, right = 8 }`.
+priv fn margin(spec: lua.Value, side: str) -> i32 {
+    let .Some(m) = bs.convert.field(spec, "margin") else { return 0 }
+    if m is .Num(n) { n.to_i32() } else { bs.convert.field_num(m, side, 0.0).to_i32() }
+}
+
+priv fn layer_spec(outputs: [Output], w: bs.window.Window) -> bs.native.LayerSpec {
+    let out: i32 = 0
+    for o in outputs { if o.name == w.monitor { out = o.id.to_i32() } }
+    let bits = bs.convert.anchors(w.spec)
+    let zone = bs.convert.field(w.spec, "reserve")
+    bs.native.LayerSpec {
+        output: out,
+        layer: layer_of(bs.convert.field_text(w.spec, "layer")),
+        anchor: bits,
+        exclusive: if zone is .Some(z) {
+            match z { .Bool(on) => if on { w.ask_h } else { 0 }, .Num(n) => n.to_i32(), _ => 0 }
+        } else { 0 },
+        // Un lado anclado a los dos bordes lo mide el compositor.
+        w: if bits & 12 == 12 { 0 } else { w.ask_w },
+        h: if bits & 3 == 3 { 0 } else { w.ask_h },
+        top: margin(w.spec, "top"), right: margin(w.spec, "right"), bottom: margin(w.spec, "bottom"), left: margin(w.spec, "left"),
+        keyboard: keyboard_of(bs.convert.field_text(w.spec, "keyboard")),
+        passthrough: if bs.convert.field_true(w.spec, "click_through") { 1 } else { 0 },
+    }
+}
+
+/// Dónde cuelga un menú: centrado bajo el nodo `anchor_to` de la ventana `parent`.
+priv fn App.popup_spec(a: App, w: bs.window.Window) -> Option<(u32, bs.native.PopupSpec)> {
+    let want = "${bs.convert.field_text(w.spec, "parent")}@${w.monitor}"
+    let key = bs.convert.field_text(w.spec, "anchor_to")
+    for p in a.windows {
+        if p.surface == 0 || p.w == 0 || p.closing { continue }
+        if bs.convert.field_text(p.spec, "name") == bs.convert.field_text(w.spec, "parent") && p.monitor == w.monitor || p.id == want {
+            let box = p.tree.find(key) ?? bs.tree.Box { x: p.w.to_f32() * 0.5, y: 0.0, w: 1.0, h: p.h.to_f32() }
+            // El ancla cubre el alto de la barra: el menú sale siempre pegado a su borde.
+            return .Some((p.surface, bs.native.PopupSpec {
+                ax: std.num.max(box.x, 0.0).to_i32(), ay: 0, aw: std.num.max(box.w, 1.0).to_i32(), ah: p.h, w: w.ask_w, h: w.ask_h,
+                dy: bs.convert.field_num(w.spec, "offset", 0.0).to_i32(), grab: 0,
+            }))
+        }
+    }
+    .None
+}
+
+/// Mide lo que cambió y crea o cambia de tamaño las superficies que hagan falta.
+pub fn App.arrange(mut a: App, now_ms: f64) needs { bs.native.Wl, bs.native.Type, std.sys.Fs } {
+    for i in 0..a.windows.len() {
+        // Un menú mira dónde quedó su botón: la barra se acomoda antes.
+        if a.windows[i].popup && a.windows[i].dirty {
+            for w in mut a.windows { if !w.popup { w.settle(mut a.fonts, now_ms) } }
+        }
+        let need = a.windows[i].prepare(mut a.rt.ctx, mut a.fonts, mut a.pictures, now_ms)
+        match need {
+            .Nothing => {},
+            .Open => if a.windows[i].popup {
+                let .Some((parent, spec)) = a.popup_spec(a.windows[i]) else { continue }
+                a.windows[i].surface = bs.native.Wl.surf_popup(parent, spec)
+            } else {
+                let ns = bs.convert.field_text(a.windows[i].spec, "namespace")
+                let spec = layer_spec(a.outputs, a.windows[i])
+                if spec.keyboard != 0 { bs.native.Wl.keyboard_enable() }
+                a.windows[i].surface = bs.native.Wl.surf_layer(spec, if ns.len() > 0 { ns } else { "bloodshell" })
+            },
+            .Resize => if a.windows[i].popup {
+                let .Some((_, spec)) = a.popup_spec(a.windows[i]) else { continue }
+                bs.native.Wl.surf_popup_move(a.windows[i].surface, spec)
+            } else {
+                bs.native.Wl.surf_layer_apply(a.windows[i].surface, layer_spec(a.outputs, a.windows[i]))
+            },
+        }
+    }
+}

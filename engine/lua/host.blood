@@ -1,0 +1,69 @@
+/// Las pocas funciones de Blood que Lua puede llamar y que responden en el acto.
+namespace bs.host
+
+pub const NAMES: [str; 5] = ["__clock", "__time", "__date", "__epoch", "__json"]
+
+pub layer Natives: lua.Host needs { std.sys.Clock } {
+    fn call(name: str, args: [lua.Value]) -> Vec<lua.Value> fails { lua.Error } {
+        match name {
+            // Milisegundos de un reloj que no retrocede, para medir.
+            "__clock" => [.Num(std.sys.Clock.now().to_f64() / 1.0e6)],
+            // Segundos desde 1970, con decimales.
+            "__time" => [.Num(std.time.wall_ns().to_f64() / 1.0e9)],
+            "__date" => [date(args)],
+            "__epoch" => [epoch(args)],
+            "__json" => [json(args)],
+            _ => [],
+        }
+    }
+    fn print(_line: str) {}
+}
+
+priv fn arg(args: [lua.Value], i: u64, default: f64) -> f64 {
+    if i < args.len() && args[i] is .Num(n) { n } else { default }
+}
+
+priv fn civil(at: f64) -> Option<std.time.DateTime> needs { std.sys.Clock } {
+    let ts = std.time.Timestamp { ns: (at * 1.0e9).to_i64() }
+    (try std.time.local(ts)).ok()
+}
+
+/// `__date(segundos)` da una tabla; `__date(segundos, formato)`, un texto como `strftime`.
+priv fn date(args: [lua.Value]) -> lua.Value needs { std.sys.Clock } {
+    let .Some(d) = civil(arg(args, 0, 0.0)) else { return .Nil }
+    if args.len() > 1 { return bs.value.s(format(d, bs.convert.text(args[1]))) }
+    let first = std.time.days_from_civil(std.time.Date { year: d.date.year, month: 1, day: 1 })
+    let day = std.time.days_from_civil(d.date)
+    let week = (day + 3) % 7  // 0 es lunes
+    bs.value.obj([
+        ("year", .Num(d.date.year.to_f64())), ("month", .Num(d.date.month.to_f64())), ("day", .Num(d.date.day.to_f64())),
+        ("hour", .Num(d.time.hour.to_f64())), ("min", .Num(d.time.minute.to_f64())), ("sec", .Num(d.time.second.to_f64())),
+        ("weekday", .Num((if week < 0 { week + 7 } else { week }).to_f64() + 1.0)), ("yday", .Num((day - first + 1).to_f64())),
+    ])
+}
+
+/// Suma a lo que entiende la std: `%I`, `%p` y las formas sin cero `%-d`, `%-H`, `%-I`, `%-m`.
+priv fn format(d: std.time.DateTime, fmt: str) -> str {
+    let half = if d.time.hour % 12 == 0 { 12u8 } else { d.time.hour % 12 }
+    let pad = if half < 10 { "0" } else { "" }
+    let f = fmt.replace("%-d", "${d.date.day.to_u32()}").replace("%-H", "${d.time.hour.to_u32()}").replace("%-I", "$half").replace("%-m", "${d.date.month.to_u32()}")
+        .replace("%I", "$pad$half").replace("%p", if d.time.hour < 12 { "AM" } else { "PM" })
+    std.time.format_civil(d, f)
+}
+
+/// `__epoch(año, mes, día, hora, minuto)` en hora local.
+priv fn epoch(args: [lua.Value]) -> lua.Value needs { std.sys.Clock } {
+    let month = std.num.clamp(arg(args, 1, 1.0), 1.0, 12.0).to_u8()
+    let y = arg(args, 0, 1970.0).to_i32()
+    let first = std.time.days_from_civil(std.time.Date { year: y, month: refine(month), day: 1 })
+    let naive = (first.to_f64() + arg(args, 2, 1.0) - 1.0) * 86400.0 + arg(args, 3, 0.0) * 3600.0 + arg(args, 4, 0.0) * 60.0
+    let off = (try std.sys.Clock.zone_offset(std.time.Timestamp { ns: (naive * 1.0e9).to_i64() })).ok() ?? 0
+    .Num(naive - off.to_f64())
+}
+priv fn refine(m: u8) -> std.time.Month { if m >= 1 && m <= 12 { m } else { 1 } }
+
+priv fn json(args: [lua.Value]) -> lua.Value {
+    if args.len() == 0 { return .Nil }
+    let v = try { std.json.decode<std.json.Value>(bs.convert.text(args[0]))? } catch { std.json.Bad { .. } => return .Nil }
+    bs.value.from_json(v)
+}

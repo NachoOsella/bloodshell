@@ -14,38 +14,97 @@ pub struct Stats {
     pub empty: u64 = 0
 }
 
+/// Qué necesita la ventana del compositor después de medirse.
+@derive(Copy, Eq)
+pub enum Need { Nothing, Open, Resize }
+
 pub struct Window {
     pub id: str
     pub spec: lua.Value
     pub monitor: str
+    /// 0 mientras no existe para el compositor. Se crea recién cuando se sabe cuánto mide.
     pub surface: u32 = 0
+    pub popup: bool = false
+    /// Medidas que pidió la config, o `bs.tree.AUTO` si salen del contenido.
+    pub want_w: f32 = bs.tree.AUTO
+    pub want_h: f32 = bs.tree.AUTO
+    /// Lo último que se le pidió al compositor.
+    pub ask_w: i32 = 0
+    pub ask_h: i32 = 0
     /// Medidas lógicas que dio el compositor. 0 hasta que responde.
     pub w: i32 = 0
     pub h: i32 = 0
     /// Escala por 120, como la manda el protocolo.
     pub scale: i32 = 120
-    pub root: lua.Value = .Nil
+    root: lua.Value = .Nil
     pub tree: bs.tree.Tree = bs.tree.Tree { nodes: [] }
     pub look: bs.look.State = bs.look.State.new()
-    pub items: Vec<bs.scene.Item> = []
-    priv canvas: Option<bs.paint.Canvas> = .None
-    priv buffers: Vec<Buffer> = []
+    pub edit: bs.edit.Edit = bs.edit.Edit {}
+    items: Vec<bs.scene.Item> = []
+    canvas: Option<bs.paint.Canvas> = .None
+    buffers: Vec<Buffer> = []
     /// Cambió el árbol: hay que convertirlo de nuevo.
     pub rebuild: bool = false
     /// Hay que recalcular diseño y dibujo.
     pub dirty: bool = false
     /// Se pidió el aviso del próximo cuadro y todavía no llegó.
     pub waiting: bool = false
+    /// Se pidió otro tamaño: no se dibuja hasta que llegue.
+    pub resizing: bool = false
+    /// Se está yendo: corre la animación de salida y después se cierra.
+    pub closing: bool = false
+    /// La config recargada todavía no la volvió a pedir.
+    pub stale: bool = false
+    has_root: bool = false
+    /// Recién se calculó el diseño: lo que hay bajo el puntero puede ser otra cosa.
+    pub settled: bool = false
     pub stats: Stats = Stats {}
 }
 
-pub fn Window.new(id: str, spec: lua.Value, monitor: str, surface: u32) -> Window {
-    Window { id: id.clone(), spec: spec.clone(), monitor: monitor.clone(), surface, dirty: true }
+priv fn size(spec: lua.Value, name: str) -> f32 {
+    let v = bs.convert.field_num(spec, name, 0.0)
+    if v > 0.0 { v } else { bs.tree.AUTO }
+}
+
+pub fn Window.new(id: str, spec: lua.Value) -> Window {
+    Window {
+        id: id.clone(), spec: spec.clone(), monitor: bs.convert.field_text(spec, "monitor"), popup: bs.convert.field_text(spec, "kind") == "popup",
+        want_w: size(spec, "width"), want_h: size(spec, "height"), dirty: true,
+    }
+}
+/// Nombre legible: "bar@eDP-1".
+pub fn Window.label(w: Window) -> str {
+    let name = bs.convert.field_text(w.spec, "name")
+    if name.len() > 0 { "$name@${w.monitor}" } else { w.id.clone() }
 }
 pub fn Window.factor(w: Window) -> f32 { w.scale.to_f32() / 120.0 }
 
+pub fn Window.set_root(mut w: Window, root: lua.Value) {
+    w.root = root.clone()
+    w.has_root = true
+    w.rebuild = true
+    w.dirty = true
+}
+
 /// Tamaño del buffer: el protocolo pide redondear la medida lógica por la escala.
 priv fn device(v: i32, scale: i32) -> i32 { (v * scale + 60) / 120 }
+
+pub fn Window.configure(mut w: Window, cw: i32, ch: i32) needs { bs.native.Wl } {
+    w.resizing = false
+    if w.w == cw && w.h == ch { return }
+    w.release()
+    w.w = cw
+    w.h = ch
+    w.dirty = true
+}
+
+pub fn Window.rescale(mut w: Window, scale: i32) needs { bs.native.Wl } {
+    if w.scale == scale { return }
+    w.release()
+    w.scale = scale
+    w.dirty = true
+    w.waiting = false
+}
 
 /// Suelta todos los buffers. Se usa al ocultar la ventana o al cambiar de tamaño.
 pub fn Window.release(mut w: Window) needs { bs.native.Wl } {
@@ -54,6 +113,11 @@ pub fn Window.release(mut w: Window) needs { bs.native.Wl } {
     w.canvas = .None
     w.items = []
 }
+
+/// Suma las imágenes que esta ventana tiene en pantalla.
+pub fn Window.uses(w: Window, mut out: Vec<u64>) { for it in w.items { if it.image != 0 { out.push(it.image) } } }
+
+pub fn Window.bytes(w: Window) -> u64 { device(w.w, w.scale).to_u64() * device(w.h, w.scale).to_u64() * 4 * (w.buffers.len() + 1) }
 
 /// Busca un buffer que el compositor ya soltó; si no hay, crea otro hasta el tope.
 priv fn Window.free_buffer(mut w: Window, cw: i32, ch: i32) -> Option<u64> needs { bs.native.Wl } {
@@ -67,9 +131,56 @@ priv fn Window.free_buffer(mut w: Window, cw: i32, ch: i32) -> Option<u64> needs
     .Some(w.buffers.len() - 1)
 }
 
+/// Calcula el diseño sin dibujar, para saber dónde está el botón del que cuelga un menú.
+pub fn Window.settle(mut w: Window, mut fonts: bs.text.Cache, now_ms: f64) needs { bs.native.Type } {
+    if !w.dirty || w.w == 0 { return }
+    let _ = w.look.resolve(mut w.tree, now_ms)
+    w.tree.layout(mut fonts, bs.tree.Ctx { scale: w.factor() }, w.w.to_f32(), w.h.to_f32())
+}
+
+/// Actualiza el árbol y decide si hay que crear la superficie o cambiarle el tamaño.
+pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text.Cache, mut pictures: bs.pictures.Pictures, now_ms: f64) -> Need needs { bs.native.Type, std.sys.Fs } {
+    if !w.has_root || !w.dirty || w.waiting { return .Nothing }
+    if w.rebuild {
+        w.rebuild = false
+        let old = std.mem.replace(mut w.tree, bs.convert.tree(mut ctx, w.root))
+        w.tree.inherit(old)
+        w.edit.sync(w.tree)
+        for n in mut w.tree.nodes {
+            if n.src.len() == 0 { continue }
+            let size = pictures.size(n.src)
+            n.nat_w = size.0.to_f32()
+            n.nat_h = size.1.to_f32()
+        }
+        if w.closing { w.tree.leave() }
+    }
+    if w.want_w < 0.0 || w.want_h < 0.0 {
+        let _ = w.look.resolve(mut w.tree, now_ms)
+        let (mw, mh) = w.tree.want(mut fonts, bs.tree.Ctx { scale: w.factor() }, w.want_w)
+        w.ask_w = std.num.max(mw.ceil(), 1.0).to_i32()
+        w.ask_h = std.num.max((if w.want_h < 0.0 { mh } else { w.want_h }).ceil(), 1.0).to_i32()
+    } else {
+        w.ask_w = w.want_w.to_i32()
+        w.ask_h = w.want_h.to_i32()
+    }
+    if w.surface == 0 { return .Open }
+    if w.resizing || w.w == 0 { return .Nothing }
+    if w.want_h < 0.0 && w.ask_h != w.h || w.want_w < 0.0 && !w.wide() && w.ask_w != w.w {
+        w.resizing = true
+        return .Resize
+    }
+    .Nothing
+}
+
+/// La ventana va de lado a lado: el ancho lo pone el compositor.
+priv fn Window.wide(w: Window) -> bool {
+    let bits = bs.convert.anchors(w.spec)
+    !w.popup && bits & 12 == 12
+}
+
 /// Dibuja lo que cambió y lo entrega. No hace nada si no hay cambios visibles.
-pub fn Window.draw(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text.Cache, pictures: Map<u32, bs.scene.Picture>, now_ms: f64) needs { bs.native.Wl, bs.native.Type } {
-    if w.surface == 0 || w.w <= 0 || w.h <= 0 || w.waiting || !w.dirty { return }
+pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pictures.Pictures, now_ms: f64) needs { bs.native.Wl, bs.native.Type, std.sys.Fs } {
+    if w.surface == 0 || w.w <= 0 || w.h <= 0 || w.waiting || w.resizing || !w.dirty || !w.has_root { return }
     let scale = w.factor()
     let cw = device(w.w, w.scale)
     let ch = device(w.h, w.scale)
@@ -77,14 +188,18 @@ pub fn Window.draw(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text.Ca
     // Sin buffer libre queda pendiente: EV_RELEASE vuelve a llamar.
     let .Some(slot) = at else { return }
     w.dirty = false
-    if w.rebuild {
-        w.rebuild = false
-        w.tree = bs.convert.tree(mut ctx, w.root)
-    }
     w.stats.layouts += 1
     let moving = w.look.resolve(mut w.tree, now_ms)
+    w.edit.show(mut w.tree, mut fonts, scale)
     w.tree.layout(mut fonts, bs.tree.Ctx { scale }, w.w.to_f32(), w.h.to_f32())
+    w.settled = true
     let whole = bs.paint.Rect { w: cw, h: ch }
+    for n in mut w.tree.nodes {
+        // Lo que quedó fuera de la vista no se decodifica.
+        if n.src.len() == 0 || n.y + n.rh < 0.0 || n.y > w.h.to_f32() { continue }
+        let r = bs.scene.to_device(n.x, n.y, n.rw, n.rh, scale)
+        n.image = pictures.ensure(n.src, r.w, r.h, n.cover, (n.radius * scale + 0.5).to_i32())
+    }
     let items = bs.scene.build(w.tree, mut fonts, scale, whole)
     let first = w.canvas.is_none()
     if first { w.canvas = .Some(bs.paint.Canvas.new(cw, ch)) }

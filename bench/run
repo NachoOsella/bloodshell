@@ -19,7 +19,7 @@ p.add_argument("--out")
 o = p.parse_args()
 
 programs = {
-    "bloodshell": ({}, ["build/bloodshell", "bench/min/bloodshell"]),
+    "bloodshell": ({}, ["build/bloodshell", "run", "bench/min/bloodshell"]),
     "piso-c": ({}, ["build/bench/floor"]),
     "quickshell-gl": ({"QSG_RHI_BACKEND": "opengl"}, ["bench/lib/quickshell.sh", "-p", "bench/min/quickshell/shell.qml"]),
     "quickshell-vk": ({"QSG_RHI_BACKEND": "vulkan"}, ["bench/lib/quickshell.sh", "-p", "bench/min/quickshell/shell.qml"]),

@@ -30,3 +30,16 @@ Mover el puntero o avanzar un cuadro no ejecuta la config.
 Los hosts de Arch están bloqueados donde se desarrolla, así que se compara contra Quickshell 0.3.2
 de Nixpkgs, la misma versión. No es el paquete de Arch y el dibujo es por software: esos números
 orientan. Los que valen se sacan con `bench/run` en la máquina con la Intel Arc.
+
+## `pkg/lua` va copiado en `vendor/lua`
+
+El paquete de la 0.0.23 no guarda en qué línea está cada instrucción, y sin eso un error de la config
+no puede decir dónde fue. La copia agrega líneas y nombre de archivo a los errores, y hace que
+`error(mensaje, nivel)` respete el nivel. Los cambios están listados en `vendor/lua/README.md`; se
+puede volver al paquete original cuando Blood lo traiga.
+
+## Una config nueva no hereda el `state` de la anterior
+
+Al recargar se crea una máquina de Lua limpia. Pasar el estado viejo exigiría adivinar qué valores
+siguen teniendo sentido con el código nuevo. Lo que publican los servicios sí se conserva, y las
+ventanas que siguen existiendo reusan su superficie, así que no parpadean.

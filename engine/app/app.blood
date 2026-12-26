@@ -1,0 +1,406 @@
+/// El programa que corre: una conexión con el compositor, una config y un solo bucle.
+namespace bs.app
+
+@derive(Copy)
+priv struct Timer { id: u32, due: u64, every: u64 }
+pub struct Output { pub id: u32, pub name: str, pub w: i32, pub h: i32, pub scale: i32 }
+
+pub struct App {
+    pub rt: bs.runtime.Runtime
+    pub config: bs.config.Config
+    pub poll: bs.poll.Loop
+    pub fonts: bs.text.Cache
+    pub windows: Vec<bs.window.Window>
+    pub outputs: Vec<Output>
+    pub pictures: bs.pictures.Pictures
+    pub hub: bs.hub.Hub
+    pub procs: bs.procs.Procs
+    pub files: bs.files.Files
+    pub ipc: bs.ipc.Server
+    pub news: bs.value.News
+    /// Archivos que mira la config: función de Lua y ruta.
+    watched: Vec<(u32, str)>
+    pub input: bs.app.Input
+    /// Algo cambió después de dibujar: hay que dar otra vuelta sin dormir.
+    pub again: bool
+    /// Superficies que ahora tienen el teclado por un menú abierto.
+    grabbed: Vec<u32>
+    timers: Vec<Timer>
+    outputs_changed: bool
+    /// Cuándo volver a leer la config, después de que el editor termine de guardar.
+    reload_at: Option<u64>
+    /// Último error, para no repetirlo en cada cuadro.
+    last_error: str
+    quit: bool
+    /// Ventanas que ya se pueden liberar.
+    gone: Vec<str>
+}
+
+priv const ERROR_WINDOW: str = "!error"
+priv const RELOAD_WAIT: u64 = 60_000_000
+
+pub fn log(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("bloodshell: $line") }
+
+/// Variables que la config puede leer con `env`.
+priv fn environment() -> Vec<(str, str)> needs { std.sys.Env } {
+    let vars: Vec<(str, str)> = []
+    for name in ["HOME", "USER", "LANG", "PATH", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "XDG_CURRENT_DESKTOP", "BENCH_HZ"] {
+        if std.sys.Env.var(name) is .Some(v) { vars.push((name.clone(), v)) }
+    }
+    vars
+}
+
+/// Una máquina de Lua con la config ya ejecutada.
+pub fn start(c: bs.config.Config) -> bs.runtime.Runtime needs { std.sys.Clock, std.sys.Env } fails { lua.Error } {
+    let rt = bs.runtime.Runtime.new("monospace")?
+    rt.set_env(environment())?
+    rt.load(c.modules, c.main)?
+    rt
+}
+
+pub fn monitors(outputs: [Output]) -> lua.Value {
+    let list: Vec<lua.Value> = []
+    for o in outputs {
+        list.push(bs.value.obj([("name", bs.value.s(o.name)), ("width", .Num(o.w.to_f64())), ("height", .Num(o.h.to_f64()))]))
+    }
+    bs.value.list(list)
+}
+
+pub fn App.output_id(a: App, name: str) -> i32 {
+    for o in a.outputs { if o.name == name { return o.id.to_i32() } }
+    0
+}
+
+priv fn line(text: str, color: str) -> lua.Value {
+    bs.value.obj([("t", bs.value.s("text")), ("text", bs.value.s(text)), ("color", bs.value.s(color)), ("size", .Num(13.0)), ("lines", .Num(12.0))])
+}
+
+/// Avisa un error por la salida y en pantalla. Se va solo cuando la config vuelve a andar.
+pub fn App.report(mut a: App, message: str) needs { bs.native.Wl, std.sys.Stdio } {
+    if a.last_error == message { return }
+    a.last_error = message.clone()
+    log(message)
+    a.hide(ERROR_WINDOW)
+    let root = bs.value.node([
+        ("t", bs.value.s("col")), ("bg", bs.value.s("#2a1718")), ("border", bs.value.s("#ea6962")), ("pad", .Num(12.0)), ("gap", .Num(6.0)),
+    ], [line("bloodshell: error en la config", "#ea6962"), line(message, "#ddc7a1")])
+    let spec = bs.value.obj([
+        ("window", bs.value.s(ERROR_WINDOW)), ("layer", bs.value.s("overlay")), ("width", .Num(560.0)),
+        ("anchor", bs.value.list([bs.value.s("top")])), ("namespace", bs.value.s("bloodshell:error")),
+    ])
+    a.show(spec)
+    for w in mut a.windows {
+        if w.id == ERROR_WINDOW { w.set_root(root) }
+    }
+}
+
+priv fn App.clear_error(mut a: App) needs { bs.native.Wl } {
+    if a.last_error.len() == 0 { return }
+    a.last_error = ""
+    a.hide(ERROR_WINDOW)
+}
+
+/// Llama a una función del prólogo; si la config falla ahí, lo muestra y sigue.
+pub fn App.call(mut a: App, name: str, args: [lua.Value]) -> lua.Value needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    a.rt.call(name, args) catch { e => {
+        a.report(e.message)
+        lua.Value.Nil
+    } }
+}
+
+/// Llama a una función de la config por su número.
+pub fn App.dispatch(mut a: App, handler: u32, move args: Vec<lua.Value>) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    if handler == 0 { return }
+    let all: Vec<lua.Value> = [.Num(handler.to_f64())]
+    for v in move args { all.push(move v) }
+    let _ = a.call("__dispatch", all)
+}
+
+/// Entrega a Lua lo que juntaron los servicios.
+priv fn App.deliver(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    if a.news.is_empty() { return }
+    let news = std.mem.replace(mut a.news, bs.value.News.new())
+    for v in news.values { let _ = a.call("__set_service", [bs.value.s(v.0), bs.value.obj(v.1.clone())]) }
+    for e in news.events { let _ = a.call("__event", e.1) }
+    for c in news.calls { a.dispatch(c.0, c.1.clone()) }
+}
+
+priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
+    let id = bs.convert.field_num(e, "id", 0.0).to_u32()
+    let handler = bs.convert.field_num(e, "handler", 0.0).to_u32()
+    let path = bs.convert.field_text(e, "path")
+    match bs.convert.field_text(e, "op") {
+        "show" => a.show(e),
+        "hide" => a.hide(bs.convert.field_text(e, "window")),
+        "timer" => {
+            let ns = (std.num.max(bs.convert.field_num(e, "ms", 0.0), 1.0).to_f64() * 1.0e6).to_u64()
+            let every = if bs.convert.field_true(e, "again") { ns } else { 0 }
+            a.timers.push(Timer { id, due: std.sys.Clock.now() + ns, every })
+        },
+        "timer_stop" => a.timers.retain { t => t.id != id },
+        "service" => a.hub.set(mut a.poll, bs.convert.field_text(e, "name"), bs.convert.field_true(e, "on"), mut a.news),
+        "call" => {
+            let args = if bs.convert.field(e, "args") is .Some(v) { bs.value.items(v) } else { [] }
+            a.hub.call(mut a.poll, bs.convert.field_text(e, "service"), bs.convert.field_text(e, "method"), args, mut a.news)
+        },
+        "spawn" => a.procs.start(mut a.poll, e, mut a.news),
+        "job_write" => {
+            let bytes = if bs.convert.field(e, "bytes") is .Some(v) { bs.convert.bytes(v).to_vec() } else { [] }
+            a.procs.write(mut a.poll, id, bytes, bs.convert.field_true(e, "done"))
+        },
+        "job_signal" => a.procs.signal(id, bs.convert.field_num(e, "signal", 15.0).to_i32()),
+        "file_read" => a.news.call(handler, [read_file(path)]),
+        "file_write" => {
+            let bytes = if bs.convert.field(e, "text") is .Some(v) { bs.convert.bytes(v).to_vec() } else { [] }
+            try { std.sys.Fs.write(path, bytes)? } catch { std.sys.IoError { .. } => a.report("no se pudo escribir $path") }
+        },
+        "file_watch" => {
+            a.files.add(mut a.poll, path, false, handler)
+            a.watched.push((handler, path.clone()))
+            a.news.call(handler, [read_file(path)])
+        },
+        "file_unwatch" => {
+            a.files.remove(handler)
+            a.watched.retain { w => w.0 != handler }
+        },
+        "insert" => a.insert(bs.convert.field_text(e, "text")),
+        "error" => a.report(bs.convert.field_text(e, "message")),
+        _ => {},
+    }
+}
+
+priv fn read_file(path: str) -> lua.Value needs { std.sys.Fs } {
+    try { .Str(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .Nil }
+}
+
+/// Reparte entre las ventanas lo que devolvió una vuelta de Lua.
+priv fn App.apply(mut a: App, turn: bs.runtime.Turn) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
+    for e in turn.effects { a.effect(e) }
+    for t in turn.trees {
+        for w in mut a.windows { if w.id == t.0 { w.set_root(t.1) } }
+    }
+    for w in mut a.windows {
+        if !turn.touched.contains(w.id) { continue }
+        w.rebuild = true
+        w.dirty = true
+    }
+}
+
+/// Corre lo pendiente en Lua hasta que no quede nada.
+priv fn App.flush(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
+    for _round in 0..20 {
+        a.deliver()
+        let turn = a.rt.flush() catch { e => {
+            a.report(e.message)
+            return
+        } }
+        a.apply(turn)
+        for line in a.rt.printed() { std.sys.Stdio.eprintln(line) }
+        if a.news.is_empty() { break }
+    }
+    for p in std.mem.replace(mut a.rt.ctx.problems, []) { log(p) }
+    a.rt.tidy()
+}
+
+/// Vuelve a leer la config. Si la nueva falla en cualquier paso, sigue la que estaba.
+priv fn App.reload(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
+    let .Some(next) = bs.config.read(a.config.dir) else { return a.report("no se pudo leer ${a.config.dir}/init.lua") }
+    if next.same(a.config) && a.last_error.len() == 0 { return }
+    let known = bs.value.News.new()
+    a.hub.snapshot(mut known)
+    let rt: bs.runtime.Runtime = start(next) catch { e => return a.report(e.message) }
+    let turn: bs.runtime.Turn = try {
+        let _ = rt.call("__monitors", [monitors(a.outputs)])?
+        for v in known.values { let _ = rt.call("__set_service", [bs.value.s(v.0), bs.value.obj(v.1.clone())])? }
+        rt.flush()?
+    } catch { e => return a.report(e.message) }
+    for e in turn.effects {
+        if bs.convert.field_text(e, "op") == "error" { return a.report(bs.convert.field_text(e, "message")) }
+    }
+    a.clear_error()
+    a.procs.orphan()
+    a.timers.clear()
+    for w in a.watched { a.files.remove(w.0) }
+    a.watched.clear()
+    a.news = bs.value.News.new()
+    a.rt = rt
+    a.config = next
+    a.watch_config()
+    // Lo que la config nueva vuelve a pedir se queda como está; el resto se cierra al final.
+    let services: Vec<str> = a.hub.running().to_vec()
+    for w in mut a.windows { w.stale = true }
+    a.apply(turn)
+    let gone: Vec<str> = []
+    for w in a.windows { if w.stale { gone.push(w.id.clone()) } }
+    for id in gone { a.hide(id) }
+    for name in services {
+        if !a.wants(turn, name) { a.hub.set(mut a.poll, name, false, mut a.news) }
+    }
+    log("config recargada")
+}
+
+priv fn App.wants(a: App, turn: bs.runtime.Turn, name: str) -> bool {
+    for e in turn.effects {
+        if bs.convert.field_text(e, "op") == "service" && bs.convert.field_text(e, "name") == name { return true }
+    }
+    false
+}
+
+priv fn App.watch_config(mut a: App) needs { bs.native.Sys, std.sys.Poll } {
+    a.files.remove(0)
+    for dir in a.config.dirs() { a.files.add(mut a.poll, dir, true, 0) }
+}
+
+priv fn event_text() -> str needs { bs.native.Wl } {
+    let buf = Vec.filled<u8>(64, 0)
+    let n = bs.native.Wl.event_text(mut buf)
+    std.text.from_utf8_lossy(buf.view_of()[0..std.num.max(n, 0).to_u64()])
+}
+
+priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    match ev.kind {
+        bs.native.EV_OUTPUT => {
+            let id = ev.id
+            a.outputs.retain { o => o.id != id }
+            a.outputs.push(Output { id, name: event_text(), w: ev.a, h: ev.b, scale: ev.c })
+            a.outputs_changed = true
+        },
+        bs.native.EV_OUTPUT_GONE => {
+            let id = ev.id
+            a.outputs.retain { o => o.id != id }
+            a.outputs_changed = true
+        },
+        bs.native.EV_CONFIGURE => for w in mut a.windows { if w.surface == ev.id { w.configure(ev.a, ev.b) } },
+        bs.native.EV_SCALE => for w in mut a.windows { if w.surface == ev.id { w.rescale(ev.a) } },
+        bs.native.EV_FRAME => for w in mut a.windows { if w.surface == ev.id { w.waiting = false } },
+        bs.native.EV_CLOSED => a.closed(ev.id),
+        bs.native.EV_POINTER_ENTER => a.pointer_enter(ev),
+        bs.native.EV_POINTER_LEAVE => a.pointer_leave(ev.id),
+        bs.native.EV_POINTER_MOVE => a.pointer_move(ev.x, ev.y),
+        bs.native.EV_BUTTON => a.button(ev.a, ev.b != 0),
+        bs.native.EV_SCROLL => a.wheel(ev.x, ev.y),
+        bs.native.EV_KEY => a.key(ev, event_text()),
+        bs.native.EV_KEY_FOCUS => {
+            a.input.keys = if ev.b != 0 { ev.id } else { 0 }
+            a.input.repeat = .None
+        },
+        bs.native.EV_REPEAT_INFO => {
+            a.input.rate = std.num.max(ev.a, 0).to_u64()
+            a.input.delay = std.num.max(ev.b, 1).to_u64()
+        },
+        bs.native.EV_GRAB_CLEARED => for s in a.grabbed.clone() { a.closed_popup(s) },
+        _ => {},
+    }
+}
+
+priv fn App.draw(mut a: App) needs { bs.native.Wl, bs.native.Type, std.sys.Clock, std.sys.Fs } {
+    let now = std.sys.Clock.now().to_f64() / 1.0e6
+    a.arrange(now)
+    for w in mut a.windows {
+        w.draw(mut a.fonts, mut a.pictures, now)
+        if w.closing && !w.dirty && !w.waiting { a.gone.push(w.id.clone()) }
+    }
+    a.sweep()
+    a.fonts.trim()
+}
+
+priv fn App.run_timers(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    if a.timers.len() == 0 { return }
+    let now = std.sys.Clock.now()
+    let due: Vec<u32> = []
+    for t in mut a.timers {
+        if t.due > now { continue }
+        due.push(t.id)
+        // Si la máquina estuvo suspendida no se recuperan los disparos perdidos.
+        t.due = if t.every > 0 { std.num.max(t.due + t.every, now) } else { 0 }
+    }
+    a.timers.retain { t => t.due != 0 }
+    for id in due { a.dispatch(id, []) }
+}
+
+/// Cuánto se puede dormir. Sin timers ni recarga pendiente, hasta que pase algo.
+priv fn App.sleep(a: App) -> Option<u64> needs { std.sys.Clock } {
+    let first = std.num.min(a.reload_at ?? std.u64.MAX, a.input.deadline() ?? std.u64.MAX)
+    for t in a.timers { first = std.num.min(first, t.due) }
+    if first == std.u64.MAX { return .None }
+    let now = std.sys.Clock.now()
+    .Some(if first > now { first - now } else { 0 })
+}
+
+priv fn App.wake(mut a: App, w: bs.poll.Wake) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
+    match w.owner {
+        .Wayland => if bs.native.Wl.pump() < 0 { a.quit = true },
+        .Ipc => a.ipc.accept(mut a.poll),
+        .IpcClient => if a.ipc.ready(mut a.poll, w.id) is .Some(r) { a.answer(r) },
+        .Proc => a.procs.ready(mut a.poll, w.id, mut a.news),
+        .Files => for target in a.files.ready() {
+            if target == 0 {
+                a.reload_at = .Some(std.sys.Clock.now() + RELOAD_WAIT)
+                continue
+            }
+            for f in a.watched { if f.0 == target { a.news.call(target, [read_file(f.1)]) } }
+        },
+        _ => { let _ = a.hub.ready(mut a.poll, w, mut a.news) },
+    }
+}
+
+/// Corre hasta que el compositor cierre la conexión.
+pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Poll } fails { lua.Error, std.sys.IoError } {
+    bs.native.Sys.setup()
+    let .Some(config) = bs.config.read(dir) else {
+        log("no se pudo leer $dir/init.lua")
+        return 1
+    }
+    let fd = bs.native.Wl.connect()
+    if fd < 0 {
+        log(if fd == -1 { "no hay un compositor de Wayland" } else { "al compositor le falta wlr-layer-shell" })
+        return 1
+    }
+    let poll = bs.poll.Loop.new()?
+    let .Some(ipc) = bs.ipc.Server.open(mut poll, bs.ipc.path()) else {
+        log("ya hay un bloodshell en este compositor")
+        return 1
+    }
+    poll.watch(fd, .Wayland, 0)
+    let a = App {
+        rt: bs.runtime.Runtime.new("monospace")?, config, poll, ipc, fonts: bs.text.Cache.new(), windows: [], outputs: [],
+        pictures: bs.pictures.Pictures.new(), hub: bs.hub.Hub.new(), procs: bs.procs.Procs.new(), files: bs.files.Files.new(), news: bs.value.News.new(),
+        watched: [], input: bs.app.Input.new(), again: false, grabbed: [], timers: [], outputs_changed: false, reload_at: .None, last_error: "", quit: false, gone: [],
+    }
+    // Una config rota al arrancar no cierra el programa: muestra el error y espera el arreglo.
+    a.rt = start(a.config) catch { e => {
+        a.report(e.message)
+        bs.runtime.Runtime.new("monospace")?
+    } }
+    a.watch_config()
+    let _ = bs.native.Wl.pump()
+    while !a.quit {
+        let ev = bs.native.Event {}
+        while bs.native.Wl.next(mut ev) != 0 { a.event(ev) }
+        if a.outputs_changed {
+            a.outputs_changed = false
+            let _ = a.call("__monitors", [monitors(a.outputs)])
+        }
+        if a.reload_at is .Some(at) && std.sys.Clock.now() >= at {
+            a.reload_at = .None
+            a.reload()
+        }
+        a.run_timers()
+        a.repeat_key()
+        a.flush()
+        a.draw()
+        // Lo que está bajo el puntero pudo cambiar de lugar.
+        for i in 0..a.windows.len() {
+            if !a.windows[i].settled { continue }
+            a.windows[i].settled = false
+            if a.windows[i].surface == a.input.over { a.rehover() }
+        }
+        a.sync_grab()
+        if bs.native.Wl.flush() < 0 { break }
+        let nap: Option<u64> = if a.again { .Some(0) } else { a.sleep() }
+        a.again = false
+        for w in a.poll.wait(nap)? { a.wake(w) }
+    }
+    log("se cerró la conexión con el compositor")
+    1
+}

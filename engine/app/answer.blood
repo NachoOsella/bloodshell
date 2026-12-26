@@ -1,0 +1,74 @@
+/// Lo que contesta la barra por el socket: `ipc call`, `stats` e `inspect`.
+namespace bs.app
+
+pub fn App.answer(mut a: App, r: bs.ipc.Request) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll } {
+    let verb = if r.args.len() > 0 { r.args[0].clone() } else { "" }
+    let ok = true
+    let body = match verb {
+        "stats" => a.stats(),
+        "inspect" => a.inspect(),
+        "reload" => {
+            a.reload_at = .Some(0)
+            ""
+        },
+        "call" => {
+            let args: Vec<lua.Value> = []
+            for i in 1..r.args.len() { args.push(bs.value.s(r.args[i])) }
+            let out = bs.value.items(a.call("__ipc", args))
+            ok = out.len() > 0 && bs.convert.truthy(out[0])
+            if out.len() > 1 { bs.convert.text(out[1]) } else { "la llamada falló" }
+        },
+        _ => {
+            ok = false
+            "no existe el pedido '$verb'"
+        },
+    }
+    a.ipc.answer(mut a.poll, r.client, ok, body)
+}
+
+/// Un dato de /proc/self/smaps_rollup, en KB.
+priv fn smaps(name: str) -> u64 needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("/proc/self/smaps_rollup") ?? ""
+    for line in text.lines() {
+        if line.starts_with(name) {
+            for word in line.split(" ") { if word.len() > 0 && word.byte(0) >= '0' && word.byte(0) <= '9' { return std.num.parse_u64(word) ?? 0 } }
+        }
+    }
+    0
+}
+
+pub fn App.stats(mut a: App) -> str needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let runs = a.call("__runs", [])
+    let out = "ventana                cuadros   píxeles  diseños  sin cambio  vistas  componentes  Lua ms  KB\n"
+    for w in a.windows {
+        let nil = lua.Value.Nil
+        let r = bs.convert.field(runs, w.id) ?? nil
+        let ms = "${(bs.convert.field_num(r, "ms", 0.0) * 10.0).to_i64().to_f64() / 10.0}"
+        out.push("${pad(w.label(), -20)} ${pad("${w.stats.frames}", 9)} ${pad("${w.stats.pixels}", 9)} ${pad("${w.stats.layouts}", 8)} ${pad("${w.stats.empty}", 11)} ${pad(whole(r, "view"), 7)} ${pad(whole(r, "components"), 12)} ${pad(ms, 7)} ${pad("${w.bytes() / 1024}", 3)}\n")
+    }
+    let on = ""
+    for s in a.hub.running() { on.push(" $s") }
+    out.push("\nmemoria: PSS ${smaps("Pss:")} KB, privada ${smaps("Private_Dirty:")} KB, glifos y líneas ${a.fonts.bytes() / 1024} KB, imágenes ${a.pictures.bytes() / 1024} KB, Lua ${a.rt.bytes() / 1024} KB\n")
+    out.push("servicios:${if on.len() == 0 { " ninguno" } else { on }}\nprocesos: ${a.procs.count()}\n")
+    out
+}
+
+priv fn whole(r: lua.Value, name: str) -> str { "${bs.convert.field_num(r, name, 0.0).to_i64()}" }
+
+/// Rellena con espacios hasta `width`. Negativo alinea a la izquierda.
+priv fn pad(s: str, width: i32) -> str {
+    let n: i32 = 0
+    for _c in s.chars() { n += 1 }
+    let spaces = ""
+    for _i in n..std.num.max(width.abs(), n) { spaces.push(" ") }
+    if width < 0 { "$s$spaces" } else { "$spaces$s" }
+}
+
+pub fn App.inspect(a: App) -> str {
+    let out = ""
+    for w in a.windows {
+        out.push("${w.label()} ${w.w}x${w.h} a ${w.factor()}\n")
+        if w.tree.nodes.len() > 0 { w.tree.dump(0, 1, mut out) }
+    }
+    out
+}

@@ -14,13 +14,15 @@ pub struct Module { pub name: str, pub source: str }
 pub struct Turn {
     pub trees: Vec<(str, lua.Value)>
     pub effects: Vec<lua.Value>
-    pub parts: bool
+    /// Ventanas a las que les cambió algún componente.
+    pub touched: Vec<str>
 }
 
-pub fn Runtime.new(family: str) -> Runtime fails { lua.Error } {
+pub fn Runtime.new(family: str) -> Runtime needs { std.sys.Clock } fails { lua.Error } {
     let vm = lua.Vm.with_limits(lua.Limits { max_steps: 20_000_000, max_mem_bytes: 134_217_728 })?
-    let _ = vm.eval(bs.lua.PRELUDE)?
-    Runtime { vm, calls: 0, ctx: bs.convert.Ctx { parts: Map.new(), family: family.clone(), problems: [] } }
+    for name in bs.host.NAMES { vm.register_fn(name)? }
+    provide { bs.host.Natives } { let _ = vm.eval_with_host(bs.lua.PRELUDE)? }
+    Runtime { vm, calls: 0, ctx: bs.convert.Ctx { parts: Map.new(), family: family.clone(), size: 14.0, color: 0xffffffff, problems: [] } }
 }
 
 pub fn Runtime.set_env(mut r: Runtime, vars: Vec<(str, str)>) fails { lua.Error } {
@@ -29,19 +31,27 @@ pub fn Runtime.set_env(mut r: Runtime, vars: Vec<(str, str)>) fails { lua.Error 
     r.vm.set_global("__env", .Table(t))?
 }
 
-pub fn Runtime.load(mut r: Runtime, modules: [Module], main: str) fails { lua.Error } {
-    for m in modules {
-        // En la misma línea que el código, para que los números de línea de los errores coincidan.
-        let src = "__modules['${m.name}'] = { run = function() ${m.source}\nend }"
-        let _ = r.vm.eval(src) catch { e => fail lua.Error { kind: e.kind, message: "${m.name}.lua: ${e.message}" } }
+pub fn Runtime.load(mut r: Runtime, modules: [Module], main: str) needs { std.sys.Clock } fails { lua.Error } {
+    provide { bs.host.Natives } {
+        for m in modules {
+            // En la misma línea que el código, para que los números de línea de los errores coincidan.
+            let src = "__modules['${m.name}'] = { run = function() ${m.source}\nend }"
+            let _ = r.vm.eval_named(src, "${m.name.replace(".", "/")}.lua")?
+        }
+        let _ = r.vm.eval_named(main, "init.lua")?
     }
-    let _ = r.vm.eval(main) catch { e => fail lua.Error { kind: e.kind, message: "init.lua: ${e.message}" } }
 }
 
-pub fn Runtime.call(mut r: Runtime, name: str, args: [lua.Value]) -> lua.Value fails { lua.Error } {
+pub fn Runtime.call(mut r: Runtime, name: str, args: [lua.Value]) -> lua.Value needs { std.sys.Clock } fails { lua.Error } {
     r.calls += 1
-    r.vm.call(name, args)?
+    provide { bs.host.Natives } { r.vm.call_with_host(name, args)? }
 }
+
+/// Memoria que lleva contada la máquina de Lua.
+pub fn Runtime.bytes(r: Runtime) -> u64 { r.vm.memory() }
+
+/// Lo que la config escribió con `print`.
+pub fn Runtime.printed(mut r: Runtime) -> Vec<str> { r.vm.take_output() }
 
 /// Basura que se junta entre vueltas. Cada tantas llamadas alcanza: la memoria tiene tope.
 pub fn Runtime.tidy(mut r: Runtime) {
@@ -56,9 +66,10 @@ pub fn Runtime.collect(mut r: Runtime) {
 }
 
 /// Vuelve a ejecutar lo que quedó sucio.
-pub fn Runtime.flush(mut r: Runtime) -> Turn fails { lua.Error } {
-    let out = r.call("__flush", [])?
-    let turn = Turn { trees: [], effects: [], parts: false }
+pub fn Runtime.flush(mut r: Runtime) -> Turn needs { std.sys.Clock } fails { lua.Error } {
+    // Lo único que corta una vuelta a la mitad es un bucle infinito. Se saltea esa vista y sigue el resto.
+    let out: lua.Value = r.call("__flush", []) catch { e => r.call("__recover", [bs.value.s(e.message)])? }
+    let turn = Turn { trees: [], effects: [], touched: [] }
     let .Table(entries) = out else { return turn }
     for e in move entries {
         let name = bs.convert.text(e.key)
@@ -66,9 +77,16 @@ pub fn Runtime.flush(mut r: Runtime) -> Turn fails { lua.Error } {
         for it in items {
             match name {
                 "trees" => turn.trees.push((bs.convert.text(it.key), it.value.clone())),
-                "parts" => {
-                    r.ctx.parts.insert(bs.convert.num(it.key).to_u32(), it.value.clone())
-                    turn.parts = true
+                "parts" => r.ctx.parts.insert(bs.convert.num(it.key).to_u32(), it.value.clone()),
+                "touched" => turn.touched.push(bs.convert.text(it.key)),
+                "dead" => {
+                    let _ = r.ctx.parts.remove(bs.convert.num(it.value).to_u32())
+                },
+                "base" => match bs.convert.text(it.key) {
+                    "font" => r.ctx.family = bs.convert.text(it.value),
+                    "size" => r.ctx.size = bs.convert.num(it.value),
+                    "color" => r.ctx.color = bs.convert.color(it.value),
+                    _ => {},
                 },
                 _ => turn.effects.push(it.value.clone()),
             }

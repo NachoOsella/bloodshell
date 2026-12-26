@@ -24,7 +24,7 @@ end
 
 local function mark(o)
   if not dirty[o] and not o.dead then
-    dirty[o] = true
+    dirty[o], o.done = true, false
     dirty_count = dirty_count + 1
   end
 end
@@ -35,7 +35,6 @@ local function read(cell)
     cell.count = cell.count + 1
     owner.cells[cell] = true
   end
-  if cell.service and owner then services_used[cell.service] = true end
 end
 
 local function forget(o)
@@ -52,6 +51,7 @@ local function changed(cell)
   for o in pairs(cell.subs) do mark(o) end
 end
 
+local dead_parts = {}
 local function kill(o)
   forget(o)
   o.dead = true
@@ -60,6 +60,7 @@ local function kill(o)
     handlers[o.ids[i]] = nil
     free_handlers[#free_handlers + 1] = o.ids[i]
   end
+  if o.up then dead_parts[#dead_parts + 1] = o.id end
   for _, p in pairs(o.parts) do kill(p) end
 end
 
@@ -89,21 +90,60 @@ local function execute(o, ...)
   o.used = 0
   o.runs = o.runs + 1
   o.seen = {}
-  o.order = 0
+  o.order, o.at = 0, 0
   local before = owner
   owner = o
   local ok, out = pcall(o.run, ...)
   owner = before
+  -- Con un error sigue en pantalla lo anterior, así que sus componentes tienen que seguir vivos.
+  if not ok then error(out, 0) end
   for k, p in pairs(o.parts) do
     if not o.seen[k] then kill(p); o.parts[k] = nil end
   end
-  if not ok then error(out, 0) end
   return out
+end
+
+-- Un error en una vista no frena a las demás. Lo que leyó antes de fallar queda anotado, así que
+-- vuelve a intentar cuando cambie.
+local stuck
+local function attempt(o, where, ...)
+  local start = __clock()
+  stuck = o
+  local ok, out = pcall(execute, o, ...)
+  stuck, o.done = nil, true
+  o.ms = (o.ms or 0) + __clock() - start
+  if ok then return out, true end
+  effect { op = "error", message = tostring(out), window = where }
+  return nil, false
+end
+
+-- watch(function() return audio.volume end, function(nuevo, anterior) ... end)
+-- Corre la segunda función cuando cambia lo que devuelve la primera, no al arrancar.
+local same
+function watch(get, f)
+  local last, first = nil, true
+  local o = new_owner(function()
+    local v = get()
+    if first or not same(v, last) then
+      local was, run = last, not first
+      last, first = v, false
+      if run then
+        local me = owner
+        owner = nil
+        local ok, e = pcall(f, v, was)
+        owner = me
+        if not ok then error(e, 0) end
+      end
+    end
+  end)
+  o.watcher = true
+  mark(o)
+  return { stop = function() kill(o) end }
 end
 
 ---------------------------------------------------------------- state y servicios
 
-local function same(a, b)
+function same(a, b)
   if a == b then return true end
   if type(a) ~= "table" or type(b) ~= "table" then return false end
   for k, v in pairs(a) do if not same(v, b[k]) then return false end end
@@ -139,28 +179,47 @@ function state(init)
   })
 end
 
+-- Un servicio vive en Blood. Leer un valor adentro de una vista o de un `watch` lo arranca; cuando
+-- nadie más lo lee, se detiene. `methods` son los pedidos que acepta.
 local services = {}
 local function service(name, methods, defaults)
   local values, cells, cell, set = store(name)
   for k, v in pairs(defaults or {}) do values[k] = v end
-  services[name] = { values = values, cells = cells, set = set }
+  local known, events = {}, {}
+  services[name] = { values = values, cells = cells, set = set, events = events }
+  for _, m in ipairs(methods or {}) do
+    -- Una función entre los argumentos recibe la respuesta, una sola vez.
+    known[m] = function(...)
+      local args = { ... }
+      for i, a in pairs(args) do if type(a) == "function" then args[i] = __once(a) end end
+      effect { op = "call", service = name, method = m, args = args }
+    end
+  end
+  -- on("evento", f): mientras haya alguien escuchando el servicio no se detiene.
+  function known.on(event, f)
+    events[event] = events[event] or {}
+    events[event][#events[event] + 1] = f
+    services_used[name] = "always"
+  end
+  -- Para usarlo fuera de una vista sin que se apague.
+  function known.keep() services_used[name] = "always" end
   return setmetatable({}, {
     __index = function(_, k)
-      local m = methods and methods[k]
+      local m = known[k]
       if m then return m end
-      if owner then read(cell(k)) else services_used[name] = true end
+      if owner then read(cell(k)) end
       return values[k]
     end,
     __newindex = function(_, k) error(name .. "." .. tostring(k) .. " es de solo lectura", 2) end,
   })
 end
-__effect, __service = effect, service
+__effect, __service, __native = effect, service, true
 
 ---------------------------------------------------------------- nodos
 
 local EVENTS = {
   on_click = true, on_right_click = true, on_middle_click = true, on_wheel = true, on_hover = true,
-  on_drag = true, on_key = true, on_change = true, on_submit = true,
+  on_drag = true, on_change = true, on_submit = true, on_scroll = true,
 }
 
 -- El nodo es la misma tabla que escribió la config: copiarla costaba más que recorrerla. Blood
@@ -177,7 +236,7 @@ local function node(kind)
 end
 
 row, col, stack, grid, scroll = node("row"), node("col"), node("stack"), node("grid"), node("scroll")
-text, image, graph, input = node("text"), node("image"), node("graph"), node("input")
+text, image, graph, input, canvas = node("text"), node("image"), node("graph"), node("input"), node("canvas")
 
 function spacer(size)
   if type(size) == "number" then return { t = "row", w = size, h = size } end
@@ -203,6 +262,83 @@ function button(n)
   end
   return plain_row(n)
 end
+
+local function pick(n, k, default)
+  local v = n[k]
+  n[k] = nil
+  if v == nil then return default end
+  return v
+end
+local function unit(v) return v ~= v and 0 or v < 0 and 0 or v > 1 and 1 or v end
+
+-- Un ícono de una fuente de símbolos, centrado en un cuadrado para que no mueva a los vecinos.
+function icon(n)
+  if type(n) ~= "table" then n = { n } end
+  local size = n.size or 14
+  n.text_align = n.text_align or "center"
+  n.w = n.w or math.ceil(size * 1.3)
+  n.size = size
+  return text(n)
+end
+
+-- meter { value = 0..1, color, track, h, radius, vertical }: una barra de progreso.
+function meter(n)
+  local value, vertical = unit(pick(n, "value", 0)), pick(n, "vertical")
+  local fill = { t = "row", bg = pick(n, "color", "#ffffff"), radius = n.radius, animate = n.animate }
+  if vertical then fill.w_frac, fill.h_frac = 1, value else fill.w_frac = value end
+  n.bg = pick(n, "track", n.bg)
+  n.h = n.h or (not vertical and 6 or nil)
+  n[#n + 1] = fill
+  return stack(n)
+end
+
+-- slider { value = 0..1, on_change = f(valor), on_done = f(valor), step, color, track, h, knob }
+-- Atiende arrastre y rueda. El contenido propio (ícono, texto) va encima del relleno.
+function slider(n)
+  local value, step = unit(pick(n, "value", 0)), pick(n, "step", 0.05)
+  local change, done = pick(n, "on_change"), pick(n, "on_done")
+  local knob, color = pick(n, "knob"), pick(n, "color", "#ffffff")
+  local snap = pick(n, "snap")
+  n.bg = pick(n, "track", n.bg)
+  n.h = n.h or 20
+  n.cursor = n.cursor or "pointer"
+  local function round(v) if snap then v = math.floor(v / snap + 0.5) * snap end; return unit(v) end
+  n.on_drag = n.on_drag or function(x, _, stage)
+    if stage == "end" then if done then done(round(x)) end elseif change then change(round(x)) end
+  end
+  n.on_wheel = n.on_wheel or function(dy)
+    local v = round(value - dy * step)
+    if change then change(v) end
+    if done then done(v) end
+  end
+  table.insert(n, 1, { t = "row", bg = color, w_frac = value, h_frac = 1, radius = n.radius, animate = pick(n, "fill_animate"),
+    justify = "end", knob and { t = "row", w = knob, h = n.h, bg = pick(n, "knob_color", "#ffffff"), radius = n.radius } or nil })
+  n.knob_color = nil
+  return stack(n)
+end
+
+-- switch { on = true, on_toggle = f(nuevo), w, h, color, track, knob_color }
+function switch(n)
+  local on, toggle = pick(n, "on"), pick(n, "on_toggle")
+  local w, h = n.w or 34, n.h or 18
+  local color, track, dot = pick(n, "color", "#a9b665"), pick(n, "track", "#504945"), pick(n, "knob_color", "#ffffff")
+  local ms, side = n.animate or 120, h - 6
+  n.w, n.h, n.animate = w, h, ms
+  n.bg = on and color or track
+  n.radius = n.radius or h / 2
+  n.pad_left = 3
+  n.align = "center"
+  n.cursor = n.cursor or "pointer"
+  if toggle and not n.on_click then n.on_click = function() toggle(not on) end end
+  n[#n + 1] = { t = "row", w = side, h = side, radius = n.radius - 3 > 0 and n.radius - 3 or 0, bg = dot, x = on and w - side - 6 or 0, animate = ms }
+  return row(n)
+end
+
+
+-- defaults { font = "...", size = 14, color = "#ffffff" }: lo que vale para todo texto que no diga otra
+-- cosa. Se llama una vez, al principio de la config.
+local base
+function defaults(t) base = t end
 
 ---------------------------------------------------------------- componentes
 
@@ -241,6 +377,44 @@ function component(view)
     return { t = "part", id = p.id, key = key or nil }
   end
 end
+
+-- Un valor propio de esta instancia, que sobrevive a que la vista se vuelva a ejecutar:
+-- local open = remember(function() return state { on = false } end)
+function remember(init)
+  local o = owner
+  if not o then error("remember se usa dentro de una vista", 2) end
+  o.kept, o.at = o.kept or {}, o.at + 1
+  local slot = o.kept[o.at]
+  if not slot then
+    slot = { init() }
+    o.kept[o.at] = slot
+  end
+  return slot[1]
+end
+
+-- list { items = {...}, row = 32, h = 300, render = f(elemento, i), gap = 4, selected = i }
+-- Virtualizada: arma solo las filas que se ven, así que cada una mide `row` de alto. `selected` se
+-- mantiene a la vista.
+list = component(function(p)
+  local m = remember(function() return state { first = 0 } end)
+  local n, gap = #p.items, p.gap or 0
+  local step = p.row + gap
+  local fits = math.ceil(p.h / step) + 1
+  local first = math.max(math.min(m.first, n - fits), 0)
+  local out = {
+    h = math.min(p.h, math.max(n * step - gap, 0)), w = p.w, grow = p.grow, scroll_step = step,
+    on_scroll = function(y) m.first = math.floor(y / step) end,
+    reveal = p.selected and { (p.selected - 1) * step, p.row } or nil,
+    { t = "row", h = first * step },
+  }
+  local last = math.min(first + fits, n)
+  for i = first + 1, last do
+    local item = p.items[i]
+    out[#out + 1] = { t = "col", key = type(item) == "table" and item.key or i, h = i < n and step or p.row, pad_bottom = i < n and gap or 0, p.render(item, i) }
+  end
+  if last < n then out[#out + 1] = { t = "row", h = (n - last) * step - gap } end
+  return scroll(out)
+end)
 
 ---------------------------------------------------------------- ventanas
 
@@ -306,9 +480,9 @@ local function open_spec(s)
     if PLAIN[type(v)] then e[k] = v
     elseif (k == "width" or k == "height" or k == "anchor_to" or k == "keyboard") and type(v) == "function" then e[k] = v(s.monitor)
     elseif k == "anchor" or k == "margin" then e[k] = v
-    elseif k == "on_close" then
-      s.on_close = s.on_close or handler(v)
-      e.on_close = s.on_close
+    elseif (k == "on_close" or k == "on_key") and v then
+      s[k] = s[k] or handler(v)
+      e[k] = s[k]
     end
   end
   return e
@@ -317,20 +491,24 @@ end
 ---------------------------------------------------------------- vueltas
 
 local running = {}
+-- Fuera de __flush, para no perder lo hecho si una vista se queda en un bucle infinito.
+local trees, pending = {}, {}
 
 -- Ejecuta lo que quedó sucio y entrega a Blood los árboles nuevos y los pedidos.
 function __flush()
-  local trees, rounds = {}, 0
+  local rounds = 0
   while dirty_count > 0 do
     rounds = rounds + 1
     if rounds > 50 then error("la config cambia su propio estado sin parar mientras dibuja", 0) end
     local batch = dirty
     dirty, dirty_count = {}, 0
+    pending = batch
+    for o in pairs(batch) do if o.watcher and not o.dead then attempt(o, "watch") end end
     -- Primero quién se ve; después las vistas; al final los componentes que ninguna vista tocó.
     for o in pairs(batch) do
       if o.window and o.window.gate == o and not o.dead then
         local s = o.window
-        local open = execute(o)
+        local open = attempt(o, s.id)
         if open and not s.open then
           s.open = true
           effect(open_spec(s))
@@ -349,19 +527,34 @@ function __flush()
       if o.window and o.window.view == o and not o.dead and o.window.open then
         for p in pairs(batch) do if p.up then mark(p) end end
         local s = o.window
-        trees[s.id] = { t = "stack", execute(o) }
+        local tree, ok = attempt(o, s.id)
+        if ok then trees[s.id] = { t = "stack", tree } end
       end
     end
     for o in pairs(batch) do
       if o.up and not o.dead and not changed_parts[o.id] then
         if dirty[o] then dirty[o] = nil; dirty_count = dirty_count - 1 end
-        run_part(o)
+        local tree, ok = attempt(o, "component", o.props)
+        if ok then
+          o.tree = tree or {}
+          changed_parts[o.id] = o
+        end
       end
     end
   end
 
-  local out = { trees = trees, parts = {}, effects = effects }
-  for id, p in pairs(changed_parts) do if not p.dead then out.parts[id] = p.tree end end
+  -- `touched` son las ventanas que tienen que volver a armarse.
+  pending = {}
+  local out = { trees = trees, parts = {}, touched = {}, dead = dead_parts, base = base, effects = effects }
+  for id, p in pairs(changed_parts) do
+    if not p.dead then
+      out.parts[id] = p.tree
+      local root = p
+      while root.up do root = root.up end
+      if root.window then out.touched[root.window.id] = true end
+    end
+  end
+  dead_parts, trees, base = {}, {}, nil
   changed_parts = {}
   effects = {}
 
@@ -379,9 +572,25 @@ function __flush()
   return out
 end
 
+-- Llega acá cuando Blood cortó una vuelta. `stuck` es la vista que no terminaba.
+function __recover(message)
+  owner = nil
+  local left = pending
+  if not stuck then error(message, 0) end
+  for o in pairs(left) do if not o.done and o ~= stuck then mark(o) end end
+  effect { op = "error", message = message, window = stuck.window and stuck.window.id }
+  stuck = nil
+  return __flush()
+end
+
 function __dispatch(id, ...)
   local f = handlers[id]
   if f then f(...) end
+end
+
+function __event(name, event, ...)
+  local s = services[name]
+  for _, f in ipairs(s and s.events[event] or {}) do f(...) end
 end
 
 function __set_service(name, values)
@@ -397,12 +606,13 @@ function __runs()
     for _, p in pairs(o.parts) do
       local a, b = count(p)
       n, k = n + p.runs + a, k + 1 + b
+      o.ms, p.ms = (o.ms or 0) + (p.ms or 0), 0
     end
     return n, k
   end
   for id, s in pairs(shown) do
     local n, k = count(s.view)
-    out[id] = { view = s.view.runs, components = n, count = k, open = s.open }
+    out[id] = { view = s.view.runs, components = n, count = k, open = s.open, ms = s.view.ms or 0 }
   end
   return out
 end
@@ -459,8 +669,107 @@ function ipc.on(group, name, f)
 end
 function __ipc(group, name, ...)
   local g = ipc_groups[group]
-  if not g then return false, "no hay un grupo '" .. tostring(group) .. "'" end
-  if not g[name] then return false, "el grupo '" .. group .. "' no tiene '" .. tostring(name) .. "'" end
+  if not g then return { false, "no hay un grupo '" .. tostring(group) .. "'" } end
+  if not g[name] then return { false, "el grupo '" .. group .. "' no tiene '" .. tostring(name) .. "'" } end
   local v = g[name](...)
-  return true, v == nil and "" or tostring(v)
+  return { true, v == nil and "" or tostring(v) }
 end
+
+---------------------------------------------------------------- procesos y archivos
+
+local next_job = 1
+local function outside(f)
+  local before = owner
+  owner = nil
+  local id = f and handler(f) or 0
+  owner = before
+  return id
+end
+
+-- Una función que se usa hasta que `done` diga que no: después se libera su número.
+local function release(...)
+  for _, id in ipairs { ... } do if id ~= 0 then handlers[id] = nil end end
+end
+
+function __once(f)
+  local id
+  id = outside(function(...) release(id); f(...) end)
+  return id
+end
+
+local Job = {}
+Job.__index = Job
+function Job:write(bytes) if self.running then effect { op = "job_write", id = self.id, bytes = bytes } end end
+function Job:close() if self.running then effect { op = "job_write", id = self.id, bytes = "", done = true } end end
+function Job:signal(n) if self.running then effect { op = "job_signal", id = self.id, signal = n or 15 } end end
+
+-- spawn { cmd = { ... } o "línea de shell", on_line = f(línea), on_exit = f(salida, código, errores),
+--         input = "texto", stdin = true }
+function spawn(spec)
+  local job = setmetatable({ id = next_job, running = true }, Job)
+  next_job = next_job + 1
+  local line, exit = outside(spec.on_line), nil
+  if spec.on_exit or spec.on_line then
+    exit = outside(function(out, code, err)
+      job.running = false
+      release(line, exit)
+      if spec.on_exit then spec.on_exit(out, code, err) end
+    end)
+  end
+  effect { op = "spawn", id = job.id, cmd = spec.cmd, input = spec.input, stdin = spec.stdin, on_line = line, on_exit = exit or 0 }
+  return job
+end
+
+-- exec(cmd) lo larga y se olvida; exec(cmd, f(salida, código, errores)) espera el resultado.
+function exec(cmd, f)
+  if f then return spawn { cmd = cmd, on_exit = f } end
+  effect { op = "spawn", id = next_job, cmd = cmd }
+  next_job = next_job + 1
+end
+
+file = {}
+-- El texto del archivo, o nil si no se puede leer.
+function file.read(path, f)
+  local id
+  id = outside(function(text) release(id); f(text) end)
+  effect { op = "file_read", path = path, handler = id }
+end
+-- Portapapeles para los campos de texto.
+function __paste() exec({ "wl-paste", "-n" }, function(out, code) if code == 0 then effect { op = "insert", text = out } end end) end
+function __copy(text) spawn { cmd = { "wl-copy" }, input = text } end
+
+function file.write(path, text) effect { op = "file_write", path = path, text = text } end
+-- Llama a f(texto) ahora y cada vez que cambia. Devuelve algo con :stop().
+function file.watch(path, f)
+  local id = outside(f)
+  effect { op = "file_watch", path = path, handler = id }
+  return { stop = function() release(id); effect { op = "file_unwatch", handler = id } end }
+end
+
+---------------------------------------------------------------- hora y datos
+
+local minute, second = service("minute", nil, { at = __time() - __time() % 60 }), service("second", nil, { at = __time() })
+time = {}
+-- Hora local con las marcas de strftime. Adentro de una vista se actualiza sola: por segundo si el
+-- formato los muestra, si no por minuto. Con `at` (segundos desde 1970) es una fecha fija.
+function time.format(format, at)
+  if not at then
+    local tick = (format:find("%%[ST]") and second or minute).at
+    at = owner and tick or __time()
+  end
+  return __date(at, format)
+end
+-- Tabla con year, month, day, hour, min, sec, weekday (1 es lunes) y yday.
+function time.date(at)
+  if not at then
+    local tick = minute.at
+    at = owner and tick or __time()
+  end
+  return __date(at)
+end
+function time.now() return __time() end
+function time.epoch(year, month, day, hour, min) return __epoch(year, month, day or 1, hour or 0, min or 0) end
+
+hypr = service("hypr", { "dispatch", "query" }, { available = false, monitors = {}, workspaces = {}, window = {} })
+
+json = { decode = function(text) return __json(text) end }
