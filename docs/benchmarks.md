@@ -1,7 +1,7 @@
 # Benchmarks
 
 The [everyday bar](#everyday-bar) compares recent builds of bloodshell. The separate
-[Quickshell comparison](#quickshell-comparison) below uses bloodshell at `30688f0` and its own Hyprland measurements.
+[Quickshell comparison](#quickshell-comparison) below starts with the current default. The longer one after it uses bloodshell at `30688f0` inside Hyprland.
 
 ## Everyday bar
 
@@ -216,6 +216,51 @@ python3 bench/bar_report.py build/perf.jsonl
 ```
 
 ## Quickshell comparison
+
+### Current default against Quickshell
+
+On December 26, 2026 we compared both as they come: bloodshell at `a622e39`, which now draws with the graphics card, and
+Quickshell 0.3.2 with OpenGL, its default. Same DotFiles-V4 at `929caf7`, same Intel Arc, in headless Sway 1.12 with GLES2,
+1920×1200, scale 1.25. Three rounds alternating the order, with 5 startups and one run of each scenario per round.
+Idle lasted 10 seconds and the rest 5. These are medians. CPU and GPU add the bar and the compositor.
+
+| | bloodshell | Quickshell | bloodshell uses |
+| --- | ---: | ---: | ---: |
+| Memory at rest (PSS) | 55.0 MB | 165 MB | 3.0× less |
+| Startup | 65.1 ms | 239 ms | 3.7× less |
+| From a workspace change to the bar | 33.3 ms | 41.4 ms | 1.2× less |
+| Open a menu with click | 17.1 ms | 65.7 ms | 3.8× less |
+| Open the control center with click | 83.9 ms | 70.2 ms | **1.2× more** |
+
+| Scenario | CPU, bloodshell | CPU, Quickshell | GPU, bloodshell | GPU, Quickshell |
+| --- | ---: | ---: | ---: | ---: |
+| Idle | 0.05% | 0.81% | 0.00% | 0.10% |
+| 10 changes per second | 5.85% | 10.9% | 0.73% | 2.50% |
+| 60 changes per second | 10.3% | 13.7% | 0.73% | 2.33% |
+| Music | 0.32% | 7.58% | 0.02% | 2.69% |
+| Pointer along the bar | 3.93% | 9.31% | 0.52% | 1.94% |
+| Changing the volume | 4.44% | 8.09% | 0.40% | 1.89% |
+| Clicking in the calculator | 6.46% | 13.7% | 1.74% | 3.45% |
+| Scrolling the clipboard | 5.06% | 12.3% | 1.25% | 3.82% |
+| Marking a region of the screen | 9.30% | 14.3% | 2.10% | 10.16% |
+| 20 notifications in a row | 4.69% | 11.1% | 1.26% | 2.13% |
+
+**Quickshell opens the control center sooner,** with a click and with a shortcut, although the runs overlap. Sway alone also
+used a little more CPU with bloodshell in four scenarios, at most 1.3× at 10 changes per second. The sum with the bar was
+lower with bloodshell in every scenario. Quickshell Vulkan, two monitors, long use and a real Hyprland were not measured here.
+The GPU columns add the medians of each process.
+
+The [raw data](../bench/results/2026-12-26-default-sway.jsonl) produce the full tables with
+`python3 bench/report.py bench/results/2026-12-26-default-sway.jsonl`. To repeat a round:
+
+```sh
+bench/run --dots ~/DotFiles-V4 --quick --card --scale 1.25 --only startup --only life \
+  --program bloodshell-gpu --program quickshell-gl --out build/round.jsonl
+```
+
+### Earlier comparison, inside Hyprland
+
+These measurements use bloodshell at `30688f0`, before thin bars shared GPU buffers, when it drew with the CPU by default.
 
 Both programs show the same content on the same machine, alternating the order. Each drawing backend has its own comparison.
 
