@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Regenera engine/csrc/gen a partir de los XML de esta carpeta. Lo generado se commitea
-# para que compilar no dependa de wayland-scanner.
+# Regenerates engine/csrc/gen from the XML files in this folder. The output is committed
+# so that building does not depend on wayland-scanner.
 set -euo pipefail
 cd "$(dirname "$0")"
 out=../engine/csrc/gen

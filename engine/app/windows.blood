@@ -1,13 +1,13 @@
-/// Abrir, medir, ubicar y cerrar ventanas.
+/// Opens, measures, places and closes windows.
 namespace bs.app
 
 priv fn layer_of(name: str) -> i32 { match name { "background" => 0, "bottom" => 1, "overlay" => 3, _ => 2 } }
 priv fn keyboard_of(name: str) -> i32 { match name { "exclusive" => 1, "on_demand" | "true" => 2, _ => 0 } }
 
-/// Lua pidió mostrar una ventana. La superficie se crea después, cuando se sabe cuánto mide.
+/// Lua asked to show a window. The surface is created later, once its size is known.
 pub fn App.show(mut a: App, spec: lua.Value) needs { bs.native.Wl } {
     let id = bs.convert.field_text(spec, "window")
-    // Las de bloqueo las abre y las cierra el motor: la config solo dice qué muestran.
+    // The engine opens and closes the lock windows: the config only says what they show.
     let locks = bs.convert.field_text(spec, "kind") == "lock"
     for w in mut a.windows {
         if w.id != id { continue }
@@ -15,7 +15,7 @@ pub fn App.show(mut a: App, spec: lua.Value) needs { bs.native.Wl } {
             w.stale = false
             return
         }
-        // Vuelve a abrirse mientras se iba, o la config se recargó: sigue la misma superficie.
+        // It is opened again while it was leaving, or the config was reloaded: the same surface is kept.
         let fresh = bs.window.Window.new(id, spec)
         w.stale = false
         w.closing = false
@@ -33,18 +33,18 @@ pub fn App.show(mut a: App, spec: lua.Value) needs { bs.native.Wl } {
     a.windows.push(w)
 }
 
-/// La escala que ya usa otra ventana en ese monitor evita medir dos veces.
+/// The scale another window already uses on that monitor avoids measuring twice.
 pub fn App.scale_for(a: App, monitor: str) -> i32 {
     for w in a.windows { if w.monitor == monitor && w.surface != 0 { return w.scale } }
     for o in a.outputs { if o.name == monitor { return o.scale * 120 } }
     120
 }
 
-/// Cierra una ventana. Si su árbol tiene `exit`, primero corre esa animación.
+/// Closes a window. If its tree has `exit`, that animation runs first.
 pub fn App.hide(mut a: App, id: str) needs { bs.native.Wl, std.sys.Clock } {
     let now = std.sys.Clock.now().to_f64() / 1.0e6
     for w in mut a.windows {
-        // Sin vista de la config sigue bloqueada, con la del motor.
+        // Without a config view it stays locked, with the engine's view.
         if w.id == id && w.typed.is_some() {
             w.stale = false
             w.set_root(a.lock.view())
@@ -59,7 +59,7 @@ pub fn App.hide(mut a: App, id: str) needs { bs.native.Wl, std.sys.Clock } {
     a.sweep()
 }
 
-/// Libera lo que ya terminó de irse. Un menú se cierra antes que la barra de la que cuelga.
+/// Frees what has finished leaving. A menu closes before the bar it hangs from.
 pub fn App.sweep(mut a: App) needs { bs.native.Wl } {
     if a.gone.len() == 0 { return }
     let gone = std.mem.replace(mut a.gone, [])
@@ -78,7 +78,7 @@ pub fn App.sweep(mut a: App) needs { bs.native.Wl } {
     a.pictures.keep(used)
 }
 
-/// `margin = 8`, o `margin = { top = 8, right = 8 }`.
+/// `margin = 8`, or `margin = { top = 8, right = 8 }`.
 priv fn margin(spec: lua.Value, side: str) -> i32 {
     let .Some(m) = bs.convert.field(spec, "margin") else { return 0 }
     if m is .Num(n) { n.to_i32() } else { bs.convert.field_num(m, side, 0.0).to_i32() }
@@ -96,7 +96,7 @@ priv fn layer_spec(outputs: [Output], w: bs.window.Window) -> bs.native.LayerSpe
         exclusive: if zone is .Some(z) {
             match z { .Bool(on) => if on { w.ask_h } else { 0 }, .Num(n) => n.to_i32(), _ => 0 }
         } else { 0 },
-        // Un lado anclado a los dos bordes lo mide el compositor.
+        // A side anchored to both edges is measured by the compositor.
         w: if bits & 12 == 12 { 0 } else { w.ask_w },
         h: if bits & 3 == 3 { 0 } else { w.ask_h },
         top: margin(w.spec, "top"), right: margin(w.spec, "right"), bottom: margin(w.spec, "bottom"), left: margin(w.spec, "left"),
@@ -105,7 +105,7 @@ priv fn layer_spec(outputs: [Output], w: bs.window.Window) -> bs.native.LayerSpe
     }
 }
 
-/// Dónde cuelga un menú: centrado bajo el nodo `anchor_to` de la ventana `parent`.
+/// Where a menu hangs: centered below the `anchor_to` node of the `parent` window.
 priv fn App.popup_spec(a: App, w: bs.window.Window) -> Option<(u32, bs.native.PopupSpec)> {
     let want = "${bs.convert.field_text(w.spec, "parent")}@${w.monitor}"
     let key = bs.convert.field_text(w.spec, "anchor_to")
@@ -113,7 +113,7 @@ priv fn App.popup_spec(a: App, w: bs.window.Window) -> Option<(u32, bs.native.Po
         if p.surface == 0 || p.w == 0 || p.closing { continue }
         if bs.convert.field_text(p.spec, "name") == bs.convert.field_text(w.spec, "parent") && p.monitor == w.monitor || p.id == want {
             let box = p.tree.find(key) ?? bs.tree.Box { x: p.w.to_f32() * 0.5, y: 0.0, w: 1.0, h: p.h.to_f32() }
-            // El ancla cubre el alto de la barra: el menú sale siempre pegado a su borde.
+            // The anchor covers the height of the bar: the menu always opens flush against its edge.
             return .Some((p.surface, bs.native.PopupSpec {
                 ax: std.num.max(box.x, 0.0).to_i32(), ay: 0, aw: std.num.max(box.w, 1.0).to_i32(), ah: p.h, w: w.ask_w, h: w.ask_h,
                 dy: bs.convert.field_num(w.spec, "offset", 0.0).to_i32(), grab: 0,
@@ -123,10 +123,10 @@ priv fn App.popup_spec(a: App, w: bs.window.Window) -> Option<(u32, bs.native.Po
     .None
 }
 
-/// Mide lo que cambió y crea o cambia de tamaño las superficies que hagan falta.
+/// Measures what changed and creates or resizes the surfaces that are needed.
 pub fn App.arrange(mut a: App, now_ms: f64) needs { bs.native.Wl, bs.native.Type, std.sys.Fs } {
     for i in 0..a.windows.len() {
-        // Un menú mira dónde quedó su botón: la barra se acomoda antes.
+        // A menu checks where its button ended up: the bar is laid out first.
         if a.windows[i].popup && a.windows[i].dirty {
             for w in mut a.windows { if !w.popup { w.settle(mut a.fonts, now_ms) } }
         }

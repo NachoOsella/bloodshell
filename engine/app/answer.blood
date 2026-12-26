@@ -1,4 +1,4 @@
-/// Lo que contesta la barra por el socket: `ipc call`, `stats` e `inspect`.
+/// What the bar answers over the socket: `ipc call`, `stats` and `inspect`.
 namespace bs.app
 
 pub fn App.answer(mut a: App, r: bs.ipc.Request) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll } {
@@ -16,17 +16,17 @@ pub fn App.answer(mut a: App, r: bs.ipc.Request) needs { bs.native.Wl, bs.native
             for i in 1..r.args.len() { args.push(bs.value.s(r.args[i])) }
             let out = bs.value.items(a.call("__ipc", args))
             ok = out.len() > 0 && bs.convert.truthy(out[0])
-            if out.len() > 1 { bs.convert.text(out[1]) } else { "la llamada falló" }
+            if out.len() > 1 { bs.convert.text(out[1]) } else { "the call failed" }
         },
         _ => {
             ok = false
-            "no existe el pedido '$verb'"
+            "unknown request '$verb'"
         },
     }
     a.ipc.answer(mut a.poll, r.client, ok, body)
 }
 
-/// Un dato de /proc/self/smaps_rollup, en KB.
+/// One value from /proc/self/smaps_rollup, in KB.
 priv fn smaps(name: str) -> u64 needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text("/proc/self/smaps_rollup") ?? ""
     for line in text.lines() {
@@ -55,7 +55,7 @@ pub fn App.stats(mut a: App) -> str needs { bs.native.Wl, std.sys.Clock, std.sys
 
 priv fn whole(r: lua.Value, name: str) -> str { "${bs.convert.field_num(r, name, 0.0).to_i64()}" }
 
-/// Rellena con espacios hasta `width`. Negativo alinea a la izquierda.
+/// Pads with spaces up to `width`. A negative width aligns to the left.
 priv fn pad(s: str, width: i32) -> str {
     let n: i32 = 0
     for _c in s.chars() { n += 1 }

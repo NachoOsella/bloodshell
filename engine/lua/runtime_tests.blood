@@ -1,4 +1,4 @@
-/// Qué se vuelve a ejecutar cuando cambia un dato, y qué pasa cuando la config se equivoca.
+/// What runs again when a value changes, and what happens when the config is wrong.
 namespace bs.runtime.tests
 
 priv fn boot(src: str) -> bs.runtime.Runtime needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
@@ -16,26 +16,26 @@ priv fn has(turn: bs.runtime.Turn, op: str, key: str, want: str) -> bool {
     false
 }
 
-test "cambiar un dato reejecuta solo lo que lo lee" {
+test "changing a value reruns only what reads it" {
     provide { std.sys.Host } {
-        let rt = boot("s = state { a = 1, b = 1 }; va, vb, vw = 0, 0, 0
-            local A = component(function() va = va + 1; return text { s.a } end)
-            local B = component(function() vb = vb + 1; return text { s.b } end)
-            window { name = 'w', view = function() vw = vw + 1; return row { A(), B() } end }
+        let rt = boot("s = state { a = 1, b = 1 }; runs_a, runs_b, runs_view = 0, 0, 0
+            local A = component(function() runs_a = runs_a + 1; return text { s.a } end)
+            local B = component(function() runs_b = runs_b + 1; return text { s.b } end)
+            window { name = 'w', view = function() runs_view = runs_view + 1; return row { A(), B() } end }
             function set(k, v) s[k] = v end")?
         assert rt.flush()?.trees.len() == 1
         let _ = rt.call("set", [bs.value.s("a"), .Num(2.0)])?
         let turn = rt.flush()?
         assert turn.trees.len() == 0 && turn.touched.len() == 1
-        assert field(mut rt, "va")? == .Num(2.0) && field(mut rt, "vb")? == .Num(1.0) && field(mut rt, "vw")? == .Num(1.0)
-        // Escribir lo mismo no despierta a nadie.
+        assert field(mut rt, "runs_a")? == .Num(2.0) && field(mut rt, "runs_b")? == .Num(1.0) && field(mut rt, "runs_view")? == .Num(1.0)
+        // Writing the same value wakes nobody.
         let _ = rt.call("set", [bs.value.s("a"), .Num(2.0)])?
         assert rt.flush()?.touched.len() == 0
-        assert field(mut rt, "va")? == .Num(2.0)
+        assert field(mut rt, "runs_a")? == .Num(2.0)
     }
 }
 
-test "un dato que se deja de leer deja de despertar" {
+test "a value that stops being read stops waking things up" {
     provide { std.sys.Host } {
         let rt = boot("s = state { show = true, x = 1 }; n = 0
             window { name = 'w', view = function() n = n + 1; return s.show and text { s.x } or text { 'no' } end }
@@ -49,7 +49,7 @@ test "un dato que se deja de leer deja de despertar" {
     }
 }
 
-test "un servicio vive mientras alguien lo lee" {
+test "a service lives while someone reads it" {
     provide { std.sys.Host } {
         let rt = boot("s = state { open = false }
             window { name = 'w', visible = function() return s.open end, view = function() return text { hypr.active_workspace } end }
@@ -63,7 +63,7 @@ test "un servicio vive mientras alguien lo lee" {
     }
 }
 
-test "un bucle infinito o un error en una vista no tumban a las demás" {
+test "an infinite loop or an error in one view does not take down the others" {
     provide { std.sys.Host } {
         let rt = boot("s = state { bad = 0 }
             window { name = 'x', view = function() if s.bad == 1 then while true do end elseif s.bad == 2 then local t; return t.x end; return text { 'x' } end }
@@ -76,13 +76,13 @@ test "un bucle infinito o un error en una vista no tumban a las demás" {
         let _ = rt.call("set", [.Num(1.0)])?
         let cut = rt.flush()?
         assert cut.trees.len() == 1 && has(cut, "error", "window", "1@A")
-        // La máquina sigue viva y la vista se recupera cuando cambia lo que leyó.
+        // The machine stays alive and the view recovers when what it read changes.
         let _ = rt.call("set", [.Num(0.0)])?
         assert rt.flush()?.trees.len() == 2
     }
 }
 
-test "una lista arma las filas donde está la elegida" {
+test "a list builds the rows where the chosen one is" {
     provide { std.sys.Host } {
         let rt = boot("s = state { at = 1, n = 100 }
             window { name = 'w', view = function()
@@ -97,7 +97,7 @@ test "una lista arma las filas donde está la elegida" {
             function set(k, v) s[k] = v end")?
         let _ = rt.flush()?
         assert field(mut rt, "low")? == .Num(1.0)
-        // Entra por abajo: de la 56 a la 60, y una de más.
+        // It comes in from below: from 56 to 60, and one more.
         let _ = rt.call("set", [bs.value.s("at"), .Num(60.0)])?
         let _ = rt.flush()?
         assert field(mut rt, "low")? == .Num(56.0) && field(mut rt, "high")? == .Num(62.0)
@@ -107,7 +107,7 @@ test "una lista arma las filas donde está la elegida" {
         let _ = rt.call("set", [bs.value.s("at"), .Num(3.0)])?
         let _ = rt.flush()?
         assert field(mut rt, "low")? == .Num(3.0)
-        // Al achicarse y volver a crecer queda arriba, como el desplazamiento del motor.
+        // When it shrinks and grows again it stays at the top, like the engine's scroll.
         let _ = rt.call("set", [bs.value.s("n"), .Num(4.0)])?
         let _ = rt.flush()?
         let _ = rt.call("set", [bs.value.s("n"), .Num(100.0)])?

@@ -1,13 +1,13 @@
-/// De los nodos que arma Lua al árbol del motor.
+/// From the nodes that Lua builds to the engine's tree.
 namespace bs.convert
 
-/// Una propiedad que no se entiende: se avisa una vez y el resto del árbol sigue.
+/// A property that is not understood: it is reported once and the rest of the tree goes on.
 pub struct Problem { pub message: str }
 
-/// Lo que hace falta para leer un árbol: los componentes que ya corrieron y las imágenes pedidas.
+/// What is needed to read a tree: the components that already ran and the images requested.
 pub struct Ctx {
     pub parts: Map<u32, lua.Value>
-    /// Letra, tamaño y color de los textos que no digan otra cosa.
+    /// Font, size and color for text that does not say otherwise.
     pub family: str
     pub size: f32
     pub color: u32
@@ -17,8 +17,8 @@ pub struct Ctx {
 pub fn num(v: lua.Value) -> f32 {
     match v { .Num(n) => n.to_f32(), .Bool(b) => if b { 1.0 } else { 0.0 }, _ => 0.0 }
 }
-/// Una medida. Una disparatada desbordaría las cuentas en píxeles y cerraría el programa, que con la
-/// pantalla bloqueada es quedarse afuera.
+/// A size. An absurd one would overflow the pixel math and close the program, which with the
+/// screen locked means being locked out.
 priv fn dim(v: lua.Value) -> f32 {
     let n = num(v)
     if n != n { 0.0 } else { std.num.clamp(n, -1.0e6, 1.0e6) }
@@ -37,7 +37,7 @@ pub fn text(v: lua.Value) -> str {
 }
 pub fn truthy(v: lua.Value) -> bool { match v { .Nil => false, .Bool(b) => b, _ => true } }
 
-/// Busca un campo sin copiar.
+/// Looks up a field without copying.
 pub fn field(v: lua.Value, name: str) -> Option<view lua.Value> { v.get_view(name) }
 pub fn field_num(v: lua.Value, name: str, default: f32) -> f32 {
     if v.get_view(name) is .Some(x) { if x is .Num(n) { n.to_f32() } else { default } } else { default }
@@ -56,7 +56,7 @@ priv fn nibble(c: u8) -> u32 {
     else { 0 }
 }
 
-/// `#rgb`, `#rrggbb`, `#rrggbbaa` o `transparent`, a ARGB.
+/// `#rgb`, `#rrggbb`, `#rrggbbaa` or `transparent`, to ARGB.
 pub fn color(v: lua.Value) -> u32 {
     let s = bytes(v)
     if s.len() < 4 || s[0] != '#' { return 0 }
@@ -70,7 +70,7 @@ pub fn color(v: lua.Value) -> u32 {
     (a << 24) | n
 }
 
-/// Los bordes a los que se pega una ventana, como los numera wlr-layer-shell.
+/// The edges a window sticks to, numbered the way wlr-layer-shell numbers them.
 pub fn anchors(spec: lua.Value) -> i32 {
     let bits: i32 = 0
     if field(spec, "anchor") is .Some(v) {
@@ -110,15 +110,15 @@ priv fn kind(name: str) -> Option<bs.tree.Kind> {
     }
 }
 
-/// Arma el árbol completo de una ventana, reemplazando cada componente por lo último que devolvió.
+/// Builds the whole tree of a window, replacing each component with what it last returned.
 pub fn tree(mut ctx: Ctx, root: lua.Value) -> bs.tree.Tree {
     let t = bs.tree.Tree.new()
     let _ = add(mut ctx, mut t, bs.tree.NONE, bs.tree.NONE, root, "", 0)
     t
 }
 
-/// Suma un valor como hijo de `parent` y devuelve el último hijo agregado. Una lista suelta suma
-/// cada elemento; `false` y `nil` se saltean.
+/// Adds a value as a child of `parent` and returns the last child added. A loose list adds
+/// each element; `false` and `nil` are skipped.
 priv fn add(mut ctx: Ctx, mut t: bs.tree.Tree, parent: u32, last: u32, v: lua.Value, outer_key: str, depth: u32) -> u32 {
     if depth > 200 { return last }
     match v {
@@ -131,7 +131,7 @@ priv fn add(mut ctx: Ctx, mut t: bs.tree.Tree, parent: u32, last: u32, v: lua.Va
                 return add(mut ctx, mut t, parent, last, part, if key.len() > 0 { key } else { outer_key.clone() }, depth + 1)
             }
             let .Some(k) = kind(name) else {
-                ctx.problem("no existe el nodo '$name'")
+                ctx.problem("unknown node '$name'")
                 return last
             }
             let n = bs.tree.Node { kind: k, family: ctx.family.clone(), size: ctx.size, fg: ctx.color }
@@ -146,7 +146,7 @@ priv fn add(mut ctx: Ctx, mut t: bs.tree.Tree, parent: u32, last: u32, v: lua.Va
                 if e.key is .Str(name_bytes) { set(mut ctx, mut n, std.text.from_utf8_lossy(name_bytes), e.value) }
                 if k is .Text && e.key is .Num(_i) { n.text = text(e.value) }
             }
-            // `image { "ruta" }`.
+            // `image { "path" }`.
             if k is .Image && n.src.len() == 0 { for e in entries { if e.key is .Num(_i) { n.src = text(e.value) } } }
             if n.key.len() == 0 && outer_key.len() > 0 { n.key = outer_key.clone() }
             let at = t.add(parent, last, move n)
@@ -162,7 +162,7 @@ priv fn Ctx.problem(mut ctx: Ctx, move msg: str) {
     if !ctx.problems.contains(msg) { ctx.problems.push(move msg) }
 }
 
-/// Los elementos numerados de una tabla, en orden. Lua no lo garantiza si hubo huecos.
+/// The numbered elements of a table, in order. Lua does not guarantee it if there were gaps.
 priv fn children(mut ctx: Ctx, mut t: bs.tree.Tree, parent: u32, last: u32, entries: [lua.Entry], depth: u32) -> u32 {
     let prev = last
     let order: Vec<(f64, u64)> = []
@@ -293,16 +293,16 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
         "draw" => for s in bs.value.items(v) { shape(mut n, bs.value.items(s)) },
         "on_change" => n.on.change = num(v).to_u32(),
         "on_submit" => n.on.submit = num(v).to_u32(),
-        _ => ctx.problem("la propiedad '$name' no existe"),
+        _ => ctx.problem("unknown property '$name'"),
     }
 }
 
-/// El número en el lugar `i` de una lista, o 0.
+/// The number at index `i` of a list, or 0.
 pub fn num_at(s: [lua.Value], i: u64) -> f32 { if i < s.len() { num(s[i]) } else { 0.0 } }
 pub fn text_at(s: [lua.Value], i: u64) -> str { if i < s.len() { text(s[i]) } else { "" } }
 
-/// `{ "rect", x, y, w, h, color, radio }`, `{ "line", x1, y1, x2, y2, color, grosor }`,
-/// `{ "circle", x, y, radio, color }` o `{ "arc", x, y, radio, desde, hasta, color, grosor }`.
+/// `{ "rect", x, y, w, h, color, radius }`, `{ "line", x1, y1, x2, y2, color, thick }`,
+/// `{ "circle", x, y, radius, color }` or `{ "arc", x, y, radius, from, to, color, thick }`.
 priv fn shape(mut n: bs.tree.Node, s: [lua.Value]) {
     if s.len() < 5 { return }
     match text(s[0]) {
@@ -314,7 +314,7 @@ priv fn shape(mut n: bs.tree.Node, s: [lua.Value]) {
     }
 }
 
-/// `pad = 8`, o `pad = { arriba, derecha, abajo, izquierda }`.
+/// `pad = 8`, or `pad = { top, right, bottom, left }`.
 priv fn pad(mut n: bs.tree.Node, v: lua.Value) {
     let p: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
     if v is .Table(list) {

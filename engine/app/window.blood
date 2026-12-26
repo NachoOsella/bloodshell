@@ -1,11 +1,11 @@
-/// Una superficie en pantalla: su árbol, su lienzo y qué le falta a cada buffer.
+/// A surface on screen: its tree, its canvas and what each buffer is missing.
 namespace bs.window
 
 pub const MAX_BUFFERS: u64 = 3
 
 priv struct Buffer { id: u32, stale: Vec<bs.paint.Rect> }
 
-/// Contadores para `bloodshell stats`.
+/// Counters for `bloodshell stats`.
 @derive(Copy)
 pub struct Stats {
     pub frames: u64 = 0
@@ -14,7 +14,7 @@ pub struct Stats {
     pub empty: u64 = 0
 }
 
-/// Qué necesita la ventana del compositor después de medirse.
+/// What the compositor's window needs after it is measured.
 @derive(Copy, Eq)
 pub enum Need { Nothing, Open, Resize }
 
@@ -22,19 +22,19 @@ pub struct Window {
     pub id: str
     pub spec: lua.Value
     pub monitor: str
-    /// 0 mientras no existe para el compositor. Se crea recién cuando se sabe cuánto mide.
+    /// 0 while it does not exist for the compositor. It is created only once its size is known.
     pub surface: u32 = 0
     pub popup: bool = false
-    /// Medidas que pidió la config, o `bs.tree.AUTO` si salen del contenido.
+    /// Sizes the config asked for, or `bs.tree.AUTO` if they come from the content.
     pub want_w: f32 = bs.tree.AUTO
     pub want_h: f32 = bs.tree.AUTO
-    /// Lo último que se le pidió al compositor.
+    /// The last size asked of the compositor.
     pub ask_w: i32 = 0
     pub ask_h: i32 = 0
-    /// Medidas lógicas que dio el compositor. 0 hasta que responde.
+    /// Logical sizes given by the compositor. 0 until it answers.
     pub w: i32 = 0
     pub h: i32 = 0
-    /// Escala por 120, como la manda el protocolo.
+    /// Scale times 120, as the protocol sends it.
     pub scale: i32 = 120
     root: lua.Value = .Nil
     pub tree: bs.tree.Tree = bs.tree.Tree { nodes: [] }
@@ -43,33 +43,33 @@ pub struct Window {
     items: Vec<bs.scene.Item> = []
     canvas: Option<bs.paint.Canvas> = .None
     buffers: Vec<Buffer> = []
-    /// Cambió el árbol: hay que convertirlo de nuevo.
+    /// The tree changed: it has to be converted again.
     pub rebuild: bool = false
-    /// Hay que recalcular diseño y dibujo.
+    /// Layout and drawing have to be recomputed.
     pub dirty: bool = false
-    /// Se pidió el aviso del próximo cuadro y todavía no llegó.
+    /// The notice for the next frame was requested and has not arrived yet.
     pub waiting: bool = false
-    /// Cuadros seguidos de una animación que no cambiaron ningún píxel.
+    /// Frames in a row of an animation that did not change any pixel.
     still: u32 = 0
-    /// Una animación muy lenta no se mira en cada cuadro: en qué milisegundo se vuelve a mirar, o 0.
+    /// A very slow animation is not checked on every frame: the millisecond at which it is checked again, or 0.
     pub resume_at: f64 = 0.0
-    /// Se pidió otro tamaño: no se dibuja hasta que llegue.
+    /// A different size was requested: nothing is drawn until it arrives.
     pub resizing: bool = false
-    /// Última medida pedida al compositor.
+    /// Last size asked of the compositor.
     sent_w: i32 = 0
     sent_h: i32 = 0
-    /// Se está yendo: corre la animación de salida y después se cierra.
+    /// It is going away: the exit animation runs and then it closes.
     pub closing: bool = false
-    /// En qué milisegundo se cierra igual, si el compositor dejó de pedir cuadros (pantalla apagada).
+    /// The millisecond at which it closes anyway, if the compositor stopped asking for frames (screen off).
     pub leave_by: f64 = 0.0
-    /// La config recargada todavía no la volvió a pedir.
+    /// The reloaded config has not asked for it again yet.
     pub stale: bool = false
     has_root: bool = false
-    /// Recién se calculó el diseño: lo que hay bajo el puntero puede ser otra cosa.
+    /// The layout was just computed: what is under the pointer may be something else.
     pub settled: bool = false
-    /// En una ventana de bloqueo, cuántas letras lleva la contraseña. Su campo muestra solo eso.
+    /// In a lock window, how many letters the password has. Its field shows only that.
     pub typed: Option<u64> = .None
-    /// Muestra la vista de bloqueo del motor, no la de la config.
+    /// Shows the engine's lock view, not the config's.
     pub plain: bool = false
     pub stats: Stats = Stats {}
 }
@@ -85,7 +85,7 @@ pub fn Window.new(id: str, spec: lua.Value) -> Window {
         want_w: size(spec, "width"), want_h: size(spec, "height"), dirty: true,
     }
 }
-/// Nombre legible: "bar@eDP-1".
+/// Readable name: "bar@eDP-1".
 pub fn Window.label(w: Window) -> str {
     let name = bs.convert.field_text(w.spec, "name")
     if name.len() > 0 { "$name@${w.monitor}" } else { w.id.clone() }
@@ -99,7 +99,7 @@ pub fn Window.set_root(mut w: Window, root: lua.Value) {
     w.dirty = true
 }
 
-/// Tamaño del buffer: el protocolo pide redondear la medida lógica por la escala.
+/// Buffer size: the protocol asks to round the logical size by the scale.
 priv fn device(v: i32, scale: i32) -> i32 { (v * scale + 60) / 120 }
 
 pub fn Window.configure(mut w: Window, cw: i32, ch: i32) needs { bs.native.Wl } {
@@ -119,7 +119,7 @@ pub fn Window.rescale(mut w: Window, scale: i32) needs { bs.native.Wl } {
     w.waiting = false
 }
 
-/// Suelta todos los buffers. Se usa al ocultar la ventana o al cambiar de tamaño.
+/// Frees all buffers. Used when hiding the window or changing its size.
 pub fn Window.release(mut w: Window) needs { bs.native.Wl } {
     for b in w.buffers { bs.native.Wl.buf_free(b.id) }
     w.buffers = []
@@ -127,7 +127,7 @@ pub fn Window.release(mut w: Window) needs { bs.native.Wl } {
     w.items = []
 }
 
-/// Deja la superficie que tenía: la próxima empieza de cero.
+/// Drops the surface it had: the next one starts from scratch.
 pub fn Window.detach(mut w: Window) needs { bs.native.Wl } {
     w.release()
     w.surface = 0
@@ -138,12 +138,12 @@ pub fn Window.detach(mut w: Window) needs { bs.native.Wl } {
     w.dirty = true
 }
 
-/// Suma las imágenes que esta ventana tiene en pantalla.
+/// Adds the images this window has on screen.
 pub fn Window.uses(w: Window, mut out: Vec<u64>) { for it in w.items { if it.image != 0 { out.push(it.image) } } }
 
 pub fn Window.bytes(w: Window) -> u64 { device(w.w, w.scale).to_u64() * device(w.h, w.scale).to_u64() * 4 * (w.buffers.len() + 1) }
 
-/// Busca un buffer que el compositor ya soltó; si no hay, crea otro hasta el tope.
+/// Looks for a buffer that the compositor already released; if there is none, creates another up to the limit.
 priv fn Window.free_buffer(mut w: Window, cw: i32, ch: i32) -> Option<u64> needs { bs.native.Wl } {
     for i in 0..w.buffers.len() {
         if bs.native.Wl.buf_busy(w.buffers[i].id) == 0 { return .Some(i) }
@@ -155,14 +155,14 @@ priv fn Window.free_buffer(mut w: Window, cw: i32, ch: i32) -> Option<u64> needs
     .Some(w.buffers.len() - 1)
 }
 
-/// Calcula el diseño sin dibujar, para saber dónde está el botón del que cuelga un menú.
+/// Computes the layout without drawing, to know where the button that a menu hangs from is.
 pub fn Window.settle(mut w: Window, mut fonts: bs.text.Cache, now_ms: f64) needs { bs.native.Type } {
     if !w.dirty || w.w == 0 { return }
     let _ = w.look.resolve(mut w.tree, now_ms)
     w.tree.layout(mut fonts, bs.tree.Ctx { scale: w.factor() }, w.w.to_f32(), w.h.to_f32())
 }
 
-/// Actualiza el árbol y decide si hay que crear la superficie o cambiarle el tamaño.
+/// Updates the tree and decides whether the surface must be created or resized.
 pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text.Cache, mut pictures: bs.pictures.Pictures, now_ms: f64) -> Need needs { bs.native.Type, std.sys.Fs } {
     if !w.has_root || !w.dirty || w.waiting { return .Nothing }
     if w.rebuild {
@@ -193,7 +193,7 @@ pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text
         return .Open
     }
     if w.resizing || w.w == 0 { return .Nothing }
-    // Si el compositor ya contestó otra medida a este mismo pedido, no se insiste.
+    // If the compositor already answered another size to this same request, it is not pushed again.
     if (w.ask_w != w.sent_w || w.ask_h != w.sent_h) && (w.want_h < 0.0 && !w.spans(3) && w.ask_h != w.h || w.want_w < 0.0 && !w.spans(12) && w.ask_w != w.w) {
         w.sent_w = w.ask_w
         w.sent_h = w.ask_h
@@ -203,20 +203,20 @@ pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text
     .Nothing
 }
 
-/// La ventana va de borde a borde en ese sentido: la medida la pone el compositor.
+/// The window spans edge to edge in that direction: the compositor sets the size.
 priv fn Window.spans(w: Window, edges: i32) -> bool { !w.popup && bs.convert.anchors(w.spec) & edges == edges }
 
-/// Un fundido no pasa de tres cuadros quieto; una barra de avance pasa casi todos.
+/// A fade does not stay still for more than three frames; a progress bar stays still for almost all of them.
 priv const STILL: u32 = 3
 
-/// Dibuja lo que cambió y lo entrega. No hace nada si no hay cambios visibles.
+/// Draws what changed and hands it over. Does nothing if nothing visible changed.
 pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pictures.Pictures, now_ms: f64) needs { bs.native.Wl, bs.native.Type, std.sys.Fs } {
     if w.surface == 0 || w.w <= 0 || w.h <= 0 || w.waiting || w.resizing || !w.dirty || !w.has_root { return }
     let scale = w.factor()
     let cw = device(w.w, w.scale)
     let ch = device(w.h, w.scale)
     let at = w.free_buffer(cw, ch)
-    // Sin buffer libre queda pendiente: EV_RELEASE vuelve a llamar.
+    // With no free buffer it stays pending: EV_RELEASE calls it again.
     let .Some(slot) = at else { return }
     w.dirty = false
     w.resume_at = 0.0
@@ -228,7 +228,7 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     w.settled = true
     let whole = bs.paint.Rect { w: cw, h: ch }
     for n in mut w.tree.nodes {
-        // Lo que quedó fuera de la vista no se decodifica.
+        // What is outside the view is not decoded.
         if n.src.len() == 0 || n.y + n.rh < 0.0 || n.y > w.h.to_f32() { continue }
         let r = bs.scene.to_device(n.x, n.y, n.rw, n.rh, scale)
         n.image = pictures.ensure(n.src, r.w, r.h, n.cover, (n.radius * scale + 0.5).to_i32())
@@ -267,6 +267,6 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     bs.native.Wl.surf_commit(w.surface, id)
     w.waiting = true
     w.stats.frames += 1
-    // Con algo en movimiento, el aviso del compositor dispara el cuadro que sigue.
+    // With something moving, the compositor's notice triggers the next frame.
     w.dirty = moving
 }

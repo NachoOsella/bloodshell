@@ -1,4 +1,4 @@
-/// El motor completo. `csrc` son las capas finas de C; el motivo de cada una está en `docs/ffi.md`.
+/// The whole engine. `csrc` holds the thin C layers; the reason for each one is in `docs/ffi.md`.
 Package {
     name: "bloodshell"
     version: "0.1.0"
