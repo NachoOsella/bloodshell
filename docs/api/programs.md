@@ -18,8 +18,8 @@ window {
 
 | | |
 | --- | --- |
-| `list` | `{ id, name, generic, comment, icon, exec, terminal, keywords, class }`, in alphabetical order and in the system language. `class` is the class of its windows, if it declares one. |
-| `launch(id)` | Opens it. Terminal programs use `$TERMINAL` or the first one it finds. |
+| `list` | `{ id, name, generic, comment, icon, exec, terminal, keywords, class, categories, actions }`, in alphabetical order and in the system language. `class` is the class of its windows, if it declares one. |
+| `launch(id, action)` | Opens it, or one of its `actions`, which are `{ id, name, icon }`: a private window, a new note. Terminal programs use `$TERMINAL` or the first one it finds. |
 | `icon(name)` | The icon path, or `nil`. It answers right away. A full path works too. |
 | `find(name)` | The program of a window or a notification: compares id, class, name and command. `nil` if there is none. |
 | `on("error", f)` | `f(id)`: that one could not be opened. |

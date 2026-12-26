@@ -12,7 +12,7 @@ unset LC_ALL LC_MESSAGES
 sys=$XDG_DATA_DIRS/applications
 mkdir -p "$sys/kde" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME/gtk-3.0" "$r/a folder"
 desktop() { printf '[Desktop Entry]\nType=Application\n%b' "$2" > "$1.desktop"; }
-desktop "$sys/org.test.Echo" "Name=Echo\nName[es]=Zoë\nIcon=own\nStartupWMClass=WindowEcho\nPath=$r/a folder\nExec=\"$r/a program\" --name=%c %U \"50%%\"\n"
+desktop "$sys/org.test.Echo" "Name=Echo\nName[es]=Zoë\nIcon=own\nStartupWMClass=WindowEcho\nPath=$r/a folder\nExec=\"$r/a program\" --name=%c %U \"50%%\"\nCategories=Utility;Test;\nActions=new;\n[Desktop Action new]\nName=New\nName[es]=Nueva\nExec=\"$r/a program\" --new\n"
 desktop "$sys/kde/text" "Name=Console\nTerminal=true\nExec=top -d 3\n"
 desktop "$sys/hidden" "Name=Hidden\nNoDisplay=true\nExec=true\n"
 desktop "$sys/foreign" "Name=Foreign\nOnlyShowIn=GNOME;\nExec=true\n"
@@ -45,6 +45,9 @@ check "find by command" "kde-text" "$(call find top)"
 check "find that is not found" "not found" "$(call find nothing)"
 call launch org.test.Echo
 until_is "launches in its folder and with its arguments" "$r/a folder"$'\n'"2 --name=Zoë 50%" cat "$r/output"
+check "categories and actions" "Utility,Test new=Nueva" "$(call about echo)"
+call launch org.test.Echo new
+until_is "launches an action" "$r/a folder"$'\n'"1 --new" cat "$r/output"
 call launch kde-text
 until_is "launches in a terminal" "-e top -d 3" cat "$r/terminal.txt"
 call launch broken

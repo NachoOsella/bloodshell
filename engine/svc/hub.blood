@@ -95,13 +95,13 @@ pub fn Hub.call(mut h: Hub, mut l: bs.poll.Loop, service: str, method: str, args
         },
         "brightness" => h.brightness.write(mut l, bs.convert.num_at(args, 0).to_f64(), mut news),
         "audio" => h.audio.call(mut l, method, args, mut news),
-        "apps" => if method == "launch" { h.apps.launch(mut l, bs.convert.text_at(args, 0), mut news) },
+        "apps" => if method == "launch" { h.apps.launch(mut l, bs.convert.text_at(args, 0), bs.convert.text_at(args, 1), mut news) },
         "clipboard" => match method {
             "copy" => h.clipboard.offer(bs.convert.text_at(args, 0), mut news),
             "read" => h.clipboard.read(mut l, bs.convert.num_at(args, 0).to_u32(), mut news),
             _ => {},
         },
-        "windows" => bs.native.Sys.windows_ask(bs.convert.num_at(args, 0).to_u32(), if method == "close" { 1 } else { 0 }),
+        "windows" => bs.toplevels.call(method, args),
         "system" => if method == "top_memory" { h.system.top_memory(mut l, bs.convert.num_at(args, 0).to_u32()) },
         _ => h.desk.call(mut l, service, method, args, mut news),
     }

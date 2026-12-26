@@ -7,7 +7,12 @@ end }
 ipc.on("t", "names", function() local out = {} for i, a in ipairs(apps.list) do out[i] = a.name end return table.concat(out, ",") end)
 ipc.on("t", "icon", function(name) return apps.icon(name) or "not found" end)
 ipc.on("t", "find", function(name) local a = apps.find(name) return a and a.id or "not found" end)
-ipc.on("t", "launch", function(id) apps.launch(id) end)
+ipc.on("t", "launch", function(id, action) apps.launch(id, action) end)
+ipc.on("t", "about", function(name)
+  local a, out = apps.find(name), {}
+  for i, x in ipairs(a.actions) do out[i] = x.id .. "=" .. x.name end
+  return table.concat(a.categories, ",") .. " " .. table.concat(out, ",")
+end)
 local failed = ""
 apps.on("error", function(id) failed = id end)
 ipc.on("t", "failed", function() return failed end)

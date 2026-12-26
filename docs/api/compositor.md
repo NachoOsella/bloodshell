@@ -53,8 +53,9 @@ window {
 | | |
 | --- | --- |
 | `available` | `false` if the compositor does not offer it. |
-| `list` | `{ id, title, app, active, monitors }`, in the order they were opened. `app` is the class, and `monitors` a list of names. Sway 1.12 leaves it empty while the window is on a workspace that is not shown. |
+| `list` | `{ id, title, app, active, monitors, maximized, minimized, fullscreen, parent }`, in the order they were opened. `app` is the class, `monitors` a list of names, and `parent` the `id` of the window a dialog belongs to. Sway 1.12 leaves it empty while the window is on a workspace that is not shown. |
 | `focus(id)`, `close(id)` | Gives it focus, or asks it to close. |
+| `set_maximized(id, on)`, `set_minimized(id, on)`, `set_fullscreen(id, on)` | Asks the compositor, which may not listen: Sway, for example, only does full screen. |
 
 ## `hypr`
 

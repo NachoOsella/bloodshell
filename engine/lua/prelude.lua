@@ -1224,7 +1224,7 @@ clipboard = service("clipboard", { "copy", "read" }, { text = "" })
 function __paste() clipboard.read(function(text) if text ~= "" then effect { op = "insert", text = text } end end) end
 function __copy(text) clipboard.copy(text) end
 
-windows = service("windows", { "focus", "close" }, { available = false, list = {} })
+windows = service("windows", { "focus", "close", "set_maximized", "set_minimized", "set_fullscreen" }, { available = false, list = {} })
 
 ---------------------------------------------------------------- screen lock
 

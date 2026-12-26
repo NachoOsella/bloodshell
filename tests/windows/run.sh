@@ -16,6 +16,10 @@ def walk(n):
     if n.get("focused"): print(n.get("app_id"))
     for c in n["nodes"] + n["floating_nodes"]: walk(c)
 walk(json.load(sys.stdin))')"
+call fullscreen one true
+until_is "full screen" "false false true nil" call states one
+call fullscreen one false
+until_is "and back" "false false false nil" call states one
 call show false
 sleep 0.2
 open three "Title three"
