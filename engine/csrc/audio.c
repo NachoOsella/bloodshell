@@ -1,6 +1,6 @@
-// Lee de PipeWire los nodos de audio, su volumen y cuál es el predeterminado. Solo mira: los pedidos
-// van por wpctl. libpipewire se abre con dlopen la primera vez que la config lee `audio`: sin eso el
-// motor no la carga, y sin PipeWire instalado arranca igual.
+// Reads the audio nodes from PipeWire, their volume and which one is the default. It only looks: requests
+// go through wpctl. libpipewire is opened with dlopen the first time the config reads `audio`: without that the
+// engine does not load it, and without PipeWire installed it starts anyway.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -33,9 +33,9 @@ typedef struct { uint32_t id; int32_t kind; float volume; int32_t muted, is_virt
 typedef struct Level { int32_t known, muted; float volume; } Level;
 typedef struct Object {
     struct Object *next;
-    AudioNode n;  // kind 0: una placa de sonido, no un nodo
+    AudioNode n;  // kind 0: a sound card, not a node
     char *text[TEXTS];
-    uint32_t device;  // la placa del nodo y su salida en ella
+    uint32_t device;  // the node's card and its output on it
     int32_t port;
     Level level, routes[32];
     struct pw_proxy *proxy;
@@ -51,7 +51,7 @@ static struct {
     struct pw_proxy *meta;
     uint32_t meta_id;
     struct spa_hook core_hook, registry_hook, meta_hook;
-    char *defaults[2];  // sink y source, como JSON
+    char *defaults[2];  // sink and source, as JSON
     Object *objects;
     int rounds, dirty, broken;
 } A;
@@ -63,7 +63,7 @@ static void set_text(char **slot, const char *s) {
     A.dirty = 1;
 }
 
-// Volumen en la escala de los controles: PipeWire guarda la potencia, que es su cubo.
+// Volume on the scale of the controls: PipeWire stores the power, which is its cube.
 static Level parse_level(const struct spa_pod *pod) {
     Level l = {0};
     const struct spa_pod_prop *p;
@@ -105,7 +105,7 @@ static void node_param(void *data, int seq, uint32_t id, uint32_t index, uint32_
 }
 static const struct pw_node_events node_events = {PW_VERSION_NODE_EVENTS, .info = node_info, .param = node_param};
 
-// El volumen de una placa vive en su salida activa, no en el nodo.
+// The volume of a card lives in its active output, not in the node.
 static void device_param(void *data, int seq, uint32_t id, uint32_t index, uint32_t next, const struct spa_pod *param) {
     int32_t port = -1;
     struct spa_pod *props = NULL;
@@ -114,7 +114,7 @@ static void device_param(void *data, int seq, uint32_t id, uint32_t index, uint3
                              SPA_PARAM_ROUTE_props, SPA_POD_OPT_Pod(&props)) < 0) return;
     if (port >= 0 && port < 32) set_level(&((Object *)data)->routes[port], parse_level(props));
 }
-// Cada cambio de una placa se pide acá: suscribirse, como con los nodos, solo trae el primer valor.
+// Each change of a card is requested here: subscribing, as with nodes, only brings the first value.
 static void device_info(void *data, const struct pw_device_info *info) {
     if (!(info->change_mask & PW_DEVICE_CHANGE_MASK_PARAMS)) return;
     pw_device_enum_params((struct pw_device *)((Object *)data)->proxy, 0, SPA_PARAM_Route, 0, UINT32_MAX, NULL);
@@ -158,7 +158,7 @@ static void global(void *data, uint32_t id, uint32_t perms, const char *type, ui
     o->port = -1;
     o->proxy = pw_registry_bind(A.registry, id, type, node ? PW_VERSION_NODE : PW_VERSION_DEVICE, 0);
     if (!o->proxy) { free(o); return; }
-    // En orden de llegada, para que las listas no salten.
+    // In arrival order, so the lists do not jump around.
     Object **end = &A.objects;
     while (*end) end = &(*end)->next;
     *end = o;
@@ -198,7 +198,7 @@ static void global_remove(void *data, uint32_t id) {
 }
 static const struct pw_registry_events registry_events = {PW_VERSION_REGISTRY_EVENTS, .global = global, .global_remove = global_remove};
 
-// Dos idas y vueltas: en la primera llegan los objetos y en la segunda lo que se pidió de cada uno.
+// Two round trips: in the first the objects arrive, and in the second what was asked for each one.
 static void core_done(void *data, uint32_t id, int seq) {
     if (id != PW_ID_CORE || A.rounds >= 2) return;
     if (++A.rounds < 2) pw_core_sync(A.core, PW_ID_CORE, 0);
@@ -226,7 +226,7 @@ void bs_audio_close(void) {
     A.lib = lib;
 }
 
-// El descriptor que hay que esperar, o -1 si no hay PipeWire.
+// The descriptor to wait on, or -1 if there is no PipeWire.
 int32_t bs_audio_open(void) {
     if (!A.lib) {
         void *lib = dlopen("libpipewire-0.3.so.0", RTLD_NOW | RTLD_LOCAL);
@@ -239,7 +239,7 @@ int32_t bs_audio_open(void) {
     }
     if (!(A.loop = p_pw_loop_new(NULL))) return -1;
     pw_loop_enter(A.loop);
-    // Sin el archivo de config de los clientes, que sumaría módulos e hilos que acá no se usan.
+    // Without the clients' config file, which would add modules and threads that are not used here.
     A.context = p_pw_context_new(A.loop, p_pw_properties_new(PW_KEY_CONFIG_NAME, "null", "context.num-data-loops", "0", NULL), 0);
     if (!A.context) goto fail;
     p_pw_context_load_module(A.context, "libpipewire-module-protocol-native", NULL, NULL);
@@ -255,7 +255,7 @@ fail:
     return -1;
 }
 
-// 1 si hay algo nuevo para contar, 0 si no, -1 si PipeWire se fue.
+// 1 if there is something new to count, 0 if not, -1 if PipeWire went away.
 int32_t bs_audio_pump(void) {
     if (!A.loop) return -1;
     while (!A.broken && pw_loop_iterate(A.loop, 0) > 0) {}
@@ -291,5 +291,5 @@ int32_t bs_audio_text(int32_t i, int32_t which, uint8_t *out, size_t cap) {
     Object *o = node_at(i);
     return o && which >= 0 && which < TEXTS ? give(o->text[which], out, cap) : 0;
 }
-// El predeterminado: 0 es la salida y 1 el micrófono. Viene como {"name":"..."}.
+// The default: 0 is the output and 1 the microphone. It comes as {"name":"..."}.
 int32_t bs_audio_default(int32_t which, uint8_t *out, size_t cap) { return give(A.defaults[which & 1], out, cap); }

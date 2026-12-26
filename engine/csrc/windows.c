@@ -1,5 +1,5 @@
-// Las ventanas de los demás programas, con wlr-foreign-toplevel-management. Guarda lo último que dijo
-// el compositor de cada una; Blood las lee de a una cuando llega EV_WINDOWS.
+// The windows of other programs, with wlr-foreign-toplevel-management. It keeps the last thing the
+// compositor said about each one; Blood reads them one at a time when EV_WINDOWS arrives.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -20,7 +20,7 @@ typedef struct Win {
     struct wl_output *outs[8];
 } Win;
 
-// Quién lo ofrece. Se conecta recién cuando hace falta: así nadie recibe avisos que no pidió.
+// Who offers it. It connects only when needed: so nobody gets notifications it did not ask for.
 static struct wl_registry *registry;
 static uint32_t global, version;
 void bs_windows_global(struct wl_registry *r, uint32_t name, const char *iface, uint32_t v) {
@@ -31,9 +31,9 @@ void bs_windows_global(struct wl_registry *r, uint32_t name, const char *iface, 
 }
 
 static Manager *mgr;
-static Win *list;  // en el orden en que aparecieron
+static Win *list;  // in the order they appeared
 static uint32_t last_id;
-static int told;  // ya hay un aviso que Blood no leyó: un programa que cambia mucho su título no junta más
+static int told;  // an event Blood has not read yet: a program that retitles a lot stops piling up
 
 static void tell(void) {
     if (!told) bs_shared_event(EV_WINDOWS, 0, 0);
@@ -80,7 +80,7 @@ static const struct zwlr_foreign_toplevel_handle_v1_listener win_listener = {w_t
 
 static void m_toplevel(void *d, Manager *m, Handle *h) {
     Win *w = m == mgr ? calloc(1, sizeof *w) : NULL;
-    if (!w) { zwlr_foreign_toplevel_handle_v1_destroy(h); return; }  // llegó después de dejar de mirar
+    if (!w) { zwlr_foreign_toplevel_handle_v1_destroy(h); return; }  // it arrived after watching stopped
     w->handle = h;
     w->id = ++last_id;
     Win **end = &list;
@@ -94,7 +94,7 @@ static void m_finished(void *d, Manager *m) {
 }
 static const struct zwlr_foreign_toplevel_manager_v1_listener mgr_listener = {m_toplevel, m_finished};
 
-// -1 si el compositor no lo ofrece.
+// -1 if the compositor does not offer it.
 int32_t bs_windows_open(void) {
     if (mgr) return 0;
     if (!registry) return -1;
@@ -104,7 +104,7 @@ int32_t bs_windows_open(void) {
 }
 void bs_windows_close(void) {
     while (list) drop(list);
-    if (mgr) zwlr_foreign_toplevel_manager_v1_stop(mgr);  // se destruye al llegar `finished`
+    if (mgr) zwlr_foreign_toplevel_manager_v1_stop(mgr);  // it is destroyed when `finished` arrives
     mgr = NULL;
 }
 
@@ -113,14 +113,14 @@ static Win *at(int32_t i) {
     for (; w; w = w->next) if (w->ready && i-- == 0) return w;
     return NULL;
 }
-// El id de la ventana número `i`, o 0 si no hay tantas. `active` queda en 1 si tiene el foco.
+// The id of window number `i`, or 0 if there are not that many. `active` is 1 if it has focus.
 uint32_t bs_windows_get(int32_t i, int32_t *active, size_t n) {
     Win *w = at(i);
     told = 0;
     if (w && n) active[0] = w->active;
     return w ? w->id : 0;
 }
-// `which`: 0 título, 1 programa, 2 en adelante sus monitores. Largo del texto; 0 si no hay.
+// `which`: 0 title, 1 program, 2 onwards its monitors. Length of the text; 0 if there is none.
 int32_t bs_windows_text(int32_t i, int32_t which, uint8_t *out, size_t cap) {
     Win *w = at(i);
     const char *t = NULL;
@@ -132,7 +132,7 @@ int32_t bs_windows_text(int32_t i, int32_t which, uint8_t *out, size_t cap) {
     if (n) memcpy(out, t, n);
     return (int32_t)n;
 }
-// `what`: 0 le da el foco, 1 le pide que se cierre.
+// `what`: 0 focuses it, 1 asks it to close.
 void bs_windows_ask(uint32_t id, int32_t what) {
     for (Win *w = list; w; w = w->next) if (w->id == id) {
         if (what == 1) zwlr_foreign_toplevel_handle_v1_close(w->handle);
