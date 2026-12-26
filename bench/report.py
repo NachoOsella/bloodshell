@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Builds the tables and charts from the raw data of bench/run.
 
+There are two comparisons and they are never mixed: the programs that draw with the CPU and the ones that draw with the
+graphics card. Each one has its goals, its tables and its charts.
+
   bench/report.py FILE...               prints the tables
   bench/report.py --docs FILE...        puts them in docs/benchmarks.md, with the charts next to them
 """
@@ -22,12 +25,25 @@ for path in o.files:
         elif "key" not in r:
             rows.append(r)
 
-NAMES = {"bloodshell": "bloodshell", "bloodshell-gpu": "bloodshell --gpu", "quickshell-gl": "Quickshell OpenGL", "quickshell-vk": "Quickshell Vulkan", "quickshell-sw": "Quickshell software"}
-RIVALS = ["quickshell-gl", "quickshell-vk", "quickshell-sw"]
+NAMES = {"bloodshell": "bloodshell", "bloodshell-gpu": "bloodshell --gpu", "quickshell-sw": "Quickshell software", "quickshell-gl": "Quickshell OpenGL", "quickshell-vk": "Quickshell Vulkan"}
+# Each comparison: the title, ours, and the Quickshells it is compared with, one by one.
+GROUPS = {"cpu": ("Drawing with the CPU", "bloodshell", ["quickshell-sw"]), "gpu": ("Drawing with the graphics card", "bloodshell-gpu", ["quickshell-gl", "quickshell-vk"])}
+AS_IT_COMES = ("Without touching anything", "bloodshell", ["quickshell-gl"])
 MENUS = {"control": "control center"}
 SCENARIOS = {"idle": "Idle", "hz10": "10 changes per second", "hz60": "60 changes per second", "music": "Music", "hover": "Pointer along the bar", "volume": "Changing the volume",
              "calculator": "Clicking in the calculator", "scroll": "Scrolling the clipboard", "region": "Marking a region of the screen", "notifications": "20 notifications in a row",
              "two-idle": "Two monitors, idle", "two-hz10": "Two monitors, 10 changes per second"}
+# What is seen of each scenario: the field, the column, the divisor and the unit.
+LOAD = [("cpu_pct", "CPU of the bar, %", 1, "%"), ("compositor_pct", "CPU of COMP, %", 1, "%"), ("cpu_sum", "CPU of both, %", 1, "%"), ("card_pct", "Card, bar, %", 1, "%"), ("compositor_card_pct", "Card, COMP, %", 1, "%"),
+        ("pss_kb", "PSS, MB", 1024, "MB"), ("gpu_kb", "Memory of the card, MB", 1024, "MB")]
+COMP = "Hyprland" if metadata and "hyprland" in metadata[-1]["compositor"].lower() else "Sway"
+LOAD = [(f, label.replace("COMP", COMP), div, unit) for f, label, div, unit in LOAD]
+for r in rows:
+    if "compositor_pct" in r:
+        r["cpu_sum"] = r["cpu_pct"] + r["compositor_pct"]
+    for field in ("card", "compositor_card"):
+        if r.get(field):  # the engines of the card are added up, like the cores of the processor
+            r[field + "_pct"] = sum(v for k, v in r[field].items() if k != "closed")
 scales = [s for s in ("1.25", "1") if any(r["scale"] == s for r in rows)]
 
 
@@ -70,205 +86,227 @@ def table(head, body):
     return "\n".join(["| " + " | ".join(head) + " |", "|" + " --- |" * len(head), *("| " + " | ".join(r) + " |" for r in body)]) + "\n"
 
 
-def best(values):
-    """The best Quickshell: the smallest value, and whose it is."""
-    found = [(v, n) for n, v in values.items() if n in RIVALS and v is not None]
-    return min(found) if found else None
+def clicks(scale, name, how, menu=None):
+    return [x for x in opens(scale, name, how, menu) if x]
 
 
-def mode(name):
-    return NAMES[name].split(" ", 1)[1]
+# What is measured in milliseconds.
+TIMES = [("Startup", lambda s, n: pick(s, "startup", n, "ms")), ("Startup with an empty disk cache", lambda s, n: pick(s, "cold", n, "ms")),
+         ("From a workspace change to the bar", lambda s, n: [x for x in reactions(s, n) if x]), ("From saving the config to the bar", lambda s, n: pick(s, "reload", n, "ms")),
+         ("Open a menu with click", lambda s, n: clicks(s, n, "click")), ("Open a menu with shortcut", lambda s, n: clicks(s, n, "shortcut"))]
 
 
-def goals():
+def factor(ours, theirs):
+    """How many times less ours is, or more."""
+    if not ours or not theirs:
+        return ""
+    if 1 / 1.05 < theirs / ours < 1.05:
+        return "about equal"
+    return f"{num(theirs / ours, 1)}× less" if theirs >= ours else f"{num(ours / theirs, 1)}× more"
+
+
+def against(a, b, div, unit):
+    """The value of a rival and how far it is from ours."""
+    if b is None:
+        return "—"
+    apart = factor(a, b)
+    return f"{num(b / div)}{suffix(unit)}" + (f", {apart}" if apart else "")
+
+
+def losses():
+    """Everything where bloodshell uses or takes more than a Quickshell of its group. One row for each, without choosing."""
+    order = list(dict.fromkeys(x["menu"] for r in rows if r["scenario"] == "menus" for x in r["opens"]))
+    body, compared = [], 0
+    for title, ours, rivals in GROUPS.values():
+        for scale in scales:
+            measures = [(SCENARIOS[s], label.rsplit(",", 1)[0], lambda n, s=s, f=f: pick(scale, s, n, f), div, unit) for s in SCENARIOS for f, label, div, unit in LOAD]
+            measures += [(label, "Time", lambda n, get=get: get(scale, n), 1, "ms") for label, get in TIMES]
+            measures += [(f"Open {MENUS.get(m, m)}, {how}", "Time", lambda n, m=m, how=how: clicks(scale, n, how, m), 1, "ms") for m in order for how in ("click", "shortcut")]
+            if scale == scales[0]:
+                measures += [("Long use, at the end", what, lambda n, f=f: [r[f] for r in rows if r["scenario"] == "long" and r["name"] == n and r.get(f) is not None][-1:], 1024, "MB") for f, what in (("pss_kb", "PSS"), ("gpu_kb", "Memory of the card"))]
+            for where, what, get, div, unit in measures:
+                for rival in rivals:
+                    if not (a := get(ours)) or not (b := get(rival)):
+                        continue
+                    compared += 1
+                    x, y = statistics.median(a), statistics.median(b)
+                    if x > y and num(x / div) != num(y / div):
+                        sure = "one run only" if min(len(a), len(b)) < 2 else "yes" if min(a) > max(b) else "the runs overlap"
+                        body.append([title, scale, where, what, f"{num(x / div)}{suffix(unit)}", f"{num(y / div)}{suffix(unit)} ({NAMES[rival]})", factor(x, y), sure])
+    return table(["Comparison", "Scale", "Where", "What", "bloodshell", "Quickshell", "Difference", "In every run"], body) if body else "In none of the measures.\n", len(body), compared
+
+
+def goals(ours, rivals, scale):
     body = []
 
-    def row(scale, what, want, v, unit, div, met):
-        """`v` has the value of each program; `met` says whether the goal is reached against another value."""
-        if v["bloodshell"] is None or not (b := best(v)):
+    def row(what, want, get, unit, div, met):
+        v = {n: get(n) for n in [ours, *rivals]}
+        if v[ours] is None:
             return
-        ours, usual = v["bloodshell"], v["quickshell-gl"]
-        say = lambda x: f"{num(x / div)}{suffix(unit)}"
-        apart = lambda x: f", {num(x / ours, 1)}× less" if ours and unit and what != "Idle CPU" else ""
-        body.append([scale, what, want, say(ours), say(usual) + apart(usual) if usual is not None else "—", f"{say(b[0])}{apart(b[0])} ({mode(b[1])})", "yes" if met(ours, b[0]) else "**no**" + (", yes against the default" if usual is not None and met(ours, usual) else "")])
+        verdict = ["—" if v[n] is None else "yes" if met(v[ours], v[n]) else "**no**" for n in rivals]
+        body.append([what, want, f"{num(v[ours] / div)}{suffix(unit)}", *(x for n, k in zip(rivals, verdict) for x in (against(v[ours], v[n], div, unit), k))])
 
-    for scale in scales:
-        for what, scenario, field, want, unit, div in (("Memory (PSS)", "idle", "pss_kb", 4, "MB", 1024), ("Startup", "startup", "ms", 3, "ms", 1), ("CPU, 10 changes/s", "hz10", "cpu_pct", 3, "%", 1)):
-            row(scale, what, f"{want}× less", {n: middle(scale, scenario, n, field) for n in NAMES}, unit, div, lambda a, b: b >= a * want)
-        row(scale, "Idle CPU", "under 0.3%", {n: middle(scale, "idle", n, "cpu_pct") for n in NAMES}, "%", 1, lambda a, b: a < 0.3)
-        for how in ("click", "shortcut"):
-            v = {n: p95(x) if (x := [i for i in opens(scale, n, how) if i]) else None for n in NAMES}
-            row(scale, f"Open a menu with {how}, p95", "30 ms or less, and less than Quickshell", v, "ms", 1, lambda a, b: a <= 30 and a < b)
-    return table(["Scale", "Measure", "Goal", "bloodshell", "Quickshell as it comes", "Best Quickshell", "Met"], body)
+    for what, scenario, field, want, unit, div in (("Memory (PSS)", "idle", "pss_kb", 4, "MB", 1024), ("Startup", "startup", "ms", 3, "ms", 1), ("CPU of the bar, 10 changes/s", "hz10", "cpu_pct", 3, "%", 1)):
+        row(what, f"{want}× less", lambda n: middle(scale, scenario, n, field), unit, div, lambda a, b: b >= a * want)
+    row("Idle CPU of the bar", "under 0.3%", lambda n: middle(scale, "idle", n, "cpu_pct"), "%", 1, lambda a, b: a < 0.3)
+    for how in ("click", "shortcut"):
+        row(f"Open a menu with {how}, p95", "30 ms or less, and less than Quickshell", lambda n: p95(x) if (x := clicks(scale, n, how)) else None, "ms", 1, lambda a, b: a <= 30 and a < b)
+    return table(["Measure", "Goal", NAMES[ours], *(x for n in rivals for x in (NAMES[n], "Met"))], body)
 
 
-def times_table():
-    """What is measured in milliseconds. Median and p95."""
+def times_table(names, scale):
     body = []
-    for scale in scales:
-        for label, get in (("Startup", lambda n: pick(scale, "startup", n, "ms")), ("Startup with an empty disk cache", lambda n: pick(scale, "cold", n, "ms")),
-                           ("From a workspace change to the bar", lambda n: [x for x in reactions(scale, n) if x]), ("From saving the config to the bar", lambda n: pick(scale, "reload", n, "ms")),
-                           ("Open a menu with click", lambda n: [x for x in opens(scale, n, "click") if x]), ("Open a menu with shortcut", lambda n: [x for x in opens(scale, n, "shortcut") if x])):
-            line = [cell(get(n)) for n in NAMES]
-            if set(line) != {"—"}:
-                body.append([scale, label, *line])
-    return table(["Scale", "ms", *NAMES.values()], body)
+    for label, get in TIMES:
+        line = [cell(get(scale, n)) for n in names]
+        if set(line) != {"—"}:
+            body.append([label, *line])
+    return table(["ms", *(NAMES[n] for n in names)], body)
 
 
-def by_scenario(field, div=1):
+def load_table(names, scale):
+    """Each scenario, one row per program. What was not measured is a dash: it is not a zero."""
     body = []
-    for scale in scales:
-        for s, label in SCENARIOS.items():
-            line = [cell(pick(scale, s, n, field), div) for n in NAMES]
-            if set(line) != {"—"}:
-                body.append([scale, label, *line])
-    return table(["Scale", "Scenario", *NAMES.values()], body)
+    for s, label in SCENARIOS.items():
+        for n in names:
+            if pick(scale, s, n, "cpu_pct"):
+                body.append([label, NAMES[n], *(cell(pick(scale, s, n, f), div) for f, _, div, _ in LOAD)])
+    return table(["Scenario", "Program", *(label for _, label, _, _ in LOAD)], body)
 
 
-def inside():
+def inside(names, scale):
     body = []
-    for scale in scales:
-        for label, field, div in (("Private memory, MB", "private_kb", 1024), ("Threads", "threads", 1), ("Libraries loaded", "libraries", 1), ("Processes started", "children", 1), ("Memory of the card, MB", "gpu_kb", 1024)):
-            line = [num(v / div) if (v := middle(scale, "idle", n, field)) is not None else "—" for n in NAMES]
-            if set(line) != {"—"}:
-                body.append([scale, label, *line])
-    return table(["Scale", "Idle", *NAMES.values()], body)
+    for label, scenario, field, div in (("Private memory, MB", "idle", "private_kb", 1024), ("Threads", "idle", "threads", 1), ("Libraries loaded", "idle", "libraries", 1), ("Processes started", "idle", "children", 1),
+                                        ("Wakeups/s", "idle", "wakeups_s", 1), ("Wakeups/s, 10 changes per second", "hz10", "wakeups_s", 1), ("Wakeups/s, marking a region", "region", "wakeups_s", 1),
+                                        *((f"{when}, {what}", s, f, 1) for when, s in (("Idle", "pixels-idle"), ("10 changes per second", "pixels-hz10"), ("Music", "pixels-music")) for what, f in (("frames/s", "commits_s"), ("pixels/s", "pixels_s")))):
+        line = [num(v / div, 0 if field == "pixels_s" else None) if (v := middle(scale, scenario, n, field)) is not None else "—" for n in names]
+        if set(line) != {"—"}:
+            body.append([label, *line])
+    return table(["Inside", *(NAMES[n] for n in names)], body)
 
 
-def menus():
+def menus(names, scale):
     body = []
     order = list(dict.fromkeys(x["menu"] for r in rows if r["scenario"] == "menus" for x in r["opens"]))
-    for scale in scales:
-        for m in order:
-            for how in ("click", "shortcut"):
-                line = [scale, MENUS.get(m, m), how]
-                for n in NAMES:
-                    v = opens(scale, n, how, m)
-                    lost = sum(x is None for x in v)
-                    v = [x for x in v if x]
-                    line.append(cell(v) + (f", {lost} not opened" if lost else ""))
-                if set(line[3:]) != {"—"}:
-                    body.append(line)
-    return table(["Scale", "Menu", "With", *NAMES.values()], body)
+    for m in order:
+        for how in ("click", "shortcut"):
+            line = [MENUS.get(m, m), how]
+            for n in names:
+                v = opens(scale, n, how, m)
+                lost = sum(x is None for x in v)
+                line.append(cell([x for x in v if x]) + (f", {lost} not opened" if lost else ""))
+            if set(line[2:]) != {"—"}:
+                body.append(line)
+    return table(["Menu", "With", *(NAMES[n] for n in names)], body)
 
 
-def painted():
+def long(names):
     body = []
-    for scale in scales:
-        for s, label in (("pixels-idle", "Idle"), ("pixels-hz10", "10 changes per second"), ("pixels-music", "Music")):
-            for what, field in (("frames/s", "commits_s"), ("pixels/s", "pixels_s")):
-                line = [num(v, 0 if field == "pixels_s" else None) if (v := middle(scale, s, n, field)) is not None else "—" for n in NAMES]
-                if set(line) != {"—"}:
-                    body.append([scale, f"{label}, {what}", *line])
-    return table(["Scale", "Scenario", *NAMES.values()], body)
-
-
-def long():
-    body = []
-    for n in NAMES:
+    for n in names:
         v = [r for r in rows if r["scenario"] == "long" and r["name"] == n]
         if len(v) > 1:
-            half = v[len(v) // 2]
-            body.append([NAMES[n], str(v[-1]["minute"]), *(f"{num(x['pss_kb'] / 1024)} / {num(x['private_kb'] / 1024)}" for x in (v[0], v[1], half, v[-1])), f"{v[1]['fds']} → {v[-1]['fds']}", str(v[-1].get("rounds", 0))])
-    return table(["Program", "Minutes", "At start", "Minute 1", "Halfway", "At end", "Descriptors", "Rounds"], body)
+            card = lambda r: num(r["gpu_kb"] / 1024) if "gpu_kb" in r else "—"
+            body.append([NAMES[n], str(v[-1]["minute"]), *(num(x["pss_kb"] / 1024) for x in (v[0], v[1], v[len(v) // 2], v[-1])), f"{card(v[0])} → {card(v[-1])}", f"{v[1]['fds']} → {v[-1]['fds']}", str(v[-1].get("rounds", 0))])
+    return table(["Program", "Minutes", "PSS at start, MB", "Minute 1", "Halfway", "At end", "Memory of the card", "Descriptors", "Rounds"], body) if body else ""
+
+
+def usual(scale):
+    """What someone who installs each one and touches nothing gets."""
+    _, ours, (rival,) = AS_IT_COMES
+    body = []
+    for s in ("idle", "hz10", "region"):
+        for f, label, div, unit in LOAD:
+            a, b = middle(scale, s, ours, f), middle(scale, s, rival, f)
+            if a is not None and b is not None and (s != "region" or f != "pss_kb"):
+                body.append([scale, f"{SCENARIOS[s]}: {label.rsplit(',', 1)[0]}", f"{num(a / div)}{suffix(unit)}", f"{num(b / div)}{suffix(unit)}", factor(a, b) if num(a / div) != num(b / div) else ""])
+    for label, get in TIMES:
+        if (a := get(scale, ours)) and (b := get(scale, rival)):
+            a, b = statistics.median(a), statistics.median(b)
+            body.append([scale, label, f"{num(a)} ms", f"{num(b)} ms", factor(a, b)])
+    return body
 
 
 # ---------------------------------------------------------------- charts
 
 INKS = {"bloodshell": "#dc1f3a", "bloodshell-gpu": "#dc1f3a", "quickshell-gl": "#d8d8d8", "quickshell-vk": "#8a8a8a", "quickshell-sw": "#d8d8d8"}
-HOLLOW = {"bloodshell-gpu", "quickshell-sw"}
-# What each row compares: the measure, scenario, field, divisor and unit.
-MEASURES = [("memory", "idle", "pss_kb", 1024, "MB"), ("startup", "startup", "ms", 1, "ms"), ("CPU, 10 changes/s", "hz10", "cpu_pct", 1, "%"),
-            ("CPU, 60 changes/s", "hz60", "cpu_pct", 1, "%"), ("CPU, music", "music", "cpu_pct", 1, "%"), ("CPU, 20 notifications", "notifications", "cpu_pct", 1, "%")]
-MORE = [("CPU, pointer", "hover", "cpu_pct", 1, "%"), ("CPU, volume", "volume", "cpu_pct", 1, "%"), ("CPU, calculator", "calculator", "cpu_pct", 1, "%"), ("CPU, scrolling", "scroll", "cpu_pct", 1, "%"),
-        ("CPU, marking a region", "region", "cpu_pct", 1, "%"), ("CPU, two monitors", "two-hz10", "cpu_pct", 1, "%")]
 
 
-def compared(scale, measures):
-    """Median of bloodshell against the best Quickshell median for each measure."""
+def stacked(names, scale, title, bar, comp):
+    """Per scenario and program: the part of the bar, solid, and the part of the compositor, outlined."""
+    data = []
+    for s, label in SCENARIOS.items():
+        v = [(n, middle(scale, s, n, bar), middle(scale, s, n, comp)) for n in names]
+        if all(x is not None for _, *p in v for x in p):
+            data.append((label, v))
+    if not data:
+        return None
+    top = max(a + b for _, v in data for _, a, b in v) or 1
+    step = 15 * len(names) + 15
+    s = ink.Sheet(920, 104 + len(data) * step, f"{title}, scale {scale}")
+    s.tab(32, 36, f"{title}, scale {scale}")
+    x = 32
+    for n in names:
+        s.add(f'<rect x="{x}" y="60" width="12" height="12" fill="{INKS[n]}"/>')
+        x += 18 + s.text(x + 18, 70.5, NAMES[n], 12.5, ink.SOFT) + 20
+    s.add(f'<rect x="{x + .75}" y="60.75" width="10.5" height="10.5" fill="none" stroke="{ink.SOFT}" stroke-width="1.5"/>')
+    s.text(x + 18, 70.5, f"outlined: {COMP}", 12.5, ink.SOFT)
+    for i, (label, v) in enumerate(data):
+        y = 92 + i * step
+        s.text(32, y + 7.5 * len(names) + 4, label, 12.5)
+        for k, (n, a, b) in enumerate(v):
+            t, w, u = y + k * 15, 470 * a / top, 470 * b / top
+            s.add(f'<rect x="300" y="{t}" width="{w:.1f}" height="11" fill="{INKS[n]}"/>')
+            if u > 1.5:
+                s.add(f'<rect x="{300 + w + .75:.1f}" y="{t + .75}" width="{u - 1.5:.1f}" height="9.5" fill="none" stroke="{INKS[n]}" stroke-width="1.5"/>')
+            s.text(300 + w + u + 8, t + 10, f"{num(a)} + {num(b)}", 12)
+    return s.svg()
+
+
+def compared(scale, ours, rival, both=False):
+    """Median of ours against that of one Quickshell."""
+    cpu = ("cpu_sum", f" with {COMP}") if both else ("cpu_pct", "")
     out = []
-    for label, scenario, field, div, unit in measures:
-        v = {n: middle(scale, scenario, n, field) for n in NAMES}
-        if v["bloodshell"] and (b := best(v)):
-            out.append((label, v["bloodshell"] / div, b[0] / div, unit))
-    v = {n: p95(x) if (x := [i for i in opens(scale, n, "click") if i]) else None for n in NAMES}
-    if v["bloodshell"] and (b := best(v)):
-        out.append(("open a menu, p95", v["bloodshell"], b[0], "ms"))
+    for label, get, div, unit in (("memory (PSS)", lambda n: middle(scale, "idle", n, "pss_kb"), 1024, "MB"), ("startup", lambda n: middle(scale, "startup", n, "ms"), 1, "ms"),
+                                  ("reaction", lambda n: statistics.median(x) if (x := [i for i in reactions(scale, n) if i]) else None, 1, "ms"), ("open a menu, p95", lambda n: p95(x) if (x := clicks(scale, n, "click")) else None, 1, "ms"),
+                                  *((f"CPU, {k}", lambda n, s=s: middle(scale, s, n, cpu[0]), 1, "%") for k, s in (("10 changes/s", "hz10"), ("music", "music"), ("notifications", "notifications"), ("region", "region")))):
+        a, b = get(ours), get(rival)
+        if a and b:
+            out.append((label, a / div, b / div, unit))
     return out
 
 
-def times(a, b):
-    k = b / a
-    return f"{num(k, 0 if k >= 10 else 1)}× less" if k >= 1 else f"{num(a / b, 1)}× more"
-
-
-def rows_at(s, y, data, x=32):
+def rows_at(s, y, data, ours, rival, x=32):
     s.text(x, y, "measure", 12.5, ink.DIM)
-    s.text(x + 196, y, "bloodshell", 12.5, ink.RED)
-    s.text(x + 520, y, "best Quickshell (100%)", 12.5, ink.DIM, end=True)
-    s.text(x + 750, y, "bloodshell", 12.5, ink.DIM, end=True)
-    s.text(x + 856, y, "Quickshell", 12.5, ink.DIM, end=True)
+    s.text(x + 520, y, f"{NAMES[rival]} = 100%", 12.5, ink.DIM, end=True)
+    s.text(x + 750, y, NAMES[ours], 12.5, ink.DIM, end=True)
+    s.text(x + 870, y, NAMES[rival].replace("Quickshell", "QS"), 12.5, ink.DIM, end=True)
     for i, (label, a, b, unit) in enumerate(data):
         t = y + 32 + i * 34
         s.text(x, t, label)
         s.bar(x + 196, t - 11, 324, a / b)
-        s.text(x + 650, t, times(a, b), 14, ink.RED, end=True)
+        s.text(x + 632, t, factor(a, b), 14, ink.RED, end=True)
         s.text(x + 750, t, f"{num(a)}{suffix(unit)}", end=True)
-        s.text(x + 856, t, f"{num(b)}{suffix(unit)}", 14, ink.SOFT, end=True)
-    return y + 32 + len(data) * 34
-
-
-def summary(scale):
-    data = compared(scale, MEASURES + MORE)
-    if not data:
-        return None
-    s = ink.Sheet(920, 100 + len(data) * 34, f"Full config at scale {scale}: bloodshell vs the best Quickshell")
-    s.tab(32, 36, f"Full config, scale {scale}")
-    rows_at(s, 74, data)
-    return s.svg()
+        s.text(x + 870, t, f"{num(b)}{suffix(unit)}", 14, ink.SOFT, end=True)
 
 
 def cover(scale):
-    """The README chart."""
-    data = compared(scale, MEASURES)
+    """The README chart: what each one gives without touching anything."""
+    _, ours, (rival,) = AS_IT_COMES
+    data = compared(scale, ours, rival, both=True)
     if len(data) < 2:
         return None
-    s = ink.Sheet(920, 110 + len(data) * 34, "bloodshell performance vs Quickshell")
-    memory, start = data[0], data[1]
-    s.line(32, 46, [[times(memory[1], memory[2]).split()[0]], (" less memory and ", ink.SOFT), [times(start[1], start[2]).split()[0]], (" shorter startup than Quickshell, with the same configuration.", ink.SOFT)])
-    rows_at(s, 88, data)
-    return s.svg()
-
-
-def programs(scale):
-    """The five programs, side by side, in three measures."""
-    parts = [("memory, MB", "idle", "pss_kb", 1024), ("startup, ms", "startup", "ms", 1), ("CPU, 10 changes/s, %", "hz10", "cpu_pct", 1)]
-    data = [(label, {n: v / div for n in NAMES if (v := middle(scale, scenario, n, field)) is not None}) for label, scenario, field, div in parts]
-    if not all(v for _, v in data):
-        return None
-    s = ink.Sheet(920, 84 + len(NAMES) * 34 + 16, f"The five programs at scale {scale}")
-    s.tab(32, 36, f"Each way of drawing, scale {scale}")
-    for i, n in enumerate(NAMES):
-        s.text(32, 106 + i * 34, NAMES[n], 14, ink.RED if n.startswith("blood") else ink.WHITE)
-    for k, (label, values) in enumerate(data):
-        x, top = 240 + k * 224, max(values.values())
-        s.text(x, 74, label, 12.5, ink.DIM)
-        for i, n in enumerate(NAMES):
-            if n in values:
-                y, w = 95 + i * 34, max(3, 130 * values[n] / top)
-                s.add(f'<rect x="{x}" y="{y}" width="{w:.1f}" height="14" fill="{ink.RED if n.startswith("blood") else ink.SOFT}"/>')
-                s.text(x + w + 8, y + 11.5, num(values[n]), 13)
+    s = ink.Sheet(920, 110 + len(data) * 34, "bloodshell and Quickshell as they come")
+    s.tab(32, 42, f"As they come: bloodshell with the CPU, Quickshell with OpenGL. CPU with {COMP}")
+    rows_at(s, 88, data, ours, rival)
     return s.svg()
 
 
 def dot(s, x, y, n):
-    inner = f'fill="{ink.GROUND}" stroke="{INKS[n]}" stroke-width="2.4" r="4.8"' if n in HOLLOW else f'fill="{INKS[n]}" stroke="{ink.GROUND}" stroke-width="2" r="6"'
-    s.add(f'<circle cx="{x:.1f}" cy="{y}" {inner}/>')
+    s.add(f'<circle cx="{x:.1f}" cy="{y}" fill="{INKS[n]}" stroke="{ink.GROUND}" stroke-width="2" r="6"/>')
 
 
-def menu_chart(scale):
+def menu_chart(names, scale):
     order = list(dict.fromkeys(x["menu"] for r in rows if r["scenario"] == "menus" for x in r["opens"]))
-    data = {(m, n): v for m in order for n in NAMES if (v := [x for x in opens(scale, n, "shortcut", m) if x])}
+    data = {(m, n): v for m in order for n in names if (v := [x for x in opens(scale, n, "shortcut", m) if x])}
     if not data:
         return None
     top = max(statistics.median(v) for v in data.values())
@@ -277,9 +315,9 @@ def menu_chart(scale):
     X, W, y0 = 196, 676, 112
     pos = lambda v: X + W * v / top
     s = ink.Sheet(920, int(y0 + len(order) * 27 + 44), f"Time to open each menu at scale {scale}")
-    s.tab(32, 36, "From shortcut to menu on screen, median")
+    s.tab(32, 36, f"From shortcut to menu on screen, median, scale {scale}")
     x = 32
-    for n in NAMES:
+    for n in names:
         dot(s, x + 5, 66, n)
         x += 22 + s.text(x + 16, 70.5, NAMES[n], 12.5, ink.SOFT) + 12
     end = y0 + len(order) * 27
@@ -292,14 +330,14 @@ def menu_chart(scale):
     for i, m in enumerate(order):
         y = y0 + 14 + i * 27
         s.text(32, y + 4.5, MENUS.get(m, m))
-        for n in reversed(NAMES):
+        for n in reversed(names):
             if v := data.get((m, n)):
                 dot(s, pos(statistics.median(v)), y, n)
     return s.svg()
 
 
-def long_chart():
-    series = {n: [(r["minute"], r["pss_kb"] / 1024) for r in rows if r["scenario"] == "long" and r["name"] == n] for n in NAMES}
+def long_chart(names):
+    series = {n: [(r["minute"], r["pss_kb"] / 1024) for r in rows if r["scenario"] == "long" and r["name"] == n] for n in names}
     series = {n: v for n, v in series.items() if len(v) > 1}
     if not series:
         return None
@@ -317,7 +355,7 @@ def long_chart():
         s.text(px(m) - (0 if m == 0 else ink.width(str(m), 12.5) / 2), Y + H + 24, f"{m}" + (" min" if m == 0 else ""), 12.5, ink.DIM)
     labels = []
     for n, v in series.items():
-        s.add(f'<polyline fill="none" stroke="{INKS[n]}" stroke-width="2" stroke-linejoin="round"{' stroke-dasharray="5 4"' if n in HOLLOW else ""} points="{" ".join(f"{px(a):.1f},{py(b):.1f}" for a, b in v)}"/>')
+        s.add(f'<polyline fill="none" stroke="{INKS[n]}" stroke-width="2" stroke-linejoin="round" points="{" ".join(f"{px(a):.1f},{py(b):.1f}" for a, b in v)}"/>')
         dot(s, px(v[-1][0]), round(py(v[-1][1]), 1), n)
         labels.append([py(v[-1][1]) + 4.5, f"{NAMES[n]}, {num(v[-1][1], 0)} MB"])
     # Two lines that end together do not write on top of each other.
@@ -331,7 +369,7 @@ def long_chart():
 
 def machine():
     m = metadata[-1]
-    items = [("Processor", f"{m['cpu']}, {m['cores']} cores"), ("Graphics card", "; ".join(m["gpu"]) or "none"), ("Rendering of Quickshell and the compositor", m["render"]), ("System", f"{m['distro']}, Linux {m['kernel']}"),
+    items = [("Processor", f"{m['cpu']}, {m['cores']} cores"), ("Graphics card", "; ".join(m["gpu"]) or "none"), ("The compositor draws with", m["render"]), ("System", f"{m['distro']}, Linux {m['kernel']}"),
              ("Compositor", m["compositor"]), ("Quickshell", m["quickshell"]), ("bloodshell", m["bloodshell"] + (" with unsaved changes" if m["changes"] else "")), ("Dotfiles", m["dots"]),
              ("Idle and changes per run", f"{m['idle_s']} s and {m['busy_s']} s"), ("Date", m["date"])]
     return table(["What", "Measured with"], [list(i) for i in items])
@@ -340,10 +378,13 @@ def machine():
 charts = {}
 if o.docs:
     import ink
-    charts = {f"full-{s}.svg": summary(s) for s in scales}
-    charts |= {f"programs-{s}.svg": programs(s) for s in scales}
-    charts |= {f"menus-{s}.svg": menu_chart(s) for s in scales}
-    charts |= {"long.svg": long_chart(), "overview.svg": cover(scales[0])}
+    for key, (_, ours, rivals) in GROUPS.items():
+        names = [ours, *rivals]
+        for scale in scales:
+            charts |= {f"{key}-use-{scale}.svg": stacked(names, scale, "CPU, % of one core", "cpu_pct", "compositor_pct"), f"{key}-card-{scale}.svg": stacked(names, scale, "Graphics card, % of the time", "card_pct", "compositor_card_pct"),
+                       f"{key}-menus-{scale}.svg": menu_chart(names, scale)}
+        charts[f"{key}-long.svg"] = long_chart(names)
+    charts["overview.svg"] = cover(scales[0])
 charts = {k: v for k, v in charts.items() if v}
 
 
@@ -351,27 +392,32 @@ def image(name, alt):
     return f"![{alt}](benchmarks/{name})\n" if o.docs and name in charts else ""
 
 
-def has(*scenarios):
-    return any(r["scenario"] in scenarios for r in rows)
+def comparison(key):
+    title, ours, rivals = GROUPS[key]
+    names = [ours, *rivals]
+    if not any(r["name"] == ours for r in rows):
+        return ""
+    part = [f"## {title}\n\n{NAMES[ours]} against {' and, separately, '.join(NAMES[n] for n in rivals)}.\n"]
+    for scale in scales:
+        part += [f"### {title}: scale {scale}\n\n{goals(ours, rivals, scale)}", f"In milliseconds: median and, in parentheses, p95.\n\n{times_table(names, scale)}",
+                 image(f"{key}-use-{scale}.svg", f"CPU of the bar and of {COMP} in each scenario"), image(f"{key}-card-{scale}.svg", f"Use of the graphics card by the bar and by {COMP}"),
+                 f"Median of the runs and, in parentheses, p95. CPU is a percentage of one core; card, of the time.\n\n{load_table(names, scale)}",
+                 image(f"{key}-menus-{scale}.svg", "Time to open each menu"), f"<details><summary>Each menu, in ms, and what is inside</summary>\n\n{menus(names, scale)}\n{inside(names, scale)}\n</details>\n"]
+    if t := long(names):
+        part.append(f"### {title}: long use\n\nWorkspace changes, notifications, music and the 12 menus in a row, in rounds.\n\n{image(f'{key}-long.svg', 'Memory during long use')}\n{t}")
+    return "\n".join(part)
 
 
-first = scales[0]
-out = [f"## Goals\n\n{goals()}", image(f"full-{first}.svg", f"bloodshell and the best Quickshell at scale {first}"), image(f"programs-{first}.svg", f"The five programs at scale {first}"), f"## Machine\n\n{machine()}"]
-out.append(f"## Times\n\nIn milliseconds: median and, in parentheses, p95.\n\n{times_table()}")
-if has(*SCENARIOS):
-    out.append(f"## CPU\n\nPercentage of one core, with the children. Median of the runs and, in parentheses, p95.\n\n{by_scenario('cpu_pct')}")
-    out.append(f"## Memory\n\nPSS with the children, in MB, at the end of each scenario of the same life.\n\n{by_scenario('pss_kb', 1024)}\n{inside()}")
-    out.append(f"## What it costs the compositor\n\nCPU of Sway, as a percentage of one core.\n\n{by_scenario('compositor_pct')}")
-    out.append(f"## Wakeups\n\nTimes per second that it wakes up the processor.\n\n{by_scenario('wakeups_s')}")
-if has("menus"):
-    out.append(f"## Opening each menu\n\nFrom the click, or from launching the shortcut's command, until the screen changes. Median and p95, in ms.\n\n{image(f'menus-{first}.svg', 'Time to open each menu')}\n{menus()}")
-if has("pixels-idle"):
-    out.append(f"## Repainted pixels\n\nWhat each one declares to the compositor.\n\n{painted()}")
-if has("long"):
-    out.append(f"## Long use\n\nWorkspace changes, notifications, music and the 12 menus in a row, in rounds. PSS / private, in MB.\n\n{image('long.svg', 'Memory during long use')}\n{long()}")
+lost, many, compared_ = losses()
+out = [f"## Where bloodshell loses\n\nIn {many} of the {compared_} comparisons of medians, each program with the ones of its group. \"In every run\" says whether its best run was worse than the worst one of Quickshell.\n\n{lost}",
+       f"## Machine\n\n{machine()}", comparison("cpu"), comparison("gpu")]
+if body := [x for s in scales for x in usual(s)]:
+    out.append(f"## Without touching anything\n\nWhat each one does when installed: bloodshell draws with the CPU and Quickshell with OpenGL. It is not a comparison of engines that work in the same way.\n\n{table(['Scale', 'Measure', 'bloodshell', 'Quickshell OpenGL', 'bloodshell uses'], body)}")
 # A run that failed and then succeeded when repeated also counts.
 if errors:
     out.append("## Runs that failed\n\n" + table(["Scale", "Program", "Error"], [[e.get("scale", ""), str(e.get("name", "")), e["error"]] for e in errors]))
+if vanished := sorted({f"{NAMES[r['name']]}, {SCENARIOS[r['scenario']].lower()}" for r in rows for f in ("card", "compositor_card") if (r.get(f) or {}).get("closed")}):
+    out.append("## Clients of the card that closed\n\nIn these scenarios some client of the card closed while measuring. It is looked at four times per second, so up to the last quarter of a second of each one is not counted: " + "; ".join(vanished) + ".\n")
 bad = [r for r in rows if r.get("changed") is False]
 if bad:
     out.append("## No change on screen\n\nThe control screenshot did not see the change in: " + ", ".join(sorted({f"{NAMES[r['name']]}, {SCENARIOS[r['scenario']].lower()} at {r['scale']}" for r in bad})) + ".\n")

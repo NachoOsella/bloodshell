@@ -1,6 +1,7 @@
 # Benchmarks
 
-Quickshell vs. bloodshell with the same content, on the same machine, alternating the order.
+Quickshell vs. bloodshell with the same content, on the same machine, alternating the order. There are two comparisons,
+one for each way of drawing, and they are not mixed.
 
 <!-- summary -->
 > [!NOTE]
@@ -14,45 +15,48 @@ Quickshell vs. bloodshell with the same content, on the same machine, alternatin
 
 ```sh
 tools/build.sh
-bench/run --dots ~/DotFiles-V4 --card --out bench/results/my-machine.jsonl
+bench/run --dots ~/DotFiles-V4 --hyprland --out bench/results/my-machine.jsonl
 bench/report.py --docs bench/results/my-machine.jsonl
 ```
 
-It takes about four and a half hours. If it stops, the same command picks up where it left off. `--quick` gives an idea in
+It takes between five and six hours. If it stops, the same command picks up where it left off. `--quick` gives an idea in
 half an hour, `--only life` measures one part and `--program bloodshell` one program. On Arch you need:
 
 ```sh
-sudo pacman -S --needed sway grim wayland-protocols python-dbus python-gobject python-pillow libnotify quickshell
+sudo pacman -S --needed hyprland grim wayland-protocols python-dbus python-gobject python-pillow libnotify quickshell
 ```
 
 To have `report.py --docs` also regenerate the charts: `python-fonttools python-brotli`.
 
 It does not touch the open session or the Quickshell in use: each run starts its own headless compositor, its own D-Bus
 buses, its own PipeWire and a fake computer ([bench/world](../bench/world)) with a battery, Wi-Fi, Bluetooth, a media
-player and Hyprland workspaces. That way every bar shows the same thing in every run.
+player and Hyprland workspaces. That way every bar shows the same thing in every run. Its PipeWire only has invented
+devices: it never opens the sound card of the machine.
 
-`--card` makes the compositor draw with the graphics card. It is not the `--gpu` of `bloodshell run`, which is about how
-bloodshell draws and is always measured, as one more program.
+`--hyprland` measures inside a real Hyprland, with its animations off, and needs an open Wayland session with
+`xdg_wm_base` 6, such as Hyprland itself. Hyprland does not start without a window, so there is one in the session, empty,
+from beginning to end; the monitor that is measured has no screen. The workspaces and the windows that the bars show are
+still the invented ones. Without `--hyprland` it uses Sway (`sway` is needed), which draws in software unless `--card` is given.
 
-`--hyprland` uses a nested Hyprland instead of Sway, to also measure what it uses. **It could not be tested:** the
-container where the engine was built has no graphics card and Hyprland does not start. If the monitor is not set up as
-requested, the run stops and says so.
+`--card` and `--hyprland` are about how the **compositor** draws. They are not the `--gpu` of `bloodshell run`, which is about
+how bloodshell draws.
 
 ## What is compared
 
-The same everyday configuration, complete: the Quickshell one from the dotfiles, unchanged, and its port to Lua. Each
-one runs in all the ways it knows how to draw.
+The same everyday configuration, complete: the Quickshell one from the dotfiles, unchanged, and its port to Lua. Drawing with
+the processor and drawing with the graphics card spend different things, so each program is only compared with the ones that
+draw in the same way:
 
-| Program | How it draws |
-| --- | --- |
-| bloodshell | with the CPU, the default |
-| bloodshell --gpu | OpenGL ES |
-| Quickshell OpenGL | the default |
-| Quickshell Vulkan | `QSG_RHI_BACKEND=vulkan` |
-| Quickshell software | `QT_QUICK_BACKEND=software`: Qt draws with the CPU and does not load the graphics driver |
+| Comparison | bloodshell | Against |
+| --- | --- | --- |
+| Drawing with the CPU | `bloodshell`, the default | Quickshell software: `QT_QUICK_BACKEND=software`, Qt draws with the CPU and does not load the graphics driver |
+| Drawing with the graphics card | `bloodshell --gpu`, OpenGL ES | Quickshell OpenGL, its default, and Quickshell Vulkan (`QSG_RHI_BACKEND=vulkan`), each one separately |
 
-The goals compare plain bloodshell against whichever Quickshell does best **in that measure**, and next to it is the
-default one, which is what someone who installs it uses.
+Each comparison has its own goals, tables and charts, and the scales 1.25 and 1 go apart. There is no overall winner.
+At the end there is a short table with what each one does when installed, bloodshell with the CPU against Quickshell with
+OpenGL: it mixes the two ways of drawing, and that is why it is apart.
+
+In all of them the compositor draws with the graphics card. Before the tables goes everything where bloodshell loses.
 
 ## How it is measured
 
@@ -60,6 +64,18 @@ default one, which is what someone who installs it uses.
   what the bar says. The first round fills everybody's caches and is not counted. With an empty disk cache, the kernel
   forgets before each startup everything it had read.
 - **CPU.** CPU time of the process and its children, including the ones that start and exit in the meantime.
+- **CPU of the compositor.** Separately, because a program can leave it part of its work: what the bar does not repaint, the
+  compositor does not have to compose. The sum is what the machine spends.
+- **Use of the graphics card.** The kernel publishes in `/proc/PID/fdinfo` how long each client has kept each engine of the
+  card busy: `drm-engine-*` with i915, `drm-cycles-*` and `drm-total-cycles-*` with xe. Each `drm-client-id` is counted
+  once, and the engines are added up. It is read every quarter of a second, because with Vulkan each window of
+  Quickshell is a client, and the one of a notification is born and dies in between. It is measured for the bar with its children and, apart, for the compositor. It is
+  **time busy, not energy**: with little to do the card lowers its clock and the same work takes longer. And it is never
+  added to the CPU, because they are different things. Against the clocks of the card itself, that Mesa reads with
+  `INTEL_MEASURE`, the kernel gives more: it also counts entering and leaving each batch, 0.1 to 0.3 ms. That weighs more on
+  who sends many small batches. What was not measured is a dash and not a zero.
+- **Memory of the card.** What the kernel says that its clients have resident. In an integrated card it is the same RAM as the
+  PSS and part of it **can be counted in both**, so the two columns are not to be added.
 - **Memory.** PSS and private, adding up the children. The scenarios are measured in a row, in the same life: what a menu
   leaves in memory is seen in the next one.
 - **10 and 60 changes per second.** The workspace changes, which in both triggers the same animation.

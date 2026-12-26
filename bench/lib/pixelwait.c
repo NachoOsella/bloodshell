@@ -18,7 +18,7 @@ static struct wl_shm *shm;
 static struct wl_output *output;
 static struct zwlr_screencopy_manager_v1 *mgr;
 static struct wl_buffer *buffer;
-static uint32_t *pixels;
+static uint32_t *pixels, format;
 static int done, failed, want_copy;
 static int64_t now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
 
@@ -30,8 +30,15 @@ static void on_buffer(void *d, struct zwlr_screencopy_frame_v1 *f, uint32_t fmt,
         pixels = mmap(NULL, n, PROT_READ, MAP_SHARED, fd, 0);
         struct wl_shm_pool *p = wl_shm_create_pool(shm, fd, (int32_t)n);
         buffer = wl_shm_pool_create_buffer(p, 0, (int32_t)w, (int32_t)h, (int32_t)stride, fmt);
+        format = fmt;
     }
     want_copy = 1;
+}
+/* The pixel as RRGGBB. When the card composes, the red and the blue can come the other way round. */
+static uint32_t pixel(void) {
+    uint32_t v = pixels[0] & 0xffffff;
+    if (format == WL_SHM_FORMAT_XBGR8888 || format == WL_SHM_FORMAT_ABGR8888) v = (v & 0xff) << 16 | (v & 0xff00) | v >> 16;
+    return v;
 }
 static void on_flags(void *d, struct zwlr_screencopy_frame_v1 *f, uint32_t v) {}
 static void on_ready(void *d, struct zwlr_screencopy_frame_v1 *f, uint32_t a, uint32_t b, uint32_t c) { done = 1; }
@@ -80,7 +87,7 @@ int main(int argc, char **argv) {
             wl_display_dispatch_pending(dpy);
         }
         zwlr_screencopy_frame_v1_destroy(f);
-        int hit = !failed && (((pixels[0] & 0xffffff) == want) != other);
+        int hit = !failed && ((pixel() == want) != other);
         if (hit && !first) { printf("%lld\n", (long long)now()); return 0; }
         if (first) { puts(hit ? "already there" : "ready"); fflush(stdout); if (hit) return 1; }
     }
