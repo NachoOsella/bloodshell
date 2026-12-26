@@ -1,7 +1,73 @@
 # Benchmarks
 
-Quickshell vs. bloodshell with the same content, on the same machine, alternating the order. There are two comparisons,
-one for each way of drawing, and they are not mixed.
+The [everyday bar](#everyday-bar) compares two builds of bloodshell. The separate
+[Quickshell comparison](#quickshell-comparison) below uses bloodshell at `30688f0` and its own Hyprland measurements.
+
+## Everyday bar
+
+On December 26, 2026 we compared `1dcdd86` → `cbea831` with the full Lua configuration from DotFiles-V4 at `929caf7`.
+Both ran on the same Intel Core Ultra 9 288V with Intel Arc graphics. Headless Sway 1.12 used GLES2 at 1920×1200,
+scale 1.25. The [test desktop](../bench/world) provided the same devices, player and simulated Hyprland workspaces.
+
+**Playback showed the clearest improvement.** CPU time fell 55% with GPU drawing and 62% with CPU drawing.
+With `--gpu`, the bar woke about 5 times a second instead of 16 while playing. Both builds submitted four frames
+in the median sample. Idle samples had no repaints.
+
+**The gains depend on the workload.** During pointer movement the CPU renderer used 21% less CPU. The GPU renderer
+avoided 72 layouts but repainted more pixels, with little change in CPU or GPU time. At 10 workspace changes per
+second with `--gpu`, median CPU use rose from 3.53% to 3.81% of a core. Individual samples overlapped. At 60 changes
+per second, GPU busy time fell by about 5%.
+
+Each cell shows the median **before → after**, three runs per build, alternating the order. Each sample lasted three
+seconds after warmup. CPU includes the shell and its children on core 2. GPU busy time comes from the shell's DRM
+clients. The [raw data](../bench/results/bar/2026-12-26-arc-sway.jsonl) also include the compositor separately.
+Frames count submissions to Wayland. Pixels count what the renderer repainted, including repairs to older GPU buffers.
+The pointer traverses the bar at 60 positions per second. The last two rows stress workspace changes.
+
+**GPU drawing**
+
+| Activity | CPU, % of one core | GPU busy, % | Layouts | Frames | Pixels repainted |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 0.038 → 0.027 | 0.000 → 0.000 | 0 → 1 | 0 → 0 | 0 → 0 |
+| Pointer | 1.944 → 1.962 | 0.417 → 0.415 | 72 → 0 | 108 → 109 | 450,960 → 596,524 |
+| Music | 0.406 → 0.181 | 0.016 → 0.016 | 46 → 3 | 4 → 4 | 10,472 → 3,080 |
+| 10 changes/s | 3.525 → 3.811 | 0.775 → 0.754 | 33 → 32 | 187 → 188 | 571,028 → 571,548 |
+| 60 changes/s | 7.723 → 7.642 | 0.812 → 0.771 | 183 → 185 | 188 → 187 | 711,590 → 687,334 |
+
+**CPU drawing**
+
+| Activity | CPU, % of one core | Layouts | Frames | Pixels repainted |
+| --- | ---: | ---: | ---: | ---: |
+| Idle | 0.029 → 0.022 | 0 → 0 | 0 → 0 | 0 → 0 |
+| Pointer | 1.600 → 1.262 | 71 → 1 | 106 → 107 | 379,964 → 386,460 |
+| Music | 0.336 → 0.128 | 47 → 3 | 4 → 5 | 10,472 → 560 |
+| 10 changes/s | 2.627 → 2.407 | 33 → 33 | 186 → 187 | 500,236 → 501,916 |
+| 60 changes/s | 6.653 → 6.158 | 186 → 187 | 189 → 189 | 489,060 → 492,420 |
+
+The pointer sample starts with the first sweep after launch. In a [follow-up](../bench/results/bar/2026-12-26-hover.csv)
+we kept the GPU bar open for three sweeps per launch, moving the pointer away for half a second between sweeps.
+The extra pixels occurred on the first sweep. The next two repainted 447,020–452,932 pixels on the new build
+and 451,616–456,344 on the old one. Before the first sweep the new build had submitted two frames and the old
+one 13–14. These counters include buffer repairs. A clock tick or a service update can dominate a short idle sample.
+
+For a separate test of large scrolling graphs, see [graph rendering](decisions.md#graphs-with---gpu).
+
+### Repeat the bar comparison
+
+Save a release build of the earlier revision as `build/before`. From the newer revision run the following with
+the dependencies below, Sway and Python 3.11 or later. Omit `--core 2` to let the scheduler choose the CPU.
+
+```sh
+tools/build.sh
+bench/lib/build.sh
+BENCH_GPU=1 bench/lib/session.sh 1.25 bench/world/run.sh python3 bench/bar.py \
+  ~/DotFiles-V4 build/before build/bloodshell --core 2 --seconds 3 > build/bar.jsonl
+python3 bench/bar_report.py build/bar.jsonl
+```
+
+## Quickshell comparison
+
+Both programs show the same content on the same machine, alternating the order. Each drawing backend has its own comparison.
 
 <!-- summary -->
 > [!IMPORTANT]

@@ -59,6 +59,18 @@ walked every value of every service to know which ones were still being read. No
 size, a row of one color is mixed once, each service counts its readers, and what Hyprland answers is compared in Blood
 before going to Lua. That leaves 466 million, 23% less. The captures of the whole config are the same as before.
 
+## The everyday bar between updates
+
+The compositor sets the width of an edge-to-edge bar with a fixed height. Measuring that width again only repeated
+work. When the pointer changes a background, the window keeps its draw list and updates the affected fills with
+their inherited opacity. A fill appearing or disappearing, a different text color or a change in geometry still
+rebuilds the list.
+
+A progress fill in a stack can change width independently of the label above it. Only the rounded end moves once
+the fill is wide enough for both corners. When a passive fill moving linearly is the only animation, the window
+can sleep until the next device pixel changes. A new event wakes it immediately. The
+[everyday bar measurements](benchmarks.md#everyday-bar) include both drawing backends.
+
 ## Effects are drawn on a layer the size of what is repainted
 
 Gradients, shadows and turned text go first to a small canvas and from there to the window. Each pixel depends on its

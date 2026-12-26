@@ -36,6 +36,10 @@ bloodshell. The chart has what each one does when installed: bloodshell draws wi
 > [benchmarks](docs/benchmarks.md).
 <!-- /scope -->
 
+The [everyday bar comparison](docs/benchmarks.md#everyday-bar) measures the newer renderer against the previous
+build during music playback, pointer movement, workspace changes and idle time. It includes a short benchmark
+you can run with two local binaries.
+
 To measure it on your machine, without touching the open session:
 
 ```sh
