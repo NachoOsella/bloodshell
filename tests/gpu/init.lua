@@ -1,10 +1,12 @@
 -- One of each thing that can be drawn, and a few that change only their own piece of the window.
 defaults { font = "sans-serif", size = 16, color = "#d4be98" }
-local s = state { step = 0 }
+local s = state { step = 0, photo = false }
 local function box(t) t.w, t.h = t.w or 60, 40; return row(t) end
 window {
   name = "all", anchor = { "top", "left" }, width = 960, height = 400,
   view = function()
+    local dense = {}
+    for i = 1, 173 do dense[i] = ((i * 17 + s.step) % 23) / 22 end
     local arc = { "arc", 180, 50, 20, -0.1, 0.1 + s.step * 0.1, "#d3869b", 4 }
     return col { pad = 16, gap = 12, bg = "#1d2021e0", radius = 14, w_frac = 1, h_frac = 1,
       row { gap = 12,
@@ -36,7 +38,28 @@ window {
         row { w = 40 + s.step * 20, h = 20, bg = "#d8a657", radius = 10 },
         row { w = 40, h = 20, bg = s.step % 2 == 0 and "#ea6962" or "#a9b665" },
       },
+      row { gap = 8,
+        graph { points = { 1, 0, 0.8, 0.33 + s.step / 1000, 1, 0.2, 0.8 }, w = 279, h = 94,
+          opacity = 0.65, color = { "#ea6962", "#d4be98", angle = 30 }, fill = { "#7daea3", "#7daea300" } },
+        graph { points = dense, w = 51, h = 82, fill = "#ea696280" },
+        row { clip = true, w = 115, h = 66,
+          graph { points = { 0, 1, 0, 0.9, s.step / 10 }, x = -10, y = -15, w = 140, h = 94, fill = "#d3869b80" },
+        },
+        graph { points = { 0.5 }, w = 100, h = 40, fill = "#ea6962" },
+        -- Two damaged rectangles that cross. The overlap must only be blended once.
+        canvas { w = 120, h = 90, draw = {
+          { "rect", 0, 40, 120, 10, s.step % 2 == 0 and "#ea696280" or "#a9b66580" },
+          { "rect", 55, 0, 10, 90, s.step % 2 == 0 and "#a9b66580" or "#ea696280" },
+        } },
+      },
     }
   end,
 }
 ipc.on("t", "step", function(n) s.step = tonumber(n) end)
+
+-- Larger than the decoded image cache. Closing it evicts both copies.
+overlay {
+  name = "photo", width = 800, height = 600, visible = function() return s.photo end,
+  view = function() return image { paths.runtime .. "/picture.ppm", w = 800, h = 600 } end,
+}
+ipc.on("t", "photo", function(on) s.photo = on == "on" end)

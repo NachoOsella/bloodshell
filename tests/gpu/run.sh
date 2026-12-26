@@ -23,6 +23,13 @@ start "$root/tests/gpu" 1
 check "--gpu uses the card" "drawing: GPU, *" "$(drawing)"
 # Each step repaints only a piece, on top of what the buffer already had.
 for n in 0 1 2 3 7; do call step $n; shot "gpu-$n"; check "the same picture, step $n" "same drawn" "$(apart "cpu-$n" "gpu-$n")"; done
+images() { drawing | awk '{print $(NF - 1)}'; }
+before=$(images)
+larger() { (( $(images) > before + 1024 )) && echo yes; }
+call photo on
+until_is "a large picture has a texture" yes larger
+call photo off
+until_is "the texture goes away with the picture" "$before" images
 stop
 
 export __EGL_VENDOR_LIBRARY_FILENAMES=/dev/null

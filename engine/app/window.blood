@@ -361,10 +361,8 @@ priv fn Window.send_card(mut w: Window, mut fonts: bs.text.Cache, pictures: bs.p
         for r in damage { bs.scene.add(mut rects, r) }
         for i in w.past.len() - missing..w.past.len() { for r in w.past[i] { bs.scene.add(mut rects, r) } }
     }
-    for r in rects {
-        painter.draw(w.items, mut fonts, pictures, r)
-        w.stats.pixels += r.area().to_u64()
-    }
+    painter.draw(w.items, mut fonts, pictures, rects)
+    for r in rects { w.stats.pixels += r.area().to_u64() }
     let changed: Vec<i32> = []
     for r in damage { for v in [r.x, r.y, r.w, r.h] { changed.push(v) } }
     if bs.native.Wl.gpu_end(w.surface, changed) < 0 { painter.broken = true }

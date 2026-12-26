@@ -46,7 +46,7 @@ priv fn Item.margin(it: Item) -> i32 {
 priv fn Item.layered(it: Item) -> bool { it.gradient is .Some(_) || it.turn != 0.0 || it.blur >= 0.0 }
 
 /// The card does not know how to draw it: it draws it as an image that the CPU makes.
-pub fn Item.drawn_apart(it: Item) -> bool { it.turn != 0.0 || it.blur >= 0.0 || it.what is .Area | .Line | .Path }
+pub fn Item.drawn_apart(it: Item) -> bool { it.turn != 0.0 || it.blur >= 0.0 || it.what is .Path }
 
 priv fn px(v: f32, scale: f32) -> i32 { (v * scale + 0.5).floor().to_i32() }
 
@@ -93,7 +93,12 @@ priv fn seal(mut it: Item) {
             for c in g.colors { h = bs.text.hash_u64(h, c.to_u64()) }
         }
     }
-    for p in it.points { h = bs.text.hash_u64(h, (p * 16.0).to_i64().to_u64()) }
+    // Graph heights are fractions of the graph, so even a change smaller than 1/16 can move many pixels.
+    if it.what is .Area | .Line {
+        for p in it.points { h = bs.text.hash_u64(h, p.to_bits().to_u64()) }
+    } else {
+        for p in it.points { h = bs.text.hash_u64(h, (p * 16.0).to_i64().to_u64()) }
+    }
     it.hash = h
 }
 
@@ -436,6 +441,10 @@ priv fn replace(mut out: Vec<bs.paint.Rect>, old: [Item], new: [Item]) {
     for i in 0..both {
         let a = old[i]
         let b = new[i]
+        if a.what is .Area | .Line && graph_change(a, b) is .Some(r) {
+            add(mut out, r)
+            continue
+        }
         let same = kept(a, b)
         if same.area() < 4096 {
             mark(mut out, a)
@@ -447,6 +456,27 @@ priv fn replace(mut out: Vec<bs.paint.Rect>, old: [Item], new: [Item]) {
     }
     for i in both..old.len() { mark(mut out, old[i]) }
     for i in both..new.len() { mark(mut out, new[i]) }
+}
+
+/// Only the segments on either side of a changed sample can look different. Include a column
+/// at each end for rounding and for the last point, which belongs to the last segment.
+priv fn graph_change(a: Item, b: Item) -> Option<bs.paint.Rect> {
+    let n = a.points.len()
+    if n < 2 || n != b.points.len() || a.what != b.what || a.rect != b.rect || a.clip != b.clip ||
+        a.color != b.color || a.border != b.border || a.drawn_apart() || b.drawn_apart() { return .None }
+    if a.gradient is .Some(g) {
+        let .Some(h) = b.gradient else { return .None }
+        if g.angle != h.angle || g.radial != h.radial || a.span != b.span || !g.colors.view_of().eq(h.colors.view_of()) { return .None }
+    } else if b.gradient.is_some() { return .None }
+    let first: u64 = 0
+    let end = n
+    while first < n && a.points[first] == b.points[first] { first += 1 }
+    while end > first && a.points[end - 1] == b.points[end - 1] { end -= 1 }
+    let step = bs.paint.curve_step(a.rect, n)
+    let x = a.rect.x + ((first.to_f32() - 1.0) * step).floor().to_i32()
+    let right = a.rect.x + (end.to_f32() * step).ceil().to_i32() + 1
+    let strip = bs.paint.Rect { x, w: right - x, ..a.rect }
+    .Some(strip.intersect(a.rect).intersect(a.clip))
 }
 
 /// Where a box that moved or changed size looks the same as before: its inside, or the hole of a frame.
@@ -592,6 +622,29 @@ test "changing a color marks only that place" {
     let b = [box(0, 0xff111111), box(20, 0xff999999), box(60, 0xff333333)]
     let c = changes(a, b)
     assert c.len() == 1 && c[0] == (bs.paint.Rect { x: 20, y: 0, w: 10, h: 10 })
+}
+
+test "a change smaller than 1/16 in a graph repaints only the neighboring segments" {
+    let r = bs.paint.Rect { w: 901, h: 80 }
+    let a = Item { what: .Line, rect: r, clip: r, points: Vec.filled<f32>(91, 0.5), border: 1.5, color: 0xff112233 }
+    seal(mut a)
+    for i in [0u64, 41, 90] {
+        let b = a.clone()
+        b.points[i] = 0.54
+        seal(mut b)
+        let rects = changes([a.clone()], [b.clone()])
+        assert rects.len() == 1 && rects[0].w <= 21
+        let partial = bs.paint.Canvas.new(r.w, r.h)
+        let whole = bs.paint.Canvas.new(r.w, r.h)
+        bs.paint.curve(mut partial, r, r, a.points, a.border, a.color)
+        bs.paint.clear(mut partial, rects[0])
+        bs.paint.curve(mut partial, rects[0], r, b.points, b.border, b.color)
+        bs.paint.curve(mut whole, r, r, b.points, b.border, b.color)
+        assert partial.px.view_of().eq(whole.px.view_of())
+        b.color = 0xff112244
+        seal(mut b)
+        assert changes([a.clone()], [b])[0] == r
+    }
 }
 
 test "reversing the drawing order also counts as a change" {

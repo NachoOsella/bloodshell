@@ -113,13 +113,18 @@ static const char *const FRAGMENT =
     "  } else if (kind == 4) {\n"  // straight line
     "    vec2 p = at - more.xy, d = more.zw - more.xy;\n"
     "    cover = clamp(what.z * 0.5 - length(p - d * clamp(dot(p, d) / max(dot(d, d), 0.0001), 0.0, 1.0)) + 0.5, 0.0, 1.0);\n"
-    "  } else {\n"  // arc
+    "  } else if (kind == 5) {\n"  // arc
     "    vec2 d = at - more.xy;\n"
     "    cover = clamp(what.z * 0.5 - abs(length(d) - more.z) + 0.5, 0.0, 1.0);\n"
     "    float from = more.w, to = what.y;\n"
     "    float a = atan(d.x, -d.y) / 6.2831853;\n"
     "    a = (a < 0.0 ? a + 1.0 : a) * 100.0;\n"
     "    if (!(a >= from && a <= to || a - 100.0 >= from && a - 100.0 <= to || a + 100.0 <= to)) cover = 0.0;\n"
+    "  } else {\n"  // graph: vertical coverage of the line or the fill below it, as in paint.curve
+    "    float t = min((floor(at.x) - shape.x) / more.z - more.w, 1.0);\n"
+    "    float mid = shape.y + what.z * 0.5 + max(shape.w - what.z, 0.0) * (1.0 - (more.x + more.y * t));\n"
+    "    float low = what.z > 0.0 ? mid + what.y : shape.y + shape.w;\n"
+    "    cover = clamp(min(at.y + 0.5, low) - max(at.y - 0.5, mid - what.y), 0.0, 1.0);\n"
     "  }\n"
     "  if (turn.w >= 0.0) {\n"
     "    vec2 size = max(span.zw, vec2(1.0));\n"
