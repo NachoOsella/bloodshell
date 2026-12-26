@@ -356,6 +356,7 @@ priv fn App.reload(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Cloc
     a.captures.clear()
     bs.native.Wl.session_clear()
     a.sockets.clear(mut a.poll)
+    a.hub.renew()
     a.tweens.clear()
     for w in a.watched { a.files.remove(w.0) }
     a.watched.clear()

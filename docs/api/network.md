@@ -53,9 +53,12 @@ window {
 | | |
 | --- | --- |
 | `available`, `enabled`, `discovering` | There is an adapter, it is on, and it is scanning. |
-| `devices` | `{ id, name, address, icon, paired, connected, trusted, pairing, busy, battery }`. `name` is `""` if the device did not say what it is called, and `battery` is missing if it does not report it. |
-| `set_enabled(on)`, `scan(on)` | |
-| `connect(id)`, `disconnect(id)`, `pair(id)`, `forget(id)` | |
+| `name`, `discoverable`, `pairable` | What the others call this computer, whether they can see it, and whether they can ask to pair. |
+| `devices` | `{ id, name, address, icon, paired, connected, trusted, blocked, pairing, busy, battery }`. `name` is `""` if the device did not say what it is called, and `battery` is missing if it does not report it. |
+| `set_enabled(on)`, `scan(on)`, `set_discoverable(on)`, `set_pairable(on)` | |
+| `connect(id)`, `disconnect(id)`, `pair(id)`, `cancel_pair(id)`, `forget(id)` | |
+| `set_trusted(id, on)`, `set_blocked(id, on)` | A trusted one connects by itself; a blocked one cannot. |
+| `rename(id, name)` | What it is called here. With `""`, it goes back to its own name. |
 | `on("error", f)` | `f(message, id)`. |
 
 There is no agent for typing a PIN: only devices that do not ask for one get paired, or those handled by another

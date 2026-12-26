@@ -171,6 +171,9 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
     }
 }
 
+/// Another config is starting.
+pub fn Desk.renew(mut d: Desk) { d.notes.renew() }
+
 /// The kernel reported that the network changed.
 pub fn Desk.links(mut d: Desk, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Fs } { d.network.changed(mut news) }
 /// The polkit helper spoke.

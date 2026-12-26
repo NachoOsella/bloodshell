@@ -110,7 +110,7 @@ def start_upower():
     upower = UPower(system, "/org/freedesktop/UPower", {UP: {"OnBattery": True}})
     base = dict(Type=dbus.UInt32(2), PowerSupply=True, IsPresent=True, State=dbus.UInt32(2), Percentage=D(57.4), TimeToEmpty=dbus.Int64(7200), TimeToFull=dbus.Int64(0), EnergyRate=D(8.5), Energy=D(30.0), EnergyFull=D(52.0))
     display = Obj(system, "/org/freedesktop/UPower/devices/DisplayDevice", {UP + ".Device": base})
-    laptop = upower.add("battery_BAT0", Capacity=D(91.6), Model="BAT", **base)
+    laptop = upower.add("battery_BAT0", Capacity=D(91.6), Model="BAT", NativePath="BAT0", **base)
     upower.add("line_power_AC", Type=dbus.UInt32(1), Online=False)
     upower.add("mouse_x", Type=dbus.UInt32(5), IsPresent=True, Percentage=D(80.0), Model="MX Master", PowerSupply=False)
     system.request_name(UP)
@@ -119,7 +119,8 @@ def start_upower():
 def start_ppd(name="org.freedesktop.UPower.PowerProfiles"):
     global ppd
     path = "/" + name.replace(".", "/")
-    ppd = Obj(system, path, {name: {"ActiveProfile": "balanced", "Profiles": dbus.Array([sv({"Profile": p, "Driver": "x"}) for p in ("power-saver", "balanced", "performance")], signature="a{sv}")}})
+    ppd = Obj(system, path, {name: {"ActiveProfile": "balanced", "Profiles": dbus.Array([sv({"Profile": p, "Driver": "x"}) for p in ("power-saver", "balanced", "performance")], signature="a{sv}"),
+        "PerformanceDegraded": "lap-detected", "ActiveProfileHolds": dbus.Array([sv({"ApplicationId": "game", "Profile": "performance", "Reason": "Playing"})], signature="a{sv}")}})
     system.request_name(name)
 
 
@@ -131,14 +132,22 @@ class Player(Obj):
     def __init__(self, name, **props):
         self.bus = dbus.bus.BusConnection(os.environ["DBUS_SESSION_BUS_ADDRESS"])
         meta = sv({"mpris:trackid": dbus.ObjectPath("/track/1"), "xesam:title": "Naïve ß", "xesam:artist": dbus.Array(["Ann", "Bob"], signature="s"), "xesam:album": "Album", "mpris:artUrl": "file:///x.png", "mpris:length": dbus.Int64(200_000_000)})
-        face = dict(PlaybackStatus="Paused", Metadata=meta, Position=dbus.Int64(42_000_000), Rate=D(1), CanGoNext=True, CanGoPrevious=False, CanPlay=True, CanPause=True, CanSeek=True, CanControl=True, Shuffle=False, LoopStatus="None")
-        super().__init__(self.bus, "/org/mpris/MediaPlayer2", {MP: {"Identity": name.title(), "DesktopEntry": name}, MP + ".Player": {**face, **props}})
+        face = dict(PlaybackStatus="Paused", Metadata=meta, Position=dbus.Int64(42_000_000), Rate=D(1), CanGoNext=True, CanGoPrevious=False, CanPlay=True, CanPause=True, CanSeek=True, CanControl=True, Shuffle=False, LoopStatus="None", Volume=D(0.5), MinimumRate=D(0.5), MaximumRate=D(2))
+        super().__init__(self.bus, "/org/mpris/MediaPlayer2", {MP: {"Identity": name.title(), "DesktopEntry": name, "CanRaise": True, "CanQuit": False, "CanSetFullscreen": True, "Fullscreen": False}, MP + ".Player": {**face, **props}})
         self.bus.request_name(MP + "." + name)
 
     @dbus.service.method(MP + ".Player")
     def PlayPause(self):
         calls.append("PlayPause")
         self.put(MP + ".Player", "PlaybackStatus", "Playing" if self.faces[MP + ".Player"]["PlaybackStatus"] == "Paused" else "Paused")
+
+    @dbus.service.method(MP)
+    def Raise(self):
+        calls.append("Raise")
+
+    @dbus.service.method(MP + ".Player", in_signature="s")
+    def OpenUri(self, uri):
+        calls.append(("OpenUri", str(uri)))
 
     @dbus.service.method(MP + ".Player")
     def Previous(self):
@@ -176,9 +185,15 @@ class Adapter(Obj):
 
 
 class Gadget(Obj):
+    @dbus.service.method(BZ + ".Device1")
+    def CancelPairing(self):
+        self.canceled = True
+
     @dbus.service.method(BZ + ".Device1", async_callbacks=("ok", "bad"))
     def Pair(self, ok, bad):
         def later():
+            if getattr(self, "canceled", False):
+                return bad(dbus.DBusException("Authentication Canceled", name="org.bluez.Error.AuthenticationCanceled"))
             self.put(BZ + ".Device1", "Paired", True)
             ok()
         GLib.timeout_add(300, later)
@@ -199,10 +214,10 @@ class Gadget(Obj):
 def start_bluez():
     global bluez, adapter
     bluez = Manager(system)
-    adapter = Adapter(system, "/org/bluez/hci0", {BZ + ".Adapter1": {"Powered": True, "Discovering": False}}, bluez)
+    adapter = Adapter(system, "/org/bluez/hci0", {BZ + ".Adapter1": {"Powered": True, "Discovering": False, "Discoverable": False, "Pairable": True, "Alias": "laptop"}}, bluez)
     for mac, name in (("AA_BB", "Auris"), ("11_22", "")):
         address = mac.replace("_", ":")
-        props = {"Address": address, "Alias": name or address.replace(":", "-"), "Paired": False, "Connected": False, "Trusted": False, "Icon": "audio-headset", "Adapter": dbus.ObjectPath("/org/bluez/hci0")}
+        props = {"Address": address, "Alias": name or address.replace(":", "-"), "Paired": False, "Connected": False, "Trusted": False, "Blocked": False, "Icon": "audio-headset", "Adapter": dbus.ObjectPath("/org/bluez/hci0")}
         Gadget(system, "/org/bluez/hci0/dev_" + mac, {BZ + ".Device1": props}, bluez)
     system.request_name(BZ)
 

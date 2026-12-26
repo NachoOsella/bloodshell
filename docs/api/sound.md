@@ -51,12 +51,18 @@ window {
 | `play_pause(id)`, `stop(id)`, `next(id)`, `previous(id)` | |
 | `seek(id, seconds)` | Jumps to that position. |
 | `set_shuffle(id, on)`, `set_loop(id, mode)` | The mode is `None`, `Track` or `Playlist`. |
+| `set_volume(id, v)`, `set_rate(id, speed)` | Its own volume, from 0 to 1, and its speed, where 1 is normal. |
+| `raise(id)`, `set_fullscreen(id, on)`, `quit(id)` | Shows its window, puts it in full screen, closes it. |
+| `open(id, address)` | Plays that file or page. |
+| `metadata(id, f)` | `f(table)` with everything it says about the track, under its MPRIS names, such as `xesam:genre`. |
 
 Each player has:
 
 - `id`, what the methods take, and `name`, its name on the bus;
 - `identity` and `desktop_entry`: display name and `.desktop` file;
-- `title`, `artist` (all of them, comma-separated), `album` and `art`, an address for `image`;
-- `status` (`Playing`, `Paused` or `Stopped`), `rate`, `shuffle` and `loop`;
+- `title`, `artist` (all of them, comma-separated), `album`, `url` and `art`, an address for `image`;
+- `status` (`Playing`, `Paused` or `Stopped`), `volume`, `shuffle`, `loop` and `fullscreen`;
+- `rate`, and the `min_rate` and `max_rate` it accepts;
 - `length` and `position`, in seconds; the second is the one it had at `position_at`;
-- `can_play`, `can_next`, `can_previous`, `can_seek`, `can_shuffle` and `can_loop`: what it accepts.
+- `can_play`, `can_next`, `can_previous`, `can_seek`, `can_shuffle`, `can_loop`, `can_volume`, `can_raise`, `can_fullscreen`
+  and `can_quit`: what it accepts.

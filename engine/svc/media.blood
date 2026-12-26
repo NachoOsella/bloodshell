@@ -120,6 +120,8 @@ priv fn Media.flag(x: Media, name: str, prop: str, absent: bool) -> bool {
     if x.store.knows(name, PLAYER, prop) { x.store.get(name, PLAYER, prop).yes() } else { absent }
 }
 
+priv fn or_one(rate: f64) -> f64 { if rate > 0.0 { rate } else { 1.0 } }
+
 pub fn Media.publish(x: Media, mut news: bs.value.News) {
     let list: Vec<lua.Value> = []
     for p in x.players {
@@ -136,10 +138,14 @@ pub fn Media.publish(x: Media, mut news: bs.value.News) {
             ("desktop_entry", bs.value.s(x.store.get(n, ROOT, "DesktopEntry").str())), ("title", bs.value.s(meta.at("xesam:title").str())), ("artist", bs.value.s(artists)),
             ("album", bs.value.s(meta.at("xesam:album").str())), ("art", bs.value.s(meta.at("mpris:artUrl").str())), ("length", .Num(length)),
             ("status", bs.value.s(x.store.get(n, PLAYER, "PlaybackStatus").str())), ("position", .Num(p.position / 1.0e6)), ("position_at", .Num(p.at)),
-            ("rate", .Num(if rate > 0.0 { rate } else { 1.0 })), ("shuffle", .Bool(x.flag(n, "Shuffle", false))), ("loop", bs.value.s(x.store.get(n, PLAYER, "LoopStatus").str())),
+            ("rate", .Num(or_one(rate))), ("shuffle", .Bool(x.flag(n, "Shuffle", false))), ("loop", bs.value.s(x.store.get(n, PLAYER, "LoopStatus").str())),
             ("can_shuffle", .Bool(control && x.store.knows(n, PLAYER, "Shuffle"))), ("can_loop", .Bool(control && x.store.knows(n, PLAYER, "LoopStatus"))),
             ("can_next", .Bool(control && x.flag(n, "CanGoNext", false))), ("can_previous", .Bool(control && x.flag(n, "CanGoPrevious", false))),
             ("can_play", .Bool(control && (x.flag(n, "CanPlay", false) || x.flag(n, "CanPause", false)))), ("can_seek", .Bool(control && x.flag(n, "CanSeek", false))),
+            ("url", bs.value.s(meta.at("xesam:url").str())), ("volume", .Num(x.store.get(n, PLAYER, "Volume").num())), ("can_volume", .Bool(control && x.store.knows(n, PLAYER, "Volume"))),
+            ("min_rate", .Num(or_one(x.store.get(n, PLAYER, "MinimumRate").num()))), ("max_rate", .Num(or_one(x.store.get(n, PLAYER, "MaximumRate").num()))),
+            ("fullscreen", .Bool(x.store.get(n, ROOT, "Fullscreen").yes())), ("can_fullscreen", .Bool(x.store.get(n, ROOT, "CanSetFullscreen").yes())),
+            ("can_raise", .Bool(x.store.get(n, ROOT, "CanRaise").yes())), ("can_quit", .Bool(x.store.get(n, ROOT, "CanQuit").yes())),
         ]))
     }
     news.set("media", [("players", bs.value.list(list))])
@@ -167,6 +173,23 @@ pub fn Media.call(mut x: Media, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, method:
             x.place(name, usecs)
             x.publish(mut news)
         },
+        "raise" | "quit" => {
+            to.iface = ROOT
+            to.member = if method == "raise" { "Raise" } else { "Quit" }
+            b.tell(mut l, to, [])
+        },
+        "set_fullscreen" => {
+            to.iface = ROOT
+            b.set_prop(mut l, to, "Fullscreen", bs.dbus.b(args.len() > 1 && bs.convert.truthy(args[1])), ask("", ""))
+        },
+        "open" => {
+            to.member = "OpenUri"
+            b.tell(mut l, to, [bs.dbus.s(bs.convert.text_at(args, 1))])
+        },
+        "metadata" => news.call(bs.convert.num_at(args, 1).to_u32(), [x.store.get(name, PLAYER, "Metadata").lua()]),
+        "set_volume" => b.set_prop(mut l, to, "Volume", bs.dbus.d(std.num.max(bs.convert.num_at(args, 1).to_f64(), 0.0)), ask("", "")),
+        // By the specification, 0 would be the same as pausing.
+        "set_rate" => if bs.convert.num_at(args, 1) > 0.0 { b.set_prop(mut l, to, "Rate", bs.dbus.d(bs.convert.num_at(args, 1).to_f64()), ask("", "")) },
         "set_shuffle" => b.set_prop(mut l, to, "Shuffle", bs.dbus.b(args.len() > 1 && bs.convert.truthy(args[1])), ask("", "")),
         "set_loop" => b.set_prop(mut l, to, "LoopStatus", bs.dbus.s(bs.convert.text_at(args, 1)), ask("", "")),
         _ => {},

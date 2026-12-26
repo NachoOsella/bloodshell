@@ -123,6 +123,9 @@ pub fn Hub.snapshot(mut h: Hub, mut news: bs.value.News) needs { bs.native.Sys, 
     if h.on.contains("minute") || h.on.contains("second") { h.clock.publish(mut news) }
 }
 
+/// Another config is starting: what the previous one declared does not count.
+pub fn Hub.renew(mut h: Hub) { h.desk.renew() }
+
 /// When `tick` has to be called even if nothing arrives: a request that expires or a reconnection.
 pub fn Hub.deadline(h: Hub) -> Option<u64> {
     let first = std.num.min(h.desk.deadline() ?? std.u64.MAX, h.traffic.deadline() ?? std.u64.MAX)

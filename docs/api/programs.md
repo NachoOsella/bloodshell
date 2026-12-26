@@ -67,7 +67,9 @@ window {
 | `expire(id)` | Closes it because it expired. The engine does not expire it by itself: that is up to the config. |
 | `invoke(id, action)` | Tells the program, and closes it unless it is `resident`. |
 | `on("added", f)`, `on("updated", f)` | `f(notification)`: one arrived, or a program replaced one. |
-| `on("closed", f)` | `f(id)`. |
+| `on("closed", f)` | `f(id, why)`, with `why` `"dismissed"`, `"expired"`, or `"closed"` by the program. |
+| `reply(id, text)` | Answers a message, if `can_reply`. Closes it unless it is `resident`. |
+| `support(list)` | What else your config shows, so the programs send it: see below. |
 
 Each notification has:
 
@@ -78,7 +80,17 @@ Each notification has:
 - `urgency`: 0 low, 1 normal, 2 critical;
 - `actions`: a list of `{ id, label }`. `"default"` is the click on the notification;
 - `timeout`: what the program asked for, in ms. -1 leaves it to the config, 0 never expires;
-- `resident`, it does not close when an action is used, and `transient`, it does not need to be kept.
+- `resident`, it does not close when an action is used, and `transient`, it does not need to be kept;
+- `can_reply`, it accepts an answer in text, and `placeholder`, what the empty field should say;
+- `action_icons`: the `id` of each action is also the name of an icon;
+- `hints`: whatever else the program sent, such as `["sound-name"]` or `value`, for a progress bar.
+
+The programs only send some things if the server says it understands them. The engine announces what always works;
+the rest depends on what your config draws:
+
+```lua
+notifications.support { "inline-reply", "action-icons", "body-hyperlinks" }
+```
 
 ## `tray`
 

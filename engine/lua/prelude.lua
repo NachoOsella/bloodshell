@@ -1188,10 +1188,11 @@ end
 ---------------------------------------------------------------- D-Bus services
 
 battery = service("battery", nil, { available = false, percent = 0, state = "unknown", charging = false, plugged = false, full = false,
-  to_full = 0, to_empty = 0, health = -1, rate = 0, energy = 0, capacity = 0, on_battery = false, devices = {} })
-power = service("power", { "set_profile" }, { available = false, profile = "", profiles = {} })
+  to_full = 0, to_empty = 0, health = -1, rate = 0, energy = 0, capacity = 0, on_battery = false, devices = {}, batteries = {} })
+power = service("power", { "set_profile" }, { available = false, profile = "", profiles = {}, degraded = "", holds = {} })
 
-media = service("media", { "play_pause", "next", "previous", "stop", "seek", "set_shuffle", "set_loop" }, { players = {} })
+media = service("media", { "play_pause", "next", "previous", "stop", "seek", "set_shuffle", "set_loop", "set_volume", "set_rate",
+  "set_fullscreen", "raise", "quit", "open", "metadata" }, { players = {} })
 -- Where a player is, in seconds. In a view it advances by itself while playing.
 function methods_of.media.position(p)
   local at = p.position
@@ -1202,9 +1203,10 @@ function methods_of.media.position(p)
   return p.length > 0 and math.min(at, p.length) or at
 end
 
-notifications = service("notifications", { "dismiss", "expire", "invoke" }, { available = false, list = {} })
-bluetooth = service("bluetooth", { "set_enabled", "scan", "connect", "disconnect", "pair", "forget" },
-  { available = false, enabled = false, discovering = false, devices = {} })
+notifications = service("notifications", { "dismiss", "expire", "invoke", "reply", "support" }, { available = false, list = {} })
+bluetooth = service("bluetooth", { "set_enabled", "scan", "connect", "disconnect", "pair", "forget", "cancel_pair",
+  "set_trusted", "set_blocked", "rename", "set_discoverable", "set_pairable" },
+  { available = false, enabled = false, discovering = false, discoverable = false, pairable = false, name = "", devices = {} })
 tray = service("tray", { "activate", "secondary", "context_menu", "scroll", "open_menu", "open_submenu", "menu_click", "close_menu" },
   { items = {}, menus = {} })
 

@@ -60,6 +60,7 @@ pub fn Battery.signal(mut x: Battery, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m
     x.publish(mut news)
 }
 
+priv fn Battery.state(x: Battery, path: str) -> lua.Value { bs.value.s(STATES[std.num.clamp(x.num(path, "State"), 0.0, 6.0).to_u64()]) }
 priv fn Battery.num(x: Battery, path: str, name: str) -> f64 { x.store.get(path, DEVICE, name).num() }
 
 pub fn Battery.publish(x: Battery, mut news: bs.value.News) {
@@ -68,18 +69,26 @@ pub fn Battery.publish(x: Battery, mut news: bs.value.News) {
     let on_battery = x.store.get(ROOT, NAME, "OnBattery").yes()
     let health: f64 = -1.0
     let devices: Vec<lua.Value> = []
+    let batteries: Vec<lua.Value> = []
     for p in x.store.paths(DEVICE) {
         if p == DISPLAY { continue }
         let kind = x.num(p, "Type")
         if kind == 2.0 && x.store.get(p, DEVICE, "PowerSupply").yes() {
             let c = x.num(p, "Capacity")
             if health < 0.0 && c > 0.0 { health = c.round() }
+            if !x.store.get(p, DEVICE, "IsPresent").yes() { continue }
+            batteries.push(bs.value.obj([
+                ("name", bs.value.s(x.store.get(p, DEVICE, "NativePath").str())), ("model", bs.value.s(x.store.get(p, DEVICE, "Model").str())),
+                ("percent", .Num(x.num(p, "Percentage").round())), ("state", x.state(p)), ("health", .Num(if c > 0.0 { c.round() } else { -1.0 })),
+                ("rate", .Num(x.num(p, "EnergyRate"))), ("energy", .Num(x.num(p, "Energy"))), ("capacity", .Num(x.num(p, "EnergyFull"))),
+                ("to_full", .Num(x.num(p, "TimeToFull"))), ("to_empty", .Num(x.num(p, "TimeToEmpty"))),
+            ]))
             continue
         }
         if kind == 1.0 || !x.store.get(p, DEVICE, "IsPresent").yes() || x.num(p, "Percentage") <= 0.0 { continue }
         devices.push(bs.value.obj([
             ("name", bs.value.s(x.store.get(p, DEVICE, "Model").str())), ("percent", .Num(x.num(p, "Percentage").round())),
-            ("kind", bs.value.s(KINDS[if kind > 0.0 && kind < 29.0 { kind.to_u64() } else { 0 }])),
+            ("kind", bs.value.s(KINDS[if kind > 0.0 && kind < 29.0 { kind.to_u64() } else { 0 }])), ("state", x.state(p)),
         ]))
     }
     news.set("battery", [
@@ -87,6 +96,6 @@ pub fn Battery.publish(x: Battery, mut news: bs.value.News) {
         ("charging", .Bool(here && (state == "charging" || state == "pending-charge"))), ("plugged", .Bool(here && !on_battery)), ("full", .Bool(here && state == "full")),
         ("to_full", .Num(x.num(DISPLAY, "TimeToFull"))), ("to_empty", .Num(x.num(DISPLAY, "TimeToEmpty"))), ("health", .Num(health)),
         ("rate", .Num(x.num(DISPLAY, "EnergyRate"))), ("energy", .Num(x.num(DISPLAY, "Energy"))), ("capacity", .Num(x.num(DISPLAY, "EnergyFull"))),
-        ("on_battery", .Bool(on_battery)), ("devices", bs.value.list(devices)),
+        ("on_battery", .Bool(on_battery)), ("devices", bs.value.list(devices)), ("batteries", bs.value.list(batteries)),
     ])
 }

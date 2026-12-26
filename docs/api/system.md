@@ -62,7 +62,8 @@ text { battery.available and battery.percent .. "%" or "Plugged in", color = bat
 | `to_full`, `to_empty` | Seconds left; 0 if unknown. |
 | `rate`, `energy`, `capacity` | W, Wh, and Wh at full charge. |
 | `health` | From 0 to 100 relative to the factory capacity; -1 if unknown. |
-| `devices` | Peripherals with a battery: `{ name, percent, kind }`, with `kind` such as `mouse` or `headset`. |
+| `devices` | Peripherals with a battery: `{ name, percent, kind, state }`, with `kind` such as `mouse` or `headset`. |
+| `batteries` | The ones of the computer, for the laptops that have two: `{ name, model, percent, state, health, rate, energy, capacity, to_full, to_empty }`. |
 
 ## `power`
 
@@ -75,5 +76,7 @@ button { text = power.profile, on_click = function() power.set_profile("balanced
 | | |
 | --- | --- |
 | `available`, `profile`, `profiles` | Whether it is available, the profile in use, and the list of names. |
+| `degraded` | Why `performance` cannot give its best, such as `lap-detected` or `high-operating-temperature`. Empty if it can. |
+| `holds` | The programs that asked for a profile while they run: `{ app, profile, reason }`. |
 | `set_profile(name)` | |
 | `on("error", f)` | |
