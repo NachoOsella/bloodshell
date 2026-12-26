@@ -9,6 +9,8 @@ pub struct Edit {
     pub caret: u64 = 0
     /// Todo el texto seleccionado: lo próximo que se escriba lo reemplaza.
     pub all: bool = false
+    /// Una contraseña no se copia.
+    pub secret: bool = false
     pub on: bs.tree.Handlers = bs.tree.Handlers {}
     /// Dónde se hizo clic, hasta que se sepa a qué letra corresponde.
     pub click_x: Option<f32> = .None
@@ -22,6 +24,7 @@ pub fn Edit.focus(mut e: Edit, n: bs.tree.Node) {
     e.text = n.text.clone()
     e.caret = e.text.len()
     e.all = false
+    e.secret = n.password
     e.on = n.on
 }
 pub fn Edit.click(mut e: Edit, x: f32) { e.click_x = .Some(x) }
@@ -34,6 +37,7 @@ pub fn Edit.sync(mut e: Edit, t: bs.tree.Tree) {
         if !(t.nodes[i].kind is .Input) { continue }
         if t.nodes[i].id == e.id {
             e.on = t.nodes[i].on
+            e.secret = t.nodes[i].password
             if t.nodes[i].bound && t.nodes[i].text != e.text {
                 e.text = t.nodes[i].text.clone()
                 e.caret = e.text.len()
@@ -142,7 +146,7 @@ pub fn Edit.key(mut e: Edit, name: str, text: str, mods: i32) -> Outcome {
         "Return" | "KP_Enter" => .Submit,
         "BackSpace" | "shift+BackSpace" => e.cut(back(e.text, e.caret), e.caret),
         "ctrl+BackSpace" | "ctrl+w" => e.cut(word_back(e.text, e.caret), e.caret),
-        "Delete" => if e.caret < end || e.all { e.cut(e.caret, ahead(e.text, e.caret)) } else { .Moved },
+        "Delete" => if e.caret < end || e.all { e.cut(e.caret, ahead(e.text, e.caret)) } else { .Ignored },
         "ctrl+Delete" => e.cut(e.caret, word_ahead(e.text, e.caret)),
         "ctrl+u" => e.cut(0, e.caret),
         "ctrl+k" => e.cut(e.caret, end),
@@ -157,7 +161,7 @@ pub fn Edit.key(mut e: Edit, name: str, text: str, mods: i32) -> Outcome {
             .Moved
         },
         "ctrl+v" | "shift+Insert" => .Paste,
-        "ctrl+c" => if e.all { .Copy(e.text.clone()) } else { .Ignored },
+        "ctrl+c" => if e.all && !e.secret { .Copy(e.text.clone()) } else { .Ignored },
         _ => if text.len() > 0 && text.byte(0) >= 32 && text.byte(0) != 127 && mods & 14 == 0 && e.insert(text) { .Changed } else { .Ignored },
     }
 }
@@ -173,4 +177,7 @@ test "editar en el medio respeta los caracteres de varios bytes" {
     let _ = e.key("x", "x", 0)
     assert e.text == "x" && e.caret == 1
     assert e.key("Escape", "\u{1b}", 0) is .Ignored
+    e.secret = true
+    let _ = e.key("ctrl+a", "", 2)
+    assert e.key("ctrl+c", "", 2) is .Ignored
 }

@@ -15,7 +15,7 @@ local function effect(e) effects[#effects + 1] = e end
 -- Un dueño es algo que se vuelve a ejecutar: una ventana o un componente.
 local owner = nil
 local dirty, dirty_count = {}, 0
-local handlers, free_handlers, next_handler = {}, {}, 1
+local handlers, next_handler = {}, 1
 local services_used = {}
 
 local function new_owner(run)
@@ -56,10 +56,8 @@ local function kill(o)
   forget(o)
   o.dead = true
   if dirty[o] then dirty[o] = nil; dirty_count = dirty_count - 1 end
-  for i = 1, #o.ids do
-    handlers[o.ids[i]] = nil
-    free_handlers[#free_handlers + 1] = o.ids[i]
-  end
+  -- El número no vuelve a usarse: lo que se está yendo de la pantalla todavía puede nombrarlo.
+  for i = 1, #o.ids do handlers[o.ids[i]] = nil end
   if o.up then dead_parts[#dead_parts + 1] = o.id end
   for _, p in pairs(o.parts) do kill(p) end
 end
@@ -77,8 +75,8 @@ local function handler(f)
   o.used = o.used + 1
   local id = o.ids[o.used]
   if not id then
-    id = table.remove(free_handlers)
-    if not id then id = next_handler; next_handler = id + 1 end
+    id = next_handler
+    next_handler = id + 1
     o.ids[o.used] = id
   end
   handlers[id] = f
