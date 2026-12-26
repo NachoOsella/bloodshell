@@ -8,7 +8,7 @@ trabar al motor esperando algo: para lo de afuera están los [procesos y archivo
 - Al guardar se recarga sola. Si algo falla sigue la anterior y el error sale en pantalla, con archivo y línea.
 - `bloodshell check carpeta` la revisa sin abrir ventanas.
 
-Configs enteras: [`examples/`](../examples).
+Para la primera barra: [empezar](empezar.md). Configs enteras: [`examples/`](../examples).
 
 | Página | Qué hay |
 | --- | --- |
