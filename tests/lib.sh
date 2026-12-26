@@ -11,7 +11,7 @@ call() { "$bs" ipc call t "$@"; }
 # check NOMBRE ESPERADO OBTENIDO: el esperado es un patrón de bash.
 check() {
   # shellcheck disable=SC2053
-  if [[ $3 == $2 ]]; then echo "bien  $1"; else echo "MAL   $1: esperaba «$2», dio «$3»"; fails=$((fails + 1)); fi
+  if [[ $3 == $2 ]]; then echo "ok    $1"; else echo "FAIL  $1: expected «$2», got «$3»"; fails=$((fails + 1)); fi
 }
 # until_is NOMBRE ESPERADO ÓRDEN...: reintenta hasta 3 s.
 until_is() {

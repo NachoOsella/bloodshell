@@ -44,14 +44,14 @@ priv fn opaque(root: lua.Value) -> lua.Value { bs.value.node([("t", bs.value.s("
 
 /// Lo que se ve si la config no tiene nada que mostrar.
 pub fn Lock.view(k: Lock) -> lua.Value {
-    let status = if k.checking { "Comprobando..." } else if k.error.len() > 0 { k.error.clone() } else { k.info.clone() }
+    let status = if k.checking { "Checking..." } else if k.error.len() > 0 { k.error.clone() } else { k.info.clone() }
     let field = bs.value.node([
         ("t", bs.value.s("input")), ("w", .Num(280.0)), ("h", .Num(36.0)), ("grow", .Num(0.0)), ("pad_x", .Num(12.0)), ("radius", .Num(6.0)),
-        ("bg", bs.value.s("#282828")), ("color", bs.value.s("#ddc7a1")), ("placeholder", bs.value.s(if k.prompt.len() > 0 { k.prompt.clone() } else { "Contraseña" })),
+        ("bg", bs.value.s("#282828")), ("color", bs.value.s("#ddc7a1")), ("placeholder", bs.value.s(if k.prompt.len() > 0 { k.prompt.clone() } else { "Password" })),
     ], [])
     bs.value.node([
         ("t", bs.value.s("col")), ("bg", bs.value.s("#000000")), ("align", bs.value.s("center")), ("justify", bs.value.s("center")), ("gap", .Num(12.0)),
-    ], [line("Sesión bloqueada", "#ddc7a1"), field, line(if status.len() > 0 { status } else { " " }, "#ea6962")])
+    ], [line("Session locked", "#ddc7a1"), field, line(if status.len() > 0 { status } else { " " }, "#ea6962")])
 }
 
 /// Avisa a la config y pone al día la vista propia.
@@ -74,7 +74,7 @@ priv fn App.lock_missing(a: App) -> str needs { bs.native.Wl, bs.native.Sys, std
     if bs.native.Wl.features() & 8 == 0 { return "al compositor le falta ext-session-lock-v1 o la escala fraccionaria" }
     let found = false
     for path in SERVICE { if std.sys.Fs.exists(path) ?? false { found = true } }
-    if !found { return "PAM no tiene el servicio login" }
+    if !found { return "PAM has no login service" }
     let user = Vec.filled<u8>(256, 0)
     if bs.native.Sys.user_name(bs.native.Sys.uid().to_u32(), mut user) == 0 { return "no se encontró el nombre del usuario" }
     if bs.native.Sys.auth_ready() == 0 { return "no se pudo cargar libpam.so.0" }
@@ -207,7 +207,7 @@ pub fn App.lock_heard(mut a: App, fd: i32) needs { bs.native.Wl, bs.native.Sys, 
                 a.lock.passed = ok
                 if ok { return a.lock_open() }
                 a.lock.checking = false
-                if a.lock.error.len() == 0 { a.lock.error = if a.lock.tried { "Contraseña incorrecta" } else { "No se pudo comprobar la contraseña" } }
+                if a.lock.error.len() == 0 { a.lock.error = if a.lock.tried { "Wrong password" } else { "No se pudo comprobar la contraseña" } }
                 if a.lock.tried { a.lock_verify() } else {
                     a.lock.entered = false
                     a.lock_typed(bs.native.Sys.secret_erase(1))
@@ -227,7 +227,7 @@ pub fn App.lock_answer(mut a: App, held: bool) needs { bs.native.Wl, bs.native.S
         return a.lock_open()
     }
     a.lock.error = if a.lock.held { "el compositor terminó el bloqueo" } else { "el compositor no aceptó: puede haber otro programa bloqueando" }
-    log("bloqueo de pantalla: ${a.lock.error}")
+    log("screen lock: ${a.lock.error}")
     a.lock_end()
 }
 

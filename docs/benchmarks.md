@@ -66,9 +66,9 @@ pidió, la corrida corta y lo dice.
 | Config completa | 1.25 | Abrir un menú con clic, p95 | 30 ms o menos | 18,2 ms | 67,2 ms | 3,7 veces menos | sí |
 | Config completa | 1.25 | Abrir un menú con atajo, p95 | 30 ms o menos | 17,9 ms | 95,6 ms | 5,3 veces menos | sí |
 
-![Barra mínima a escala 1.25](benchmarks/minima-1.25.svg)
+![Barra mínima a escala 1.25](benchmarks/minimal-1.25.svg)
 
-![Config completa a escala 1.25](benchmarks/completa-1.25.svg)
+![Config completa a escala 1.25](benchmarks/full-1.25.svg)
 
 ## Equipo
 
@@ -192,7 +192,7 @@ Lo que cada uno le declara al compositor, con la config completa.
 
 Cambios de escritorio, avisos, música y los 12 menús en vueltas seguidas. PSS / privada, en MB.
 
-![Memoria durante el uso largo](benchmarks/largo.svg)
+![Memoria durante el uso largo](benchmarks/long.svg)
 
 | Programa | Minutos | Al empezar | Minuto 1 | A la mitad | Al final | Descriptores | Vueltas |
 | --- | --- | --- | --- | --- | --- | --- | --- |

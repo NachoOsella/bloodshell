@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Junta los pares de bench/paridad.sh: recorta lo que no es fondo en ninguna de las dos y las pone lado a lado."""
+"""Junta los pares de bench/parity.sh: recorta lo que no es fondo en ninguna de las dos y las pone lado a lado."""
 import pathlib
 import sys
 
@@ -9,7 +9,7 @@ qs, bs, out = map(pathlib.Path, sys.argv[1:])
 out.mkdir(parents=True, exist_ok=True)
 for a in sorted(qs.glob("*.png")):
     pair = [Image.open(d / a.name).convert("RGB") for d in (qs, bs)]
-    if a.stem.startswith("barra"):
+    if a.stem.startswith("bar"):
         box = (0, 0, pair[0].width, round(pair[0].height * 0.034))
     else:
         # Sin la barra, que está en todas; el fondo es el color de la esquina de abajo.

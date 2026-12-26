@@ -68,11 +68,11 @@ def check(what, get_value, want, seconds=4):
     while time.time() < end:
         value = get_value()
         if want(value) if callable(want) else value == want:
-            print(f"  bien  {what}")
+            print(f"  ok    {what}")
             return value
         time.sleep(0.03)
     failures += 1
-    print(f"  MAL   {what}: {value!r}" + ("" if callable(want) else f", se esperaba {want!r}"))
+    print(f"  FAIL  {what}: {value!r}" + ("" if callable(want) else f", expected {want!r}"))
     return value
 
 
@@ -315,7 +315,7 @@ def test_polkit():
     if "BS_OWN_MOUNTS" not in os.environ:
         global failures
         failures += 1
-        return print("  MAL   hace falta unshare para poner un ayudante falso")
+        return print("  FAIL  hace falta unshare para poner un ayudante falso")
     request = lambda: get("polkit", "request")
     part = lambda *names: lambda: tuple((request() or {}).get(n) for n in names)
     ended = lambda cookie: lambda: eval(fake(f"answers.get('{cookie}')"))

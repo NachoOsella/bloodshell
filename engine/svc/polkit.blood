@@ -208,7 +208,7 @@ pub fn Polkit.ready(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, fd: 
     for s in said {
         match s {
             .Ask { text, echo } => {
-                x.prompt = if text.len() > 0 { text.clone() } else { "Contraseña:" }
+                x.prompt = if text.len() > 0 { text.clone() } else { "Password:" }
                 x.echo = echo
             },
             .Error(text) => x.error = text.clone(),
@@ -220,7 +220,7 @@ pub fn Polkit.ready(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, fd: 
                     break
                 }
                 // Contraseña equivocada: la misma galleta sirve para volver a probar.
-                if x.error.len() == 0 { x.error = "Contraseña incorrecta" }
+                if x.error.len() == 0 { x.error = "Wrong password" }
                 x.begin(mut b, mut l, mut news)
             },
         }

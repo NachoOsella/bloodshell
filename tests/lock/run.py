@@ -37,7 +37,7 @@ def check(what, get, want, seconds=4):
     while (value := get()) != want and time.time() < end:
         time.sleep(0.03)
     failures += value != want
-    print(f"  bien  {what}" if value == want else f"  MAL   {what}: {value!r}, se esperaba {want!r}")
+    print(f"  ok    {what}" if value == want else f"  FAIL  {what}: {value!r}, expected {want!r}")
 
 
 def policy(*lines):
@@ -107,7 +107,7 @@ locked = lambda: state().split("|")[0]
 tree = lambda: sh(BIN, "inspect")
 views = lambda: sorted(re.findall(r'"vista (.*?)"', tree()))
 status = lambda: (re.findall(r'"estado (.*?)"', tree()) or [None])[0]
-plain = lambda: tree().count("Sesión bloqueada")
+plain = lambda: tree().count("Session locked")
 
 sh("mount", "-t", "tmpfs", "prueba", "/etc/pam.d")
 with open(f"{tmp}/verificar", "w") as f:
@@ -125,7 +125,7 @@ shell = start()
 try:
     check("abierta, el teclado llega a la terminal", shut, False)
     sh(BIN, "ipc", "call", "t", "lock")
-    check("sin servicio login en PAM no bloquea", error, "PAM no tiene el servicio login")
+    check("sin servicio login en PAM no bloquea", error, "PAM has no login service")
     check("y sigue abierta", shut, False)
 
     policy(REAL)
@@ -133,7 +133,7 @@ try:
     check("bloquea", locked, "true")
     check("con la vista de la config", views, ["HEADLESS-1"])
     check("la terminal no recibe nada", shut, True)
-    check("con una mala, avisa", status, "Contraseña incorrecta", 6)
+    check("con una mala, avisa", status, "Wrong password", 6)
     sh(BIN, "ipc", "call", "t", "attack")
     time.sleep(0.3)
     check("la config no puede abrirla", lambda: (locked(), shut()), ("false", True))
@@ -205,5 +205,5 @@ finally:
         print(open(f"{tmp}/registro").read())
     for p in shell, term, hands:
         p.kill()
-print("todo bien" if not failures else f"{failures} MAL")
+print("all ok" if not failures else f"{failures} FAIL")
 sys.exit(failures > 0)

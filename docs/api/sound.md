@@ -1,6 +1,6 @@
 # Sonido
 
-Cómo se usan todos: [servicios](servicios.md).
+Cómo se usan todos: [servicios](services.md).
 
 ## `audio`
 

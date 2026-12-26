@@ -1,7 +1,7 @@
 # Compositor: escritorios y ventanas
 
 `wm` y `windows` sirven para una config que ande en cualquier compositor. `hypr` da lo propio de Hyprland,
-con más detalle. Cómo se usan todos: [servicios](servicios.md).
+con más detalle. Cómo se usan todos: [servicios](services.md).
 
 ## `wm`
 

@@ -8,19 +8,19 @@ start "$root/tests/system" 3.5
 check "memoria" "$(awk '/MemTotal/{print $2}' /proc/meminfo)" "$(call get memory)"
 check "núcleo" "$(uname -r)" "$(call get kernel)"
 check "cpu con historia" "[2-9] $(nproc) *" "$(call get cpu)"
-check "solo lo que se lee" "servicios: system.cpu system.memory system.uptime system.kernel" "$("$bs" stats | grep servicios)"
+check "solo lo que se lee" "services: system.cpu system.memory system.uptime system.kernel" "$("$bs" stats | grep services)"
 check "procesos apagados" "0 ? 0" "$(call get processes)"
 call detail 1
 sleep 2
 read -r count share _ <<< "$(call get processes)"
 one=$((100 / $(nproc)))
 check "procesos: uno ocupa un núcleo entero ($count, $share %)" "1" "$((count > 5 && share > one * 7 / 10 && share <= one * 12 / 10))"
-"$bs" stats | grep servicios
+"$bs" stats | grep services
 call top
 until_is "memoria por programa" "*:*" call get top
 call detail 0
 sleep 0.2
-check "se apagan solos" "*cpu*" "$("$bs" stats | grep servicios)"
-[[ $("$bs" stats | grep servicios) != *processes* ]] || check "procesos siguen prendidos" "no" "sí"
+check "se apagan solos" "*cpu*" "$("$bs" stats | grep services)"
+[[ $("$bs" stats | grep services) != *processes* ]] || check "procesos siguen prendidos" "no" "sí"
 kill "$busy"
 finish

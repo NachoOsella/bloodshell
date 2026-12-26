@@ -105,5 +105,5 @@ def header():
 
 
 if __name__ == "__main__":
-    with open(f"{HERE}/../docs/portada/cabecera.svg", "w") as f:
+    with open(f"{HERE}/../docs/cover/header.svg", "w") as f:
         f.write(header())
