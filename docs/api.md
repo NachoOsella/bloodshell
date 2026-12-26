@@ -10,27 +10,33 @@ recarga sola; si algo falla sigue la anterior y el error sale en pantalla con ar
 window {                          -- pegada al borde, con wlr-layer-shell
   name = "bar", namespace = "bloodshell:bar",
   each = "monitor",               -- una por monitor; o monitor = "eDP-1"; sin ninguna, el primero
-  anchor = { "top", "left", "right" }, width = 0, height = 30, margin = { 0, 0, 0, 0 },
+  anchor = { "top", "left", "right" }, width = 0, height = 30, margin = { top = 5, right = 5 },
   reserve = true,                 -- aparta el lugar para que las ventanas no lo tapen
   layer = "top",                  -- background, bottom, top u overlay
-  keyboard = "none",              -- none, demand o exclusive
+  keyboard = "none",              -- none, on_demand o exclusive
   visible = function(monitor) return true end,
   view = function(monitor) return row {} end,
 }
 popup {                           -- menú colgado de otra ventana
   name = "menu", parent = "bar",
   anchor_to = "clock",            -- key del nodo bajo el que se abre; puede ser función(monitor)
-  gap = 4, width = 420,           -- sin height mide lo que ocupa
+  offset = 4, width = 420,        -- sin height mide lo que ocupa
+  keyboard = true,                -- toma el teclado mientras está abierto
   visible = function(monitor) return ui.open end,
   on_close = function() ui.open = false end,   -- clic afuera, o Escape si no hay on_key
   on_key = function(tecla) end,   -- "Escape", "ctrl+n"
   view = function(monitor) return col {} end,
 }
 overlay { ... }                   -- window con layer = "overlay"
+toast_stack {                     -- pila de avisos: entran, salen y se acomodan animados
+  name = "toasts", each = "monitor", anchor = { "top", "right" }, width = 420, gap = 6, ms = 200,
+  items = function(monitor) return ui.toasts end,   -- lista; cada elemento con id
+  render = function(aviso, monitor) return row {} end,
+}
 ```
 
 `monitor` tiene `name`, `width` y `height`. `visible` y `view` se vuelven a ejecutar solo cuando
-cambia algo que leyeron.
+cambia algo que leyeron. `click_through = true` deja pasar los clics a lo que está detrás.
 
 ## Estado
 
@@ -52,7 +58,7 @@ Los hijos van numerados adentro de la tabla. `nil`, `false` y las listas anidada
 | `grid { cols = 4 }` | Columnas iguales. |
 | `bar_layout { left, center, right }` | El centro queda centrado mientras los lados lo dejen. |
 | `scroll { h = 300 }` | Contenido con rueda. |
-| `list { items, row = 32, h = 300, render = f(elemento, i), gap, selected }` | Solo arma las filas que se ven. |
+| `list { items, row = 32, h = 300, render = f(elemento, i), gap, selected }` | Solo arma las filas que se ven. `row` puede ser función(elemento). |
 | `spacer()`, `spacer(8)` | Ocupa lo que sobra, o un tamaño fijo. |
 
 | Contenido | |
@@ -72,11 +78,15 @@ Propiedades de cualquier nodo: `key`, `w`, `h`, `min_w`, `max_w`, `min_h`, `max_
 `h_frac`, `grow`, `shrink`, `gap`, `pad` (número o `{arriba, derecha, abajo, izquierda}`), `pad_x`,
 `pad_y`, `pad_left`..., `align`, `align_self`, `justify`, `bg`, `hover_bg`, `press_bg`, `hover_color`,
 `border`, `hover_border`, `border_width`, `radius`, `clip`, `opacity`, `x`, `y`, `cursor`,
-`show = "hover" | "idle"`, `hit_left`, `hit_right`.
+`show = "hover" | "idle"`, `hit_left`, `hit_right`, `valign` (dentro de un `stack`), `wrap` (en un
+`row`, sigue abajo lo que no entra) `leading` (alto de renglón) y
+`tracking` (espacio entre letras). `align = "baseline"` apoya los textos de una fila en la misma línea.
 
 Animación: `animate = 120` hace que color, tamaño, posición y opacidad lleguen a su valor nuevo en
 esos milisegundos. `enter = { opacity = 0, y = -6 }` y `exit = {...}` son de dónde viene y a dónde va.
-Hover y animaciones no ejecutan Lua.
+`ease` es `"out"`, `"in"` o `"linear"`. `slide = 200` lleva de a poco un nodo cuyo lugar cambió porque un
+vecino apareció o se fue. `countdown = 4000` baja `w_frac` hasta 0 en ese tiempo, se detiene bajo el
+puntero y al terminar llama a `on_expire`. Hover y animaciones no ejecutan Lua.
 
 Eventos: `on_click`, `on_right_click`, `on_middle_click`, `on_wheel(pasos)`, `on_hover(adentro)`,
 `on_drag(x, y, etapa)`, `on_change(texto)`, `on_submit(texto)`, `on_scroll(y)`.
@@ -88,10 +98,12 @@ Eventos: `on_click`, `on_right_click`, `on_middle_click`, `on_wheel(pasos)`, `on
 | `exec(cmd)`, `exec(cmd, f(salida, código, errores))` | `cmd` es una lista de argumentos o una línea de shell. |
 | `spawn { cmd, on_line, on_exit, input, stdin }` | Devuelve algo con `write`, `close` y `signal`. |
 | `timer(ms, f)`, `timer { every = ms, run = f }` | Tiene `stop()`. |
+| `animate { from, to, ms, ease, step = f(valor), done }` | Un número que avanza una vez por cuadro. Tiene `stop()`. |
 | `file.read(ruta, f)`, `file.write(ruta, texto)`, `file.watch(ruta, f)` | |
 | `ipc.on(grupo, función, f)` | `bloodshell ipc call grupo función args...` |
 | `env.HOME` | |
 | `json.decode(texto)` | |
+| `idle_inhibit(true)` | Mientras tanto la pantalla no se apaga. |
 | `time.format("%H:%M")`, `time.date()`, `time.now()`, `time.epoch(año, mes, día)` | En una vista se actualizan solas. |
 
 ## Servicios

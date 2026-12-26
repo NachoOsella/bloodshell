@@ -1,6 +1,10 @@
 /// El programa que corre: una conexión con el compositor, una config y un solo bucle.
 namespace bs.app
 
+/// `animate { ... }`: un número que va de 0 a 1 al ritmo de la pantalla.
+@derive(Copy)
+priv struct Tween { id: u32, start: u64, ms: f64, ease: bs.tree.Ease }
+
 @derive(Copy)
 priv struct Timer { id: u32, due: u64, every: u64 }
 pub struct Output { pub id: u32, pub name: str, pub w: i32, pub h: i32, pub scale: i32 }
@@ -26,6 +30,13 @@ pub struct App {
     /// Superficies que ahora tienen el teclado por un menú abierto.
     grabbed: Vec<u32>
     timers: Vec<Timer>
+    tweens: Vec<Tween>
+    /// Cuándo se avanzaron por última vez.
+    stepped: u64
+    /// La config pidió que la pantalla no se apague.
+    awake: bool
+    /// El compositor pidió un cuadro desde la última vuelta.
+    framed: bool
     outputs_changed: bool
     /// Cuándo volver a leer la config, después de que el editor termine de guardar.
     reload_at: Option<u64>
@@ -76,7 +87,7 @@ priv fn line(text: str, color: str) -> lua.Value {
 }
 
 /// Avisa un error por la salida y en pantalla. Se va solo cuando la config vuelve a andar.
-pub fn App.report(mut a: App, message: str) needs { bs.native.Wl, std.sys.Stdio } {
+pub fn App.report(mut a: App, message: str) needs { bs.native.Wl, std.sys.Stdio, std.sys.Clock } {
     if a.last_error == message { return }
     a.last_error = message.clone()
     log(message)
@@ -94,10 +105,21 @@ pub fn App.report(mut a: App, message: str) needs { bs.native.Wl, std.sys.Stdio 
     }
 }
 
-priv fn App.clear_error(mut a: App) needs { bs.native.Wl } {
+priv fn App.clear_error(mut a: App) needs { bs.native.Wl, std.sys.Clock } {
     if a.last_error.len() == 0 { return }
     a.last_error = ""
     a.hide(ERROR_WINDOW)
+}
+
+/// El protocolo ata el pedido a una superficie visible: se usa la primera ventana que no sea un menú.
+pub fn App.keep_awake(mut a: App) needs { bs.native.Wl } {
+    let done = false
+    for w in a.windows {
+        if w.surface == 0 || w.popup { continue }
+        let on = a.awake && !done && !w.closing
+        bs.native.Wl.surf_inhibit(w.surface, if on { 1 } else { 0 })
+        done = done || on
+    }
 }
 
 /// Llama a una función del prólogo; si la config falla ahí, lo muestra y sigue.
@@ -137,6 +159,15 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
             let every = if bs.convert.field_true(e, "again") { ns } else { 0 }
             a.timers.push(Timer { id, due: std.sys.Clock.now() + ns, every })
         },
+        "idle_inhibit" => {
+            a.awake = bs.convert.field_true(e, "on")
+            a.keep_awake()
+        },
+        "animate" => a.tweens.push(Tween {
+            id, start: std.sys.Clock.now(), ms: std.num.max(bs.convert.field_num(e, "ms", 0.0), 1.0).to_f64(),
+            ease: match bs.convert.field_text(e, "ease") { "in" => .In, "linear" => .Linear, _ => .Out },
+        }),
+        "animate_stop" => a.tweens.retain { t => t.id != id },
         "timer_stop" => a.timers.retain { t => t.id != id },
         "service" => a.hub.set(mut a.poll, bs.convert.field_text(e, "name"), bs.convert.field_true(e, "on"), mut a.news),
         "call" => {
@@ -220,6 +251,8 @@ priv fn App.reload(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Cloc
     a.clear_error()
     a.procs.orphan()
     a.timers.clear()
+    a.awake = false
+    a.tweens.clear()
     for w in a.watched { a.files.remove(w.0) }
     a.watched.clear()
     a.news = bs.value.News.new()
@@ -236,6 +269,7 @@ priv fn App.reload(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Cloc
     for name in services {
         if !a.wants(turn, name) { a.hub.set(mut a.poll, name, false, mut a.news) }
     }
+    a.keep_awake()
     log("config recargada")
 }
 
@@ -272,7 +306,10 @@ priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, std.sys
         },
         bs.native.EV_CONFIGURE => for w in mut a.windows { if w.surface == ev.id { w.configure(ev.a, ev.b) } },
         bs.native.EV_SCALE => for w in mut a.windows { if w.surface == ev.id { w.rescale(ev.a) } },
-        bs.native.EV_FRAME => for w in mut a.windows { if w.surface == ev.id { w.waiting = false } },
+        bs.native.EV_FRAME => {
+            a.framed = true
+            for w in mut a.windows { if w.surface == ev.id { w.waiting = false } }
+        },
         bs.native.EV_CLOSED => a.closed(ev.id),
         bs.native.EV_POINTER_ENTER => a.pointer_enter(ev),
         bs.native.EV_POINTER_LEAVE => a.pointer_leave(ev.id),
@@ -293,15 +330,22 @@ priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, std.sys
     }
 }
 
-priv fn App.draw(mut a: App) needs { bs.native.Wl, bs.native.Type, std.sys.Clock, std.sys.Fs } {
+priv fn App.draw(mut a: App) needs { bs.native.Wl, bs.native.Type, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let now = std.sys.Clock.now().to_f64() / 1.0e6
     a.arrange(now)
+    let expired: Vec<u32> = []
     for w in mut a.windows {
         w.draw(mut a.fonts, mut a.pictures, now)
-        if w.closing && !w.dirty && !w.waiting { a.gone.push(w.id.clone()) }
+        expired.append_copy(w.look.expired)
+        w.look.expired.clear()
+        if w.closing && (!w.dirty && !w.waiting || now > w.leave_by) { a.gone.push(w.id.clone()) }
     }
     a.sweep()
     a.fonts.trim()
+    for id in expired {
+        a.dispatch(id, [])
+        a.again = true
+    }
 }
 
 priv fn App.run_timers(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
@@ -318,10 +362,36 @@ priv fn App.run_timers(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.
     for id in due { a.dispatch(id, []) }
 }
 
+priv const FRAME: u64 = 16_000_000
+/// Si la pantalla no pide cuadros (está apagada o la ventana tapada) se sigue igual, más lento.
+priv const SLOW_FRAME: u64 = 100_000_000
+
+/// Cuándo toca el próximo paso de `animate`: con el cuadro que sigue si hay uno pedido.
+priv fn App.next_step(a: App) -> u64 {
+    if a.tweens.len() == 0 { return std.u64.MAX }
+    a.stepped + (if a.windows.any({ w => w.waiting }) { SLOW_FRAME } else { FRAME })
+}
+
+priv fn App.run_tweens(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
+    if a.tweens.len() == 0 { return }
+    let now = std.sys.Clock.now()
+    if a.framed { a.framed = false } else if now < a.next_step() { return }
+    a.stepped = now
+    let steps: Vec<(u32, f64, bool)> = []
+    for t in a.tweens {
+        let k = (now - std.num.min(t.start, now)).to_f64() / 1.0e6 / t.ms
+        steps.push((t.id, bs.look.ease(t.ease, k), k >= 1.0))
+    }
+    a.tweens.retain { t => (now - std.num.min(t.start, now)).to_f64() / 1.0e6 / t.ms < 1.0 }
+    for s in steps { a.dispatch(s.0, [.Num(s.1), .Bool(s.2)]) }
+}
+
 /// Cuánto se puede dormir. Sin timers ni recarga pendiente, hasta que pase algo.
 priv fn App.sleep(a: App) -> Option<u64> needs { std.sys.Clock } {
     let first = std.num.min(a.reload_at ?? std.u64.MAX, a.input.deadline() ?? std.u64.MAX)
     for t in a.timers { first = std.num.min(first, t.due) }
+    first = std.num.min(first, a.next_step())
+    for w in a.windows { if w.closing { first = std.num.min(first, (w.leave_by * 1.0e6).to_u64() + 1_000_000) } }
     if first == std.u64.MAX { return .None }
     let now = std.sys.Clock.now()
     .Some(if first > now { first - now } else { 0 })
@@ -365,7 +435,7 @@ pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, 
     let a = App {
         rt: bs.runtime.Runtime.new("monospace")?, config, poll, ipc, fonts: bs.text.Cache.new(), windows: [], outputs: [],
         pictures: bs.pictures.Pictures.new(), hub: bs.hub.Hub.new(), procs: bs.procs.Procs.new(), files: bs.files.Files.new(), news: bs.value.News.new(),
-        watched: [], input: bs.app.Input.new(), again: false, grabbed: [], timers: [], outputs_changed: false, reload_at: .None, last_error: "", quit: false, gone: [],
+        watched: [], input: bs.app.Input.new(), again: false, grabbed: [], timers: [], tweens: [], stepped: 0, awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, gone: [],
     }
     // Una config rota al arrancar no cierra el programa: muestra el error y espera el arreglo.
     a.rt = start(a.config) catch { e => {
@@ -386,6 +456,7 @@ pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, 
             a.reload()
         }
         a.run_timers()
+        a.run_tweens()
         a.repeat_key()
         a.flush()
         a.draw()

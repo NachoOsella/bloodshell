@@ -22,7 +22,7 @@ pub enum Kind {
 }
 
 @derive(Copy, Eq, std.Show)
-pub enum Align { Start, Center, End, Stretch }
+pub enum Align { Start, Center, End, Stretch, Baseline }
 
 /// Reparto a lo largo del eje principal.
 @derive(Copy, Eq, std.Show)
@@ -44,10 +44,15 @@ pub struct Handlers {
     pub scroll: u32 = 0
     pub change: u32 = 0
     pub submit: u32 = 0
+    pub expire: u32 = 0
 }
 pub fn Handlers.any_pointer(h: Handlers) -> bool {
     (h.click | h.right | h.middle | h.wheel | h.hover | h.drag) != 0
 }
+
+/// Cómo avanza una animación.
+@derive(Copy, Eq, std.Show)
+pub enum Ease { Out, In, Linear }
 
 /// Una figura suelta de un `canvas`. `p` son sus medidas: x, y, ancho y alto de un rectángulo; los
 /// dos extremos de una línea; o centro, radio, ángulo inicial y final de un arco, en vueltas.
@@ -84,6 +89,10 @@ pub struct Node {
     pub align: Align = .Stretch
     pub justify: Justify = .Start
     pub self_align: Option<Align> = .None
+    /// Alineación vertical propia dentro de un `Stack`.
+    pub v_align: Option<Align> = .None
+    /// Una fila que sigue abajo cuando no entra.
+    pub wrap: bool = false
     /// Corrimiento que no afecta el diseño.
     pub dx: f32 = 0.0
     pub dy: f32 = 0.0
@@ -102,6 +111,11 @@ pub struct Node {
     pub clip: bool = false
     /// Milisegundos que tardan en llegar los cambios de color, opacidad, ancho y corrimiento.
     pub animate: f32 = 0.0
+    pub ease: Ease = .Out
+    /// Milisegundos que tarda en llegar a su lugar cuando un vecino aparece o se va.
+    pub slide: f32 = 0.0
+    /// Milisegundos en los que `w_frac` baja hasta 0. Se detiene bajo el puntero.
+    pub countdown: f32 = 0.0
 
     pub text: str = ""
     pub family: str = ""
@@ -114,6 +128,10 @@ pub struct Node {
     pub reserve: str = ""
     pub lines: u32 = 1
     pub elide: bool = true
+    /// Alto de renglón, en veces el de la fuente.
+    pub leading: f32 = 1.0
+    /// Espacio de más entre letras.
+    pub tracking: f32 = 0.0
 
     /// Origen de una imagen y su clave en `bs.pictures` una vez decodificada.
     pub src: str = ""
@@ -173,6 +191,8 @@ pub struct Node {
     pub rh: f32 = 0.0
     pub mw: f32 = 0.0
     pub mh: f32 = 0.0
+    /// Distancia de su borde de arriba a la línea de base del texto. 0 si no tiene.
+    pub base: f32 = 0.0
     /// Alto total del contenido de un `Scroll`.
     pub content_h: f32 = 0.0
     pub scroll_y: f32 = 0.0
@@ -199,7 +219,7 @@ pub fn Tree.new() -> Tree { Tree { nodes: [] } }
 pub fn Tree.add(mut t: Tree, parent: u32, last: u32, move n: Node) -> u32 {
     let at = t.nodes.len().to_u32()
     n.parent = parent
-    if n.hover_bg != 0 || n.hover_fg != 0 || n.hover_border != 0 || !(n.show is .Always) { t.hovers = true }
+    if n.hover_bg != 0 || n.hover_fg != 0 || n.hover_border != 0 || !(n.show is .Always) || n.countdown > 0.0 { t.hovers = true }
     let base: u64 = if parent == NONE { 17 } else { t.nodes[parent.to_u64()].id }
     if n.key.len() > 0 {
         n.id = bs.text.hash(base, n.key)
@@ -219,7 +239,7 @@ pub fn Tree.add(mut t: Tree, parent: u32, last: u32, move n: Node) -> u32 {
 pub fn Node.style(n: Node, scale: f32) -> bs.text.Style {
     bs.text.Style {
         family: n.family.clone(), size: (n.size * scale * 64.0 + 0.5).to_i32(),
-        weight: n.weight, italic: n.italic, tnum: n.tnum,
+        weight: n.weight, italic: n.italic, tnum: n.tnum, tracking: (n.tracking * scale * 64.0).to_i32(),
     }
 }
 
@@ -365,7 +385,16 @@ priv fn Tree.measure(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, av
             w = tw
             h = th
         },
-        .Row => {
+        .Row => if t.nodes[at].wrap {
+            let c = t.nodes[at].first
+            while c != NONE {
+                t.measure(mut fonts, ctx, c, inner)
+                c = t.nodes[c.to_u64()].next
+            }
+            let (_, ww, wh) = t.flow(at, inner)
+            w = ww
+            h = wh
+        } else {
             let n: u32 = 0
             let c = t.nodes[at].first
             while c != NONE {
@@ -383,6 +412,9 @@ priv fn Tree.measure(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, av
                 c = t.nodes[c.to_u64()].next
             }
             w = std.num.min(w, inner)
+            let (top, low) = t.bases(at)
+            if t.nodes[at].align is .Baseline { h = std.num.max(h, top + low) }
+            t.nodes[at].base = if top > 0.0 { top + t.nodes[at].pad_t } else { 0.0 }
         },
         .Col | .Scroll => {
             let n: u32 = 0
@@ -476,8 +508,12 @@ priv fn Tree.measure_text(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, at: u
         w = std.num.max(w, fonts.at(id).width)
     }
     let rows = shown.len().to_f32()
+    if shown.len() > 0 {
+        let id = fonts.line(style, shown[0])
+        t.nodes[at].base = whole(fonts.at(id).ascent, ctx.scale)
+    }
     t.nodes[at].shown = shown
-    (w.to_f32() / 64.0 / ctx.scale, whole(line_h, ctx.scale) * rows)
+    (w.to_f32() / 64.0 / ctx.scale, whole((line_h.to_f32() * t.nodes[at].leading).to_i32(), ctx.scale) * rows)
 }
 
 /// De 1/64 de píxel a lógico, redondeado hacia arriba al píxel real para que medir y dibujar coincidan.
@@ -532,16 +568,27 @@ priv fn Tree.arrange(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, x:
     let ih = std.num.max(h - t.nodes[at].pad_t - t.nodes[at].pad_b, 0.0)
     let gap = t.nodes[at].gap
     match t.nodes[at].kind {
-        .Row => {
+        .Row => if t.nodes[at].wrap {
+            let (spots, _, _) = t.flow(at, iw)
+            let c = t.nodes[at].first
+            for b in spots {
+                t.arrange(mut fonts, ctx, c, ix + b.x, iy + b.y, b.w, b.h)
+                c = t.nodes[c.to_u64()].next
+            }
+        } else {
             t.share(mut fonts, ctx, at, iw)
             let (used, n) = t.used(at, true)
             let (pen, extra) = spread(t.nodes[at].justify, iw - used, n)
             pen += ix
+            let (top, low) = t.bases(at)
             let c = t.nodes[at].first
             while c != NONE {
                 let k = c.to_u64()
                 let cw = t.nodes[k].mw
                 let (cy, ch) = cross(t.nodes[k].self_align ?? t.nodes[at].align, t.nodes[k].mh, t.nodes[k].h, ih, true)
+                if (t.nodes[k].self_align ?? t.nodes[at].align) is .Baseline && t.nodes[k].base > 0.0 {
+                    cy = (ih - top - low) * 0.5 + top - t.nodes[k].base
+                }
                 t.arrange(mut fonts, ctx, c, pen, iy + cy, cw, ch)
                 pen += cw + gap + extra
                 c = t.nodes[k].next
@@ -610,7 +657,7 @@ priv fn Tree.arrange(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, x:
             while c != NONE {
                 let k = c.to_u64()
                 let (cx, cw) = cross(t.nodes[k].self_align ?? t.nodes[at].align, t.nodes[k].mw, t.nodes[k].now_w, iw, false)
-                let (cy, ch) = cross(t.nodes[at].align, t.nodes[k].mh, t.nodes[k].h, ih, true)
+                let (cy, ch) = cross(t.nodes[k].v_align ?? t.nodes[at].align, t.nodes[k].mh, t.nodes[k].h, ih, true)
                 if t.nodes[k].now_frac >= 0.0 {
                     cx = 0.0
                     cw = iw * limit(t.nodes[k].now_frac, 0.0, 1.0)
@@ -649,6 +696,48 @@ priv fn Tree.arrange_bar(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, at: u6
     }
 }
 
+/// Reparte los hijos ya medidos de una fila que sigue abajo. Devuelve cuánto ocupa.
+priv fn Tree.flow(t: Tree, at: u64, room: f32) -> (Vec<Box>, f32, f32) {
+    let spots: Vec<Box> = []
+    let gap = t.nodes[at].gap
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    let line: f32 = 0.0
+    let widest: f32 = 0.0
+    let c = t.nodes[at].first
+    while c != NONE {
+        let k = c.to_u64()
+        let w = std.num.min(t.nodes[k].mw, room)
+        if x > 0.0 && x + w > room + 0.01 {
+            x = 0.0
+            y += line + gap
+            line = 0.0
+        }
+        spots.push(Box { x, y, w, h: t.nodes[k].mh })
+        x += w + gap
+        widest = std.num.max(widest, x - gap)
+        line = std.num.max(line, t.nodes[k].mh)
+        c = t.nodes[k].next
+    }
+    (spots, widest, y + line)
+}
+
+/// Lo que sobresalen los hijos de una fila arriba y abajo de una línea de base común.
+priv fn Tree.bases(t: Tree, at: u64) -> (f32, f32) {
+    let top: f32 = 0.0
+    let low: f32 = 0.0
+    let c = t.nodes[at].first
+    while c != NONE {
+        let k = c.to_u64()
+        if t.nodes[k].base > 0.0 {
+            top = std.num.max(top, t.nodes[k].base)
+            low = std.num.max(low, t.nodes[k].mh - t.nodes[k].base)
+        }
+        c = t.nodes[k].next
+    }
+    (top, low)
+}
+
 /// Largo que ocupan los hijos en el eje principal, y cuántos son.
 priv fn Tree.used(t: Tree, at: u64, across: bool) -> (f32, u32) {
     let sum: f32 = 0.0
@@ -680,7 +769,7 @@ priv fn cross(a: Align, want: f32, fixed: f32, room: f32, middle: bool) -> (f32,
     match a {
         .Stretch => if fixed >= 0.0 { (if middle { (room - want) * 0.5 } else { 0.0 }, want) } else { (0.0, room) },
         .Start => (0.0, std.num.min(want, room)),
-        .Center => ((room - want) * 0.5, want),
+        .Center | .Baseline => ((room - want) * 0.5, want),
         .End => (room - want, want),
     }
 }

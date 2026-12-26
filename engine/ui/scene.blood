@@ -46,7 +46,7 @@ priv fn seal(mut it: Item) {
         h = bs.text.hash_u64(h, v)
     }
     if it.style is .Some(s) {
-        h = bs.text.hash_u64(h, (s.size.to_u64() << 16) ^ s.weight.to_u64() ^ (if s.italic { 1u64 << 60 } else { 0u64 }))
+        h = bs.text.hash_u64(h, (s.size.to_u64() << 16) ^ (s.tracking.to_u64() << 40) ^ s.weight.to_u64() ^ (if s.italic { 1u64 << 60 } else { 0u64 }))
         h = bs.text.hash(h, s.family)
         h = bs.text.hash(h, it.text)
     }
@@ -96,7 +96,7 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
                 if n.shown[r].len() == 0 { continue }
                 let id = fonts.line(style, n.shown[r])
                 let line = fonts.at(id)
-                let high = (line.ascent + line.descent + 63) >> 6
+                let high = (((line.ascent + line.descent).to_f32() * n.leading).to_i32() + 63) >> 6
                 let top = inner.y + (inner.h - high * rows) / 2 + high * r.to_i32()
                 let spare = inner.w * 64 - line.width
                 let tx = inner.x * 64 + (match n.halign {

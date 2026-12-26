@@ -16,9 +16,21 @@ priv struct Values {
 
 priv struct Track { from: Values, to: Values, now: Values, start: f64, seen: u64 }
 
+/// Cuenta regresiva: lo que ya pasó, y cuándo se la miró por última vez si corría.
+@derive(Copy)
+priv struct Count { spent: f64, last: Option<f64>, seen: u64, over: bool }
+
+/// Dónde quedó un nodo con `slide`, para llevarlo de a poco si el diseño lo mueve.
+@derive(Copy)
+priv struct Spot { y: f32, from: f32, start: f64, seen: u64 }
+
 /// Lo que recuerda una ventana entre cuadros.
 pub struct State {
     priv tracks: Map<u64, Track>
+    priv counts: Map<u64, Count>
+    priv spots: Map<u64, Spot>
+    /// `on_expire` de las cuentas que terminaron.
+    pub expired: Vec<u32>
     priv round: u64
     /// Nodos bajo el puntero, del más profundo a la raíz.
     pub hover: Vec<u64>
@@ -27,11 +39,12 @@ pub struct State {
     pub pressed_button: i32
 }
 
-pub fn State.new() -> State { State { tracks: Map.new(), round: 0, hover: [], pressed: 0, pressed_button: 0 } }
+pub fn State.new() -> State { State { tracks: Map.new(), counts: Map.new(), spots: Map.new(), expired: [], round: 0, hover: [], pressed: 0, pressed_button: 0 } }
 
-priv fn ease(t: f64) -> f64 {
-    let u = 1.0 - std.num.clamp(t, 0.0, 1.0)
-    1.0 - u * u * u
+pub fn ease(kind: bs.tree.Ease, t: f64) -> f64 {
+    let k = std.num.clamp(t, 0.0, 1.0)
+    let u = 1.0 - k
+    match kind { .Out => 1.0 - u * u * u, .In => k * k * k, .Linear => k }
 }
 priv fn lerp(a: f32, b: f32, k: f64) -> f32 { a + (b - a) * k.to_f32() }
 
@@ -79,7 +92,7 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
             }
             let k = (now_ms - track.start) / n.animate.to_f64()
             if track.from != goal && k < 1.0 {
-                let e = ease(k)
+                let e = ease(n.ease, k)
                 v = Values {
                     w: if goal.w < 0.0 || track.from.w < 0.0 { goal.w } else { lerp(track.from.w, goal.w, e) },
                     frac: if goal.frac < 0.0 || track.from.frac < 0.0 { goal.frac } else { lerp(track.from.frac, goal.frac, e) },
@@ -96,6 +109,20 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
             track.seen = s.round
             s.tracks.insert(n.id, track)
         }
+        if n.countdown > 0.0 {
+            let c = s.counts.get_cloned(n.id) ?? Count { spent: 0.0, last: .None, seen: 0, over: false }
+            if c.last is .Some(before) { c.spent += now_ms - before }
+            c.last = if over { .None } else { .Some(now_ms) }
+            c.seen = s.round
+            let left = 1.0 - c.spent / n.countdown.to_f64()
+            if left <= 0.0 && !c.over {
+                c.over = true
+                if n.on.expire != 0 { s.expired.push(n.on.expire) }
+            }
+            if left > 0.0 && !over { moving = true }
+            v.frac = std.num.max(left, 0.0).to_f32() * (if n.w_frac >= 0.0 { n.w_frac } else { 1.0 })
+            s.counts.insert(n.id, c)
+        }
         n.now_w = v.w
         n.now_frac = v.frac
         n.now_bg = v.bg
@@ -108,6 +135,32 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
     // Lo que ya no está en el árbol se olvida: si vuelve, entra de nuevo.
     let round = s.round
     s.tracks.retain { _k, tr => tr.seen == round }
+    s.counts.retain { _k, c => c.seen == round }
+    moving
+}
+
+/// Después del diseño: un nodo con `slide` que cambió de lugar sale de donde estaba. Devuelve si
+/// queda algo en movimiento.
+pub fn State.follow(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
+    let moving = false
+    let round = s.round
+    for n in mut t.nodes {
+        if n.slide <= 0.0 { continue }
+        let p = s.spots.get_cloned(n.id) ?? Spot { y: n.y, from: n.y, start: 0.0, seen: round }
+        if p.start == 0.0 { p.start = now_ms - n.slide.to_f64() }
+        let e = ease(.Out, (now_ms - p.start) / n.slide.to_f64())
+        if p.y != n.y {
+            p.from = lerp(p.from, p.y, e)
+            p.y = n.y
+            p.start = now_ms
+            e = 0.0
+        }
+        p.seen = round
+        n.now_dy += (p.from - n.y) * (1.0 - e).to_f32()
+        if e < 1.0 { moving = true }
+        s.spots.insert(n.id, p)
+    }
+    s.spots.retain { _k, p => p.seen == round }
     moving
 }
 
@@ -123,4 +176,20 @@ test "un cambio de color anima y termina en el valor pedido" {
     assert t.nodes[0].now_bg != 0xff000000 && t.nodes[0].now_bg != 0xffffffff
     assert !s.resolve(mut t, 110.0)
     assert t.nodes[0].now_bg == 0xffffffff
+}
+
+test "una cuenta regresiva se detiene bajo el puntero y avisa una sola vez" {
+    let t = bs.tree.Tree.new()
+    let _ = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { countdown: 100.0, on: bs.tree.Handlers { expire: 7 } })
+    let s = State.new()
+    let _ = s.resolve(mut t, 0.0)
+    assert s.resolve(mut t, 50.0) && t.nodes[0].now_frac == 0.5
+    s.hover = [t.nodes[0].id]
+    assert !s.resolve(mut t, 60.0)
+    let _ = s.resolve(mut t, 900.0)
+    s.hover = []
+    assert s.resolve(mut t, 1000.0) && s.expired.len() == 0
+    assert !s.resolve(mut t, 1040.0) && s.expired.len() == 1
+    let _ = s.resolve(mut t, 1050.0)
+    assert s.expired.len() == 1
 }

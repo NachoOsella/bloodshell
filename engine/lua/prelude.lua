@@ -219,7 +219,7 @@ __effect, __service, __native = effect, service, true
 
 local EVENTS = {
   on_click = true, on_right_click = true, on_middle_click = true, on_wheel = true, on_hover = true,
-  on_drag = true, on_change = true, on_submit = true, on_scroll = true,
+  on_expire = true, on_drag = true, on_change = true, on_submit = true, on_scroll = true,
 }
 
 -- El nodo es la misma tabla que escribió la config: copiarla costaba más que recorrerla. Blood
@@ -359,6 +359,8 @@ function component(view)
     up.order = up.order + 1
     local key = type(props) == "table" and props.key
     local slot = tostring(view) .. ":" .. tostring(key or up.order)
+    -- Dos con la misma clave en la misma vista no pueden compartir lugar.
+    if up.seen[slot] then slot = slot .. ":" .. up.order end
     local p = up.parts[slot]
     if not p then
       p = new_owner(view)
@@ -393,26 +395,39 @@ function remember(init)
 end
 
 -- list { items = {...}, row = 32, h = 300, render = f(elemento, i), gap = 4, selected = i }
--- Virtualizada: arma solo las filas que se ven, así que cada una mide `row` de alto. `selected` se
--- mantiene a la vista.
+-- Virtualizada: arma solo las filas que se ven, así que cada una mide `row` de alto; puede ser una
+-- función(elemento, i) si no son todas iguales. `selected` se mantiene a la vista.
 list = component(function(p)
   local m = remember(function() return state { first = 0 } end)
-  local n, gap = #p.items, p.gap or 0
-  local step = p.row + gap
-  local fits = math.ceil(p.h / step) + 1
-  local first = math.max(math.min(m.first, n - fits), 0)
-  local out = {
-    h = math.min(p.h, math.max(n * step - gap, 0)), w = p.w, grow = p.grow, scroll_step = step,
-    on_scroll = function(y) m.first = math.floor(y / step) end,
-    reveal = p.selected and { (p.selected - 1) * step, p.row } or nil,
-    { t = "row", h = first * step },
-  }
-  local last = math.min(first + fits, n)
-  for i = first + 1, last do
-    local item = p.items[i]
-    out[#out + 1] = { t = "col", key = type(item) == "table" and item.key or i, h = i < n and step or p.row, pad_bottom = i < n and gap or 0, p.render(item, i) }
+  local n, gap, tall = #p.items, p.gap or 0, p.row
+  -- top[i] es dónde empieza la fila i; top[n + 1], el final contando un espacio de más.
+  local top, least = { 0 }, nil
+  for i = 1, n do
+    local h = type(tall) == "function" and tall(p.items[i], i) or tall
+    top[i + 1] = top[i] + h + gap
+    if not least or h < least then least = h end
   end
-  if last < n then out[#out + 1] = { t = "row", h = (n - last) * step - gap } end
+  local step = (least or 1) + gap
+  local out = {
+    h = math.min(p.h, math.max(top[n + 1] - gap, 0)), w = p.w, grow = p.grow, scroll_step = step,
+    on_scroll = function(y) m.first = math.floor(y / step) * step end,
+    reveal = p.selected and top[p.selected + 1] and { top[p.selected], top[p.selected + 1] - top[p.selected] - gap } or nil,
+  }
+  -- Mientras el desplazamiento no cruce un múltiplo de `step` no se vuelve a ejecutar: se arma una
+  -- fila de más abajo.
+  local from = math.min(m.first, math.max(top[n + 1] - gap - p.h, 0))
+  local first = 1
+  while first < n and top[first + 1] <= from do first = first + 1 end
+  out[1] = { t = "row", h = top[first] or 0 }
+  local last = first
+  for i = first, n do
+    if top[i] > from + p.h + step then break end
+    local item = p.items[i]
+    out[#out + 1] = { t = "col", key = type(item) == "table" and (item.key or item.id) or i, h = top[i + 1] - top[i] - (i == n and gap or 0),
+      pad_bottom = i < n and gap or 0, p.render(item, i) }
+    last = i
+  end
+  if last < n then out[#out + 1] = { t = "row", h = top[n + 1] - gap - top[last + 1] } end
   return scroll(out)
 end)
 
@@ -434,14 +449,65 @@ function overlay(spec)
   return declare("window", spec)
 end
 
+-- toast_stack { name, each, anchor, margin, width, gap, ms, items = f(monitor), render = f(elemento, cerrar) }
+-- Una pila de avisos. `items` da la lista a mostrar, cada uno con `id`. Los nuevos entran por el
+-- costado, los que se van salen y los demás se acomodan. `visible` funciona como en `window`.
+function toast_stack(spec)
+  local ms, slide = spec.ms or 200, spec.slide or 24
+  local items, render, visible = spec.items, spec.render, spec.visible
+  -- Un elemento que ya no está en la lista sigue dibujado hasta que termina de salir.
+  local live = {}
+  spec.anchor, spec.items, spec.render = spec.anchor or { "top", "right" }, nil, nil
+  local function sync(m)
+    local on = not visible or visible(m)
+    local s = live[m.name]
+    if not s then s = { shown = {}, tick = state { n = 0 } }; live[m.name] = s end
+    local n = s.tick.n
+    local now, seen, out = on and items(m) or {}, {}, {}
+    for _, item in ipairs(now) do seen[item.id] = true end
+    -- Los que salen conservan el lugar que tenían.
+    local at = 1
+    for _, old in ipairs(s.shown) do
+      if seen[old.item.id] then
+        while now[at] and now[at].id ~= old.item.id do out[#out + 1] = { item = now[at] }; at = at + 1 end
+        if now[at] then out[#out + 1] = { item = now[at] }; at = at + 1 end
+      elseif not old.gone then
+        if on then
+          old.leaving = true
+          out[#out + 1] = old
+          if not old.timer then old.timer = timer(ms, function() old.gone = true; s.tick.n = s.tick.n + 1 end) end
+        end
+      end
+    end
+    while now[at] do out[#out + 1] = { item = now[at] }; at = at + 1 end
+    s.shown = out
+    return out, n
+  end
+  local card = component(function(p) return render(p.item, p.monitor) end)
+  spec.visible = function(m) return #sync(m) > 0 end
+  spec.view = function(m)
+    local out = { gap = spec.gap or 6 }
+    for _, e in ipairs(sync(m)) do
+      out[#out + 1] = {
+        t = "col", key = tostring(e.item.id), animate = ms, slide = ms, enter = { opacity = 0, x = slide },
+        opacity = e.leaving and 0 or 1, x = e.leaving and slide + 8 or 0, ease = e.leaving and "in" or "out",
+        card { key = e.item.id, item = e.item, monitor = m },
+      }
+    end
+    return col(out)
+  end
+  return declare("window", spec)
+end
+
 local PLAIN = { string = true, number = true, boolean = true }
 
 -- Una instancia por ventana y monitor. `visible` puede ser una función: también se sigue.
 local function sync_windows()
   local want = {}
   for _, spec in ipairs(windows) do
-    local on = spec.each == "monitor" and monitors or { spec.monitor or monitors[1] }
-    for _, m in ipairs(on) do want[spec.index .. "@" .. m.name] = { spec = spec, monitor = m } end
+    for i, m in ipairs(monitors) do
+      if spec.each == "monitor" or spec.monitor == m.name or not spec.monitor and i == 1 then want[spec.index .. "@" .. m.name] = { spec = spec, monitor = m } end
+    end
   end
   for id, w in pairs(shown) do
     if not want[id] then
@@ -658,6 +724,33 @@ function timer(a, f)
   return t
 end
 
+-- animate { from = 0, to = 1, ms = 200, ease = "out"|"in"|"linear", step = f(valor), done = f }
+-- Llama a `step` una vez por cuadro. Para mover o desteñir un nodo alcanza con su propiedad
+-- `animate`, que no pasa por Lua.
+local Tween = {}
+Tween.__index = Tween
+function Tween:stop()
+  if self.id then
+    effect { op = "animate_stop", id = self.id }
+    handlers[self.id] = nil
+    self.id = nil
+  end
+end
+function animate(spec)
+  local from, to = spec.from or 0, spec.to or 1
+  local before = owner
+  owner = nil
+  local t = setmetatable({}, Tween)
+  t.id = handler(function(k, over)
+    if over then handlers[t.id] = nil; t.id = nil end
+    spec.step(from + (to - from) * k)
+    if over and spec.done then spec.done() end
+  end)
+  owner = before
+  effect { op = "animate", id = t.id, ms = spec.ms or 200, ease = spec.ease }
+  return t
+end
+
 env = setmetatable({}, { __index = function(_, k) return __env[k] end })
 __env = {}
 
@@ -726,6 +819,9 @@ function exec(cmd, f)
   effect { op = "spawn", id = next_job, cmd = cmd }
   next_job = next_job + 1
 end
+
+-- Mientras esté en true la pantalla no se apaga ni se bloquea sola.
+function idle_inhibit(on) effect { op = "idle_inhibit", on = on and true or false } end
 
 file = {}
 -- El texto del archivo, o nil si no se puede leer.
