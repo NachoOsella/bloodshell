@@ -215,6 +215,61 @@ def test_network():
         field("mide el tráfico", "network", "down_history", lambda v: len(v) > 0, seconds=6)
 
 
+def test_tray():
+    fake("start_tray('ruta')", "session")
+    items = field("ícono por ruta", "tray", "items", lambda v: len(v) == 1)
+    one = items[0]
+    check("datos del ícono", lambda: (one["title"], one["tooltip"], one["menu"], one["icon"][:9]), ("Programa", "Ayuda", True, "mem:tray-"))
+    check("el watcher lo publica", lambda: one["id"] in sh("busctl", "--address", os.environ["DBUS_SESSION_BUS_ADDRESS"], "get-property", "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", "RegisteredStatusNotifierItems"), True)
+    ipc("call", "tray", "activate", one["id"], "#10", "#20")
+    ipc("call", "tray", "scroll", one["id"], "#1")
+    check("clic y rueda", lambda: fake("calls[-2:]", "session"), "[('Activate', 10, 20), ('Scroll', -120, 'vertical')]")
+    fake("icon.faces[SNI].update(Status='NeedsAttention', AttentionIconName='alerta'); icon.NewStatus('NeedsAttention')", "session")
+    field("pide atención", "tray", "items", lambda v: v[0]["status"] == "NeedsAttention" and v[0]["icon"] == "alerta")
+    ipc("call", "tray", "open_menu", one["id"])
+    menus = field("abre el menú", "tray", "menus", lambda v: v)
+    tree = menus[one["id"]]["children"]
+    check("árbol del menú", lambda: ([c["label"] for c in tree], tree[1]["separator"], tree[2]["children"][0]["checked"], tree[3]["enabled"]), (["Abrir", "", "Más", "Salir"], True, True, False))
+    fake("menu.label = 'Cerrar'; menu.LayoutUpdated(2, 0)", "session")
+    field("cambia abierto", "tray", "menus", lambda v: v[one["id"]]["children"][0]["label"] == "Cerrar")
+    ipc("call", "tray", "menu_click", one["id"], "#1")
+    ipc("call", "tray", "close_menu", one["id"])
+    check("eventos del menú", lambda: fake("calls[-3:]", "session"), "[('opened', 0), ('clicked', 1), ('closed', 0)]")
+    field("menú cerrado", "tray", "menus", [])
+    fake("icon_bus.close()", "session")
+    field("el programa terminó", "tray", "items", [])
+    fake("start_tray('nombre')", "session")
+    field("ícono por nombre", "tray", "items", lambda v: [i["id"] for i in v] == ["org.kde.StatusNotifierItem-1-1/StatusNotifierItem"])
+    fake("icon_bus.close()", "session")
+    field("se vacía", "tray", "items", [])
+
+
+def test_queue():
+    """Al arrancar ya había otro escritorio: no se le saca nada, y cuando se va se ocupa su lugar."""
+    items = lambda v: [i["id"] for i in v] == ["org.kde.StatusNotifierItem-1-1/StatusNotifierItem"]
+    field("usa la lista del otro watcher", "tray", "items", items)
+    check("se anota como anfitrión", lambda: fake("calls", "session"), "['anfitrión']")
+    field("no le saca las notificaciones", "notifications", "available", False)
+    fake("rival.close()", "session")
+    field("se fue: atiende las notificaciones", "notifications", "available", True)
+    field("se fue: conserva los íconos", "tray", "items", items)
+    fake("icon_bus.close()", "session")
+    field("se vacía", "tray", "items", [])
+
+
+def test_weird():
+    fake("start_weird()", "session")
+    field("reproductor raro", "media", "players", lambda v: len(v) == 1 and v[0]["title"] == "")
+    field("ícono raro", "tray", "items", lambda v: len(v) == 1 and not v[0]["menu"])
+    field("aviso raro", "notifications", "list", lambda v: len(v) == 1 and v[0]["image"] == "" and len(v[0]["summary"].encode()) < 8300)
+    for args in (["media", "seek", "raro", "#1e300"], ["tray", "scroll", get("tray", "items")[0]["id"], "#1e300"], ["tray", "open_menu", "x"], ["notifications", "invoke", "#-1", "x"], ["network", "connect"], ["bluetooth", "pair"]):
+        ipc("call", *args)
+    fake("weird.bus.close()", "session")
+    field("se va", "media", "players", [])
+    ipc("call", "notifications", "dismiss", "#4294967295")
+    field("se descarta", "notifications", "list", [])
+
+
 def rubbish(path):
     """Un bus falso que saluda bien y después manda basura, mensajes cortados o se calla."""
     if os.path.exists(path):
@@ -265,16 +320,19 @@ def start_fakes():
     fakes.stdout.readline()
 
 
-TESTS = [test_battery, test_power, test_media, test_notifications, test_bluetooth, test_network, test_restart]
+TESTS = [test_queue, test_battery, test_power, test_media, test_notifications, test_bluetooth, test_network, test_tray, test_weird, test_restart]
 
 try:
     os.environ["DBUS_SYSTEM_BUS_ADDRESS"], system_daemon = bus("system")
     os.environ["DBUS_SESSION_BUS_ADDRESS"], session_daemon = bus("session")
     start_fakes()
+    fake("start_rival()", "session")
     shell = subprocess.Popen([BIN, "run", os.path.join(HERE, "config")])
     started.append(shell)
     wait(lambda: subprocess.run([BIN, "ipc", "call", "t", "events"], capture_output=True).returncode == 0, "arranque de bloodshell")
     only = sys.argv[1:]
+    if only and "queue" not in only:
+        fake("rival.close(); icon_bus.close()", "session")
     for t in TESTS:
         if only and t.__name__[5:] not in only:
             continue

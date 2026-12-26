@@ -12,18 +12,19 @@ pub struct Desk {
     priv notes: bs.notes.Notes
     priv bluetooth: bs.bluetooth.Bluetooth
     priv network: bs.network.Network
+    priv tray: bs.tray.Tray
 }
 
 pub fn Desk.new() -> Desk {
     Desk {
         system: bs.dbus.Bus.new(.SystemBus), session: bs.dbus.Bus.new(.SessionBus), on: [],
         battery: bs.battery.Battery.new(), power: bs.power.Power.new(), media: bs.media.Media.new(), notes: bs.notes.Notes.new(),
-        bluetooth: bs.bluetooth.Bluetooth.new(), network: bs.network.Network.new(),
+        bluetooth: bs.bluetooth.Bluetooth.new(), network: bs.network.Network.new(), tray: bs.tray.Tray.new(),
     }
 }
 
 priv const SYSTEM: [str; 4] = ["battery", "power", "bluetooth", "network"]
-priv const SESSION: [str; 2] = ["media", "notifications"]
+priv const SESSION: [str; 3] = ["media", "notifications", "tray"]
 
 priv fn on_system(name: str) -> bool {
     for x in SYSTEM { if x == name { return true } }
@@ -65,6 +66,7 @@ priv fn Desk.up(mut d: Desk, mut l: bs.poll.Loop, name: str) needs { bs.native.S
         "notifications" => d.notes.up(mut d.session, mut l),
         "bluetooth" => d.bluetooth.up(mut d.system, mut l),
         "network" => d.network.up(mut d.system, mut l),
+        "tray" => d.tray.up(mut d.session, mut l),
         _ => {},
     }
 }
@@ -76,6 +78,11 @@ priv fn Desk.down(mut d: Desk, mut l: bs.poll.Loop, name: str, mut news: bs.valu
         "media" => d.media.down(mut d.session, mut l),
         "notifications" => d.notes.down(mut d.session, mut l, mut news),
         "bluetooth" => d.bluetooth.down(mut d.system, mut l),
+        "network" => {
+            d.network.down(mut d.system, mut l)
+            d.network.stop(mut l)
+        },
+        "tray" => d.tray.down(mut d.session, mut l, mut news),
         _ => {},
     }
 }
@@ -88,6 +95,7 @@ priv fn Desk.lost(mut d: Desk, name: str, mut news: bs.value.News) needs { bs.na
         "notifications" => d.notes.lost(),
         "bluetooth" => d.bluetooth.reset(),
         "network" => d.network.reset(),
+        "tray" => d.tray.reset(mut news),
         _ => {},
     }
     d.publish(name, mut news)
@@ -100,13 +108,14 @@ priv fn Desk.publish(d: Desk, name: str, mut news: bs.value.News) needs { bs.nat
         "notifications" => d.notes.publish(mut news),
         "bluetooth" => d.bluetooth.publish(mut news),
         "network" => d.network.publish(mut news),
+        "tray" => d.tray.publish(mut news),
         _ => {},
     }
 }
 
 pub fn Desk.snapshot(d: Desk, mut news: bs.value.News) needs { bs.native.Sys } { for name in d.on { d.publish(name, mut news) } }
 
-pub fn Desk.ready(mut d: Desk, mut l: bs.poll.Loop, owner: bs.poll.Owner, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+pub fn Desk.ready(mut d: Desk, mut l: bs.poll.Loop, owner: bs.poll.Owner, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Fs } {
     let system = owner is .SystemBus
     let was = if system { d.system.is_up() } else { d.session.is_up() }
     let got = if system { d.system.ready(mut l) } else { d.session.ready(mut l) }
@@ -119,7 +128,7 @@ pub fn Desk.ready(mut d: Desk, mut l: bs.poll.Loop, owner: bs.poll.Owner, mut ne
     }
 }
 
-priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus.Got], mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus.Got], mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Fs } {
     for g in got {
         if g.ask is .Some(ask) {
             match ask.who {
@@ -128,6 +137,7 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
                 .Media => d.media.reply(mut d.session, mut l, ask, g.msg, mut news),
                 .Bluetooth => d.bluetooth.reply(ask, g.msg, mut news),
                 .Network => d.network.reply(mut d.system, mut l, ask, g.msg, mut news),
+                .Tray => d.tray.reply(mut d.session, mut l, ask, g.msg, mut news),
                 _ => {},
             }
             continue
@@ -145,6 +155,7 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
                 "notifications" => d.notes.signal(g.msg, mut news),
                 "bluetooth" => d.bluetooth.signal(mut d.system, mut l, g.msg, mut news),
                 "network" => d.network.signal(mut d.system, mut l, g.msg, mut news),
+                "tray" => d.tray.signal(mut d.session, mut l, g.msg, mut news),
                 _ => {},
             }
         }
@@ -158,6 +169,7 @@ pub fn Desk.links(mut d: Desk, mut news: bs.value.News) needs { bs.native.Sys, s
 priv fn Desk.method(mut d: Desk, mut l: bs.poll.Loop, system: bool, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     if m.member == "Ping" && m.iface == "org.freedesktop.DBus.Peer" { return if system { d.system.reply(mut l, m, []) } else { d.session.reply(mut l, m, []) } }
     if !system && d.on.contains("notifications") && d.notes.method(mut d.session, mut l, m, mut news) { return }
+    if !system && d.on.contains("tray") && d.tray.method(mut d.session, mut l, m) { return }
     if system && d.on.contains("network") && d.network.method(mut d.system, mut l, m) { return }
     let why = "bloodshell no tiene ${m.iface}.${m.member} en ${m.path}"
     if system { d.system.refuse(mut l, m, UNKNOWN, why) } else { d.session.refuse(mut l, m, UNKNOWN, why) }
@@ -171,6 +183,7 @@ pub fn Desk.call(mut d: Desk, mut l: bs.poll.Loop, service: str, method: str, ar
         "notifications" => d.notes.call(mut d.session, mut l, method, args, mut news),
         "bluetooth" => d.bluetooth.call(mut d.system, mut l, method, args, mut news),
         "network" => d.network.call(mut d.system, mut l, method, args, mut news),
+        "tray" => d.tray.call(mut d.session, mut l, method, args, mut news),
         _ => {},
     }
 }
@@ -180,7 +193,7 @@ pub fn Desk.deadline(d: Desk) -> Option<u64> {
     if first == std.u64.MAX { .None } else { .Some(first) }
 }
 
-pub fn Desk.tick(mut d: Desk, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env } {
+pub fn Desk.tick(mut d: Desk, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     let now = std.sys.Clock.now()
     if (d.system.deadline() ?? std.u64.MAX) <= now {
         let got = d.system.tick(mut l)

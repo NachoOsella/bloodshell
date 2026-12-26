@@ -22,6 +22,7 @@ pub fn s(v: str) -> Val { .Text { code: 's', text: v.clone() } }
 pub fn o(v: str) -> Val { .Text { code: 'o', text: v.clone() } }
 pub fn b(v: bool) -> Val { .Num { code: 'b', bits: if v { 1 } else { 0 } } }
 pub fn u(v: u32) -> Val { .Num { code: 'u', bits: v.to_u64() } }
+pub fn i(v: i32) -> Val { .Num { code: 'i', bits: signed(v.to_i64()) } }
 pub fn x(v: i64) -> Val { .Num { code: 'x', bits: signed(v) } }
 pub fn variant(move v: Val) -> Val {
     let inner: Vec<Val> = []

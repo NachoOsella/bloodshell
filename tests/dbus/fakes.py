@@ -280,6 +280,105 @@ def start_iwd():
     system.request_name(IW)
 
 
+# ------------------------------------------------------------------ bandeja
+SNI = "org.kde.StatusNotifierItem"
+DM = "com.canonical.dbusmenu"
+
+
+class Tray(Obj):
+    @dbus.service.method(SNI, in_signature="ii")
+    def Activate(self, x, y):
+        calls.append(("Activate", int(x), int(y)))
+
+    @dbus.service.method(SNI, in_signature="is")
+    def Scroll(self, delta, way):
+        calls.append(("Scroll", int(delta), str(way)))
+
+    @dbus.service.signal(SNI)
+    def NewIcon(self):
+        pass
+
+    @dbus.service.signal(SNI, signature="s")
+    def NewStatus(self, status):
+        pass
+
+
+class Menu(dbus.service.Object):
+    label = "_Abrir"
+
+    def item(self, id, props, *children):
+        return dbus.Struct((dbus.Int32(id), sv(props), dbus.Array(children, signature="v")), signature="ia{sv}av")
+
+    @dbus.service.method(DM, in_signature="iias", out_signature="u(ia{sv}av)")
+    def GetLayout(self, parent, depth, names):
+        sub = self.item(3, {"label": "Más", "children-display": "submenu"}, self.item(4, {"label": "Silencio", "toggle-type": "checkmark", "toggle-state": dbus.Int32(1)}))
+        return dbus.UInt32(1), self.item(0, {}, self.item(1, {"label": self.label}), self.item(2, {"type": "separator"}), sub, self.item(5, {"label": "Salir", "enabled": False}))
+
+    @dbus.service.method(DM, in_signature="i", out_signature="b")
+    def AboutToShow(self, id):
+        return False
+
+    @dbus.service.method(DM, in_signature="isvu")
+    def Event(self, id, name, data, time):
+        calls.append((str(name), int(id)))
+
+    @dbus.service.signal(DM, signature="ui")
+    def LayoutUpdated(self, revision, parent):
+        pass
+
+
+def start_tray(how="ruta"):
+    """Un ícono en su propia conexión, para poder cerrarlo como si el programa terminara."""
+    global icon, menu, icon_bus
+    icon_bus = dbus.bus.BusConnection(os.environ["DBUS_SESSION_BUS_ADDRESS"])
+    icon_bus.set_exit_on_disconnect(False)
+    pixels = dbus.Array([dbus.Struct((2, 1, dbus.ByteArray(bytes([255, 10, 20, 30, 128, 40, 50, 60]))), signature="iiay")], signature="(iiay)")
+    tip = dbus.Struct(("", dbus.Array([], signature="(iiay)"), "Ayuda", ""), signature="sa(iiay)ss")
+    path = "/org/ayatana/x" if how == "ruta" else "/StatusNotifierItem"
+    icon = Tray(icon_bus, path, {SNI: {"Id": "programa", "Title": "Programa", "Status": "Active", "IconName": "", "IconPixmap": pixels, "ToolTip": tip, "Menu": dbus.ObjectPath("/menu"), "ItemIsMenu": False}})
+    menu = Menu(icon_bus, "/menu")
+    if how == "nombre":
+        icon_bus.request_name("org.kde.StatusNotifierItem-1-1")
+    icon_bus.call_async("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem", "s", (path if how == "ruta" else "org.kde.StatusNotifierItem-1-1",), None, lambda e: calls.append(str(e)))
+
+
+class OtherWatcher(Obj):
+    """El watcher de otro escritorio."""
+
+    @dbus.service.method("org.kde.StatusNotifierWatcher", in_signature="s")
+    def RegisterStatusNotifierHost(self, name):
+        calls.append("anfitrión")
+
+    @dbus.service.method("org.kde.StatusNotifierWatcher", in_signature="s")
+    def RegisterStatusNotifierItem(self, name):
+        pass
+
+
+def start_rival():
+    """Otro escritorio que ya atiende la bandeja y las notificaciones."""
+    global rival
+    rival = dbus.bus.BusConnection(os.environ["DBUS_SESSION_BUS_ADDRESS"])
+    rival.set_exit_on_disconnect(False)
+    w = "org.kde.StatusNotifierWatcher"
+    OtherWatcher(rival, "/StatusNotifierWatcher", {w: {"RegisteredStatusNotifierItems": dbus.Array(["org.kde.StatusNotifierItem-1-1"], signature="s")}})
+    rival.request_name(w)
+    rival.request_name("org.freedesktop.Notifications")
+    start_tray("nombre")
+
+
+def start_weird():
+    """Mensajes válidos con tipos y valores que nadie espera."""
+    global weird, icon
+    weird = Player("raro", Metadata="no es un diccionario", Rate="x", Position=dbus.Array([], signature="s"), PlaybackStatus=dbus.Double("nan"))
+    icon = Tray(weird.bus, "/i", {SNI: {"IconPixmap": dbus.Array([dbus.Struct((dbus.Int32(-1), dbus.Int32(2**31 - 1), dbus.ByteArray(b"x")), signature="iiay")], signature="(iiay)"), "Menu": "no es una ruta", "ToolTip": dbus.Int32(3), "IconThemePath": "/proc", "IconName": "../../x", "Title": dbus.Byte(7)}})
+    call = lambda path, iface, m, sig, args: weird.bus.call_async(iface, path, iface, m, sig, args, None, lambda e: None)
+    for args in ("s", ("/i",)), ("i", (3,)), ("", ()), ("s", ("",)), ("s", ("//",)):
+        call("/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem", *args)
+    huge = dbus.Struct((dbus.Int32(2**31 - 1), dbus.Int32(2**31 - 1), dbus.Int32(-1), True, dbus.Int32(8), dbus.Int32(4), dbus.ByteArray(b"")), signature="iiibiiay")
+    call("/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify", "susssasa{sv}i", ("\u0001", dbus.UInt32(2**32 - 1), "", "ñ" * 9000, "", ["impar"], {"image-data": huge, "urgency": "alta", "resident": dbus.Int32(5)}, -9))
+    call("/org/freedesktop/Notifications", "org.freedesktop.Notifications", "CloseNotification", "s", ("x",))
+
+
 # ------------------------------------------------------------------ manejo desde la prueba
 class Fake(dbus.service.Object):
     @dbus.service.method("test.Fake", in_signature="s", out_signature="s")

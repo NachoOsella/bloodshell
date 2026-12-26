@@ -95,7 +95,23 @@ se ocupa su lugar cuando termine.
 programa y la cierra si no es `resident`. El motor no la vence solo: eso es de la config. Eventos
 `"added"(aviso)`, `"updated"(aviso)` cuando un programa la reemplaza, y `"closed"(id)`.
 
+## tray (StatusNotifierItem y dbusmenu)
+
+`tray.items`: `id`, `name`, `title`, `tooltip`, `icon`, `pixmap`, `status` (`Active`, `Passive`,
+`NeedsAttention`), `menu` (tiene) y `only_menu` (el clic tiene que abrir el menú). `icon` ya considera el
+de atención y la carpeta propia del programa; si solo mandó píxeles, es igual a `pixmap`.
+
+`activate(id, x, y)`, `secondary(id, x, y)`, `context_menu(id, x, y)`, `scroll(id, pasos)`, con pasos
+positivos hacia abajo.
+
+`open_menu(id)` pide el menú y lo deja en `tray.menus[id]`, al día hasta `close_menu(id)`. Es un árbol de
+`{ id, label, enabled, visible, separator, toggle, checked, icon, submenu, children }`, con `toggle`
+`""`, `"checkmark"` o `"radio"`. `menu_click(id, item)` elige. `open_submenu(id, item)` avisa que se abrió
+uno: hay programas que lo llenan recién ahí.
+
+Si ya hay otro `StatusNotifierWatcher` se usa su lista, y se ocupa su lugar cuando termine.
+
 ## Pruebas
 
 `tests/dbus.sh` levanta los dos buses y un programa falso por servicio, y prueba en los dos sentidos, con
-mensajes cortados y mal formados. `tests/dbus.sh battery power` corre solo esas.
+mensajes cortados y mal formados. `tests/dbus.sh media tray` corre solo esas.

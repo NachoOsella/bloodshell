@@ -795,6 +795,8 @@ end
 notifications = service("notifications", { "dismiss", "expire", "invoke" }, { available = false, list = {} })
 bluetooth = service("bluetooth", { "set_enabled", "scan", "connect", "disconnect", "pair", "forget" },
   { available = false, enabled = false, discovering = false, devices = {} })
+tray = service("tray", { "activate", "secondary", "context_menu", "scroll", "open_menu", "open_submenu", "menu_click", "close_menu" },
+  { items = {}, menus = {} })
 
 -- El tráfico se mide cada 2 segundos: es un servicio aparte para que solo corra si alguien lo muestra.
 local TRAFFIC = { down = 0, up = 0, down_history = {}, up_history = {}, gateway = "" }

@@ -41,14 +41,38 @@ pub fn from_hint(v: bs.dbus.Val) -> Option<Img> {
     .Some(shrink(Img { w: w.to_u32(), h: h.to_u32(), rgba: out }))
 }
 
+/// De una lista `a(iiay)` de íconos en ARGB, el más chico que tenga al menos 32 de lado, o el mayor.
+pub fn from_icons(v: bs.dbus.Val) -> Option<Img> {
+    let best: Option<Img> = .None
+    let side: u32 = 0
+    for one in v.items() {
+        if one.sig() != "(iiay)" { continue }
+        let f = one.items()
+        let w = f[0].id()
+        let h = f[1].id()
+        let data = f[2].bytes()
+        if w == 0 || h == 0 || w > 1024 || h > 1024 || data.len() < w.to_u64() * h.to_u64() * 4 { continue }
+        let better = if side < 32 { w > side } else { w >= 32 && w < side }
+        if !better { continue }
+        side = w
+        let out: Vec<u8> = Vec.with_capacity(data.len())
+        for k in 0..w.to_u64() * h.to_u64() {
+            out.push(data[k * 4 + 1])
+            out.push(data[k * 4 + 2])
+            out.push(data[k * 4 + 3])
+            out.push(data[k * 4])
+        }
+        best = .Some(Img { w, h, rgba: out })
+    }
+    best
+}
+
 test "una imagen con medidas mentirosas se descarta" {
-    let ok = bs.dbus.Val.Struct([int(1), int(2), int(4), bs.dbus.b(false), int(8), int(3), .Bytes([1, 2, 3, 0, 4, 5, 6])])
+    let ok = bs.dbus.Val.Struct([bs.dbus.i(1), bs.dbus.i(2), bs.dbus.i(4), bs.dbus.b(false), bs.dbus.i(8), bs.dbus.i(3), .Bytes([1, 2, 3, 0, 4, 5, 6])])
     let .Some(i) = from_hint(ok) else { fail std.NotFound {} }
     assert i.rgba == [1, 2, 3, 255, 4, 5, 6, 255]
-    for bad in [(int(1), int(9)), (int(-1), int(1)), (int(2147483647), int(2147483647)), (int(2), int(1))] {
-        let v = bs.dbus.Val.Struct([bad.0, bad.1, int(4), bs.dbus.b(false), int(8), int(3), .Bytes([1, 2, 3, 0, 4, 5, 6])])
+    for bad in [(bs.dbus.i(1), bs.dbus.i(9)), (bs.dbus.i(-1), bs.dbus.i(1)), (bs.dbus.i(2147483647), bs.dbus.i(2147483647)), (bs.dbus.i(2), bs.dbus.i(1))] {
+        let v = bs.dbus.Val.Struct([bad.0, bad.1, bs.dbus.i(4), bs.dbus.b(false), bs.dbus.i(8), bs.dbus.i(3), .Bytes([1, 2, 3, 0, 4, 5, 6])])
         assert from_hint(v) is .None
     }
 }
-
-priv fn int(v: i32) -> bs.dbus.Val { .Num { code: 'i', bits: if v >= 0 { v.to_u64() } else { 18446744073709551615 } } }
