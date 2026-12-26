@@ -119,8 +119,8 @@ That window is [about 70 lines of Lua](examples/drawing/init.lua), without image
 
 - **One process and one loop.** Nothing is polled at intervals when the system can notify it. Without changes there is
   no frame.
-- **Drawing is done on the CPU**, in shared memory. It does not load a video driver to show text. If you prefer the
-  graphics card, `--gpu` [draws the same with it](docs/getting-started.md#drawing-with-the-graphics-card).
+- **The default renderer uses the CPU** and shared memory. [GPU mode](docs/getting-started.md#drawing-with-the-graphics-card)
+  uses OpenGL ES and can paint narrow bars directly into buffers shared with the compositor.
 - **Only what changed is repainted.** A new number costs the rectangle of that number, not the whole bar.
 - **Animations run at the monitor's refresh rate**, and when they finish, nothing is left awake.
 
@@ -131,7 +131,7 @@ Each choice, with what was measured to make it, is in [decisions](docs/decisions
 | | |
 | --- | --- |
 | `bloodshell run [folder]` | Runs the config. Without a folder, `~/.config/bloodshell`. |
-| `bloodshell run --gpu [folder]` | The same, drawing with the graphics card (OpenGL ES 3) instead of the CPU. |
+| `bloodshell run --gpu [folder]` | Uses OpenGL ES 3 and, where supported, CPU painting into GPU buffers for thin bars. |
 | `bloodshell check [folder]` | Tests the config without opening windows. |
 | `bloodshell reload` | Reads it again. |
 | `bloodshell ipc call <group> <function>` | Calls a function of the config, for example from a shortcut. `ipc list` shows them all. |

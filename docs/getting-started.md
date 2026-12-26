@@ -86,8 +86,14 @@ From here, it's a good idea to copy something from `examples/` and change it, wi
 
 ## Drawing with the graphics card
 
-`bloodshell run --gpu` draws with OpenGL ES 3 instead of the CPU. The config does not change and the picture is the
-same. `bloodshell stats` says which of the two is in use.
+`bloodshell run --gpu` uses OpenGL ES 3. On supported systems the CPU paints small changes to narrow bars
+and copies the affected rectangles into GPU buffers that the compositor can sample directly. This reduces GPU
+work while keeping the same update rate. Each such window has a `direct:` line in `bloodshell stats`.
+Larger windows, graphs and canvases continue to use OpenGL ES.
+
+The direct path needs `gbm.h` at build time (provided by `mesa` on Arch, `libgbm-dev` on Debian), `libgbm.so.1`
+at runtime and a compositor accepting linear ARGB8888 dma-bufs. If any of those is missing, the bar uses
+OpenGL ES. No config changes are needed.
 
 The driver takes far more memory than bloodshell itself and adds to the startup, so it is off unless you ask for it. It
 is worth trying with large surfaces that move all the time on a 4K monitor. If there is no usable driver, or it stops

@@ -69,3 +69,17 @@ overlay {
   view = function() return image { paths.runtime .. "/picture.ppm", w = 800, h = 600 } end,
 }
 ipc.on("t", "photo", function(on) s.photo = on == "on" end)
+
+-- A non-aligned width exercises padded dma-buf strides. Several small updates
+-- reuse buffers before adding a graph switches the same layer to OpenGL.
+window {
+  name = "strip", width = 509, height = 35, anchor = { "bottom", "left" },
+  view = function()
+    return row { w_frac = 1, h_frac = 1, bg = "#282828ee", align = "center", gap = 7,
+      row { w = 28, h = 25, radius = 4, bg = s.step % 2 == 0 and "#ea6962" or "#a9b665" },
+      text { "Workspace " .. s.step },
+      s.step == 7 and graph { w = 180, h = 30, points = { 0.1, 0.7, 0.4 }, color = "#d3869b" },
+      spacer(), row { w = 12, h = 26, bg = s.step == 2 and "#ff0000" or "#ffffff" },
+    }
+  end,
+}
