@@ -99,12 +99,13 @@ typedef struct {
     struct ext_session_lock_surface_v1 *lock;
     int32_t pw, ph;
 } Surface;
-typedef struct { struct wl_buffer *buf; uint32_t *px; size_t len; int32_t w, h; int busy; } Buffer;
+typedef struct { struct wl_buffer *buf; uint32_t *px; size_t len; int32_t w, h; int busy; int fd; uint32_t stride; } Buffer;
 
 static struct wl_display *dpy;
 static struct wl_registry *registry;
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
+static uint32_t dmabuf_name;
 static struct wl_seat *seat;
 static struct wl_pointer *pointer;
 static struct wl_keyboard *keyboard;
@@ -395,6 +396,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
 #define IS(x) (strcmp(iface, x##_interface.name) == 0)
 #define BIND(x, max) wl_registry_bind(r, name, &x##_interface, least(v, max))
     if (IS(wl_compositor)) compositor = BIND(wl_compositor, 5);
+    else if (v >= 3 && !strcmp(iface, "zwp_linux_dmabuf_v1")) dmabuf_name = name;
     else if (IS(wl_shm)) shm = BIND(wl_shm, 1);
     else if (IS(zwlr_layer_shell_v1)) layer_shell = BIND(zwlr_layer_shell_v1, 4);
     else if (IS(xdg_wm_base)) { wm_base = BIND(xdg_wm_base, 3); xdg_wm_base_add_listener(wm_base, &wm_listener, NULL); }
@@ -429,6 +431,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     }
 }
 static void reg_remove(void *d, struct wl_registry *r, uint32_t name) {
+    if (name == dmabuf_name) dmabuf_name = 0;
     for (uint32_t i = 1; i < MAX_OUTPUTS; i++) if (outputs[i].out && outputs[i].name == name) {
         push(EV_OUTPUT_GONE, i);
         if (outputs[i].logical) zxdg_output_v1_destroy(outputs[i].logical);
@@ -825,12 +828,27 @@ uint32_t bs_buf_new(int32_t w, int32_t h) {
     }
     return 0;
 }
+uint32_t bs_buf_direct(int32_t w, int32_t h) {
+    for (uint32_t i = 1; i < MAX_BUFFERS; i++) if (!buffers[i].buf) {
+        Direct map;
+        struct wl_buffer *buf = bs_direct_new(registry, dmabuf_name, w, h, &map);
+        if (!buf) return 0;
+        buffers[i] = (Buffer){.buf = buf, .px = map.px, .len = map.len, .w = w, .h = h, .fd = map.fd, .stride = map.stride};
+        wl_buffer_add_listener(buf, &buffer_listener, (void *)(uintptr_t)i);
+        return i;
+    }
+    return 0;
+}
+int32_t bs_buf_sync(uint32_t id, int32_t end) {
+    return buffers[id].stride ? bs_direct_sync(buffers[id].fd, end) : -1;
+}
 int32_t bs_buf_busy(uint32_t id) { return buffers[id].busy; }
 void bs_buf_free(uint32_t id) {
     Buffer *b = &buffers[id];
     if (!b->buf) return;
     wl_buffer_destroy(b->buf);
     munmap(b->px, b->len);
+    if (b->stride) close(b->fd);
     memset(b, 0, sizeof *b);
 }
 // Copies a rectangle of Blood's canvas (same width as the buffer) into the shared buffer.
@@ -839,7 +857,8 @@ int32_t bs_buf_upload(uint32_t id, const uint32_t *src, size_t n, int32_t x, int
     if (!b->buf || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > b->w || y + h > b->h || n < (size_t)b->w * (size_t)b->h) return -1;
     for (int32_t r = y; r < y + h; r++) {
         size_t at = (size_t)r * (size_t)b->w + (size_t)x;
-        memcpy(b->px + at, src + at, (size_t)w * 4);
+        size_t dst = b->stride ? (size_t)r * b->stride + (size_t)x * 4 : at * 4;
+        memcpy((uint8_t *)b->px + dst, src + at, (size_t)w * 4);
     }
     return 0;
 }

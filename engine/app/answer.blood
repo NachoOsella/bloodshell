@@ -56,6 +56,9 @@ pub fn App.stats(mut a: App) -> str needs { bs.native.Wl, std.sys.Clock, std.sys
         let ms = "${(bs.convert.field_num(r, "ms", 0.0) * 10.0).to_i64().to_f64() / 10.0}"
         out.push("${pad(w.label(), -20)} ${pad("${w.stats.frames}", 9)} ${pad("${w.stats.pixels}", 9)} ${pad("${w.stats.layouts}", 8)} ${pad("${w.stats.empty}", 11)} ${pad(whole(r, "view"), 7)} ${pad(whole(r, "components"), 12)} ${pad(ms, 7)} ${pad("${w.bytes() / 1024}", 3)}\n")
     }
+    for w in a.windows {
+        if w.direct { out.push("direct: ${w.label()} (CPU paint, GPU dma-buf)\n") }
+    }
     let on = ""
     for s in a.hub.running() { on.push(" $s") }
     out.push("\nmemory: PSS ${smaps("Pss:")} KB, private ${smaps("Private_Dirty:")} KB, glyphs and lines ${a.fonts.bytes() / 1024} KB, images ${a.pictures.bytes() / 1024} KB, Lua ${a.rt.bytes() / 1024} KB\n")
