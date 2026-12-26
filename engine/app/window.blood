@@ -317,6 +317,11 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     if damage.len() == 0 && !other {
         w.stats.empty += 1
         if !moving { return }
+        let next = w.look.next_pixel(w.tree, scale, now_ms)
+        if next > now_ms + 16.0 && !w.closing && !w.sieve() {
+            w.resume_at = next
+            return
+        }
         w.still += 1
         if w.still > STILL && !w.closing {
             w.resume_at = now_ms + std.num.min(16.0 * (w.still - STILL).to_f64(), 100.0)

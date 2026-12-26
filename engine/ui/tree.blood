@@ -281,7 +281,7 @@ pub struct Ctx { pub scale: f32 }
 pub struct Box { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
 
 /// Cares about the pointer.
-priv fn Node.live(n: Node) -> bool {
+pub fn Node.live(n: Node) -> bool {
     n.on.any_pointer() || n.kind is .Input | .Scroll || n.cursor != 0 || n.hover_bg != 0 || n.hover_fg != 0
 }
 
