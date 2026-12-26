@@ -216,6 +216,9 @@ pub fn state_of(text: str) -> Vec<(str, lua.Value)> {
         docs.push(bs.value.parse(d))
     }
     if docs.len() < 3 { return [] }
+    // Los escritorios con una ventana en pantalla completa.
+    let filled: Vec<lua.Value> = []
+    for w in bs.value.items(docs[1]) { if bs.convert.field_true(w, "hasfullscreen") { filled.push(get(w, "id")) } }
     let monitors: Vec<lua.Value> = []
     let focused = ""
     let active = lua.Value.Nil
@@ -227,7 +230,7 @@ pub fn state_of(text: str) -> Vec<(str, lua.Value)> {
         }
         monitors.push(bs.value.obj([
             ("name", get(m, "name")), ("x", get(m, "x")), ("y", get(m, "y")), ("width", get(m, "width")), ("height", get(m, "height")),
-            ("scale", get(m, "scale")), ("workspace", ws), ("focused", get(m, "focused")), ("fullscreen", .Bool(false)),
+            ("scale", get(m, "scale")), ("workspace", ws.clone()), ("focused", get(m, "focused")), ("fullscreen", .Bool(filled.contains(ws))),
         ]))
     }
     let spaces: Vec<(f64, lua.Value)> = []
@@ -268,7 +271,7 @@ test "los eventos de Hyprland se parten bien aunque el título tenga comas" {
 }
 
 test "una respuesta por lotes se separa en documentos y arma el estado" {
-    let text = "[{\"name\":\"eDP-1\",\"x\":0,\"y\":0,\"width\":1920,\"height\":1200,\"scale\":1.25,\"focused\":true,\"activeWorkspace\":{\"id\":2,\"name\":\"2\"}}]\n\n\n[{\"id\":3,\"windows\":1},{\"id\":2,\"windows\":2}]\n\n\n{\"title\":\"a ] \\\" }\",\"class\":\"foot\"}"
+    let text = "[{\"name\":\"eDP-1\",\"x\":0,\"y\":0,\"width\":1920,\"height\":1200,\"scale\":1.25,\"focused\":true,\"activeWorkspace\":{\"id\":2,\"name\":\"2\"}}]\n\n\n[{\"id\":3,\"windows\":1},{\"id\":2,\"windows\":2,\"hasfullscreen\":true}]\n\n\n{\"title\":\"a ] \\\" }\",\"class\":\"foot\"}"
     assert documents(text).len() == 3
     let f = bs.value.obj(state_of(text))
     assert bs.convert.field_num(f, "active_workspace", 0.0) == 2.0
@@ -276,5 +279,6 @@ test "una respuesta por lotes se separa en documentos y arma el estado" {
     let nil = lua.Value.Nil
     assert bs.convert.field_text(bs.convert.field(f, "window") ?? nil, "class") == "foot"
     assert bs.convert.field_num(bs.value.items(bs.convert.field(f, "workspaces") ?? nil)[0], "id", 0.0) == 2.0
+    assert bs.convert.field_true(bs.value.items(bs.convert.field(f, "monitors") ?? nil)[0], "fullscreen")
     assert state_of("unknown request").len() == 0
 }
