@@ -90,7 +90,7 @@ pub fn Store.knows(t: Store, path: str, iface: str, name: str) -> bool {
 test "la copia local sigue las señales y tolera tipos equivocados" {
     let t = Store.new()
     t.merge("/a", "x", dict([("n", u(1)), ("t", s("hola"))]), true)
-    let m = Msg { kind: SIGNAL, path: "/a", iface: PROPS, member: "PropertiesChanged", body: [s("x"), dict([("n", u(2))]), .Array { sig: "s", items: [s("t")] }] }
+    let m = Msg { kind: SIGNAL, path: "/a", iface: PROPS, member: "PropertiesChanged", body: [s("x"), dict([("n", u(2))]), strings(["t"])] }
     assert t.signal(m) is .Some(_)
     assert t.get("/a", "x", "n").num() == 2.0 && !t.knows("/a", "x", "t")
     // Un servicio que manda cualquier cosa no rompe nada.

@@ -9,17 +9,18 @@ pub struct Desk {
     priv battery: bs.battery.Battery
     priv power: bs.power.Power
     priv media: bs.media.Media
+    priv notes: bs.notes.Notes
 }
 
 pub fn Desk.new() -> Desk {
     Desk {
         system: bs.dbus.Bus.new(.SystemBus), session: bs.dbus.Bus.new(.SessionBus), on: [],
-        battery: bs.battery.Battery.new(), power: bs.power.Power.new(), media: bs.media.Media.new(),
+        battery: bs.battery.Battery.new(), power: bs.power.Power.new(), media: bs.media.Media.new(), notes: bs.notes.Notes.new(),
     }
 }
 
 priv const SYSTEM: [str; 2] = ["battery", "power"]
-priv const SESSION: [str; 1] = ["media"]
+priv const SESSION: [str; 2] = ["media", "notifications"]
 
 priv fn on_system(name: str) -> bool {
     for x in SYSTEM { if x == name { return true } }
@@ -57,6 +58,7 @@ priv fn Desk.up(mut d: Desk, mut l: bs.poll.Loop, name: str) needs { bs.native.S
         "battery" => d.battery.up(mut d.system, mut l),
         "power" => d.power.up(mut d.system, mut l),
         "media" => d.media.up(mut d.session, mut l),
+        "notifications" => d.notes.up(mut d.session, mut l),
         _ => {},
     }
 }
@@ -66,6 +68,7 @@ priv fn Desk.down(mut d: Desk, mut l: bs.poll.Loop, name: str, mut news: bs.valu
         "battery" => d.battery.down(mut d.system, mut l),
         "power" => d.power.down(mut d.system, mut l),
         "media" => d.media.down(mut d.session, mut l),
+        "notifications" => d.notes.down(mut d.session, mut l, mut news),
         _ => {},
     }
 }
@@ -75,6 +78,7 @@ priv fn Desk.lost(mut d: Desk, name: str, mut news: bs.value.News) needs { bs.na
         "battery" => d.battery.reset(),
         "power" => d.power.reset(),
         "media" => d.media.reset(),
+        "notifications" => d.notes.lost(),
         _ => {},
     }
     d.publish(name, mut news)
@@ -84,6 +88,7 @@ priv fn Desk.publish(d: Desk, name: str, mut news: bs.value.News) needs { bs.nat
         "battery" => d.battery.publish(mut news),
         "power" => d.power.publish(mut news),
         "media" => d.media.publish(mut news),
+        "notifications" => d.notes.publish(mut news),
         _ => {},
     }
 }
@@ -124,6 +129,7 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
                 "battery" => d.battery.signal(mut d.system, mut l, g.msg, mut news),
                 "power" => d.power.signal(mut d.system, mut l, g.msg, mut news),
                 "media" => d.media.signal(mut d.session, mut l, g.msg, mut news),
+                "notifications" => d.notes.signal(g.msg, mut news),
                 _ => {},
             }
         }
@@ -131,8 +137,9 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
 }
 
 /// Otro programa nos pide algo.
-priv fn Desk.method(mut d: Desk, mut l: bs.poll.Loop, system: bool, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+priv fn Desk.method(mut d: Desk, mut l: bs.poll.Loop, system: bool, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     if m.member == "Ping" && m.iface == "org.freedesktop.DBus.Peer" { return if system { d.system.reply(mut l, m, []) } else { d.session.reply(mut l, m, []) } }
+    if !system && d.on.contains("notifications") && d.notes.method(mut d.session, mut l, m, mut news) { return }
     let why = "bloodshell no tiene ${m.iface}.${m.member} en ${m.path}"
     if system { d.system.refuse(mut l, m, UNKNOWN, why) } else { d.session.refuse(mut l, m, UNKNOWN, why) }
 }
@@ -142,6 +149,7 @@ pub fn Desk.call(mut d: Desk, mut l: bs.poll.Loop, service: str, method: str, ar
     match service {
         "power" => if method == "set_profile" { d.power.choose(mut d.system, mut l, bs.convert.text_at(args, 0)) },
         "media" => d.media.call(mut d.session, mut l, method, args, mut news),
+        "notifications" => d.notes.call(mut d.session, mut l, method, args, mut news),
         _ => {},
     }
 }

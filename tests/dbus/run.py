@@ -123,6 +123,44 @@ def test_media():
     field("se cierran", "media", "players", [])
 
 
+NOTIFY = ["--dest", "org.freedesktop.Notifications", "--object-path", "/org/freedesktop/Notifications", "--method", "org.freedesktop.Notifications."]
+
+
+def notes(method, *args, ok=True):
+    return sh("gdbus", "call", "--session", *NOTIFY[:-1], NOTIFY[-1] + method, "--", *args, ok=ok)
+
+
+def test_notifications():
+    field("tiene el nombre", "notifications", "available", True)
+    check("se presenta", lambda: sh("busctl", "--address", os.environ["DBUS_SESSION_BUS_ADDRESS"], "call", "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "GetServerInformation"), 'ssss "bloodshell" "bloodshell" "0.1" "1.2"')
+    check("se describe", lambda: "ActionInvoked" in sh("gdbus", "introspect", "--session", *NOTIFY[:4]), True)
+    log = open(f"{tmp}/señales", "w+")
+    monitor = subprocess.Popen(["gdbus", "monitor", "--session", "--dest", "org.freedesktop.Notifications"], stdout=log)
+    started.append(monitor)
+    time.sleep(0.3)
+    ipc("events")
+    pixels = "<(int32 2, int32 1, int32 8, true, int32 8, int32 4, [byte 1, 2, 3, 4, 5, 6, 7, 8])>"
+    check("primer aviso", lambda: notes("Notify", "app", "0", "mail", "Título", "<b>cuerpo</b>", "['default', 'Abrir', 'no', 'No']", "{'urgency': <byte 2>, 'image-data': " + pixels + ", 'desktop-entry': <'org.x'>}", "5000"), "(uint32 1,)")
+    note = get("notifications", "list")[0]
+    want = dict(id=1, app="app", icon="mail", desktop_entry="org.x", summary="Título", body="<b>cuerpo</b>", urgency=2, timeout=5000, actions=[{"id": "default", "label": "Abrir"}, {"id": "no", "label": "No"}], resident=False)
+    check("datos del aviso", lambda: {k: note[k] for k in want}, want)
+    check("imagen propia", lambda: note["image"], "mem:note-1-1")
+    check("reemplaza", lambda: notes("Notify", "app", "1", "", "Otro", "", "[]", "{'resident': <true>}", "-1"), "(uint32 1,)")
+    field("sigue siendo uno", "notifications", "list", lambda v: len(v) == 1 and v[0]["summary"] == "Otro" and v[0]["image"] == "")
+    check("eventos", lambda: ipc("events"), '[["notifications","added",1],["notifications","updated",1]]')
+    notes("Notify", "app", "0", "", "Dos", "", "['default', 'Abrir']", "{}", "0")
+    ipc("call", "notifications", "invoke", "#2", "default")
+    ipc("call", "notifications", "expire", "#1")
+    notes("Notify", "app", "0", "", "Tres", "", "[]", "{}", "0")
+    notes("CloseNotification", "3")
+    signals = lambda: [l.split("Notifications.", 1)[1] for l in open(log.name) if "Notifications.N" in l or "Notifications.A" in l]
+    check("avisa al programa", signals, ["ActionInvoked (uint32 2, 'default')\n", "NotificationClosed (uint32 2, uint32 2)\n", "NotificationClosed (uint32 1, uint32 1)\n", "NotificationClosed (uint32 3, uint32 3)\n"])
+    field("lista vacía", "notifications", "list", [])
+    check("rechaza lo que no existe", lambda: "UnknownMethod" in subprocess.run(["gdbus", "call", "--session", *NOTIFY[:-1], NOTIFY[-1] + "Nada"], capture_output=True, text=True).stderr, True)
+    r = subprocess.run(["busctl", "--address", os.environ["DBUS_SESSION_BUS_ADDRESS"], "call", "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify", "s", "x"], capture_output=True, text=True)
+    check("rechaza argumentos de otro tipo", lambda: r.returncode != 0 and "susssasa{sv}i" in r.stderr, True)
+
+
 def rubbish(path):
     """Un bus falso que saluda bien y después manda basura, mensajes cortados o se calla."""
     if os.path.exists(path):
@@ -173,7 +211,7 @@ def start_fakes():
     fakes.stdout.readline()
 
 
-TESTS = [test_battery, test_power, test_media, test_restart]
+TESTS = [test_battery, test_power, test_media, test_notifications, test_restart]
 
 try:
     os.environ["DBUS_SYSTEM_BUS_ADDRESS"], system_daemon = bus("system")

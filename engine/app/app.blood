@@ -120,6 +120,9 @@ pub fn App.dispatch(mut a: App, handler: u32, move args: Vec<lua.Value>) needs {
 priv fn App.deliver(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio } {
     if a.news.is_empty() { return }
     let news = std.mem.replace(mut a.news, bs.value.News.new())
+    for i in move news.images {
+        if move i.1 is .Some(px) { a.pictures.put(i.0, px.w, px.h, move px.rgba) } else { a.pictures.drop_raw(i.0) }
+    }
     for v in news.values { let _ = a.call("__set_service", [bs.value.s(v.0), bs.value.obj(v.1.clone())]) }
     for e in news.events { let _ = a.call("__event", e.1) }
     for c in news.calls { a.dispatch(c.0, c.1.clone()) }

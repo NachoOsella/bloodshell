@@ -67,9 +67,11 @@ pub struct News {
     pub events: Vec<(str, Vec<lua.Value>)>
     /// Llamadas a funciones de Lua por número.
     pub calls: Vec<(u32, Vec<lua.Value>)>
+    /// Píxeles que se guardan con un nombre "mem:..."; sin píxeles, el nombre se olvida.
+    pub images: Vec<(str, Option<bs.pixels.Img>)>
 }
-pub fn News.new() -> News { News { values: [], events: [], calls: [] } }
-pub fn News.is_empty(x: News) -> bool { x.values.len() == 0 && x.events.len() == 0 && x.calls.len() == 0 }
+pub fn News.new() -> News { News { values: [], events: [], calls: [], images: [] } }
+pub fn News.is_empty(x: News) -> bool { x.values.len() == 0 && x.events.len() == 0 && x.calls.len() == 0 && x.images.len() == 0 }
 
 /// Publica valores de un servicio. Lua solo vuelve a ejecutar lo que lea algo distinto.
 pub fn News.set(mut x: News, service: str, move fields: Vec<(str, lua.Value)>) {
@@ -81,6 +83,9 @@ pub fn News.emit(mut x: News, service: str, event: str, move args: Vec<lua.Value
     x.events.push((service.clone(), all))
 }
 pub fn News.call(mut x: News, handler: u32, move args: Vec<lua.Value>) { x.calls.push((handler, move args)) }
+
+pub fn News.image(mut x: News, name: str, move i: bs.pixels.Img) { x.images.push((name.clone(), .Some(move i))) }
+pub fn News.drop_image(mut x: News, name: str) { x.images.push((name.clone(), .None)) }
 
 /// Lee un texto JSON. Uno roto da `nil`: del otro lado hay programas ajenos.
 pub fn parse(text: str) -> lua.Value {

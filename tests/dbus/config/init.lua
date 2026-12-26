@@ -1,5 +1,5 @@
 -- Config de prueba: muestra por IPC lo que publica cada servicio.
-local names = { "battery", "power", "media" }
+local names = { "battery", "power", "media", "notifications" }
 local services = {}
 for _, n in ipairs(names) do services[n] = _G[n]; services[n].keep(n == "network" and "traffic" or nil) end
 

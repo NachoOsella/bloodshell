@@ -2,7 +2,7 @@ namespace bs.dbus.tests
 
 priv fn sample() -> bs.dbus.Msg {
     let icon: bs.dbus.Val = .Struct([.Num { code: 'i', bits: 18446744073709551614 }, bs.dbus.b(true), .Bytes([1, 2, 3])])
-    let nested: bs.dbus.Val = .Array { sig: "{ua{sv}}", items: [.Entry([bs.dbus.u(7), bs.dbus.dict([("a", .Num { code: 'd', bits: (-1.5f64).to_bits() }), ("b", .Array { sig: "s", items: [bs.dbus.s("x"), bs.dbus.s("ñandú")] })])])] }
+    let nested: bs.dbus.Val = .Array { sig: "{ua{sv}}", items: [.Entry([bs.dbus.u(7), bs.dbus.dict([("a", .Num { code: 'd', bits: (-1.5f64).to_bits() }), ("b", bs.dbus.strings(["x", "ñandú"]))])])] }
     bs.dbus.Msg {
         kind: bs.dbus.CALL, serial: 9, path: "/a/b", iface: "x.y", member: "Do", dest: "org.x", sender: ":1.2",
         body: [
@@ -67,7 +67,7 @@ test "largos mentirosos, firmas rotas y anidado sin fin se rechazan" {
     assert (try bs.dbus.parse(base)) is .Err(_)
 
     // Una lista que dice medir 4 GiB, y un texto con la longitud pasada.
-    let list = bs.dbus.encode(bs.dbus.Msg { kind: bs.dbus.SIGNAL, serial: 1, path: "/", iface: "a.b", member: "C", body: [.Array { sig: "s", items: [] }] }, false)
+    let list = bs.dbus.encode(bs.dbus.Msg { kind: bs.dbus.SIGNAL, serial: 1, path: "/", iface: "a.b", member: "C", body: [bs.dbus.strings([])] }, false)
     let end = list.len()
     for k in end - 4..end { list[k] = 0xff }
     assert (try bs.dbus.parse(list)) is .Err(_)

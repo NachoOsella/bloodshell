@@ -791,3 +791,5 @@ function methods_of.media.position(p)
   end
   return p.length > 0 and math.min(at, p.length) or at
 end
+
+notifications = service("notifications", { "dismiss", "expire", "invoke" }, { available = false, list = {} })

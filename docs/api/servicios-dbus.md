@@ -43,6 +43,29 @@ Campos `available`, `profile` y `profiles` (lista de nombres). `power.set_profil
 `set_loop(id, modo)`. `media.position(player)` da la posición de ahora; en una vista avanza cada segundo
 mientras suena. `playerctld` también aparece en la lista, repitiendo a otro.
 
+## notifications
+
+bloodshell es el servidor de `org.freedesktop.Notifications` mientras alguien use el servicio: conviene
+`notifications.keep()`. Si otro programa ya lo es, `available` queda en falso, no se le saca el nombre y
+se ocupa su lugar cuando termine.
+
+`notifications.list` va de la más nueva a la más vieja (300 como mucho):
+
+| Campo | Qué es |
+| --- | --- |
+| `id`, `app`, `desktop_entry`, `summary`, `category` | |
+| `body` | Con el marcado de la especificación (`<b>`, `<i>`, `<a>`, `<img>`), sin tocar |
+| `icon`, `image` | Nombre o ruta para `image { src = ... }`; `image` puede ser `"mem:..."` si llegaron los píxeles |
+| `urgency` | 0 baja, 1 normal, 2 crítica |
+| `actions` | Lista de `{ id, label }`; `"default"` es el clic en el aviso |
+| `timeout` | Lo que pidió el programa en ms: -1 lo decide la config, 0 no vence |
+| `time` | Cuándo llegó, en segundos desde 1970 |
+| `resident`, `transient` | No se cierra al usar una acción; no hay que guardarla |
+
+`dismiss(id)` la cierra porque la persona quiso, `expire(id)` porque venció, `invoke(id, acción)` avisa al
+programa y la cierra si no es `resident`. El motor no la vence solo: eso es de la config. Eventos
+`"added"(aviso)`, `"updated"(aviso)` cuando un programa la reemplaza, y `"closed"(id)`.
+
 ## Pruebas
 
 `tests/dbus.sh` levanta los dos buses y un programa falso por servicio, y prueba en los dos sentidos, con
