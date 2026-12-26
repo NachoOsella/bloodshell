@@ -114,7 +114,12 @@ static void device_param(void *data, int seq, uint32_t id, uint32_t index, uint3
                              SPA_PARAM_ROUTE_props, SPA_POD_OPT_Pod(&props)) < 0) return;
     if (port >= 0 && port < 32) set_level(&((Object *)data)->routes[port], parse_level(props));
 }
-static const struct pw_device_events device_events = {PW_VERSION_DEVICE_EVENTS, .param = device_param};
+// Cada cambio de una placa se pide acá: suscribirse, como con los nodos, solo trae el primer valor.
+static void device_info(void *data, const struct pw_device_info *info) {
+    if (!(info->change_mask & PW_DEVICE_CHANGE_MASK_PARAMS)) return;
+    pw_device_enum_params((struct pw_device *)((Object *)data)->proxy, 0, SPA_PARAM_Route, 0, UINT32_MAX, NULL);
+}
+static const struct pw_device_events device_events = {PW_VERSION_DEVICE_EVENTS, .info = device_info, .param = device_param};
 
 static int default_changed(void *data, uint32_t subject, const char *key, const char *type, const char *value) {
     if (subject != 0) return 0;
@@ -157,13 +162,12 @@ static void global(void *data, uint32_t id, uint32_t perms, const char *type, ui
     Object **end = &A.objects;
     while (*end) end = &(*end)->next;
     *end = o;
-    uint32_t want = node ? SPA_PARAM_Props : SPA_PARAM_Route;
     if (node) {
+        uint32_t want = SPA_PARAM_Props;
         p_pw_proxy_add_object_listener(o->proxy, &o->hook, &node_events, o);
         if (kind != KIND_VIDEO) pw_node_subscribe_params((struct pw_node *)o->proxy, &want, 1);
     } else {
         p_pw_proxy_add_object_listener(o->proxy, &o->hook, &device_events, o);
-        pw_device_subscribe_params((struct pw_device *)o->proxy, &want, 1);
     }
     A.dirty = 1;
 }

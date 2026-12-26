@@ -40,6 +40,7 @@ enum {
     EV_KEY_FOCUS,      // id=superficie, b=1 entra
     EV_REPEAT_INFO,    // a=por segundo, b=espera en ms
     EV_GRAB_CLEARED,
+    // Desde el 17 son de los servicios: están en wl.h.
 };
 
 typedef struct {
@@ -274,7 +275,11 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
             break;
         }
     }
-    else bs_capture_global(r, name, iface, v);
+    else {
+        bs_capture_global(r, name, iface, v);
+        bs_clipboard_global(r, name, iface, v);
+        bs_windows_global(r, name, iface, v);
+    }
 }
 static void reg_remove(void *d, struct wl_registry *r, uint32_t name) {
     for (uint32_t i = 1; i < MAX_OUTPUTS; i++) if (outputs[i].out && outputs[i].name == name) {
@@ -311,11 +316,17 @@ int32_t bs_wl_flush(void) { return wl_display_flush(dpy) < 0 && errno != EAGAIN 
 int32_t bs_wl_roundtrip(void) { return wl_display_roundtrip(dpy) < 0 ? -1 : 0; }
 void bs_wl_close(void) { if (dpy) wl_display_disconnect(dpy); dpy = NULL; }
 
+struct wl_display *bs_shared_display(void) { return dpy; }
+struct wl_seat *bs_shared_seat(void) { return seat; }
 struct wl_shm *bs_shared_shm(void) { return shm; }
 struct wl_output *bs_shared_output(int32_t id, int32_t *transform) {
     if (id <= 0 || id >= MAX_OUTPUTS) return NULL;
     *transform = outputs[id].transform;
     return outputs[id].out;
+}
+const char *bs_shared_output_name(struct wl_output *out) {
+    for (int i = 1; i < MAX_OUTPUTS; i++) if (outputs[i].out && outputs[i].out == out) return outputs[i].label;
+    return "";
 }
 void bs_shared_event(uint32_t kind, uint32_t id, int32_t a) { push(kind, id)->ev.a = a; }
 

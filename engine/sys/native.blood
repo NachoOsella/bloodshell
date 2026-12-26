@@ -31,7 +31,11 @@ pub const EV_KEY: u32 = 13
 pub const EV_KEY_FOCUS: u32 = 14
 pub const EV_REPEAT_INFO: u32 = 15
 pub const EV_GRAB_CLEARED: u32 = 16
+pub const EV_CLIPBOARD: u32 = 17
+pub const EV_CLIPBOARD_SEND: u32 = 18
+pub const EV_CLIPBOARD_LOST: u32 = 19
 pub const EV_CAPTURE: u32 = 20
+pub const EV_WINDOWS: u32 = 21
 
 @repr(C)
 @derive(Copy)
@@ -160,6 +164,17 @@ pub extern service Sys {
     fn net_drain(fd: i32) = "bs_net_drain";
     fn net_address(name: [u8], mut out: [u8]) -> i32 = "bs_net_address";
     fn setup() = "bs_process_setup";
+    // Ver `csrc/clipboard.c`.
+    fn clipboard_open() -> i32 = "bs_clipboard_open";
+    fn clipboard_close() -> i32 = "bs_clipboard_close";
+    fn clipboard_read() -> i32 = "bs_clipboard_read";
+    fn clipboard_own() -> i32 = "bs_clipboard_own";
+    // Ver `csrc/windows.c`.
+    fn windows_open() -> i32 = "bs_windows_open";
+    fn windows_close() = "bs_windows_close";
+    fn windows_get(i: i32, mut active: [i32]) -> u32 = "bs_windows_get";
+    fn windows_text(i: i32, which: i32, mut out: [u8]) -> i32 = "bs_windows_text";
+    fn windows_ask(id: u32, what: i32) = "bs_windows_ask";
     // Ver `csrc/audio.c`.
     fn audio_open() -> i32 = "bs_audio_open";
     fn audio_close() = "bs_audio_close";

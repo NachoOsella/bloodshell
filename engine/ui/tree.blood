@@ -668,8 +668,8 @@ priv fn Tree.arrange(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, x:
                 let (cx, cw) = cross(t.nodes[k].self_align ?? t.nodes[at].align, t.nodes[k].mw, t.nodes[k].now_w, iw, false)
                 let (cy, ch) = cross(t.nodes[k].v_align ?? t.nodes[at].align, t.nodes[k].mh, t.nodes[k].h, ih, true)
                 if t.nodes[k].now_frac >= 0.0 {
-                    cx = 0.0
                     cw = iw * limit(t.nodes[k].now_frac, 0.0, 1.0)
+                    cx = if (t.nodes[k].self_align ?? t.nodes[at].align) is .End { iw - cw } else { 0.0 }
                 }
                 if t.nodes[k].h_frac >= 0.0 {
                     ch = ih * limit(t.nodes[k].h_frac, 0.0, 1.0)

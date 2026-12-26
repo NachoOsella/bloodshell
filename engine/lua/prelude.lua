@@ -434,13 +434,13 @@ end)
 
 ---------------------------------------------------------------- ventanas
 
-local windows, monitors = {}, {}
+local declared, monitors = {}, {}
 local shown = {}
 
 local function declare(kind, spec)
   spec.kind = kind
-  spec.index = #windows + 1
-  windows[#windows + 1] = spec
+  spec.index = #declared + 1
+  declared[#declared + 1] = spec
   return spec
 end
 function window(spec) return declare("window", spec) end
@@ -517,7 +517,7 @@ local PLAIN = { string = true, number = true, boolean = true }
 -- Una instancia por ventana y monitor. `visible` puede ser una función: también se sigue.
 local function sync_windows()
   local want = {}
-  for _, spec in ipairs(windows) do
+  for _, spec in ipairs(declared) do
     for i, m in ipairs(monitors) do
       if spec.each == "monitor" or spec.monitor == m.name or not spec.monitor and i == 1 then want[spec.index .. "@" .. m.name] = { spec = spec, monitor = m } end
     end
@@ -846,9 +846,6 @@ function file.read(path, f)
   id = outside(function(text) release(id); f(text) end)
   effect { op = "file_read", path = path, handler = id }
 end
--- Portapapeles para los campos de texto.
-function __paste() exec({ "wl-paste", "-n" }, function(out, code) if code == 0 then effect { op = "insert", text = out } end end) end
-function __copy(text) spawn { cmd = { "wl-copy" }, input = text } end
 
 function file.write(path, text) effect { op = "file_write", path = path, text = text } end
 -- Llama a f(texto) ahora y cada vez que cambia. Devuelve algo con :stop().
@@ -995,3 +992,9 @@ network = group("network", { traffic = { down = 0, up = 0, down_history = {}, up
   { "set_enabled", "scan", "connect", "disconnect", "forget" },
   { available = false, enabled = false, wifi_connected = false, wired_connected = false, ssid = "", strength = 0, interface = "",
     address = "", networks = {}, busy = false, scanning = false, state = "" })
+clipboard = service("clipboard", { "copy", "read" }, { text = "" })
+-- Lo que usan los campos de texto.
+function __paste() clipboard.read(function(text) if text ~= "" then effect { op = "insert", text = text } end end) end
+function __copy(text) clipboard.copy(text) end
+
+windows = service("windows", { "focus", "close" }, { available = false, list = {} })

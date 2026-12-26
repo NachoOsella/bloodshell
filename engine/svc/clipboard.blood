@@ -1,0 +1,119 @@
+/// El portapapeles. Lo que se copia desde acá lo sirve este mismo proceso mientras nadie copie otra
+/// cosa, así que no hace falta ningún programa aparte y no importa que se cierre el menú.
+namespace bs.clipboard
+
+/// Lo más que se lee de un texto ajeno.
+priv const LIMIT: u64 = 1 << 20
+
+pub struct Clipboard {
+    /// Si alguien lee `clipboard.text`.
+    priv on: bool
+    priv text: str
+    priv input: bs.poll.Stream
+    /// Lo copiado acá, y quienes lo están pegando.
+    priv mine: str
+    priv readers: Vec<bs.poll.Stream>
+    /// Funciones de Lua que esperan el texto una sola vez.
+    priv asks: Vec<u32>
+}
+pub fn Clipboard.new() -> Clipboard { Clipboard { on: false, text: "", input: bs.poll.Stream.new(-1), mine: "", readers: [], asks: [] } }
+
+pub fn Clipboard.start(mut c: Clipboard, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    let was = c.on
+    c.on = true
+    if was { return c.publish(mut news) }
+    // Si ya se estaba mirando no va a llegar un aviso por lo que hay.
+    if bs.native.Sys.clipboard_open() > 0 { c.changed(mut l, true, mut news) }
+    c.publish(mut news)
+}
+
+pub fn Clipboard.stop(mut c: Clipboard, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    c.on = false
+    c.text = ""
+    c.rest(mut l)
+}
+
+/// Deja de mirar si ya nadie lo necesita.
+priv fn Clipboard.rest(mut c: Clipboard, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    if c.on || c.asks.len() > 0 { return }
+    shut(mut l, mut c.input)
+    let _ = bs.native.Sys.clipboard_close()
+}
+
+pub fn Clipboard.publish(c: Clipboard, mut news: bs.value.News) { news.set("clipboard", [("text", bs.value.s(c.text))]) }
+/// Al recargar la config, las funciones que esperaban ya no existen.
+pub fn Clipboard.orphan(mut c: Clipboard) { c.asks.clear() }
+
+priv fn shut(mut l: bs.poll.Loop, mut s: bs.poll.Stream) needs { bs.native.Sys, std.sys.Poll } {
+    if s.fd < 0 { return }
+    l.forget(s.fd)
+    bs.native.Sys.close(s.fd)
+    s.fd = -1
+    s.input.clear()
+}
+
+/// Alguien copió algo. `has_text` es falso si es una imagen o no quedó nada.
+pub fn Clipboard.changed(mut c: Clipboard, mut l: bs.poll.Loop, has_text: bool, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    if !c.on && c.asks.len() == 0 { return }
+    shut(mut l, mut c.input)
+    let fd = if has_text { bs.native.Sys.clipboard_read() } else { -1 }
+    if fd < 0 { return c.arrived("", mut l, mut news) }
+    c.input.fd = fd
+    l.watch(fd, .Clipboard, 0)
+}
+
+priv fn Clipboard.arrived(mut c: Clipboard, move text: str, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    for id in c.asks { news.call(id, [bs.value.s(text)]) }
+    c.asks.clear()
+    c.text = if c.on { text } else { "" }
+    if c.on { c.publish(mut news) }
+    c.rest(mut l)
+}
+
+/// Llama una vez a una función de Lua con lo que hay copiado.
+pub fn Clipboard.read(mut c: Clipboard, mut l: bs.poll.Loop, handler: u32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    c.asks.push(handler)
+    let state = bs.native.Sys.clipboard_open()
+    if state < 0 { return c.arrived("", mut l, mut news) }
+    // Con una lectura en curso alcanza con esperarla.
+    if state > 0 && c.input.fd < 0 { c.changed(mut l, true, mut news) }
+}
+
+pub fn Clipboard.offer(mut c: Clipboard, text: str, mut news: bs.value.News) needs { bs.native.Sys } {
+    if bs.native.Sys.clipboard_own() < 0 { return news.emit("clipboard", "error", [bs.value.s("el compositor no deja usar el portapapeles")]) }
+    c.mine = text.clone()
+}
+
+/// Un programa está pegando lo copiado acá: hay que escribirlo en `fd`.
+pub fn Clipboard.send(mut c: Clipboard, mut l: bs.poll.Loop, fd: i32) needs { bs.native.Sys, std.sys.Poll } {
+    let s = bs.poll.Stream.new(fd)
+    s.queue(c.mine)
+    if s.push() && s.pending() {
+        l.watch(fd, .Clipboard, 1)
+        l.want_write(fd, .Clipboard, 1, true)
+        c.readers.push(s)
+        return
+    }
+    bs.native.Sys.close(fd)
+}
+
+/// Otro programa copió algo.
+pub fn Clipboard.lost(mut c: Clipboard, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    c.mine = ""
+    c.rest(mut l)
+}
+
+pub fn Clipboard.ready(mut c: Clipboard, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    if w.id == 1 {
+        for s in mut c.readers { if s.fd == w.fd && !(s.push() && s.pending()) { shut(mut l, mut s) } }
+        c.readers.retain { s => s.fd >= 0 }
+        return
+    }
+    if w.fd != c.input.fd { return }
+    let more = c.input.fill()
+    if more && c.input.input.len() < LIMIT { return }
+    let all = std.num.min(c.input.input.len(), LIMIT)
+    let text = std.text.from_utf8_lossy(c.input.input.view_of()[0..all])
+    shut(mut l, mut c.input)
+    c.arrived(text, mut l, mut news)
+}

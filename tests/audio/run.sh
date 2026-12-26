@@ -61,11 +61,16 @@ if cc -std=gnu11 "$root/tests/audio/placa.c" "${flags[@]}" -o "$XDG_RUNTIME_DIR/
   sleep 0.5
   id=$(pw-cli ls Device | awk '/^\tid/{i=$2} /device.name = "placa"/{print i}' | tr -d ,)
   null_node parlantes "Parlantes" Audio/Sink "FL FR" "device.id=$id card.profile.device=0"
-  until_is "el volumen de una placa está en su salida" "sink|Parlantes|0.5|false|*" call node parlantes
+  sink=$(pw-cli ls Node | awk '/^\tid/{i=$2} /node.name = "parlantes"/{print i}' | tr -d ,)
+  sleep 0.5  # WirePlumber le pone su volumen inicial
+  wpctl set-volume "$sink" 0.6
+  until_is "el volumen de una placa está en su salida" "sink|Parlantes|0.6|false|*" call node parlantes
+  wpctl set-mute "$sink" 1
+  until_is "con su mudo" "sink|Parlantes|0.6|true|*" call node parlantes
   call call set_node_volume parlantes 0.8
-  until_is "y wpctl lo cambia ahí" "sink|Parlantes|0.8|false|*" call node parlantes
-  call call set_node_muted parlantes true
-  until_is "con su mudo" "sink|Parlantes|0.8|true|*" call node parlantes
+  call call set_node_muted parlantes false
+  until_is "y los pedidos van ahí" "Volume: 0.80" wpctl get-volume "$sink"
+  until_is "y vuelven" "sink|Parlantes|0.8|false|*" call node parlantes
   kill "$card"
 fi
 "$bs" stats | grep PSS

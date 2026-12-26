@@ -11,6 +11,8 @@ como biblioteca. Blood ve estas capas en `engine/sys/native.blood`.
 | `engine/csrc/net.c` | libc | Aviso del kernel cuando cambia una interfaz, una dirección o una ruta (`rtnetlink`) y la dirección IPv4 de una interfaz: `socket`, `bind` e `ioctl` con structs de C. Qué se publica se decide en Blood. |
 | `engine/csrc/capture.c` | libwayland-client | Copia un monitor con `ext-image-copy-capture` o `wlr-screencopy`. Va en C por los callbacks y porque escribir seis millones de píxeles a un archivo no pasa así por Blood. |
 | `engine/csrc/audio.c` | libpipewire | Su API son macros, tablas de callbacks y un formato binario propio (SPA). Guarda los nodos de audio y su volumen, y Blood los lee de a uno. Se abre con `dlopen` cuando la config lee `audio`: nadie más paga su memoria y el motor arranca sin PipeWire. Compilar pide sus cabeceras. |
+| `engine/csrc/clipboard.c` | libwayland-client | `wlr-data-control`: los mismos callbacks que `wl.c`. Pasa descriptores; Blood los lee y escribe sin bloquear. Se conecta al protocolo recién cuando alguien lee o copia. |
+| `engine/csrc/windows.c` | libwayland-client | `wlr-foreign-toplevel-management`, por lo mismo. Guarda título, programa, foco y monitores de cada ventana ajena mientras alguien lea `windows`. |
 | `engine/csrc/gen/` | wayland-scanner | Código generado de `protocols/*.xml` con `protocols/generate.sh`. |
 
 Reglas: ninguna función de C guarda punteros a memoria de Blood, los textos viajan con su largo, y

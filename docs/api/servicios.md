@@ -61,3 +61,22 @@ uno.
 El tema de íconos sale de `qt6ct`, `qt5ct`, `gtk-3.0` o `gtk-4.0`, el primero que nombre uno instalado,
 y si no, Adwaita. Cambiarlo se nota al recargar la config. Buscar un ícono que falta cuesta hasta
 2 ms con Papirus; las respuestas se guardan, hasta 512.
+
+## `clipboard`
+
+| | |
+| --- | --- |
+| `text` | El texto copiado, hasta 1 MB. Vacío si es una imagen. |
+| `copy(texto)` | Copia. Sigue disponible aunque se cierre el menú que lo pidió, mientras corra bloodshell. |
+| `read(f)` | Llama una vez a `f(texto)`, sin quedarse mirando los cambios. |
+
+## `windows`
+
+Las ventanas de los demás programas, en cualquier compositor con `wlr-foreign-toplevel-management`
+(Hyprland, Sway, niri y otros).
+
+| | |
+| --- | --- |
+| `available` | `false` si el compositor no lo ofrece. |
+| `list` | `{ id, title, app, active, monitors }`, en el orden en que se abrieron. `app` es la clase, y `monitors` una lista de nombres. |
+| `focus(id)`, `close(id)` | Le da el foco, o le pide que se cierre. |
