@@ -89,7 +89,7 @@ vecino apareció o se fue. `countdown = 4000` baja `w_frac` hasta 0 en ese tiemp
 puntero y al terminar llama a `on_expire`. Hover y animaciones no ejecutan Lua.
 
 Eventos: `on_click`, `on_right_click`, `on_middle_click`, `on_wheel(pasos)`, `on_hover(adentro)`,
-`on_drag(x, y, etapa)`, `on_change(texto)`, `on_submit(texto)`, `on_scroll(y)`.
+`on_drag(x, y, etapa)` (de 0 a 1 dentro del nodo; etapa es `start`, `move` o `end`), `on_move(x, y)`, `on_change(texto)`, `on_submit(texto)`, `on_scroll(y)`.
 
 ## Base
 
@@ -104,6 +104,7 @@ Eventos: `on_click`, `on_right_click`, `on_middle_click`, `on_wheel(pasos)`, `on
 | `env.HOME` | |
 | `json.decode(texto)` | |
 | `image_size(ruta)` | Ancho y alto de una imagen, o 0, 0. |
+| `capture(monitor, ruta, f(ok))` | Guarda en PPM lo que se ve en un monitor. |
 | `idle_inhibit(true)` | Mientras tanto la pantalla no se apaga. |
 | `time.format("%H:%M")`, `time.date()`, `time.now()`, `time.epoch(año, mes, día)` | En una vista se actualizan solas. |
 

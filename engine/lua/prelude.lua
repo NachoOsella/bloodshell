@@ -219,7 +219,7 @@ __effect, __service, __native = effect, service, true
 
 local EVENTS = {
   on_click = true, on_right_click = true, on_middle_click = true, on_wheel = true, on_hover = true,
-  on_expire = true, on_drag = true, on_change = true, on_submit = true, on_scroll = true,
+  on_expire = true, on_drag = true, on_move = true, on_change = true, on_submit = true, on_scroll = true,
 }
 
 -- El nodo es la misma tabla que escribió la config: copiarla costaba más que recorrerla. Blood
@@ -832,6 +832,9 @@ function exec(cmd, f)
   next_job = next_job + 1
 end
 
+-- capture("eDP-1", "/ruta.ppm", f(ok)): guarda lo que se ve en ese monitor.
+function capture(monitor, path, f) effect { op = "capture", monitor = monitor, path = path, id = __once(f) } end
+
 -- Mientras esté en true la pantalla no se apaga ni se bloquea sola.
 function idle_inhibit(on) effect { op = "idle_inhibit", on = on and true or false } end
 
@@ -878,6 +881,6 @@ end
 function time.now() return __time() end
 function time.epoch(year, month, day, hour, min) return __epoch(year, month, day or 1, hour or 0, min or 0) end
 
-hypr = service("hypr", { "dispatch", "query" }, { available = false, monitors = {}, workspaces = {}, window = {} })
+hypr = service("hypr", { "dispatch", "query" }, { available = false, monitors = {}, workspaces = {}, window = {}, urgent = {}, focused_monitor = "", active_workspace = 0 })
 
 json = { decode = function(text) return __json(text) end }

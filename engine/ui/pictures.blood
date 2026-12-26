@@ -58,8 +58,43 @@ priv fn svg_size(data: [u8]) -> (u32, u32) fails { svg.Error } {
     (vp.width.to_u32(), vp.height.to_u32())
 }
 priv fn raster_size(data: [u8]) -> (u32, u32) fails { image.Error } {
+    if ppm(data) is .Some((w, h, _)) { return (w, h) }
     let head = image.inspect(data, image.Caps.default())?
     (head.w, head.h)
+}
+
+/// Ancho, alto y dónde empiezan los píxeles de un PPM binario de 8 bits. Es lo que escribe `capture`.
+priv fn ppm(data: [u8]) -> Option<(u32, u32, u64)> {
+    if data.len() < 11 || data[0] != 'P' || data[1] != '6' { return .None }
+    let nums: [u32; 3] = [0, 0, 0]
+    let at: u64 = 2
+    for i in 0u64..3 {
+        while at < data.len() && (data[at] == ' ' || data[at] == '\n') { at += 1 }
+        while at < data.len() && data[at] >= '0' && data[at] <= '9' && nums[i] < 100000 {
+            nums[i] = nums[i] * 10 + (data[at] - '0').to_u32()
+            at += 1
+        }
+    }
+    at += 1
+    let need = nums[0].to_u64() * nums[1].to_u64() * 3
+    if nums[2] != 255 || need == 0 || at + need > data.len() { return .None }
+    .Some((nums[0], nums[1], at))
+}
+priv fn from_ppm(rgb: [u8], w: u32, h: u32) -> image.Image {
+    let n = w.to_u64() * h.to_u64()
+    let pixels = Vec.filled<u8>(n * 4, 255)
+    for i in 0..n {
+        pixels[i * 4] = rgb[i * 3]
+        pixels[i * 4 + 1] = rgb[i * 3 + 1]
+        pixels[i * 4 + 2] = rgb[i * 3 + 2]
+    }
+    image.Image { w, h, pixels }
+}
+test "un PPM cortado o mal escrito no se dibuja" {
+    let good = "P6\n2 1\n255\nabcdef"
+    assert ppm(good) == .Some((2, 1, 11))
+    assert ppm(good[0..16]) == .None
+    assert ppm("P6 9999999 1 255 a") == .None
 }
 
 /// Deja lista la imagen para dibujarla. Devuelve su clave, o 0 si no se pudo leer.
@@ -96,6 +131,7 @@ priv fn Pictures.decode(p: Pictures, src: str, w: i32, h: i32, cover: bool) -> i
     }
     let path = path_of(src)
     let data = std.sys.Fs.read(path)?
+    if ppm(data) is .Some((pw, ph, at)) { return from_ppm(data[at..data.len()], pw, ph) }
     if !is_svg(path) { return image.decode(data, image.Caps.default())? }
     // Un SVG se dibuja directo al tamaño pedido.
     let vp = svg.probe_svg_viewport(data, 0, 0)?

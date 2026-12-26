@@ -19,10 +19,12 @@
 #include "gen/idle-inhibit-unstable-v1.h"
 #include "gen/viewporter.h"
 #include "gen/wlr-layer-shell-unstable-v1.h"
+#include "gen/xdg-output-unstable-v1.h"
 #include "gen/xdg-shell.h"
+#include "wl.h"
 
 enum {
-    EV_OUTPUT = 1,     // id, a=ancho, b=alto, c=escala entera, texto=nombre
+    EV_OUTPUT = 1,     // id, a=ancho, b=alto (lógicos), c=escala entera, texto=nombre
     EV_OUTPUT_GONE,    // id
     EV_CONFIGURE,      // id=superficie, a=ancho, b=alto (lógicos)
     EV_CLOSED,         // id=superficie
@@ -66,7 +68,7 @@ static Slot *push(uint32_t kind, uint32_t id) {
 #define MAX_SURFACES 64
 #define MAX_BUFFERS 192
 
-typedef struct { struct wl_output *out; uint32_t name; int32_t w, h, scale; char label[64]; } Output;
+typedef struct { struct wl_output *out; struct zxdg_output_v1 *logical; int32_t lw, lh; uint32_t name; int32_t w, h, scale, transform; char label[64]; } Output;
 typedef struct {
     struct wl_surface *surf;
     struct zwlr_layer_surface_v1 *layer;
@@ -89,6 +91,7 @@ static struct wl_pointer *pointer;
 static struct wl_keyboard *keyboard;
 static struct zwlr_layer_shell_v1 *layer_shell;
 static struct xdg_wm_base *wm_base;
+static struct zxdg_output_manager_v1 *output_mgr;
 static struct wp_viewporter *viewporter;
 static struct wp_fractional_scale_manager_v1 *frac_mgr;
 static struct wp_cursor_shape_manager_v1 *cursor_mgr;
@@ -112,20 +115,32 @@ static uint32_t surface_id(struct wl_surface *s) {
 
 // --- monitores ---
 static void out_geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph,
-                         int32_t sp, const char *mk, const char *md, int32_t t) {}
+                         int32_t sp, const char *mk, const char *md, int32_t t) { ((Output *)d)->transform = t; }
 static void out_mode(void *d, struct wl_output *o, uint32_t flags, int32_t w, int32_t h, int32_t r) {
     if (flags & WL_OUTPUT_MODE_CURRENT) { ((Output *)d)->w = w; ((Output *)d)->h = h; }
 }
 static void out_done(void *d, struct wl_output *wo) {
     Output *o = d;
+    if (output_mgr && !o->lw) return;  // falta la medida lógica: llega con otro aviso
     Slot *s = push(EV_OUTPUT, (uint32_t)(o - outputs));
-    s->ev.a = o->w; s->ev.b = o->h; s->ev.c = o->scale;
+    s->ev.a = o->lw ? o->lw : o->w / o->scale; s->ev.b = o->lh ? o->lh : o->h / o->scale; s->ev.c = o->scale;
     memcpy(s->text, o->label, sizeof s->text);
 }
 static void out_scale(void *d, struct wl_output *o, int32_t f) { ((Output *)d)->scale = f; }
 static void out_name(void *d, struct wl_output *o, const char *n) { strncpy(((Output *)d)->label, n, 63); }
 static void out_desc(void *d, struct wl_output *o, const char *n) {}
 static const struct wl_output_listener output_listener = {out_geometry, out_mode, out_done, out_scale, out_name, out_desc};
+
+static void lo_position(void *d, struct zxdg_output_v1 *o, int32_t x, int32_t y) {}
+static void lo_size(void *d, struct zxdg_output_v1 *o, int32_t w, int32_t h) { ((Output *)d)->lw = w; ((Output *)d)->lh = h; }
+static void lo_done(void *d, struct zxdg_output_v1 *o) {}
+static void lo_name(void *d, struct zxdg_output_v1 *o, const char *n) {}
+static const struct zxdg_output_v1_listener logical_listener = {lo_position, lo_size, lo_done, lo_name, lo_name};
+static void watch_logical(Output *o) {
+    if (!output_mgr || !o->out || o->logical) return;
+    o->logical = zxdg_output_manager_v1_get_xdg_output(output_mgr, o->out);
+    zxdg_output_v1_add_listener(o->logical, &logical_listener, o);
+}
 
 // --- puntero ---
 static double scroll_x, scroll_y;
@@ -241,6 +256,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (IS(wl_shm)) shm = BIND(wl_shm, 1);
     else if (IS(zwlr_layer_shell_v1)) layer_shell = BIND(zwlr_layer_shell_v1, 4);
     else if (IS(xdg_wm_base)) { wm_base = BIND(xdg_wm_base, 3); xdg_wm_base_add_listener(wm_base, &wm_listener, NULL); }
+    else if (IS(zxdg_output_manager_v1) && v >= 3) { output_mgr = BIND(zxdg_output_manager_v1, 3); for (int i = 1; i < MAX_OUTPUTS; i++) watch_logical(&outputs[i]); }
     else if (IS(wp_viewporter)) viewporter = BIND(wp_viewporter, 1);
     else if (IS(wp_fractional_scale_manager_v1)) frac_mgr = BIND(wp_fractional_scale_manager_v1, 1);
     else if (IS(wp_cursor_shape_manager_v1)) cursor_mgr = BIND(wp_cursor_shape_manager_v1, 1);
@@ -254,15 +270,18 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
             outputs[i].name = name;
             outputs[i].out = BIND(wl_output, 4);
             wl_output_add_listener(outputs[i].out, &output_listener, &outputs[i]);
+            watch_logical(&outputs[i]);
             break;
         }
     }
+    else bs_capture_global(r, name, iface, v);
 }
 static void reg_remove(void *d, struct wl_registry *r, uint32_t name) {
     for (uint32_t i = 1; i < MAX_OUTPUTS; i++) if (outputs[i].out && outputs[i].name == name) {
         push(EV_OUTPUT_GONE, i);
+        if (outputs[i].logical) zxdg_output_v1_destroy(outputs[i].logical);
         wl_output_release(outputs[i].out);
-        outputs[i].out = NULL;
+        outputs[i].out = NULL; outputs[i].logical = NULL;
     }
 }
 static const struct wl_registry_listener registry_listener = {reg_global, reg_remove};
@@ -291,6 +310,14 @@ int32_t bs_wl_pump(void) {
 int32_t bs_wl_flush(void) { return wl_display_flush(dpy) < 0 && errno != EAGAIN ? -1 : 0; }
 int32_t bs_wl_roundtrip(void) { return wl_display_roundtrip(dpy) < 0 ? -1 : 0; }
 void bs_wl_close(void) { if (dpy) wl_display_disconnect(dpy); dpy = NULL; }
+
+struct wl_shm *bs_shared_shm(void) { return shm; }
+struct wl_output *bs_shared_output(int32_t id, int32_t *transform) {
+    if (id <= 0 || id >= MAX_OUTPUTS) return NULL;
+    *transform = outputs[id].transform;
+    return outputs[id].out;
+}
+void bs_shared_event(uint32_t kind, uint32_t id, int32_t a) { push(kind, id)->ev.a = a; }
 
 int32_t bs_wl_next(Event *out) {
     if (q_head == q_tail) return 0;
