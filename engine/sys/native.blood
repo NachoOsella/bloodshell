@@ -31,6 +31,9 @@ pub const EV_KEY: u32 = 13
 pub const EV_KEY_FOCUS: u32 = 14
 pub const EV_REPEAT_INFO: u32 = 15
 pub const EV_GRAB_CLEARED: u32 = 16
+pub const EV_CLIPBOARD: u32 = 17
+pub const EV_CLIPBOARD_SEND: u32 = 18
+pub const EV_CLIPBOARD_LOST: u32 = 19
 
 @repr(C)
 @derive(Copy)
@@ -155,6 +158,11 @@ pub extern service Sys {
     fn page_size() -> i32 = "bs_page_size";
     fn uid() -> i32 = "bs_uid";
     fn setup() = "bs_process_setup";
+    // Ver `csrc/clipboard.c`.
+    fn clipboard_open() -> i32 = "bs_clipboard_open";
+    fn clipboard_close() -> i32 = "bs_clipboard_close";
+    fn clipboard_read() -> i32 = "bs_clipboard_read";
+    fn clipboard_own() -> i32 = "bs_clipboard_own";
     // Ver `csrc/audio.c`.
     fn audio_open() -> i32 = "bs_audio_open";
     fn audio_close() = "bs_audio_close";

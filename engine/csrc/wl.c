@@ -20,6 +20,7 @@
 #include "gen/viewporter.h"
 #include "gen/wlr-layer-shell-unstable-v1.h"
 #include "gen/xdg-shell.h"
+#include "wl.h"
 
 enum {
     EV_OUTPUT = 1,     // id, a=ancho, b=alto, c=escala entera, texto=nombre
@@ -38,6 +39,7 @@ enum {
     EV_KEY_FOCUS,      // id=superficie, b=1 entra
     EV_REPEAT_INFO,    // a=por segundo, b=espera en ms
     EV_GRAB_CLEARED,
+    // Desde el 17 son de los servicios: están en wl.h.
 };
 
 typedef struct {
@@ -62,6 +64,11 @@ static Slot *push(uint32_t kind, uint32_t id) {
     return s;
 }
 
+void bs_notify(uint32_t kind, int32_t a) {
+    Slot *last = q_head != q_tail ? &queue[(q_tail - 1) % QUEUE] : NULL;
+    if (!last || last->ev.kind != kind || last->ev.a != a) push(kind, 0)->ev.a = a;
+}
+
 #define MAX_OUTPUTS 16
 #define MAX_SURFACES 64
 #define MAX_BUFFERS 192
@@ -80,11 +87,11 @@ typedef struct {
 } Surface;
 typedef struct { struct wl_buffer *buf; uint32_t *px; size_t len; int32_t w, h; int busy; } Buffer;
 
-static struct wl_display *dpy;
+struct wl_display *bs_dpy;
 static struct wl_registry *registry;
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
-static struct wl_seat *seat;
+struct wl_seat *bs_seat;
 static struct wl_pointer *pointer;
 static struct wl_keyboard *keyboard;
 static struct zwlr_layer_shell_v1 *layer_shell;
@@ -210,8 +217,8 @@ static const struct wl_keyboard_listener keyboard_listener = {k_keymap, k_enter,
 
 static int want_keyboard, has_keyboard;
 static void bind_keyboard(void) {
-    if (keyboard || !seat || !want_keyboard || !has_keyboard) return;
-    keyboard = wl_seat_get_keyboard(seat);
+    if (keyboard || !bs_seat || !want_keyboard || !has_keyboard) return;
+    keyboard = wl_seat_get_keyboard(bs_seat);
     wl_keyboard_add_listener(keyboard, &keyboard_listener, NULL);
 }
 static void seat_caps(void *d, struct wl_seat *s, uint32_t caps) {
@@ -233,6 +240,11 @@ static const struct wl_seat_listener seat_listener = {seat_caps, seat_name};
 static void wm_ping(void *d, struct xdg_wm_base *b, uint32_t serial) { xdg_wm_base_pong(b, serial); }
 static const struct xdg_wm_base_listener wm_listener = {wm_ping};
 
+// Protocolos opcionales que ofrece el compositor, para conectarse a ellos más tarde.
+static struct { char iface[64]; uint32_t name, version; } offers[4];
+static int offer_count;
+static const char *const optional[] = {"zwlr_data_control_manager_v1", "zwlr_foreign_toplevel_manager_v1"};
+
 static uint32_t least(uint32_t a, uint32_t b) { return a < b ? a : b; }
 static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t v) {
 #define IS(x) (strcmp(iface, x##_interface.name) == 0)
@@ -246,7 +258,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (IS(wp_cursor_shape_manager_v1)) cursor_mgr = BIND(wp_cursor_shape_manager_v1, 1);
     else if (IS(zwp_idle_inhibit_manager_v1)) inhibit_mgr = BIND(zwp_idle_inhibit_manager_v1, 1);
     else if (IS(hyprland_focus_grab_manager_v1)) grab_mgr = BIND(hyprland_focus_grab_manager_v1, 1);
-    else if (IS(wl_seat) && !seat) { seat = BIND(wl_seat, 8); wl_seat_add_listener(seat, &seat_listener, NULL); }
+    else if (IS(wl_seat) && !bs_seat) { bs_seat = BIND(wl_seat, 8); wl_seat_add_listener(bs_seat, &seat_listener, NULL); }
     else if (IS(wl_output)) {
         for (int i = 1; i < MAX_OUTPUTS; i++) if (!outputs[i].out) {
             memset(&outputs[i], 0, sizeof outputs[i]);
@@ -256,7 +268,22 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
             wl_output_add_listener(outputs[i].out, &output_listener, &outputs[i]);
             break;
         }
+    } else {
+        for (size_t i = 0; i < sizeof optional / sizeof *optional; i++) if (!strcmp(iface, optional[i]) && offer_count < 4) {
+            strncpy(offers[offer_count].iface, iface, 63);
+            offers[offer_count].name = name;
+            offers[offer_count++].version = v;
+        }
     }
+}
+void *bs_bind(const struct wl_interface *iface, uint32_t max) {
+    for (int i = 0; i < offer_count; i++)
+        if (!strcmp(offers[i].iface, iface->name)) return wl_registry_bind(registry, offers[i].name, iface, least(offers[i].version, max));
+    return NULL;
+}
+const char *bs_output_name(struct wl_output *out) {
+    for (int i = 1; i < MAX_OUTPUTS; i++) if (outputs[i].out && outputs[i].out == out) return outputs[i].label;
+    return "";
 }
 static void reg_remove(void *d, struct wl_registry *r, uint32_t name) {
     for (uint32_t i = 1; i < MAX_OUTPUTS; i++) if (outputs[i].out && outputs[i].name == name) {
@@ -269,28 +296,28 @@ static const struct wl_registry_listener registry_listener = {reg_global, reg_re
 
 // Conecta y deja los monitores en la cola. Devuelve el descriptor, o -1.
 int32_t bs_wl_connect(void) {
-    dpy = wl_display_connect(NULL);
-    if (!dpy) return -1;
-    registry = wl_display_get_registry(dpy);
+    bs_dpy = wl_display_connect(NULL);
+    if (!bs_dpy) return -1;
+    registry = wl_display_get_registry(bs_dpy);
     wl_registry_add_listener(registry, &registry_listener, NULL);
-    if (wl_display_roundtrip(dpy) < 0 || !compositor || !shm || !layer_shell) return -2;
-    return wl_display_get_fd(dpy);
+    if (wl_display_roundtrip(bs_dpy) < 0 || !compositor || !shm || !layer_shell) return -2;
+    return wl_display_get_fd(bs_dpy);
 }
 
 // Lee lo disponible sin bloquear y llena la cola. Devuelve -1 si se cortó la conexión.
 int32_t bs_wl_pump(void) {
-    while (wl_display_prepare_read(dpy) != 0)
-        if (wl_display_dispatch_pending(dpy) < 0) return -1;
-    if (wl_display_flush(dpy) < 0 && errno != EAGAIN) { wl_display_cancel_read(dpy); return -1; }
-    struct pollfd p = {.fd = wl_display_get_fd(dpy), .events = POLLIN};
-    if (poll(&p, 1, 0) > 0) { if (wl_display_read_events(dpy) < 0) return -1; }
-    else wl_display_cancel_read(dpy);
-    return wl_display_dispatch_pending(dpy) < 0 ? -1 : 0;
+    while (wl_display_prepare_read(bs_dpy) != 0)
+        if (wl_display_dispatch_pending(bs_dpy) < 0) return -1;
+    if (wl_display_flush(bs_dpy) < 0 && errno != EAGAIN) { wl_display_cancel_read(bs_dpy); return -1; }
+    struct pollfd p = {.fd = wl_display_get_fd(bs_dpy), .events = POLLIN};
+    if (poll(&p, 1, 0) > 0) { if (wl_display_read_events(bs_dpy) < 0) return -1; }
+    else wl_display_cancel_read(bs_dpy);
+    return wl_display_dispatch_pending(bs_dpy) < 0 ? -1 : 0;
 }
 
-int32_t bs_wl_flush(void) { return wl_display_flush(dpy) < 0 && errno != EAGAIN ? -1 : 0; }
-int32_t bs_wl_roundtrip(void) { return wl_display_roundtrip(dpy) < 0 ? -1 : 0; }
-void bs_wl_close(void) { if (dpy) wl_display_disconnect(dpy); dpy = NULL; }
+int32_t bs_wl_flush(void) { return wl_display_flush(bs_dpy) < 0 && errno != EAGAIN ? -1 : 0; }
+int32_t bs_wl_roundtrip(void) { return wl_display_roundtrip(bs_dpy) < 0 ? -1 : 0; }
+void bs_wl_close(void) { if (bs_dpy) wl_display_disconnect(bs_dpy); bs_dpy = NULL; }
 
 int32_t bs_wl_next(Event *out) {
     if (q_head == q_tail) return 0;
@@ -415,7 +442,7 @@ uint32_t bs_surf_popup(uint32_t parent, const PopupSpec *p) {
     xdg_positioner_destroy(q);
     xdg_popup_add_listener(s->popup, &popup_listener, (void *)(uintptr_t)id);
     zwlr_layer_surface_v1_get_popup(surfaces[parent].layer, s->popup);
-    if (p->grab && seat && input_serial) xdg_popup_grab(s->popup, seat, input_serial);
+    if (p->grab && bs_seat && input_serial) xdg_popup_grab(s->popup, bs_seat, input_serial);
     wl_surface_commit(s->surf);
     return id;
 }

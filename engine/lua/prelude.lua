@@ -842,9 +842,6 @@ function file.read(path, f)
   id = outside(function(text) release(id); f(text) end)
   effect { op = "file_read", path = path, handler = id }
 end
--- Portapapeles para los campos de texto.
-function __paste() exec({ "wl-paste", "-n" }, function(out, code) if code == 0 then effect { op = "insert", text = out } end end) end
-function __copy(text) spawn { cmd = { "wl-copy" }, input = text } end
 
 function file.write(path, text) effect { op = "file_write", path = path, text = text } end
 -- Llama a f(texto) ahora y cada vez que cambia. Devuelve algo con :stop().
@@ -962,3 +959,8 @@ do
     return index[name:lower()] or index[name:lower():gsub("%.desktop$", "")]
   end
 end
+
+clipboard = service("clipboard", { "copy", "read" }, { text = "" })
+-- Lo que usan los campos de texto.
+function __paste() clipboard.read(function(text) if text ~= "" then effect { op = "insert", text = text } end end) end
+function __copy(text) clipboard.copy(text) end
