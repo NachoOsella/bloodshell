@@ -396,4 +396,4 @@ for bus in (system, session):
 if __name__ == "__main__":
     print("listo", flush=True)
     GLib.MainLoop().run()
-sys.exit(0)
+    sys.exit(0)
