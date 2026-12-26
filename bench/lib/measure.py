@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""What bench/lib/full.py measures of a process and its children: CPU, memory, wakeups and the time until it shows."""
-import os, signal, subprocess, sys, time
+"""What bench/lib/full.py measures of a process and its children: CPU, graphics card, memory, wakeups and the time until it shows."""
+import os, signal, subprocess, sys, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PIXELWAIT = os.path.join(ROOT, "build/bench/pixelwait")
@@ -47,9 +47,87 @@ def reaped_ns(pids):
     return total
 
 
+def fdinfo(pid):
+    """What the kernel publishes of each descriptor of the card that the process has open."""
+    try:
+        fds = os.listdir(f"/proc/{pid}/fdinfo")
+    except OSError:
+        return
+    for fd in fds:
+        try:
+            info = dict(l.strip().split(":", 1) for l in open(f"/proc/{pid}/fdinfo/{fd}") if l.startswith("drm-") and ":" in l)
+        except OSError:  # it was closed in the meantime
+            continue
+        if "drm-client-id" in info:
+            yield info
+
+
+def clients(pids):
+    """The clients of the card, once each: a client can have several descriptors, also in several processes."""
+    return {(i.get("drm-pdev", "").strip(), i["drm-client-id"].strip()): i for p in pids for i in fdinfo(p)}
+
+
+def engines(info, prefix):
+    """The values of `drm-PREFIX-ENGINE`, by engine."""
+    return {k[len(prefix) + 5:]: int(v.split()[0]) for k, v in info.items() if k.startswith(f"drm-{prefix}-") and not k.startswith("drm-engine-capacity-")}
+
+
+# A client of our own for each card, that never draws. It tells whether this kernel publishes the time and, with xe,
+# it is the clock everything else is divided by.
+PROBES = [os.open(f"/dev/dri/{n}", os.O_RDWR) for n in sorted(os.listdir("/dev/dri") if os.path.isdir("/dev/dri") else []) if n.startswith("render") and os.access(f"/dev/dri/{n}", os.R_OK | os.W_OK)]
+
+
+def published():
+    return any(engines(i, "engine") or engines(i, "cycles") for i in fdinfo(os.getpid()))
+
+
+class Card:
+    """How long these processes keep each engine of the card busy, from here until `use`.
+
+    With i915 the kernel gives nanoseconds (drm-engine-*); with xe, cycles and how many there were (drm-cycles-* and
+    drm-total-cycles-*). With Vulkan, Quickshell has a client for each window, and a notification is born and dies in
+    between: that is why it also looks every quarter of a second. What a client used after the last look is lost."""
+
+    def __init__(self, pids):
+        self.pids, self.known, self.over = pids, published(), threading.Event()
+        self.first = self.last = {}
+        self.ns, self.clock = time.monotonic_ns(), self.clocks()
+        self.look()
+        self.first = dict(self.last)
+        self.eye = threading.Thread(target=self.watch, daemon=True)
+        self.eye.start()
+
+    def clocks(self):
+        return {i.get("drm-pdev", "").strip(): engines(i, "total-cycles") for i in fdinfo(os.getpid())}
+
+    def look(self):
+        self.now = {k: engines(i, "cycles") or engines(i, "engine") for k, i in clients(self.pids).items()}
+        self.known = self.known and all(self.now.values())
+        self.last = {**self.last, **self.now}
+
+    def watch(self):
+        while not self.over.wait(0.25):
+            self.look()
+
+    def use(self, pids):
+        """Percentage of the time, by engine, or None if the kernel does not say. `closed`: how many clients closed."""
+        self.over.set()
+        self.eye.join()
+        self.pids = pids
+        self.look()
+        ns, clock = time.monotonic_ns() - self.ns, self.clocks()
+        if not self.known:
+            return None
+        out = {"closed": len(self.last) - len(self.now)}
+        for key, busy in self.last.items():
+            for engine, v in busy.items():
+                there_were = clock.get(key[0], {}).get(engine, 0) - self.clock.get(key[0], {}).get(engine, 0) or ns
+                out[engine] = out.get(engine, 0) + 100 * (v - self.first.get(key, {}).get(engine, 0)) / there_were
+        return out
+
+
 def memory(pids):
     out = {"pss_kb": 0, "private_kb": 0}
-    gpu = {}
     for p in pids:
         try:
             for line in open(f"/proc/{p}/smaps_rollup"):
@@ -60,16 +138,8 @@ def memory(pids):
                     out["private_kb"] += int(v.split()[0])
         except OSError:
             pass
-        # GPU memory: the kernel reports it per client, and a client can have several descriptors.
-        try:
-            for fd in os.listdir(f"/proc/{p}/fdinfo"):
-                info = dict(l.split(":", 1) for l in open(f"/proc/{p}/fdinfo/{fd}") if l.startswith("drm-") and ":" in l)
-                if "drm-client-id" in info:
-                    gpu[info["drm-client-id"]] = sum(int(v.split()[0]) for k, v in info.items() if k.startswith("drm-resident-"))
-        except (OSError, ValueError):
-            pass
-    if gpu:
-        out["gpu_kb"] = sum(gpu.values())
+    if published():
+        out["gpu_kb"] = sum(sum(engines(i, "resident").values()) for i in clients(pids).values())
     return out
 
 

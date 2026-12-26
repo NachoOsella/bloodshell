@@ -6,12 +6,13 @@
   bench/run --dots ~/DotFiles-V4 --only life one part: startup, cold, life, monitors, reload, pixels or long
   bench/run --out FILE                      if the file exists, continues where it stopped
   bench/run --card                          the compositor draws with the graphics card instead of in software
-  bench/run --hyprland                      nested Hyprland instead of Sway (not tested yet)
+  bench/run --hyprland                      Hyprland instead of Sway; it always draws with the graphics card
 
-It does not touch the open session: each run has its own compositor, buses and fake data.
+It does not touch the open session: each run has its own compositor, buses and fake data. With --hyprland there is a
+window, empty and only one, from beginning to end: Hyprland does not start without one.
 While it runs, it is better not to use the machine. Afterwards, `bench/report.py FILE...` builds the tables.
 """
-import argparse, json, os, platform, subprocess, sys, tempfile, time
+import argparse, atexit, json, os, platform, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
@@ -53,7 +54,7 @@ def meta():
     cpu = next((l.split(":")[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), "?")
     gpu = [l for l in subprocess.run("lspci 2>/dev/null | grep -Ei 'vga|3d|display'", shell=True, capture_output=True, text=True).stdout.splitlines()]
     distro = next((l.split("=")[1].strip().strip('"') for l in open("/etc/os-release") if l.startswith("PRETTY_NAME")), "?")
-    return {"date": time.strftime("%Y-%m-%d %H:%M"), "cpu": cpu, "cores": os.cpu_count(), "gpu": gpu, "render": "graphics card" if o.card else "software",
+    return {"date": time.strftime("%Y-%m-%d %H:%M"), "cpu": cpu, "cores": os.cpu_count(), "gpu": gpu, "render": "graphics card" if o.card or o.hyprland else "software",
             "distro": distro, "kernel": platform.release(),
             "compositor": version("Hyprland", "--version") if o.hyprland else version(os.environ.get("SWAY_BIN", "sway"), "--version"),
             "quickshell": version("bench/lib/quickshell.sh", "--version"), "bloodshell": version("git", "rev-parse", "--short", "HEAD"),
@@ -77,6 +78,13 @@ def write(row):
 
 write({"meta": meta()})
 failed = 0
+if o.hyprland:
+    # The window of each Hyprland opens inside this other one, and not in the open session.
+    outside = subprocess.Popen(["bench/lib/session.sh", "1", "sh", "-c", 'echo "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; read -r _'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    atexit.register(outside.communicate)  # closes its input, and with that it ends
+    os.environ["BENCH_HOST"] = outside.stdout.readline().strip()
+    if not os.environ["BENCH_HOST"]:
+        sys.exit("could not start Hyprland: " + outside.stderr.read()[-300:])
 
 
 def session(scale, args, env={}, limit=900):
@@ -141,8 +149,8 @@ for i in range(runs):
 for name in names:
     if pending("reload", scale, name):
         collect(session(scale, world("reload", name, starts // 2)), ("reload", scale, name), scale=scale, name=name)
-# Here we watch how memory grows, not the CPU: two run at the same time, that share nothing.
-for pair in (["bloodshell", "quickshell-gl"], ["bloodshell-gpu", "quickshell-sw"]):
+# Here we watch how memory grows, not the CPU: two run at the same time, that share nothing. The last one is alone.
+for pair in (["bloodshell", "quickshell-gl"], ["bloodshell-gpu", "quickshell-sw"], ["quickshell-vk"]):
     now = [n for n in pair if n in names and pending("long", scale, n)]
     running = [session(scale, world("long", n, minutes), limit=int(minutes * 60 + 300)) for n in now]
     for n, proc in zip(now, running):

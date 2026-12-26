@@ -115,6 +115,7 @@ class Changes:
 def window(shell, seconds, do=lambda: None):
     """What the program and its children used while `seconds` went by."""
     pids, comp = m.tree(shell.proc.pid), [int(os.environ["BENCH_COMP_PID"])]
+    card, card_comp = m.Card(pids), m.Card(comp)
     c0, s0, w0, t0 = m.cpu_ns(pids), m.cpu_ns(comp), m.wakeups(pids), time.monotonic_ns()
     done0 = m.reaped_ns(pids)
     do()
@@ -125,6 +126,8 @@ def window(shell, seconds, do=lambda: None):
     # The parent accumulates the children that were born and died in between.
     cpu = m.cpu_ns(now) - c0 + m.reaped_ns(now) - done0
     out = {"cpu_pct": 100 * cpu / dt, "cpu_ms": cpu / 1e6, "compositor_pct": 100 * (m.cpu_ns(comp) - s0) / dt, "wakeups_s": (m.wakeups(now) - w0) * 1e9 / dt, "children": len(now) - 1}
+    # Of the card, apart from the CPU: the part of the compositor is what it spends putting the bar on the screen.
+    out["card"], out["compositor_card"] = card.use(now), card_comp.use(comp)
     out.update(m.memory(now))
     shell.alive()
     return out
@@ -409,8 +412,8 @@ def life(dots, name, idle, busy):
 
 
 def monitors(dots, name, idle, busy):
-    layout = json.loads(sp.run(["swaymsg", "-t", "get_outputs", "-r"], capture_output=True, text=True).stdout or "[]")
-    second = next((o["rect"] for o in layout if o["rect"]["x"] > 0), {"x": W, "y": 0, "width": 1920})
+    # From the fake Hyprland, that copies where the monitors really are.
+    second = next(o for o in json.loads(sp.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True, check=True).stdout) if o["x"] > 0)
     other = lambda: grab(f"{second['x']},{second['y']} {second['width']}x30")
     empty = other()
     s = Shell(name, dots)
