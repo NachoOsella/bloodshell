@@ -113,3 +113,7 @@ Batería, energía, red, Bluetooth, medios, notificaciones y bandeja: [servicios
 ## Servicios
 
 `system`, `audio` y los demás están en [su página](api/servicios.md).
+
+## Bloqueo de pantalla
+
+`lock_screen` y `session_lock`, experimentales y apagados por defecto: [leer antes de usarlos](api/bloqueo.md).

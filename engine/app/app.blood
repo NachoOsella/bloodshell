@@ -25,6 +25,7 @@ pub struct App {
     /// Archivos que mira la config: función de Lua y ruta.
     watched: Vec<(u32, str)>
     pub input: bs.app.Input
+    pub lock: bs.app.Lock
     /// Algo cambió después de dibujar: hay que dar otra vuelta sin dormir.
     pub again: bool
     /// Superficies que ahora tienen el teclado por un menú abierto.
@@ -181,7 +182,8 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
         }),
         "animate_stop" => a.tweens.retain { t => t.id != id },
         "timer_stop" => a.timers.retain { t => t.id != id },
-        "service" => a.hub.set(mut a.poll, bs.convert.field_text(e, "name"), bs.convert.field_true(e, "on"), mut a.news),
+        "lock" => a.lock_start(),
+        "service" => if bs.convert.field_text(e, "name") == "lock" { a.lock.publish(mut a.news) } else { a.hub.set(mut a.poll, bs.convert.field_text(e, "name"), bs.convert.field_true(e, "on"), mut a.news) },
         "call" => {
             let args = if bs.convert.field(e, "args") is .Some(v) { bs.value.items(v) } else { [] }
             a.hub.call(mut a.poll, bs.convert.field_text(e, "service"), bs.convert.field_text(e, "method"), args, mut a.news)
@@ -220,7 +222,11 @@ priv fn read_file(path: str) -> lua.Value needs { std.sys.Fs } {
 priv fn App.apply(mut a: App, turn: bs.runtime.Turn) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
     for e in turn.effects { a.effect(e) }
     for t in turn.trees {
-        for w in mut a.windows { if w.id == t.0 { w.set_root(t.1) } }
+        for w in mut a.windows {
+            if w.id != t.0 { continue }
+            w.plain = false
+            if w.typed.is_some() { w.set_root(opaque(t.1)) } else { w.set_root(t.1) }
+        }
     }
     for w in mut a.windows {
         if !turn.touched.contains(w.id) { continue }
@@ -251,6 +257,7 @@ priv fn App.reload(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Cloc
     if next.same(a.config) && a.last_error.len() == 0 { return }
     let known = bs.value.News.new()
     a.hub.snapshot(mut known)
+    a.lock.publish(mut known)
     let rt: bs.runtime.Runtime = start(next) catch { e => return a.report(e.message) }
     let turn: bs.runtime.Turn = try {
         let _ = rt.call("__monitors", [monitors(a.outputs)])?
@@ -313,6 +320,7 @@ priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, bs.nati
         },
         bs.native.EV_OUTPUT_GONE => {
             let id = ev.id
+            a.lock_unplug(id)
             a.outputs.retain { o => o.id != id }
             a.outputs_changed = true
         },
@@ -328,7 +336,8 @@ priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, bs.nati
         bs.native.EV_POINTER_MOVE => a.pointer_move(ev.x, ev.y),
         bs.native.EV_BUTTON => a.button(ev.a, ev.b != 0),
         bs.native.EV_SCROLL => a.wheel(ev.x, ev.y),
-        bs.native.EV_KEY => a.key(ev, event_text()),
+        bs.native.EV_KEY => if a.lock.on { a.lock_key(ev) } else { a.key(ev, event_text()) },
+        bs.native.EV_LOCK => a.lock_answer(ev.a != 0),
         bs.native.EV_KEY_FOCUS => {
             a.input.keys = if ev.b != 0 { ev.id } else { 0 }
             a.input.repeat = .None
@@ -421,6 +430,7 @@ priv fn App.wake(mut a: App, w: bs.poll.Wake) needs { bs.native.Wl, bs.native.Sy
         .Ipc => a.ipc.accept(mut a.poll),
         .IpcClient => if a.ipc.ready(mut a.poll, w.id) is .Some(r) { a.answer(r) },
         .Proc => a.procs.ready(mut a.poll, w.id, mut a.news),
+        .Lock => a.lock_heard(w.fd),
         .Files => for target in a.files.ready() {
             if target == 0 {
                 a.reload_at = .Some(std.sys.Clock.now() + RELOAD_WAIT)
@@ -453,7 +463,7 @@ pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, 
     let a = App {
         rt: bs.runtime.Runtime.new("monospace")?, config, poll, ipc, fonts: bs.text.Cache.new(), windows: [], outputs: [],
         pictures: bs.pictures.Pictures.new(), hub: bs.hub.Hub.new(), procs: bs.procs.Procs.new(), files: bs.files.Files.new(), news: bs.value.News.new(),
-        watched: [], input: bs.app.Input.new(), again: false, grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, gone: [],
+        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, gone: [],
     }
     // Una config rota al arrancar no cierra el programa: muestra el error y espera el arreglo.
     a.rt = start(a.config) catch { e => {
@@ -467,6 +477,7 @@ pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, 
         while bs.native.Wl.next(mut ev) != 0 { a.event(ev) }
         if a.outputs_changed {
             a.outputs_changed = false
+            a.lock_windows()
             let _ = a.call("__monitors", [monitors(a.outputs)])
         }
         if a.reload_at is .Some(at) && std.sys.Clock.now() >= at {

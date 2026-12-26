@@ -517,7 +517,9 @@ local function sync_windows()
   local want = {}
   for _, spec in ipairs(declared) do
     for i, m in ipairs(monitors) do
-      if spec.each == "monitor" or spec.monitor == m.name or not spec.monitor and i == 1 then want[spec.index .. "@" .. m.name] = { spec = spec, monitor = m } end
+      if spec.each == "monitor" or spec.monitor == m.name or not spec.monitor and i == 1 then
+        want[(spec.kind == "lock" and "!lock" or spec.index) .. "@" .. m.name] = { spec = spec, monitor = m }
+      end
     end
   end
   for id, w in pairs(shown) do
@@ -1003,3 +1005,23 @@ function __paste() clipboard.read(function(text) if text ~= "" then effect { op 
 function __copy(text) clipboard.copy(text) end
 
 windows = service("windows", { "focus", "close" }, { available = false, list = {} })
+
+---------------------------------------------------------------- bloqueo de pantalla
+
+lock = service("lock", nil, { active = false, locked = false, checking = false, prompt = "", error = "", info = "" })
+do
+  local lock, ready = lock, false
+  -- lock_screen { experimental = true, view = f(monitor) }: qué se ve con la sesión bloqueada. Abrir, cerrar
+  -- y desbloquear es de Blood: acá no hay con qué.
+  function lock_screen(spec)
+    if spec.experimental ~= true then error("lock_screen es experimental: para usarlo hay que poner experimental = true", 2) end
+    if type(spec.view) ~= "function" then error("a lock_screen le falta view", 2) end
+    if ready then error("ya hay un lock_screen", 2) end
+    ready = true
+    declare("lock", { each = "monitor", view = spec.view, visible = function() return lock.active end })
+  end
+  function session_lock()
+    if not ready then error("session_lock necesita un lock_screen", 2) end
+    effect { op = "lock" }
+  end
+end

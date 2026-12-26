@@ -122,7 +122,7 @@ pub fn App.button(mut a: App, button: i32, down: bool) needs { bs.native.Wl, std
             a.windows[i].look.pressed = id
             a.windows[i].look.pressed_button = button
             a.windows[i].dirty = true
-            if n.kind is .Input {
+            if n.kind is .Input && a.windows[i].typed.is_none() {
                 a.windows[i].edit.focus(n)
                 a.windows[i].edit.click(fx - n.pad_l)
             }
@@ -212,10 +212,10 @@ pub fn App.key(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.Wl,
     a.press(ev, text)
 }
 
-pub fn App.repeat_key(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+pub fn App.repeat_key(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     if a.input.repeat is .Some((ev, text)) && std.sys.Clock.now() >= a.input.repeat_at {
         a.input.repeat_at = std.sys.Clock.now() + 1_000_000_000 / std.num.max(a.input.rate, 1)
-        a.press(ev, text.clone())
+        if a.lock.on { a.lock_press(ev) } else { a.press(ev, text.clone()) }
     }
 }
 
@@ -260,6 +260,7 @@ priv fn App.press(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.
 
 /// Inserta texto pegado en el campo enfocado.
 pub fn App.insert(mut a: App, text: str) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    if a.lock.on { return }
     let .Some(i) = a.key_target() else { return }
     if !a.windows[i].edit.insert(text) { return }
     a.windows[i].dirty = true
@@ -286,7 +287,7 @@ pub fn App.closed_popup(mut a: App, surface: u32) needs { bs.native.Wl, std.sys.
 pub fn App.sync_grab(mut a: App) needs { bs.native.Wl } {
     let want: Vec<u32> = []
     for w in a.windows {
-        if !w.popup || w.closing || w.surface == 0 || !bs.convert.field_true(w.spec, "keyboard") { continue }
+        if a.lock.on || !w.popup || w.closing || w.surface == 0 || !bs.convert.field_true(w.spec, "keyboard") { continue }
         want.push(w.surface)
         for p in a.windows { if !p.popup && p.monitor == w.monitor && p.surface != 0 && bs.convert.field_text(p.spec, "name") == bs.convert.field_text(w.spec, "parent") { want.push(p.surface) } }
     }

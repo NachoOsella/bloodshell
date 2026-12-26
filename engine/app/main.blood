@@ -81,6 +81,12 @@ pub fn main() -> u8 {
                 std.sys.Stdio.eprintln(USAGE)
                 2
             },
+            // No es para la persona: lo lanza el bloqueo de pantalla y le habla por tuberías.
+            "verify-password" => {
+                let user = Vec.filled<u8>(256, 0)
+                let n = bs.native.Sys.user_name(bs.native.Sys.uid().to_u32(), mut user)
+                bs.native.Sys.auth_run(user.view_of()[0..n.to_u64()]).to_u8()
+            },
             "stats" | "inspect" | "reload" => ask([verb]),
             _ => {
                 std.sys.Stdio.eprintln(USAGE)

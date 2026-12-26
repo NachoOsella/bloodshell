@@ -36,6 +36,7 @@ pub const EV_CLIPBOARD_SEND: u32 = 18
 pub const EV_CLIPBOARD_LOST: u32 = 19
 pub const EV_CAPTURE: u32 = 20
 pub const EV_WINDOWS: u32 = 21
+pub const EV_LOCK: u32 = 22
 
 @repr(C)
 @derive(Copy)
@@ -116,6 +117,10 @@ pub extern service Wl {
     fn grab_add(id: u32) = "bs_grab_add";
     fn grab_commit() = "bs_grab_commit";
     fn grab_end() = "bs_grab_end";
+    fn lock() = "bs_lock";
+    /// Desbloquea la sesión. Lo llama solo `bs.app.App.lock_end`.
+    fn lock_end() = "bs_lock_end";
+    fn surf_lock(output: i32) -> u32 = "bs_surf_lock";
     fn capture(output: i32, path: [u8]) -> u32 = "bs_capture";
 }
 
@@ -167,6 +172,12 @@ pub extern service Sys {
     fn net_drain(fd: i32) = "bs_net_drain";
     fn net_address(name: [u8], mut out: [u8]) -> i32 = "bs_net_address";
     fn setup() = "bs_process_setup";
+    // Ver `csrc/auth.c`. Los `secret_` devuelven cuántas letras quedan.
+    fn secret_type() -> i32 = "bs_secret_type";
+    fn secret_erase(all: i32) -> i32 = "bs_secret_erase";
+    fn secret_send(fd: i32) -> i32 = "bs_secret_send";
+    fn auth_ready() -> i32 = "bs_auth_ready";
+    fn auth_run(user: [u8]) -> i32 = "bs_auth_run";
     // Ver `csrc/clipboard.c`.
     fn clipboard_open() -> i32 = "bs_clipboard_open";
     fn clipboard_close() -> i32 = "bs_clipboard_close";

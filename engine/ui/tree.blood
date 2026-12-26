@@ -336,6 +336,18 @@ pub fn Tree.leave(mut t: Tree) -> bool {
     any
 }
 
+/// En una ventana de bloqueo cualquier campo es el de la contraseña, y muestra `letters` puntos.
+pub fn Tree.mask(mut t: Tree, letters: u64) {
+    let dots = ""
+    for _i in 0..letters { dots.push(".") }
+    for n in mut t.nodes {
+        if !(n.kind is .Input) { continue }
+        n.password = true
+        n.text = dots.clone()
+        n.caret = letters.to_i32()
+    }
+}
+
 /// Escribe el árbol con sangría, para `bloodshell inspect`.
 pub fn Tree.dump(t: Tree, i: u32, depth: u64, mut out: str) {
     let n = t.nodes[i.to_u64()]

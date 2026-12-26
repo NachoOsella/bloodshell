@@ -20,10 +20,14 @@ pub struct Talk {
     priv out: bs.poll.Stream
     priv inp: i32
     pid: i32
+    /// El resultado es cómo terminó el proceso, no lo que escribió. A una tubería puede escribirle
+    /// cualquier programa de la persona por `/proc`; el código de salida no se puede inventar.
+    priv by_exit: bool
     /// Procesos que todavía no se recogieron, con su pidfd.
     priv kids: Vec<(i32, i32)>
 }
-pub fn Talk.new(owner: bs.poll.Owner) -> Talk { Talk { owner, out: bs.poll.Stream.new(-1), inp: -1, pid: 0, kids: [] } }
+pub fn Talk.new(owner: bs.poll.Owner) -> Talk { Talk { owner, out: bs.poll.Stream.new(-1), inp: -1, pid: 0, by_exit: false, kids: [] } }
+pub fn Talk.by_exit(owner: bs.poll.Owner) -> Talk { Talk { by_exit: true, ..Talk.new(owner) } }
 pub fn Talk.is_open(t: Talk) -> bool { t.out.fd >= 0 }
 
 /// Lanza un programa que habla por su entrada y su salida. `argv` separado por NUL.
@@ -31,6 +35,13 @@ pub fn Talk.spawn(mut t: Talk, mut l: bs.poll.Loop, argv: [u8]) -> bool needs { 
     t.close(mut l)
     let child = bs.native.Child {}
     if bs.native.Sys.spawn(argv, bs.native.WANT_IN | bs.native.WANT_OUT, mut child) < 0 { return false }
+    if child.pidfd < 0 {
+        // Sin pidfd (núcleos anteriores al 5.3) nadie avisaría que terminó.
+        let _ = bs.native.Sys.kill(child.pid, 9)
+        bs.native.Sys.close(child.stdin)
+        bs.native.Sys.close(child.stdout)
+        return false
+    }
     t.pid = child.pid
     t.out = bs.poll.Stream.new(child.stdout)
     t.inp = child.stdin
@@ -68,31 +79,55 @@ pub fn Talk.send(mut t: Talk, line: str) -> bool needs { bs.native.Sys } {
     bs.native.Sys.write_secret(t.inp, mut bytes) == len
 }
 
+/// Manda la contraseña del bloqueo de pantalla, que Blood nunca tiene.
+pub fn Talk.send_secret(mut t: Talk) -> bool needs { bs.native.Sys } { t.inp >= 0 && bs.native.Sys.secret_send(t.inp) == 0 }
+
+/// Recoge un proceso que terminó. Si era el de esta charla, devuelve con qué código.
+priv fn Talk.reap(mut t: Talk, mut l: bs.poll.Loop, fd: i32) -> Option<i32> needs { bs.native.Sys, std.sys.Poll } {
+    let current: Option<i32> = .None
+    let open = t.is_open()
+    for k in mut t.kids {
+        if k.1 != fd { continue }
+        let code = bs.native.Sys.reap(k.0)
+        if code < 0 { continue }
+        l.forget(fd)
+        bs.native.Sys.close(fd)
+        // Ese número ya puede ser de otro proceso: no hay que mandarle más señales.
+        if k.0 == t.pid {
+            t.pid = 0
+            if open { current = .Some(code) }
+        }
+        k.0 = 0
+    }
+    t.kids.retain { k => k.0 != 0 }
+    current
+}
+
 /// Atiende un aviso de epoll de este dueño.
 pub fn Talk.ready(mut t: Talk, mut l: bs.poll.Loop, fd: i32) -> Vec<Say> needs { bs.native.Sys, std.sys.Poll } {
     let said: Vec<Say> = []
+    let ended: Option<i32> = .None
     if fd != t.out.fd {
-        for k in mut t.kids {
-            if k.1 != fd || bs.native.Sys.reap(k.0) < 0 { continue }
-            l.forget(fd)
-            bs.native.Sys.close(fd)
-            k.0 = 0
-        }
-        t.kids.retain { k => k.0 != 0 }
-        return said
+        // Si dejó un proceso propio con la salida abierta, no va a llegar el cierre: termina acá.
+        ended = t.reap(mut l, fd)
+        if ended.is_none() { return said }
     }
-    let open = t.out.fill() && t.out.input.len() < MAX
+    let open = t.out.fill() && t.out.input.len() < MAX && ended.is_none()
     for line in t.out.lines() {
         let .Some(s) = parse(line) else { continue }
+        if t.by_exit && s is .Over(_) { continue }
         said.push(s)
         if said[said.len() - 1] is .Over(_) {
             t.close(mut l)
             return said
         }
     }
-    if !open {
+    if t.by_exit && ended.is_none() {
+        // Cerró la salida: falta que termine, y eso lo avisa su pidfd.
+        if !open { l.forget(t.out.fd) }
+    } else if !open {
         t.close(mut l)
-        said.push(.Over(false))
+        said.push(.Over(t.by_exit && ended == .Some(0)))
     }
     said
 }
