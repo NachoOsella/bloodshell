@@ -14,7 +14,7 @@ def energy():
 def cal():
     OPEN[-1] = "calendar"; click("bar", "calendar"); a = texts("calendar")[0]; click("calendar", "󰅂"); check("mes siguiente", lambda: texts("calendar")[0] != a); click("calendar", "󰅁"); check("vuelve", lambda: texts("calendar")[0] == a)
 def system():
-    OPEN[-1] = "control"; ipc("shell", "togglePopup", "system"); time.sleep(.4); check("procesos", lambda: "claude" in " ".join(texts("system")), 5); click("system", "Memory", nth=1); time.sleep(.3); shot("system")
+    OPEN[-1] = "control"; ipc("shell", "togglePopup", "system"); time.sleep(.4); check("procesos", lambda: sum(bool(re.fullmatch(r"\d+\.\d%", t)) for t in texts("system")) >= 5, 5); click("system", "Memory", nth=1); time.sleep(.3); shot("system")
 def media_():
     OPEN[-1] = "media"; click("bar", "media"); click("media", "󰐊"); check("play", lambda: "PlayPause" in fake("calls")); shot("media")
 def notif():
