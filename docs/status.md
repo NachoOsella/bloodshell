@@ -16,7 +16,7 @@
 
 Everything was tested in a container without a graphics card, with headless Sway and fake D-Bus programs. Not checked yet:
 
-- **Real Hyprland:** focus with `hyprland-focus-grab-v1`, the blur from `rules.lua`, and unplugging and plugging back in the HDMI monitor.
+- **Real Hyprland:** focus with `hyprland-focus-grab-v1`, the background blur (`blur`, already seen on a real niri, and the one from `rules.lua`), and unplugging and plugging back in the HDMI monitor.
 - **Real hardware:** the lid and battery, a Bluetooth headset, Wi-Fi with iwd, panel brightness and Spotify.
 - **Permissions and lock:** the polkit agent and the lock screen with Arch's PAM. The lock is off by default, and the config still uses hyprlock.
 - **Suspend and resume**, and a full day of use.
