@@ -1,0 +1,39 @@
+/// Las ventanas abiertas de los demás programas, en cualquier compositor con
+/// wlr-foreign-toplevel-management.
+namespace bs.toplevels
+
+pub fn start(mut news: bs.value.News) needs { bs.native.Sys } {
+    let ok = bs.native.Sys.windows_open() >= 0
+    news.set("windows", [("available", .Bool(ok)), ("list", list())])
+}
+
+/// Un título larguísimo se corta en 1 KB.
+priv fn text(i: i32, which: i32) -> str needs { bs.native.Sys } {
+    let buf: [u8; 1024] = [0u8; 1024]
+    let n = bs.native.Sys.windows_text(i, which, mut buf)
+    std.text.from_utf8_lossy(buf[0..n.to_u64()])
+}
+
+priv fn list() -> lua.Value needs { bs.native.Sys } {
+    let out: Vec<lua.Value> = []
+    let active: [i32; 1] = [0]
+    let i: i32 = 0
+    loop {
+        let id = bs.native.Sys.windows_get(i, mut active)
+        if id == 0 { break }
+        let monitors: Vec<lua.Value> = []
+        for k in 2..10 {
+            let name = text(i, k.to_i32())
+            if name.len() == 0 { break }
+            monitors.push(bs.value.s(name))
+        }
+        out.push(bs.value.obj([
+            ("id", .Num(id.to_f64())), ("title", bs.value.s(text(i, 0))), ("app", bs.value.s(text(i, 1))),
+            ("active", .Bool(active[0] != 0)), ("monitors", bs.value.list(monitors)),
+        ]))
+        i += 1
+    }
+    bs.value.list(out)
+}
+
+pub fn changed(mut news: bs.value.News) needs { bs.native.Sys } { news.set("windows", [("list", list())]) }

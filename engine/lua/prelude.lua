@@ -433,13 +433,13 @@ end)
 
 ---------------------------------------------------------------- ventanas
 
-local windows, monitors = {}, {}
+local declared, monitors = {}, {}
 local shown = {}
 
 local function declare(kind, spec)
   spec.kind = kind
-  spec.index = #windows + 1
-  windows[#windows + 1] = spec
+  spec.index = #declared + 1
+  declared[#declared + 1] = spec
   return spec
 end
 function window(spec) return declare("window", spec) end
@@ -516,7 +516,7 @@ local PLAIN = { string = true, number = true, boolean = true }
 -- Una instancia por ventana y monitor. `visible` puede ser una función: también se sigue.
 local function sync_windows()
   local want = {}
-  for _, spec in ipairs(windows) do
+  for _, spec in ipairs(declared) do
     for i, m in ipairs(monitors) do
       if spec.each == "monitor" or spec.monitor == m.name or not spec.monitor and i == 1 then want[spec.index .. "@" .. m.name] = { spec = spec, monitor = m } end
     end
@@ -967,3 +967,5 @@ clipboard = service("clipboard", { "copy", "read" }, { text = "" })
 -- Lo que usan los campos de texto.
 function __paste() clipboard.read(function(text) if text ~= "" then effect { op = "insert", text = text } end end) end
 function __copy(text) clipboard.copy(text) end
+
+windows = service("windows", { "focus", "close" }, { available = false, list = {} })

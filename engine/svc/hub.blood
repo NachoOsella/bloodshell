@@ -28,6 +28,7 @@ pub fn Hub.set(mut h: Hub, mut l: bs.poll.Loop, name: str, on: bool, mut news: b
         "audio" => if on { h.audio.start(mut l, mut news) } else { h.audio.stop(mut l) },
         "apps" => if on { h.apps.start(mut l, mut news) } else { h.apps.stop(mut l) },
         "clipboard" => if on { h.clipboard.start(mut l, mut news) } else { h.clipboard.stop(mut l) },
+        "windows" => if on { bs.toplevels.start(mut news) } else { bs.native.Sys.windows_close() },
         _ => if name.starts_with("system.") { h.system.set(mut l, name[7..name.len()].clone(), on, mut news) },
     }
 }
@@ -53,6 +54,7 @@ pub fn Hub.event(mut h: Hub, mut l: bs.poll.Loop, ev: bs.native.Event, mut news:
         bs.native.EV_CLIPBOARD => h.clipboard.changed(mut l, ev.a != 0, mut news),
         bs.native.EV_CLIPBOARD_SEND => h.clipboard.send(mut l, ev.a),
         bs.native.EV_CLIPBOARD_LOST => h.clipboard.lost(mut l),
+        bs.native.EV_WINDOWS => bs.toplevels.changed(mut news),
         _ => {},
     }
 }
@@ -70,6 +72,7 @@ pub fn Hub.call(mut h: Hub, mut l: bs.poll.Loop, service: str, method: str, args
             "read" => h.clipboard.read(mut l, bs.convert.num_at(args, 0).to_u32(), mut news),
             _ => {},
         },
+        "windows" => bs.native.Sys.windows_ask(bs.convert.num_at(args, 0).to_u32(), if method == "close" { 1 } else { 0 }),
         "system" => if method == "top_memory" { h.system.top_memory(mut l, bs.convert.num_at(args, 0).to_u32()) },
         _ => {},
     }
@@ -82,6 +85,7 @@ pub fn Hub.snapshot(mut h: Hub, mut news: bs.value.News) needs { bs.native.Sys, 
     h.system.snapshot(mut news)
     if h.on.contains("apps") { h.apps.publish(mut news) }
     if h.on.contains("clipboard") { h.clipboard.publish(mut news) }
+    if h.on.contains("windows") { bs.toplevels.start(mut news) }
     if h.on.contains("audio") { h.audio.publish(mut news) }
     if h.on.contains("brightness") { h.brightness.publish(mut news) }
     if h.on.contains("minute") || h.on.contains("second") { h.clock.publish(mut news) }
