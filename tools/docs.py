@@ -111,11 +111,12 @@ for path in (root / "engine/svc").glob("*.blood"):
 real["audio"] |= {"sink", "source"}
 real["hypr"] |= {"submap"}
 real["polkit"] |= {"request"}
+real["greetd"] = {"available"} | set(re.findall(r"(\w+) =", re.search(r"local now = state \{ (stage = .*?) \}", lua)[1])) | set(re.findall(r"^  function greetd\.(\w+)", lua, re.M))
 found = {}
-for page in ("system", "sound", "network", "programs", "compositor", "permissions", "lock"):
+for page in ("system", "sound", "network", "programs", "compositor", "permissions", "lock", "greeter"):
     for name, text in sections(page).items():
         # The single-service pages also have text sections.
-        if page not in ("permissions", "lock") or name in real:
+        if page not in ("permissions", "lock", "greeter") or name in real:
             found[name] = text
 compare("services", set(found), set(real))
 for name in set(found) & set(real):

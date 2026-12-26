@@ -1008,7 +1008,7 @@ end
 function socket(spec)
   local self, me = connection(next_socket, spec)
   next_socket = next_socket + 1
-  effect { op = "socket", id = me.id, path = spec.path, handler = me.handler }
+  effect { op = "socket", id = me.id, path = spec.path, handler = me.handler, framed = spec.framed }
   return self
 end
 
@@ -1024,6 +1024,85 @@ function socket_server(spec)
   end)
   effect { op = "socket_server", id = id, path = spec.path, handler = handler }
   return { stop = function() release(handler); effect { op = "socket_close", id = id } end }
+end
+
+-- greetd: the login screen. It answers in order, so `asked` has what each answer that is missing is about.
+do
+  local link, asked = nil, {}
+  local now = state { stage = "idle", user = "", prompt = "", secret = false, busy = false, info = "", error = "" }
+  local function set(values) for k, v in pairs(values) do now[k] = v end end
+  local function ask(kind, text)
+    asked[#asked + 1] = kind
+    now.busy = true
+    link:write(text)
+  end
+  local function drop()
+    ask("cancel_session", '{"type":"cancel_session"}')
+    set { stage = "idle", prompt = "", secret = false }
+  end
+  -- `stale`: it was about a login that was already canceled.
+  local function heard(text)
+    local m, kind, stale = json.decode(text) or {}, table.remove(asked, 1), false
+    if kind == "cancel_session" then
+      now.busy = #asked > 0
+      return
+    end
+    for _, k in ipairs(asked) do stale = stale or k == "cancel_session" end
+    if stale or not kind then return end
+    now.busy = #asked > 0
+    if m.type == "auth_message" then
+      local type, text = m.auth_message_type, m.auth_message or ""
+      if type == "info" or type == "error" then
+        now[type] = text
+        return ask("answer", '{"type":"post_auth_message_response"}')
+      end
+      set { stage = "asking", prompt = text, secret = type == "secret" }
+    elseif m.type == "success" then
+      if kind == "start_session" then
+        set { stage = "started" }
+        return quit()
+      end
+      set { stage = "ready", prompt = "", secret = false }
+    else
+      drop()
+      now.error = m.error_type == "auth_error" and "Wrong user or password" or m.description or "greetd did not answer"
+    end
+  end
+  local function connect()
+    if link then return true end
+    if not greetd.available then
+      now.error = "greetd is not running this"
+      return false
+    end
+    link = socket { path = env.GREETD_SOCK, framed = true, on_line = heard, on_close = function()
+      link, asked = nil, {}
+      set { stage = "idle", prompt = "", secret = false, busy = false, error = "greetd closed the connection" }
+    end }
+    return true
+  end
+  greetd = setmetatable({}, { __index = function(_, k)
+    if k == "available" then return env.GREETD_SOCK ~= nil end
+    return now[k]
+  end })
+  function greetd.login(user)
+    if not connect() then return end
+    if now.stage ~= "idle" or #asked > 0 then drop() end
+    set { user = user, info = "", error = "" }
+    ask("create_session", json.encode { type = "create_session", username = user })
+  end
+  function greetd.respond(text)
+    if now.stage ~= "asking" or now.busy then return end
+    set { info = "", error = "" }
+    ask("answer", json.encode { type = "post_auth_message_response", response = text })
+  end
+  function greetd.cancel() if link and (now.stage ~= "idle" or now.busy) then drop() end end
+  function greetd.launch(cmd, vars)
+    if now.stage ~= "ready" or now.busy then return end
+    local list = {}
+    for k, v in pairs(vars or {}) do list[#list + 1] = k .. "=" .. v end
+    if type(cmd) == "string" then cmd = { "/bin/sh", "-c", cmd } end
+    ask("start_session", ('{"type":"start_session","cmd":%s,"env":%s}'):format(json.encode(cmd), #list > 0 and json.encode(list) or "[]"))
+  end
 end
 
 -- idle { after = 300, run = f(idle) }: `run` hears when nobody has touched anything for that many seconds, and

@@ -233,7 +233,7 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
             let bytes = if bs.convert.field(e, "text") is .Some(v) { bs.convert.bytes(v).to_vec() } else { [] }
             if !write_file(path, bytes, bs.convert.field_true(e, "whole")) { a.report("could not write $path") }
         },
-        "socket" => a.sockets.open(mut a.poll, id, path, handler, mut a.news),
+        "socket" => a.sockets.open(mut a.poll, id, path, handler, bs.convert.field_true(e, "framed"), mut a.news),
         "socket_server" => if !a.sockets.serve(mut a.poll, id, path, handler) { log("could not serve $path: another program does, or it cannot be created") },
         "socket_adopt" => a.sockets.adopt(mut a.poll, id, handler),
         "socket_write" => if bs.convert.field(e, "bytes") is .Some(v) { a.sockets.write(mut a.poll, id, bs.convert.bytes(v)) },

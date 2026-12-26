@@ -26,7 +26,7 @@ until_is() {
 }
 finish() {
   [[ -s $XDG_RUNTIME_DIR/bs.log ]] && sed 's/^/log   /' "$XDG_RUNTIME_DIR/bs.log"
-  kill "$pid"
+  kill "$pid" 2> /dev/null
   exit "$((fails > 0))"
 }
 # pixel X Y: the color of a point on the first monitor, in pixels.

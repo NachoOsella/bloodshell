@@ -1,7 +1,7 @@
-/// Unix sockets the config opens or serves, by lines.
+/// Unix sockets the config opens or serves, by lines, and greetd's, by messages with their length.
 namespace bs.sockets
 
-priv struct Link { id: u32, handler: u32, stream: bs.poll.Stream, watching_write: bool }
+priv struct Link { id: u32, handler: u32, stream: bs.poll.Stream, watching_write: bool, framed: bool }
 @derive(Copy)
 priv struct Door { id: u32, handler: u32, fd: i32 }
 pub struct Sockets { priv links: Vec<Link>, priv doors: Vec<Door>, priv next: u32 }
@@ -13,10 +13,10 @@ priv const MAX_WAITING: u64 = 16_777_216
 
 pub fn Sockets.new() -> Sockets { Sockets { links: [], doors: [], next: ARRIVED } }
 
-pub fn Sockets.open(mut s: Sockets, mut l: bs.poll.Loop, id: u32, path: str, handler: u32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+pub fn Sockets.open(mut s: Sockets, mut l: bs.poll.Loop, id: u32, path: str, handler: u32, framed: bool, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
     let fd = bs.native.Sys.unix_connect(path)
     if fd < 0 { return news.call(handler, [bs.value.s("close")]) }
-    s.links.push(Link { id, handler, stream: bs.poll.Stream.new(fd), watching_write: false })
+    s.links.push(Link { id, handler, stream: bs.poll.Stream.new(fd), watching_write: false, framed })
     l.watch(fd, .Socket, id)
     news.call(handler, [bs.value.s("open")])
 }
@@ -37,7 +37,7 @@ pub fn Sockets.accept(mut s: Sockets, id: u32, mut news: bs.value.News) needs { 
         let fd = bs.native.Sys.accept(d.fd)
         if fd < 0 { return }
         s.next += 1
-        s.links.push(Link { id: s.next, handler: 0, stream: bs.poll.Stream.new(fd), watching_write: false })
+        s.links.push(Link { id: s.next, handler: 0, stream: bs.poll.Stream.new(fd), watching_write: false, framed: false })
         news.call(d.handler, [.Num(s.next.to_f64())])
     }
 }
@@ -53,7 +53,7 @@ pub fn Sockets.ready(mut s: Sockets, mut l: bs.poll.Loop, id: u32, mut news: bs.
     for k in mut s.links {
         if k.id != id { continue }
         let open = k.stream.fill()
-        for line in k.stream.lines() { news.call(k.handler, [bs.value.s("line"), bs.value.s(line)]) }
+        for line in if k.framed { k.stream.framed() } else { k.stream.lines() } { news.call(k.handler, [bs.value.s("line"), bs.value.s(line)]) }
         if k.push(mut l) && open && k.stream.input.len() <= MAX_WAITING { continue }
         // It is closed when Lua finishes with it: whoever only stopped talking still gets the last answers.
         l.forget(k.stream.fd)
@@ -74,7 +74,7 @@ priv fn Link.push(mut k: Link, mut l: bs.poll.Loop) -> bool needs { bs.native.Sy
 pub fn Sockets.write(mut s: Sockets, mut l: bs.poll.Loop, id: u32, bytes: [u8]) needs { bs.native.Sys, std.sys.Poll } {
     for k in mut s.links {
         if k.id != id { continue }
-        k.stream.queue(bytes)
+        if k.framed { k.stream.queue_framed(bytes) } else { k.stream.queue(bytes) }
         let _ = k.push(mut l)
     }
 }

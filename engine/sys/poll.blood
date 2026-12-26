@@ -131,3 +131,35 @@ pub fn Stream.lines(mut s: Stream) -> Vec<str> {
     s.input.drop_front(from)
     out
 }
+
+/// Takes out all the complete messages, when each one says its length first, in 4 bytes.
+pub fn Stream.framed(mut s: Stream) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    while s.input.len() - from >= 4 {
+        let n: u64 = 0
+        for i in 0..4 { n |= s.input[from + i].to_u64() << (8 * i) }
+        if s.input.len() - from - 4 < n { break }
+        out.push(std.text.from_utf8_lossy(s.input.view_of()[from + 4..from + 4 + n]))
+        from += 4 + n
+    }
+    s.input.drop_front(from)
+    out
+}
+/// Queues one of those messages.
+pub fn Stream.queue_framed(mut s: Stream, bytes: [u8]) {
+    for i in 0..4 { s.queue([(bytes.len() >> (8 * i) & 255).to_u8()]) }
+    s.queue(bytes)
+}
+
+test "a message is taken out whole, and what is missing waits" {
+    let s = Stream.new(-1)
+    s.queue_framed(std.bytes.of_str("hello"))
+    s.queue_framed([])
+    assert s.owed() == 13
+    s.input.push_bytes(s.output.view_of()[0..7])
+    assert s.framed().len() == 0 && s.input.len() == 7
+    s.input.push_bytes(s.output.view_of()[7..12])
+    let got = s.framed()
+    assert got.len() == 1 && got[0] == "hello" && s.input.len() == 3
+}

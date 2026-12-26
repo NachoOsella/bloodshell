@@ -26,6 +26,7 @@ For the first bar: [getting started](getting-started.md). Full configs: [`exampl
 | [Compositor](api/compositor.md) | `wm`, `windows`, `hypr` |
 | [Permissions](api/permissions.md) | `polkit`: the window that asks for the administrator password |
 | [Screen lock](api/lock.md) | `lock_screen`, `session_lock` and `lock`. Experimental and off |
+| [Login screen](api/greeter.md) | `greetd`: the user, the password and the session to start |
 
 `tools/docs.py` compares these pages with the engine and runs their examples: everything listed exists, and
 everything that exists is listed.
