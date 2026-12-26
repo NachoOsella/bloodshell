@@ -1,20 +1,20 @@
-/// El campo de texto enfocado de una ventana. Se edita acá; Lua se entera por `on_change`.
+/// The focused text field of a window. It is edited here; Lua learns about it through `on_change`.
 namespace bs.edit
 
 pub struct Edit {
-    /// Nodo que se está editando, o 0.
+    /// Node being edited, or 0.
     pub id: u64 = 0
     pub text: str = ""
-    /// Posición del cursor en bytes, siempre entre dos caracteres.
+    /// Cursor position in bytes, always between two characters.
     pub caret: u64 = 0
-    /// Todo el texto seleccionado: lo próximo que se escriba lo reemplaza.
+    /// All the text is selected: the next thing typed replaces it.
     pub all: bool = false
     pub on: bs.tree.Handlers = bs.tree.Handlers {}
-    /// Es una contraseña: no se copia.
+    /// It is a password: it is not copied.
     pub secret: bool = false
-    /// El texto lo pone Lua. Si no, una contraseña se borra al enviarla.
+    /// The text is set by Lua. Otherwise, a password is erased when sent.
     bound: bool = false
-    /// Dónde se hizo clic, hasta que se sepa a qué letra corresponde.
+    /// Where the click happened, until it is known which letter it corresponds to.
     pub click_x: Option<f32> = .None
 }
 
@@ -30,7 +30,7 @@ pub fn Edit.focus(mut e: Edit, n: bs.tree.Node) {
     e.secret = n.password
     e.bound = n.bound
 }
-/// Lo que se envía.
+/// What is sent.
 pub fn Edit.take(mut e: Edit) -> str {
     let text = e.text.clone()
     if e.secret && !e.bound {
@@ -42,8 +42,8 @@ pub fn Edit.take(mut e: Edit) -> str {
 }
 pub fn Edit.click(mut e: Edit, x: f32) { e.click_x = .Some(x) }
 
-/// Se pone al día con un árbol nuevo: el campo puede haber desaparecido, o Lua haberle cambiado el
-/// texto. Si no hay ninguno enfocado, toma el primero que pida `focus`.
+/// Catches up with a new tree: the field may have disappeared, or Lua may have changed its
+/// text. If none is focused, it takes the first one that asks for `focus`.
 pub fn Edit.sync(mut e: Edit, t: bs.tree.Tree) {
     let first: Option<u64> = .None
     for i in 0..t.nodes.len() {
@@ -65,7 +65,7 @@ pub fn Edit.sync(mut e: Edit, t: bs.tree.Tree) {
     if first is .Some(i) { e.focus(t.nodes[i]) }
 }
 
-/// Escribe en el árbol lo que se está editando, y resuelve un clic pendiente.
+/// Writes what is being edited into the tree, and resolves a pending click.
 pub fn Edit.show(mut e: Edit, mut t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32) needs { bs.native.Type } {
     if e.id == 0 { return }
     for n in mut t.nodes {
@@ -91,9 +91,9 @@ pub fn Edit.show(mut e: Edit, mut t: bs.tree.Tree, mut fonts: bs.text.Cache, sca
     }
 }
 
-/// Lo que se corre un texto que entra entero en el campo, según `text_align`. En píxeles reales.
+/// How far a text that fits entirely in the field is shifted, according to `text_align`. In real pixels.
 pub fn indent(n: bs.tree.Node, width: i32, room: i32) -> i32 {
-    // El último píxel es del cursor.
+    // The last pixel belongs to the cursor.
     let spare = std.num.max(room - (width >> 6) - 2, 0)
     match n.halign {
         .End => spare,
@@ -102,7 +102,7 @@ pub fn indent(n: bs.tree.Node, width: i32, room: i32) -> i32 {
     }
 }
 
-/// Byte donde empieza el carácter número `k`.
+/// Byte where character number `k` starts.
 priv fn nth(s: str, k: u64) -> u64 {
     let at: u64 = 0
     for _i in 0..k { at = ahead(s, at) }
@@ -151,7 +151,7 @@ priv fn Edit.cut(mut e: Edit, from: u64, to: u64) -> Outcome {
 pub fn Edit.insert(mut e: Edit, text: str) -> bool {
     if e.id == 0 || text.len() == 0 { return false }
     if e.all { let _ = e.cut(0, 0) }
-    // Un campo es de un solo renglón.
+    // A field is a single line.
     let clean = text.replace("\r", "").replace("\n", " ")
     e.text = "${e.text[0..e.caret]}$clean${e.text[e.caret..e.text.len()]}"
     e.caret += clean.len()
@@ -164,7 +164,7 @@ priv fn Edit.go(mut e: Edit, to: u64) -> Outcome {
     .Moved
 }
 
-/// `name` es la tecla con sus modificadores, como la ve `on_key`.
+/// `name` is the key with its modifiers, as `on_key` sees it.
 pub fn Edit.key(mut e: Edit, name: str, text: str, mods: i32) -> Outcome {
     if e.id == 0 { return .Ignored }
     let end = e.text.len()
@@ -192,14 +192,14 @@ pub fn Edit.key(mut e: Edit, name: str, text: str, mods: i32) -> Outcome {
     }
 }
 
-test "una contraseña no se copia y se borra al enviarla" {
+test "a password is not copied and is erased when sent" {
     let e = Edit { id: 1, text: "abc", caret: 3, secret: true, all: true }
     assert e.key("ctrl+c", "", 2) is .Ignored
     assert e.take() == "abc" && e.text == "" && e.caret == 0
 }
 
-test "editar en el medio respeta los caracteres de varios bytes" {
-    let e = Edit { id: 1, text: "añb", caret: 4 }
+test "editing in the middle respects characters of several bytes" {
+    let e = Edit { id: 1, text: "aëb", caret: 4 }
     let _ = e.key("Left", "", 0)
     let _ = e.key("BackSpace", "", 0)
     assert e.text == "ab" && e.caret == 1

@@ -1,4 +1,4 @@
-/// Bluetooth, por BlueZ.
+/// Bluetooth, through BlueZ.
 namespace bs.bluetooth
 
 priv const NAME: str = "org.bluez"
@@ -50,7 +50,7 @@ pub fn Bluetooth.signal(mut x: Bluetooth, mut b: bs.dbus.Bus, mut l: bs.poll.Loo
         if c.1.len() > 0 { b.objects(mut l, NAME, ask("objects", "")) }
         return x.publish(mut news)
     }
-    // InterfacesAdded sale de "/"; lo demás, del propio objeto.
+    // InterfacesAdded comes from "/"; the rest comes from the object itself.
     if m.path != "/" && !m.path.starts_with("/org/bluez") { return }
     if x.store.signal(m) is .Some(_) { x.publish(mut news) }
 }
@@ -94,7 +94,7 @@ pub fn Bluetooth.publish(x: Bluetooth, mut news: bs.value.News) {
         if x.store.get(p, DEVICE, "Adapter").str() != a { continue }
         let address = x.store.get(p, DEVICE, "Address").str()
         let name = x.store.get(p, DEVICE, "Alias").str()
-        // BlueZ inventa un alias con la dirección cuando el aparato no dijo su nombre.
+        // BlueZ invents an alias with the address when the device did not say its name.
         if name == address.replace(":", "-") { name = "" }
         if name.len() == 0 { name = x.store.get(p, DEVICE, "Name").str() }
         let bonded = x.store.get(p, DEVICE, "Bonded").yes()

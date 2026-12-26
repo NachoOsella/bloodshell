@@ -1,13 +1,13 @@
-/// El socket por el que `bloodshell ipc`, `stats` e `inspect` hablan con la barra que ya corre.
-/// Un pedido son textos separados por NUL y termina en dos NUL. La respuesta empieza con "0" si
-/// salió bien o "1" si no, y termina cuando se cierra el socket.
+/// The socket through which `bloodshell ipc`, `stats` and `inspect` talk to the bar that is already running.
+/// A request is texts separated by NUL, and it ends with two NUL. The answer starts with "0" if it
+/// went well or "1" if not, and it ends when the socket is closed.
 namespace bs.ipc
 
 priv struct Client { id: u32, stream: bs.poll.Stream, answered: bool }
 pub struct Server { priv fd: i32, priv next: u32, priv clients: Vec<Client> }
 pub struct Request { pub client: u32, pub args: Vec<str> }
 
-/// Una barra por compositor.
+/// One bar per compositor.
 pub fn path() -> str needs { std.sys.Env } {
     let dir = std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"
     let display = std.sys.Env.var("WAYLAND_DISPLAY") ?? "wayland-0"
@@ -15,7 +15,7 @@ pub fn path() -> str needs { std.sys.Env } {
     "$dir/bloodshell-$name.sock"
 }
 
-/// Devuelve `None` si otra barra ya atiende este compositor.
+/// Returns `None` if another bar already serves this compositor.
 pub fn Server.open(mut l: bs.poll.Loop, at: str) -> Option<Server> needs { bs.native.Sys, std.sys.Poll } {
     let fd = bs.native.Sys.unix_listen(at)
     if fd == -2 { return .None }
@@ -31,7 +31,7 @@ pub fn Server.accept(mut s: Server, mut l: bs.poll.Loop) needs { bs.native.Sys, 
     s.next += 1
 }
 
-/// Lee de un cliente. Devuelve el pedido cuando está completo.
+/// Reads from a client. Returns the request when it is complete.
 pub fn Server.ready(mut s: Server, mut l: bs.poll.Loop, id: u32) -> Option<Request> needs { bs.native.Sys, std.sys.Poll } {
     let out: Option<Request> = .None
     let gone = false
@@ -85,7 +85,7 @@ pub fn Server.answer(mut s: Server, mut l: bs.poll.Loop, id: u32, ok: bool, body
     if done { s.drop(mut l, id) }
 }
 
-/// El lado del cliente: manda `args` y espera la respuesta entera.
+/// The client side: sends `args` and waits for the whole answer.
 pub fn ask(at: str, args: [str]) -> Option<(bool, str)> needs { bs.native.Sys, std.sys.Poll } fails { std.sys.IoError } {
     let fd = bs.native.Sys.unix_connect(at)
     if fd < 0 { return .None }
@@ -98,7 +98,7 @@ pub fn ask(at: str, args: [str]) -> Option<(bool, str)> needs { bs.native.Sys, s
     let l = bs.poll.Loop.new()?
     l.watch(fd, .Ipc, 0)
     if !s.push() { return .None }
-    // Diez segundos sin respuesta es una barra colgada.
+    // Ten seconds without an answer means the bar is frozen.
     while s.fill() {
         if l.wait(.Some(10_000_000_000))?.len() == 0 { return .None }
         if s.pending() && !s.push() { return .None }

@@ -1,5 +1,5 @@
-/// Wi-Fi por iwd y cable por el kernel. Las contraseñas las pide iwd a un agente propio, que solo
-/// existe mientras dura un pedido de conexión.
+/// Wi-Fi through iwd and cable through the kernel. iwd asks for passwords through an agent of its own, which only
+/// exists while a connection request lasts.
 namespace bs.network
 
 priv const NAME: str = "net.connman.iwd"
@@ -9,19 +9,19 @@ priv const NETWORK: str = "net.connman.iwd.Network"
 priv const KNOWN: str = "net.connman.iwd.KnownNetwork"
 priv const AGENT: str = "/bloodshell/iwd_agent"
 priv const CANCELED: str = "net.connman.iwd.Agent.Error.Canceled"
-/// Asociarse, autenticarse y pedir dirección puede llevar más que un pedido común.
+/// Associating, authenticating and asking for an address can take longer than a common request.
 priv const CONNECT_TIMEOUT: u64 = 90_000_000_000
 
 pub struct Network {
     priv store: bs.dbus.Store
-    /// Dueño del nombre de iwd: el único al que se le contesta una contraseña.
+    /// Owner of the iwd name: the only one that is answered with a password.
     priv owner: str
-    /// Redes a la vista de más a menos señal, con la señal en centésimas de dBm.
+    /// Networks in sight, from the strongest signal to the weakest, with the signal in hundredths of a dBm.
     priv seen: Vec<(str, f64)>
     priv asking: bool
     priv again: bool
     priv busy: bool
-    /// Red y contraseña del pedido en curso.
+    /// Network and password of the request in progress.
     priv secret: (str, str)
     priv fd: i32
     priv wired: str
@@ -38,7 +38,7 @@ pub fn Network.reset(mut x: Network) {
     x.secret = ("", "")
 }
 
-/// La parte del kernel, que no depende del bus.
+/// The kernel part, which does not depend on the bus.
 pub fn Network.start(mut x: Network, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs } {
     x.fd = bs.native.Sys.net_watch()
     if x.fd >= 0 { l.watch(x.fd, .Links, 0) }
@@ -72,7 +72,7 @@ pub fn Network.down(mut x: Network, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) nee
     x.reset()
 }
 
-/// La placa Wi-Fi: la conectada si hay varias. iwd saca la interfaz Station con la placa apagada.
+/// The Wi-Fi card: the connected one if there are several. iwd removes the Station interface while the card is off.
 priv fn Network.device(x: Network) -> str {
     let first = ""
     for p in x.store.paths(DEVICE) {
@@ -84,7 +84,7 @@ priv fn Network.device(x: Network) -> str {
     first
 }
 
-/// Las redes ordenadas hay que pedirlas: iwd no avisa cuando cambia la señal.
+/// The ordered networks have to be asked for: iwd does not announce when the signal changes.
 priv fn Network.order(mut x: Network, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     let d = x.device()
     if d.len() == 0 || !x.store.has(d, STATION) {
@@ -121,7 +121,7 @@ pub fn Network.reply(mut x: Network, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a:
                 x.order(mut b, mut l)
             }
         },
-        // Terminó lo que había pedido la config.
+        // What the config asked for has finished.
         "done" => {
             x.busy = false
             x.forget_secret(mut b, mut l)
@@ -156,7 +156,7 @@ pub fn Network.signal(mut x: Network, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m
     x.publish(mut news)
 }
 
-/// iwd le pregunta la contraseña a nuestro agente. A cualquier otro no se le contesta.
+/// iwd asks our agent for the password. Nobody else is answered.
 pub fn Network.method(mut x: Network, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.dbus.Msg) -> bool needs { bs.native.Sys, std.sys.Poll } {
     if m.path != AGENT { return false }
     if m.sender != x.owner {
@@ -201,7 +201,7 @@ pub fn Network.call(mut x: Network, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, met
     x.publish(mut news)
 }
 
-/// iwd da centésimas de dBm: de -100 a -50 dBm va de 0 a 1.
+/// iwd gives hundredths of a dBm: from -100 to -50 dBm goes from 0 to 1.
 priv fn level(raw: f64) -> f64 { std.num.clamp((raw / 100.0 + 100.0) / 50.0, 0.0, 1.0) }
 
 pub fn Network.publish(x: Network, mut news: bs.value.News) needs { bs.native.Sys } {

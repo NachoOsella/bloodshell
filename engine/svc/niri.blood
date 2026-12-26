@@ -1,4 +1,4 @@
-/// El protocolo de niri: un objeto JSON por renglón. Al conectarse manda todo, y después lo que cambia.
+/// niri's protocol: one JSON object per line. On connecting it sends everything, and then what changes.
 namespace bs.niri
 
 priv struct Space { id: f64, idx: f64, name: str, monitor: str, active: bool, focused: bool, urgent: bool }
@@ -10,7 +10,7 @@ pub struct Niri {
     priv windows: Vec<Window> = []
 }
 
-/// Los números de `convert` son de 32 bits, y acá los ids no paran de crecer.
+/// The numbers of `convert` are 32-bit, and here the ids keep growing.
 priv fn number(v: lua.Value, name: str) -> f64 {
     if bs.convert.field(v, name) is .Some(x) { if x is .Num(n) { return n } }
     0.0
@@ -20,7 +20,7 @@ priv fn window(v: lua.Value) -> Window {
     Window { id: number(v, "id"), title: bs.convert.field_text(v, "title"), app: bs.convert.field_text(v, "app_id"), space: number(v, "workspace_id"), focused: bs.convert.field_true(v, "is_focused") }
 }
 
-/// Anota un renglón. Devuelve si cambió algo de lo que se publica.
+/// Notes a line. Returns whether anything that is published changed.
 pub fn Niri.event(mut n: Niri, line: lua.Value) -> bool {
     let .Table(entries) = line else { return false }
     if entries.len() == 0 { return false }
@@ -82,7 +82,7 @@ pub fn Niri.state(n: Niri) -> bs.wm.State {
     for x in n.spaces {
         let count: u32 = 0
         for w in n.windows { if w.space == x.id { count += 1 } }
-        // Los que no tienen nombre se muestran por su posición, como hace niri.
+        // Those without a name are shown by their position, as niri does.
         s.spaces.push(bs.wm.Space {
             id: x.id, name: if x.name.len() > 0 { x.name.clone() } else { "${x.idx.to_i64()}" }, monitor: x.monitor.clone(),
             focused: x.focused, visible: x.active, urgent: x.urgent, windows: count,
@@ -91,7 +91,7 @@ pub fn Niri.state(n: Niri) -> bs.wm.State {
     s
 }
 
-/// El pedido para ir a un escritorio: por id, o por posición o nombre si es un texto.
+/// The request to go to a desktop: by id, or by position or name if it is a text.
 pub fn focus(to: lua.Value) -> str {
     let reference = if to is .Num(id) { "{\"Id\":${id.to_i64()}}" } else {
         let name = bs.convert.text(to)
@@ -101,18 +101,18 @@ pub fn focus(to: lua.Value) -> str {
     "{\"Action\":{\"FocusWorkspace\":{\"reference\":$reference}}}\n"
 }
 
-test "los renglones de niri 26.04 arman los escritorios y la ventana activa" {
+test "niri 26.04 lines build the desktops and the active window" {
     let n = Niri {}
     for line in [
-        "{\"WorkspacesChanged\":{\"workspaces\":[{\"id\":7,\"idx\":2,\"name\":null,\"output\":\"DP-1\",\"is_urgent\":false,\"is_active\":false,\"is_focused\":false,\"active_window_id\":null},{\"id\":3,\"idx\":1,\"name\":\"casa\",\"output\":\"DP-1\",\"is_urgent\":false,\"is_active\":true,\"is_focused\":true,\"active_window_id\":2},{\"id\":4,\"idx\":1,\"name\":null,\"output\":\"HDMI-1\",\"is_urgent\":false,\"is_active\":true,\"is_focused\":false,\"active_window_id\":null}]}}",
-        "{\"WindowsChanged\":{\"windows\":[{\"id\":2,\"title\":\"Uno\",\"app_id\":\"foot\",\"pid\":1,\"workspace_id\":3,\"is_focused\":true,\"is_floating\":false,\"is_urgent\":false}]}}",
+        "{\"WorkspacesChanged\":{\"workspaces\":[{\"id\":7,\"idx\":2,\"name\":null,\"output\":\"DP-1\",\"is_urgent\":false,\"is_active\":false,\"is_focused\":false,\"active_window_id\":null},{\"id\":3,\"idx\":1,\"name\":\"home\",\"output\":\"DP-1\",\"is_urgent\":false,\"is_active\":true,\"is_focused\":true,\"active_window_id\":2},{\"id\":4,\"idx\":1,\"name\":null,\"output\":\"HDMI-1\",\"is_urgent\":false,\"is_active\":true,\"is_focused\":false,\"active_window_id\":null}]}}",
+        "{\"WindowsChanged\":{\"windows\":[{\"id\":2,\"title\":\"One\",\"app_id\":\"foot\",\"pid\":1,\"workspace_id\":3,\"is_focused\":true,\"is_floating\":false,\"is_urgent\":false}]}}",
         "{\"WorkspaceActivated\":{\"id\":7,\"focused\":true}}", "{\"WindowFocusChanged\":{\"id\":null}}", "{\"WorkspaceUrgencyChanged\":{\"id\":3,\"urgent\":true}}",
     ] { assert n.event(bs.value.parse(line)) }
-    assert !n.event(bs.value.parse("{\"OverviewOpenedOrClosed\":{\"is_open\":false}}")) && !n.event(bs.value.parse("{\"Ok\":\"Handled\"}")) && !n.event(bs.value.parse("basura"))
+    assert !n.event(bs.value.parse("{\"OverviewOpenedOrClosed\":{\"is_open\":false}}")) && !n.event(bs.value.parse("{\"Ok\":\"Handled\"}")) && !n.event(bs.value.parse("garbage"))
     let s = n.state()
-    assert s.spaces.len() == 3 && s.spaces[0].name == "casa" && s.spaces[1].name == "2" && s.title == ""
+    assert s.spaces.len() == 3 && s.spaces[0].name == "home" && s.spaces[1].name == "2" && s.title == ""
     assert s.spaces[0].urgent && !s.spaces[0].visible && s.spaces[0].windows == 1
-    // Activar uno en un monitor no toca lo que se ve en el otro.
+    // Activating one on a monitor does not touch what is seen on the other.
     assert s.spaces[1].focused && s.spaces[1].visible && s.spaces[2].visible && !s.spaces[2].focused
-    assert focus(.Num(7.0)).contains("{\"Id\":7}") && focus(bs.value.s("2")).contains("{\"Index\":2}") && focus(bs.value.s("casa")).contains("{\"Name\":\"casa\"}")
+    assert focus(.Num(7.0)).contains("{\"Id\":7}") && focus(bs.value.s("2")).contains("{\"Index\":2}") && focus(bs.value.s("home")).contains("{\"Name\":\"home\"}")
 }

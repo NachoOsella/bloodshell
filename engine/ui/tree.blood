@@ -1,9 +1,9 @@
-/// El árbol de una ventana y su diseño. Los nodos viven en un solo `Vec`, en orden de lectura, y se
-/// enlazan por índice. Las medidas son píxeles lógicos; recién `bs.scene` las lleva al dispositivo.
+/// A window's tree and its layout. The nodes live in a single `Vec`, in reading order, and are
+/// linked by index. The measures are logical pixels; only `bs.scene` takes them to the device.
 namespace bs.tree
 
 pub const NONE: u32 = 4294967295
-/// Medida sin fijar.
+/// Measure not set.
 pub const AUTO: f32 = -1.0
 
 @derive(Copy, Eq, std.Show)
@@ -24,15 +24,15 @@ pub enum Kind {
 @derive(Copy, Eq, std.Show)
 pub enum Align { Start, Center, End, Stretch, Baseline }
 
-/// Reparto a lo largo del eje principal.
+/// Distribution along the main axis.
 @derive(Copy, Eq, std.Show)
 pub enum Justify { Start, Center, End, Between }
 
-/// Cuándo se ve un nodo, según si el puntero está sobre la caja que atiende clics.
+/// When a node is seen, depending on whether the pointer is over the box that takes clicks.
 @derive(Copy, Eq, std.Show)
 pub enum Seen { Always, Hover, Idle }
 
-/// Funciones de Lua que atienden a un nodo, por número. 0 es ninguna.
+/// Lua functions that handle a node, by number. 0 is none.
 @derive(Copy, Eq)
 pub struct Handlers {
     pub click: u32 = 0
@@ -51,12 +51,12 @@ pub fn Handlers.any_pointer(h: Handlers) -> bool {
     (h.click | h.right | h.middle | h.wheel | h.hover | h.drag | h.move_) != 0
 }
 
-/// Cómo avanza una animación.
+/// How an animation advances.
 @derive(Copy, Eq, std.Show)
 pub enum Ease { Out, In, Linear }
 
-/// Una figura suelta de un `canvas`. `p` son sus medidas: x, y, ancho y alto de un rectángulo; los
-/// dos extremos de una línea; o centro, radio, ángulo inicial y final de un arco, en vueltas.
+/// A loose shape of a `canvas`. `p` holds its measures: x, y, width and height of a rectangle; the
+/// two ends of a line; or center, radius, starting and ending angle of an arc, in turns.
 @derive(Copy, Eq)
 pub enum Form { Rect, Line, Arc }
 pub struct Shape { pub form: Form, pub p: Vec<f32>, pub color: u32, pub thick: f32 }
@@ -64,7 +64,7 @@ pub struct Shape { pub form: Form, pub p: Vec<f32>, pub color: u32, pub thick: f
 pub struct Node {
     pub kind: Kind = .Col
     pub key: str = ""
-    /// Identidad estable entre cuadros: sale del padre y de la clave o la posición.
+    /// Stable identity between frames: it comes from the parent and from the key or the position.
     pub id: u64 = 0
     pub parent: u32 = NONE
     pub first: u32 = NONE
@@ -72,7 +72,7 @@ pub struct Node {
 
     pub w: f32 = AUTO
     pub h: f32 = AUTO
-    /// Fracción del padre, para rellenos de medidores. Negativa si no se usa.
+    /// Fraction of the parent, for gauge fills. Negative if not used.
     pub w_frac: f32 = AUTO
     pub h_frac: f32 = AUTO
     pub min_w: f32 = 0.0
@@ -90,11 +90,11 @@ pub struct Node {
     pub align: Align = .Stretch
     pub justify: Justify = .Start
     pub self_align: Option<Align> = .None
-    /// Alineación vertical propia dentro de un `Stack`.
+    /// Own vertical alignment inside a `Stack`.
     pub v_align: Option<Align> = .None
-    /// Una fila que sigue abajo cuando no entra.
+    /// A row that continues below when it does not fit.
     pub wrap: bool = false
-    /// Corrimiento que no afecta el diseño.
+    /// Offset that does not affect the layout.
     pub dx: f32 = 0.0
     pub dy: f32 = 0.0
 
@@ -110,12 +110,12 @@ pub struct Node {
     pub radius: f32 = 0.0
     pub opacity: f32 = 1.0
     pub clip: bool = false
-    /// Milisegundos que tardan en llegar los cambios de color, opacidad, ancho y corrimiento.
+    /// Milliseconds the changes of color, opacity, width and offset take to arrive.
     pub animate: f32 = 0.0
     pub ease: Ease = .Out
-    /// Milisegundos que tarda en llegar a su lugar cuando un vecino aparece o se va.
+    /// Milliseconds it takes to reach its place when a neighbor appears or leaves.
     pub slide: f32 = 0.0
-    /// Milisegundos en los que `w_frac` baja hasta 0. Se detiene bajo el puntero.
+    /// Milliseconds in which `w_frac` goes down to 0. It stops under the pointer.
     pub countdown: f32 = 0.0
 
     pub text: str = ""
@@ -125,39 +125,39 @@ pub struct Node {
     pub italic: bool = false
     pub tnum: bool = true
     pub halign: Align = .Start
-    /// Texto cuyo ancho se reserva para que el diseño no salte.
+    /// Text whose width is reserved so that the layout does not jump.
     pub reserve: str = ""
     pub lines: u32 = 1
     pub elide: bool = true
-    /// Alto de renglón, en veces el de la fuente.
+    /// Line height, in multiples of the font's.
     pub leading: f32 = 1.0
-    /// Espacio de más entre letras.
+    /// Extra space between letters.
     pub tracking: f32 = 0.0
 
-    /// Origen de una imagen y su clave en `bs.pictures` una vez decodificada.
+    /// Source of an image and its key in `bs.pictures` once decoded.
     pub src: str = ""
     pub image: u64 = 0
     pub cover: bool = false
-    /// Medidas originales de la imagen.
+    /// Original measures of the image.
     pub nat_w: f32 = 0.0
     pub nat_h: f32 = 0.0
     pub points: Vec<f32> = []
     pub fill: u32 = 0
     pub password: bool = false
     pub focus: bool = false
-    /// La config le puso `text` a un campo: manda ese valor.
+    /// The config set `text` on a field: that value wins.
     pub bound: bool = false
-    /// Cursor de un campo enfocado, en bytes de `text`. -1 si no tiene el foco.
+    /// Cursor of a focused field, in bytes of `text`. -1 if it does not have the focus.
     pub caret: i32 = -1
     pub all_marked: bool = false
     pub mark_bg: u32 = 0x40808080
-    /// Lo que muestra un campo vacío.
+    /// What an empty field shows.
     pub hint: str = ""
     pub hint_fg: u32 = 0
-    /// Entiende `<b>`, `<i>` y entidades.
+    /// Understands `<b>`, `<i>` and entities.
     pub markup: bool = false
     pub cursor: i32 = 0
-    /// La zona que recibe clics se extiende estos píxeles a cada lado.
+    /// The area that receives clicks extends these pixels on each side.
     pub hit_l: f32 = 0.0
     pub hit_r: f32 = 0.0
     pub hit_t: f32 = 0.0
@@ -165,19 +165,19 @@ pub struct Node {
 
     pub on: Handlers = Handlers {}
 
-    /// Valores de arranque la primera vez que aparece, si `animate` es mayor que 0.
+    /// Starting values the first time it appears, if `animate` is greater than 0.
     pub enter: bool = false
     pub enter_opacity: f32 = 1.0
     pub enter_dx: f32 = 0.0
     pub enter_dy: f32 = 0.0
 
-    /// Adónde va al cerrarse la ventana.
+    /// Where it goes when the window closes.
     pub exit: bool = false
     pub exit_opacity: f32 = 0.0
     pub exit_dx: f32 = 0.0
     pub exit_dy: f32 = 0.0
 
-    // Lo que se ve en este cuadro: el estilo con hover, apretado y animación ya aplicados.
+    // What is seen in this frame: the style with hover, pressed and animation already applied.
     pub now_w: f32 = AUTO
     pub now_frac: f32 = AUTO
     pub now_bg: u32 = 0
@@ -187,38 +187,38 @@ pub struct Node {
     pub now_dx: f32 = 0.0
     pub now_dy: f32 = 0.0
 
-    // Lo que calcula el diseño.
+    // What the layout computes.
     pub x: f32 = 0.0
     pub y: f32 = 0.0
     pub rw: f32 = 0.0
     pub rh: f32 = 0.0
     pub mw: f32 = 0.0
     pub mh: f32 = 0.0
-    /// Distancia de su borde de arriba a la línea de base del texto. 0 si no tiene.
+    /// Distance from its top edge to the text baseline. 0 if it has none.
     pub base: f32 = 0.0
-    /// Alto total del contenido de un `Scroll`.
+    /// Total height of the content of a `Scroll`.
     pub content_h: f32 = 0.0
     pub scroll_y: f32 = 0.0
-    /// `on_scroll` se llama cada vez que se cruza un múltiplo de esta medida.
+    /// `on_scroll` is called every time a multiple of this measure is crossed.
     pub scroll_step: f32 = 1.0
-    /// Tramo del contenido que tiene que quedar a la vista: arranque y alto.
+    /// Stretch of the content that must stay in view: start and height.
     pub reveal_y: f32 = AUTO
     pub reveal_h: f32 = 0.0
     pub reveal: bool = false
     pub shapes: Vec<Shape> = []
-    /// Renglones ya partidos y recortados.
+    /// Lines already split and cut.
     pub shown: Vec<str> = []
 }
 
 pub struct Tree {
     pub nodes: Vec<Node>
-    /// Algún nodo cambia de aspecto bajo el puntero.
+    /// Some node changes its look under the pointer.
     pub hovers: bool = false
 }
 
 pub fn Tree.new() -> Tree { Tree { nodes: [] } }
 
-/// Agrega un nodo como último hijo de `parent` y devuelve su índice.
+/// Adds a node as the last child of `parent` and returns its index.
 pub fn Tree.add(mut t: Tree, parent: u32, last: u32, move n: Node) -> u32 {
     let at = t.nodes.len().to_u32()
     n.parent = parent
@@ -246,7 +246,7 @@ pub fn Node.style(n: Node, scale: f32) -> bs.text.Style {
     }
 }
 
-/// Lo que se ve de un `Input` con contraseña.
+/// What is seen of an `Input` with a password.
 pub fn Node.visible_text(n: Node) -> str {
     if n.markup { return bs.text.markup(n.text) }
     if !n.password { return n.text.clone() }
@@ -255,20 +255,20 @@ pub fn Node.visible_text(n: Node) -> str {
     out
 }
 
-/// Contexto del diseño: la escala redondea los textos a píxeles reales.
+/// Layout context: the scale rounds the texts to real pixels.
 @derive(Copy)
 pub struct Ctx { pub scale: f32 }
 
 @derive(Copy)
 pub struct Box { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
 
-/// Le importa el puntero.
+/// Cares about the pointer.
 priv fn Node.live(n: Node) -> bool {
     n.on.any_pointer() || n.kind is .Input | .Scroll || n.cursor != 0 || n.hover_bg != 0 || n.hover_fg != 0
 }
 
-/// Los nodos bajo un punto, del más interno a la raíz. Lo que está dibujado encima gana, salvo que
-/// sea una caja a la que no le importa el puntero.
+/// The nodes under a point, from the innermost to the root. What is drawn on top wins, unless it
+/// is a box the pointer does not care about.
 pub fn Tree.under(t: Tree, x: f32, y: f32) -> Vec<u64> {
     let out: Vec<u64> = []
     if t.nodes.len() > 0 { let _ = t.seek(0, x, y, mut out) }
@@ -302,14 +302,14 @@ priv fn Tree.seek(t: Tree, i: u64, x: f32, y: f32, mut out: Vec<u64>) -> bool {
     n.live()
 }
 
-/// Dónde quedó el primer nodo con esa clave.
+/// Where the first node with that key ended up.
 pub fn Tree.find(t: Tree, key: str) -> Option<Box> {
     if key.len() == 0 { return .None }
     for n in t.nodes { if n.key == key { return .Some(Box { x: n.x, y: n.y, w: n.rw, h: n.rh }) } }
     .None
 }
 
-/// Lleva al árbol nuevo lo que no viene de Lua: hasta dónde se desplazó cada lista.
+/// Carries over to the new tree what does not come from Lua: how far each list was scrolled.
 pub fn Tree.inherit(mut t: Tree, old: Tree) {
     for n in mut t.nodes {
         if !(n.kind is .Scroll) { continue }
@@ -322,7 +322,7 @@ pub fn Tree.inherit(mut t: Tree, old: Tree) {
     }
 }
 
-/// Aplica `exit` a los nodos que lo tengan. Devuelve si hay algo que animar.
+/// Applies `exit` to the nodes that have it. Returns whether there is something to animate.
 pub fn Tree.leave(mut t: Tree) -> bool {
     let any = false
     for n in mut t.nodes {
@@ -336,7 +336,7 @@ pub fn Tree.leave(mut t: Tree) -> bool {
     any
 }
 
-/// En una ventana de bloqueo cualquier campo es el de la contraseña, y muestra `letters` puntos.
+/// In a lock window any field is the password one, and shows `letters` dots.
 pub fn Tree.mask(mut t: Tree, letters: u64) {
     let dots = ""
     for _i in 0..letters { dots.push(".") }
@@ -348,7 +348,7 @@ pub fn Tree.mask(mut t: Tree, letters: u64) {
     }
 }
 
-/// Escribe el árbol con sangría, para `bloodshell inspect`.
+/// Writes the tree with indentation, for `bloodshell inspect`.
 pub fn Tree.dump(t: Tree, i: u32, depth: u64, mut out: str) {
     let n = t.nodes[i.to_u64()]
     for _k in 0..depth { out.push("  ") }
@@ -364,14 +364,14 @@ pub fn Tree.dump(t: Tree, i: u32, depth: u64, mut out: str) {
     }
 }
 
-/// Lo que pide el contenido si dispone de `w` de ancho, o de todo el que quiera con `AUTO`.
+/// What the content asks for if it has `w` of width available, or as much as it wants with `AUTO`.
 pub fn Tree.want(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, w: f32) -> (f32, f32) needs { bs.native.Type } {
     if t.nodes.len() == 0 { return (1.0, 1.0) }
     t.measure(mut fonts, ctx, 0, if w < 0.0 { 1.0e9 } else { w })
     (if w < 0.0 { t.nodes[0].mw } else { w }, t.nodes[0].mh)
 }
 
-/// Calcula tamaños y posiciones dentro de `w` por `h`. Con `h` en `AUTO`, la raíz mide lo que pide.
+/// Computes sizes and positions within `w` by `h`. With `h` at `AUTO`, the root measures what it asks for.
 pub fn Tree.layout(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, w: f32, h: f32) needs { bs.native.Type } {
     if t.nodes.len() == 0 { return }
     t.measure(mut fonts, ctx, 0, if w < 0.0 { 1.0e9 } else { w })
@@ -382,7 +382,7 @@ pub fn Tree.layout(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, w: f32, h: f
 
 priv fn limit(v: f32, lo: f32, hi: f32) -> f32 { std.num.max(lo, std.num.min(v, hi)) }
 
-/// Deja en `mw` y `mh` lo que el nodo pide si dispone de `avail` de ancho.
+/// Leaves in `mw` and `mh` what the node asks for if it has `avail` of width.
 priv fn Tree.measure(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, avail: f32) needs { bs.native.Type } {
     let at = i.to_u64()
     let kind = t.nodes[at].kind
@@ -419,7 +419,7 @@ priv fn Tree.measure(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, av
                 c = t.nodes[c.to_u64()].next
             }
             if n > 1 { w += gap * (n - 1).to_f32() }
-            // Con el ancho ya repartido, los textos partidos en renglones pueden crecer de alto.
+            // With the width already shared out, texts split into lines can grow in height.
             t.share(mut fonts, ctx, at, std.num.min(w, inner))
             c = t.nodes[at].first
             while c != NONE {
@@ -482,7 +482,7 @@ priv fn Tree.measure(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, av
             }
         },
         .Image => if t.nodes[at].nat_w > 0.0 {
-            // Lo que no esté fijo sale de la proporción original, sin agrandarla.
+            // What is not fixed comes from the original proportion, without enlarging it.
             let ratio = t.nodes[at].nat_h / t.nodes[at].nat_w
             let hi = t.nodes[at].max_h
             w = if fixed_w >= 0.0 { fixed_w } else if t.nodes[at].h >= 0.0 { t.nodes[at].h / ratio } else { std.num.min(t.nodes[at].nat_w, inner) }
@@ -528,15 +528,15 @@ priv fn Tree.measure_text(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, at: u
         t.nodes[at].base = whole(fonts.at(id).ascent, ctx.scale)
     }
     t.nodes[at].shown = shown
-    // Píxeles lógicos enteros: el diseño no cambia con la escala del monitor.
+    // Whole logical pixels: the layout does not change with the monitor scale.
     let high = bs.text.pitch(line_h, t.nodes[at].leading, ctx.scale) * rows
     (((w.to_f32() / 64.0 / ctx.scale) - 0.01).ceil(), (high - 0.01).ceil())
 }
 
-/// De 1/64 de píxel a lógico, redondeado hacia arriba al píxel real para que medir y dibujar coincidan.
+/// From 1/64 of a pixel to logical, rounded up to the real pixel so that measuring and drawing match.
 priv fn whole(v: i32, scale: f32) -> f32 { (v.to_f32() / 64.0).ceil() / scale }
 
-/// Reparte el ancho de una fila: lo que sobra va a `grow` y lo que falta sale de `shrink`.
+/// Shares out the width of a row: what is left over goes to `grow` and what is missing comes from `shrink`.
 priv fn Tree.share(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, at: u64, inner: f32) needs { bs.native.Type } {
     let total: f32 = 0.0
     let grow: f32 = 0.0
@@ -564,7 +564,7 @@ priv fn Tree.share(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, at: u64, inn
             std.num.max(was + spare * t.nodes[k].shrink * was / shrink, t.nodes[k].min_w)
         }
         if (now - was).abs() > 0.01 {
-            // El ancho fijo de quien crece es solo su punto de partida.
+            // The fixed width of the one that grows is only its starting point.
             let fixed = t.nodes[k].now_w
             if fixed >= 0.0 { t.nodes[k].now_w = now }
             t.measure(mut fonts, ctx, c, now)
@@ -575,7 +575,7 @@ priv fn Tree.share(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, at: u64, inn
     }
 }
 
-/// Ubica el nodo en su rectángulo final y reparte lugar entre sus hijos.
+/// Places the node in its final rectangle and shares out room among its children.
 priv fn Tree.arrange(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, x: f32, y: f32, w: f32, h: f32) needs { bs.native.Type } {
     let at = i.to_u64()
     t.nodes[at].x = x
@@ -654,7 +654,7 @@ priv fn Tree.arrange(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, x:
             let pen = iy
             let c = t.nodes[at].first
             while c != NONE {
-                // Primero el alto de la fila, después sus celdas.
+                // First the height of the row, then its cells.
                 let line: f32 = 0.0
                 let k = c
                 let n: u32 = 0
@@ -694,8 +694,8 @@ priv fn Tree.arrange(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, x:
     }
 }
 
-/// Izquierda, centro y derecha. El centro queda en el medio de la ventana y se achica para no
-/// pisar a los costados.
+/// Left, center and right. The center sits in the middle of the window and shrinks so as not to
+/// overlap the sides.
 priv fn Tree.arrange_bar(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, at: u64, ix: f32, iy: f32, iw: f32, ih: f32) needs { bs.native.Type } {
     let left = t.nodes[at].first
     if left == NONE { return }
@@ -717,14 +717,14 @@ priv fn Tree.arrange_bar(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, at: u6
     }
 }
 
-/// Un lado de la barra ocupa todo el alto, o el suyo en el medio si lo tiene fijo.
+/// A side of the bar takes the full height, or its own in the middle if it has one fixed.
 priv fn Tree.arrange_side(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, x: f32, y: f32, w: f32, room: f32) needs { bs.native.Type } {
     let own = t.nodes[i.to_u64()].h
     let h = if own >= 0.0 { std.num.min(own, room) } else { room }
     t.arrange(mut fonts, ctx, i, x, y + (room - h) * 0.5, w, h)
 }
 
-/// Reparte los hijos ya medidos de una fila que sigue abajo. Devuelve cuánto ocupa.
+/// Shares out the already measured children of a row that continues below. Returns how much it takes up.
 priv fn Tree.flow(t: Tree, at: u64, room: f32) -> (Vec<Box>, f32, f32) {
     let spots: Vec<Box> = []
     let gap = t.nodes[at].gap
@@ -750,7 +750,7 @@ priv fn Tree.flow(t: Tree, at: u64, room: f32) -> (Vec<Box>, f32, f32) {
     (spots, widest, y + line)
 }
 
-/// Lo que sobresalen los hijos de una fila arriba y abajo de una línea de base común.
+/// How far the children of a row stick out above and below a common baseline.
 priv fn Tree.bases(t: Tree, at: u64) -> (f32, f32) {
     let top: f32 = 0.0
     let low: f32 = 0.0
@@ -766,7 +766,7 @@ priv fn Tree.bases(t: Tree, at: u64) -> (f32, f32) {
     (top, low)
 }
 
-/// Largo que ocupan los hijos en el eje principal, y cuántos son.
+/// Length the children take up on the main axis, and how many there are.
 priv fn Tree.used(t: Tree, at: u64, across: bool) -> (f32, u32) {
     let sum: f32 = 0.0
     let n: u32 = 0
@@ -791,8 +791,8 @@ priv fn spread(j: Justify, spare: f32, n: u32) -> (f32, f32) {
     }
 }
 
-/// Posición y tamaño en el eje cruzado. Una medida fija no se estira: se centra si `middle`, o
-/// queda al principio.
+/// Position and size on the cross axis. A fixed measure does not stretch: it is centered if `middle`, or
+/// stays at the start.
 priv fn cross(a: Align, want: f32, fixed: f32, room: f32, middle: bool) -> (f32, f32) {
     match a {
         .Stretch => if fixed >= 0.0 { (if middle { (room - want) * 0.5 } else { 0.0 }, want) } else { (0.0, room) },

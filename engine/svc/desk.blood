@@ -1,5 +1,5 @@
-/// Los servicios que hablan por D-Bus. Comparten una conexión por bus, que se abre con el primero que
-/// se usa y se cierra con el último.
+/// The services that talk over D-Bus. They share one connection per bus, which is opened with the first one
+/// used and closed with the last one.
 namespace bs.desk
 
 pub struct Desk {
@@ -58,7 +58,8 @@ pub fn Desk.set(mut d: Desk, mut l: bs.poll.Loop, name: str, on: bool, mut news:
     if !session { d.session.close(mut l) }
 }
 
-/// Hay conexión: el servicio pide lo que necesita. Sin conexión todavía, lo hace `ready` al llegar.
+/// There is a connection: the service asks for what it needs. Without one yet, `ready` does it
+/// when it arrives.
 priv fn Desk.up(mut d: Desk, mut l: bs.poll.Loop, name: str) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     if !(if on_system(name) { d.system.is_up() } else { d.session.is_up() }) { return }
     match name {
@@ -73,7 +74,7 @@ priv fn Desk.up(mut d: Desk, mut l: bs.poll.Loop, name: str) needs { bs.native.S
         _ => {},
     }
 }
-/// Nadie lo usa más.
+/// Nobody uses it anymore.
 priv fn Desk.down(mut d: Desk, mut l: bs.poll.Loop, name: str, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
     match name {
         "battery" => d.battery.down(mut d.system, mut l),
@@ -90,7 +91,7 @@ priv fn Desk.down(mut d: Desk, mut l: bs.poll.Loop, name: str, mut news: bs.valu
         _ => {},
     }
 }
-/// Se cayó la conexión: lo que se sabía ya no vale.
+/// The connection dropped: what was known is no longer valid.
 priv fn Desk.lost(mut d: Desk, mut l: bs.poll.Loop, name: str, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
     match name {
         "battery" => d.battery.reset(),
@@ -170,19 +171,19 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
     }
 }
 
-/// El kernel avisó que cambió la red.
+/// The kernel reported that the network changed.
 pub fn Desk.links(mut d: Desk, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Fs } { d.network.changed(mut news) }
-/// Habló el ayudante de polkit.
+/// The polkit helper spoke.
 pub fn Desk.helper(mut d: Desk, mut l: bs.poll.Loop, fd: i32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } { d.polkit.ready(mut d.system, mut l, fd, mut news) }
 
-/// Otro programa nos pide algo.
+/// Another program asks us for something.
 priv fn Desk.method(mut d: Desk, mut l: bs.poll.Loop, system: bool, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     if m.member == "Ping" && m.iface == "org.freedesktop.DBus.Peer" { return if system { d.system.reply(mut l, m, []) } else { d.session.reply(mut l, m, []) } }
     if !system && d.on.contains("notifications") && d.notes.method(mut d.session, mut l, m, mut news) { return }
     if !system && d.on.contains("tray") && d.tray.method(mut d.session, mut l, m) { return }
     if system && d.on.contains("network") && d.network.method(mut d.system, mut l, m) { return }
     if system && d.on.contains("polkit") && d.polkit.method(mut d.system, mut l, m, mut news) { return }
-    let why = "bloodshell no tiene ${m.iface}.${m.member} en ${m.path}"
+    let why = "bloodshell has no ${m.iface}.${m.member} in ${m.path}"
     if system { d.system.refuse(mut l, m, UNKNOWN, why) } else { d.session.refuse(mut l, m, UNKNOWN, why) }
 }
 priv const UNKNOWN: str = "org.freedesktop.DBus.Error.UnknownMethod"

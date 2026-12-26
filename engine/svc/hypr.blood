@@ -1,10 +1,10 @@
-/// Hyprland por sus dos sockets. El de eventos dice que algo cambió y ya trae lo urgente (qué
-/// escritorio está activo); el resto se vuelve a preguntar una sola vez por ráfaga de eventos.
+/// Hyprland through its two sockets. The events one says that something changed and already brings the urgent
+/// things (which desktop is active); the rest is asked again only once per burst of events.
 namespace bs.hypr
 
 priv const QUERY: str = "[[BATCH]]j/monitors;j/workspaces;j/activewindow"
 
-/// Un pedido en vuelo: su conexión y la función de Lua que espera el texto. 0 es el estado propio.
+/// A request in flight: its connection and the Lua function that waits for the text. 0 is the own state.
 pub const NOBODY: u32 = 4294967295
 priv struct Ask { id: u32, stream: bs.poll.Stream, handler: u32 }
 
@@ -13,10 +13,10 @@ pub struct Hypr {
     events: bs.poll.Stream
     asks: Vec<Ask>
     next: u32
-    /// Pasó algo mientras había una consulta en vuelo.
+    /// Something happened while a query was in flight.
     dirty: bool
     fields: Vec<(str, lua.Value)>
-    /// Ventanas que pidieron atención y todavía no se miraron.
+    /// Windows that asked for attention and have not been looked at yet.
     urgent: Vec<str>
 }
 
@@ -51,7 +51,7 @@ pub fn Hypr.stop(mut h: Hypr, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sy
     h.dirty = false
 }
 
-/// Manda un pedido al socket de órdenes y entrega la respuesta cuando llega entera.
+/// Sends a request to the commands socket and delivers the answer when it arrives whole.
 pub fn Hypr.ask(mut h: Hypr, mut l: bs.poll.Loop, text: str, handler: u32) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
     if h.dir.len() == 0 { h.dir = find_dir() }
     if h.dir.len() == 0 { return }
@@ -59,7 +59,7 @@ pub fn Hypr.ask(mut h: Hypr, mut l: bs.poll.Loop, text: str, handler: u32) needs
     if fd < 0 { return }
     let s = bs.poll.Stream.new(fd)
     s.queue(text)
-    // Un pedido entra de sobra en la cola del socket.
+    // A request fits easily in the socket's queue.
     let _ = s.push()
     let id = h.next
     h.next += 1
@@ -115,7 +115,7 @@ pub fn Hypr.snapshot(h: Hypr, mut news: bs.value.News) {
     if h.fields.len() > 0 { news.set("hypr", h.fields.clone()) }
 }
 
-/// Los escritorios con una ventana que pide atención. El que se está viendo ya no cuenta.
+/// The desktops with a window that asks for attention. The one being seen no longer counts.
 priv fn Hypr.calling(mut h: Hypr, text: str) -> lua.Value {
     if h.urgent.len() == 0 { return bs.value.list([]) }
     let docs = documents(text)
@@ -135,18 +135,18 @@ priv fn Hypr.calling(mut h: Hypr, text: str) -> lua.Value {
     bs.value.list(out)
 }
 
-/// Eventos que no cambian nada de lo que se publica.
+/// Events that do not change anything of what is published.
 priv fn quiet(name: str) -> bool {
     match name { "activelayout" | "openlayer" | "closelayer" | "bell" | "screencast" | "screencastv2" | "minimized" | "pin" => true, _ => false }
 }
 
-/// Un renglón `nombre>>datos`. Devuelve si hay que volver a preguntar el estado.
+/// A line `name>>data`. Returns whether the state has to be asked again.
 priv fn Hypr.event(mut h: Hypr, line: str, mut news: bs.value.News) -> bool {
     let cut = line.find(">>") catch { std.NotFound {} => return false }
     let name = line[0..cut].clone()
     let data = line[cut + 2..line.len()].clone()
     news.emit("hypr", name, [bs.value.s(data)])
-    // La barra cambia de escritorio sin esperar la consulta.
+    // The bar changes desktop without waiting for the query.
     match name {
         "workspacev2" => h.visit("", number(part(data, 0, 2)), mut news),
         "focusedmonv2" => h.visit(part(data, 0, 2), number(part(data, 1, 2)), mut news),
@@ -158,8 +158,8 @@ priv fn Hypr.event(mut h: Hypr, line: str, mut news: bs.value.News) -> bool {
     !quiet(name)
 }
 
-/// El monitor `name`, o el enfocado si viene vacío, pasa a mostrar el escritorio `id`. Deja lo publicado
-/// igual a lo que va a contestar la consulta, para que la barra no se rehaga dos veces.
+/// The monitor `name`, or the focused one if it is empty, goes on to show the desktop `id`. It leaves what
+/// is published the same as what the query is going to answer, so the bar is not rebuilt twice.
 priv fn Hypr.visit(mut h: Hypr, name: str, id: lua.Value, mut news: bs.value.News) {
     let monitors: Vec<lua.Value> = []
     let full = false
@@ -196,7 +196,7 @@ priv fn Hypr.visit(mut h: Hypr, name: str, id: lua.Value, mut news: bs.value.New
 
 priv fn number(s: str) -> lua.Value { .Num((std.num.parse_i64(s) ?? 0).to_f64()) }
 
-/// Campo `i` de una lista con comas de `n` campos; el último se queda con las comas que sobren.
+/// Field `i` of a comma list of `n` fields; the last one keeps the extra commas.
 pub fn part(data: str, i: u64, n: u64) -> str {
     let from: u64 = 0
     let k: u64 = 0
@@ -209,7 +209,7 @@ pub fn part(data: str, i: u64, n: u64) -> str {
     if k == i { data[from..data.len()].clone() } else { "" }
 }
 
-/// Separa los documentos JSON pegados de una respuesta por lotes.
+/// Splits the JSON documents glued together in a batch answer.
 pub fn documents(text: str) -> Vec<str> {
     let out: Vec<str> = []
     let depth: i32 = 0
@@ -243,14 +243,14 @@ priv fn get(v: lua.Value, name: str) -> lua.Value {
     (bs.convert.field(v, name) ?? nil).to_owned()
 }
 
-/// Arma lo que ve la config a partir de monitors, workspaces y activewindow.
+/// Builds what the config sees from monitors, workspaces and activewindow.
 pub fn state_of(text: str) -> Vec<(str, lua.Value)> {
     let docs: Vec<lua.Value> = []
     for d in documents(text) {
         docs.push(bs.value.parse(d))
     }
     if docs.len() < 3 { return [] }
-    // Los escritorios con una ventana en pantalla completa.
+    // The desktops with a window in full screen.
     let filled: Vec<lua.Value> = []
     for w in bs.value.items(docs[1]) { if bs.convert.field_true(w, "hasfullscreen") { filled.push(get(w, "id")) } }
     let monitors: Vec<lua.Value> = []
@@ -287,24 +287,24 @@ pub fn state_of(text: str) -> Vec<(str, lua.Value)> {
     ]
 }
 
-test "los eventos de Hyprland se parten bien aunque el título tenga comas" {
-    assert part("3,mi, escritorio", 0, 2) == "3"
-    assert part("3,mi, escritorio", 1, 2) == "mi, escritorio"
-    assert part("solo", 1, 2) == ""
+test "Hyprland events are split correctly even if the title has commas" {
+    assert part("3,my, desk", 0, 2) == "3"
+    assert part("3,my, desk", 1, 2) == "my, desk"
+    assert part("only", 1, 2) == ""
     let h = Hypr.new()
     h.urgent.push("ab")
     let call = h.calling("[{\"activeWorkspace\":{\"id\":2}}][][][{\"address\":\"0xab\",\"workspace\":{\"id\":4}}]")
     assert bs.convert.num_at(bs.value.items(call), 0) == 4.0
     assert h.urgent.len() == 1
     let news = bs.value.News.new()
-    assert h.event("workspacev2>>4,cuatro", mut news)
+    assert h.event("workspacev2>>4,four", mut news)
     assert !h.event("openlayer>>waybar", mut news)
-    assert !h.event("sin separador", mut news)
+    assert !h.event("no separator", mut news)
     assert news.values.len() == 1 && bs.convert.num(news.values[0].1[0].1) == 4.0
     assert news.events.len() == 2
 }
 
-test "cambiar de escritorio publica lo mismo que después contesta la consulta" {
+test "switching desktop publishes what the query answers later" {
     let reply = "[{\"name\":\"a\",\"focused\":true,\"activeWorkspace\":{\"id\":2}},{\"name\":\"b\",\"focused\":false,\"activeWorkspace\":{\"id\":6}}]\n\n\n[{\"id\":3,\"hasfullscreen\":true},{\"id\":2}]\n\n\n{}"
     let h = Hypr.new()
     h.fields = state_of(reply)
@@ -317,7 +317,7 @@ test "cambiar de escritorio publica lo mismo que después contesta la consulta" 
     assert bs.convert.field_num(bs.value.obj(h.fields.clone()), "active_workspace", 0.0) == 6.0
 }
 
-test "una respuesta por lotes se separa en documentos y arma el estado" {
+test "a batch answer is split into documents and builds the state" {
     let text = "[{\"name\":\"eDP-1\",\"x\":0,\"y\":0,\"width\":1920,\"height\":1200,\"scale\":1.25,\"focused\":true,\"activeWorkspace\":{\"id\":2,\"name\":\"2\"}}]\n\n\n[{\"id\":3,\"windows\":1},{\"id\":2,\"windows\":2,\"hasfullscreen\":true}]\n\n\n{\"title\":\"a ] \\\" }\",\"class\":\"foot\"}"
     assert documents(text).len() == 3
     let f = bs.value.obj(state_of(text))

@@ -1,5 +1,5 @@
-/// La hora. Un timerfd de reloj de pared: despierta en el cambio de minuto (o de segundo, si alguien
-/// muestra segundos), al volver de suspender y cuando se cambia la hora.
+/// The time. A wall-clock timerfd: it wakes at the minute change (or second, if anyone shows seconds),
+/// when coming back from suspend, and when the time is changed.
 namespace bs.clock
 
 @derive(Copy)

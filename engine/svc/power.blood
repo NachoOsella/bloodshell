@@ -1,4 +1,4 @@
-/// Perfiles de energía de power-profiles-daemon, por su nombre nuevo o el viejo.
+/// Power profiles from power-profiles-daemon, by its new name or the old one.
 namespace bs.power
 
 priv const NEW: str = "org.freedesktop.UPower.PowerProfiles"

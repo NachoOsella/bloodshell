@@ -1,20 +1,20 @@
-/// Los valores de D-Bus y cómo se leen sin confiar en lo que mandó el otro lado.
+/// D-Bus values and how to read them without trusting what the other side sent.
 namespace bs.dbus
 
-/// Un valor cualquiera. Los números guardan su letra de tipo y sus bits, con el signo extendido.
+/// Any value. Numbers keep their type letter and their bits, with the sign extended.
 @derive(Eq, Show)
 pub enum Val {
     Num { code: u8, bits: u64 }
-    /// `s`, `o` o `g`.
+    /// `s`, `o` or `g`.
     Text { code: u8, text: str }
-    /// `ay` va aparte: una imagen como lista de valores ocuparía treinta veces más.
+    /// `ay` goes apart: an image as a list of values would take thirty times more space.
     Bytes(Vec<u8>)
-    /// `sig` es el tipo de cada elemento.
+    /// `sig` is the type of each item.
     Array { sig: str, items: Vec<Val> }
     Struct(Vec<Val>)
-    /// Clave y valor de un diccionario; solo adentro de `Array`.
+    /// Key and value of a dictionary; only inside `Array`.
     Entry(Vec<Val>)
-    /// Un único valor adentro, con su tipo anotado en el mensaje.
+    /// A single value inside, with its type written in the message.
     Variant(Vec<Val>)
 }
 
@@ -44,7 +44,7 @@ pub fn strings(list: [str]) -> Val {
 priv fn signed(v: i64) -> u64 { if v >= 0 { v.to_u64() } else { std.u64.MAX - (-(v + 1)).to_u64() } }
 priv fn unsigned(v: u64) -> i64 { if v <= 9223372036854775807 { v.to_i64() } else { -((std.u64.MAX - v).to_i64()) - 1 } }
 
-/// El tipo de un valor, como se escribe en una firma.
+/// The type of a value, as it is written in a signature.
 pub fn Val.sig(v: Val) -> str {
     match v {
         .Num { code, .. } | .Text { code, .. } => std.text.from_utf8_lossy([code]),
@@ -61,12 +61,12 @@ pub fn sigs(items: [Val]) -> str {
     out
 }
 
-/// Lo que hay adentro de uno o más `variant`.
+/// What is inside one or more `variant`.
 pub fn Val.open(v: Val) -> view Val {
     if v is .Variant(inner) && inner.len() == 1 { return inner[0].open() }
     v
 }
-/// El texto, o "" si es otra cosa. Todas estas toleran que el otro lado mande un tipo distinto.
+/// The text, or "" if it is something else. All of these tolerate the other side sending a different type.
 pub fn Val.str(v: Val) -> str { if v.open() is .Text { text, .. } { text.clone() } else { "" } }
 pub fn Val.num(v: Val) -> f64 {
     if v.open() is .Num { code, bits } {
@@ -75,7 +75,7 @@ pub fn Val.num(v: Val) -> f64 {
     0.0
 }
 priv fn finite(v: f64) -> f64 { if v - v == 0.0 { v } else { 0.0 } }
-/// Un entero de 32 bits sin signo, o 0.
+/// A 32-bit unsigned integer, or 0.
 pub fn Val.id(v: Val) -> u32 {
     if v.open() is .Num { code, bits } && code != 'd' && bits <= 4294967295 { return bits.to_u32() }
     0
@@ -87,7 +87,7 @@ pub fn Val.items(v: Val) -> Vec<Val> {
 }
 pub fn Val.bytes(v: Val) -> [u8] { if v.open() is .Bytes(data) { data } else { [] } }
 
-/// Un diccionario con claves de texto, como pares.
+/// A dictionary with text keys, as pairs.
 pub fn Val.fields(v: Val) -> Vec<(str, Val)> {
     let out: Vec<(str, Val)> = []
     for e in v.items() {
@@ -101,9 +101,9 @@ pub fn Val.field(v: Val, name: str) -> Option<Val> {
     }
     .None
 }
-/// Como `field`, pero un campo que falta es un texto vacío.
+/// Like `field`, but a missing field is an empty text.
 pub fn Val.at(v: Val, name: str) -> Val { v.field(name) ?? s("") }
-/// El argumento `i` de un mensaje; vacío si no vino.
+/// Argument `i` of a message; empty if it did not come.
 pub fn at(body: [Val], i: u64) -> Val { if i < body.len() { body[i].clone() } else { s("") } }
 
 pub fn is_path(p: str) -> bool {

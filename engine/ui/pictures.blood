@@ -1,8 +1,8 @@
-/// Imágenes decodificadas y ya escaladas al tamaño en el que se muestran. Del archivo original solo
-/// se guarda cuánto mide.
+/// Decoded images, already scaled to the size they are shown at. Of the original file only
+/// its size is kept.
 namespace bs.pictures
 
-/// Lo que queda guardado aunque ninguna ventana abierta lo use.
+/// What stays stored even if no open window uses it.
 priv const SPARE_BYTES: u64 = 1 << 20
 
 pub struct Picture { priv key: u64, pub w: i32, pub h: i32, pub px: Vec<u32>, priv used: bool = true }
@@ -10,11 +10,11 @@ priv struct Raw { name: str, w: u32, h: u32, rgba: Vec<u8> }
 
 pub struct Pictures {
     priv ready: Vec<Picture>
-    /// Medidas originales por origen; (0, 0) si no se pudo leer.
+    /// Original sizes by source; (0, 0) if it could not be read.
     priv sizes: Map<str, (u32, u32)>
-    /// Imágenes que llegaron por D-Bus como píxeles sueltos, con nombres "mem:...".
+    /// Images that arrived over D-Bus as loose pixels, with names "mem:...".
     priv raw: Vec<Raw>
-    /// Las que no se pudieron leer, para no intentarlo en cada cuadro.
+    /// The ones that could not be read, so as not to try again on every frame.
     priv broken: Vec<u64>
 }
 
@@ -26,7 +26,7 @@ pub fn key(src: str, w: i32, h: i32, cover: bool, radius: i32) -> u64 {
     k
 }
 
-/// Guarda píxeles RGBA sin premultiplicar bajo un nombre.
+/// Stores RGBA pixels, not premultiplied, under a name.
 pub fn Pictures.put(mut p: Pictures, name: str, w: u32, h: u32, move rgba: Vec<u8>) {
     if w == 0 || h == 0 || rgba.len() < w.to_u64() * h.to_u64() * 4 { return }
     p.sizes.insert(name.clone(), (w, h))
@@ -41,12 +41,12 @@ pub fn Pictures.drop_raw(mut p: Pictures, name: str) {
 priv fn path_of(src: str) -> str { if src.starts_with("file://") { src[7..src.len()].clone() } else { src.clone() } }
 priv fn is_svg(path: str) -> bool { path.ends_with(".svg") }
 
-/// Cuánto mide el original, sin decodificarlo. (0, 0) si no se puede leer.
+/// How big the original is, without decoding it. (0, 0) if it cannot be read.
 pub fn Pictures.size(mut p: Pictures, src: str) -> (u32, u32) needs { std.sys.Fs } {
     if p.sizes.get_cloned(src) is .Some(s) { return s }
     let path = path_of(src)
     let data = std.sys.Fs.read(path) ?? []
-    // Un archivo que todavía no existe se vuelve a intentar la próxima vez.
+    // A file that does not exist yet is tried again next time.
     if data.len() == 0 { return (0, 0) }
     let none: (u32, u32) = (0, 0)
     let out = if is_svg(path) { svg_size(data) ?? none } else { raster_size(data) ?? none }
@@ -63,7 +63,7 @@ priv fn raster_size(data: [u8]) -> (u32, u32) fails { image.Error } {
     (head.w, head.h)
 }
 
-/// Ancho, alto y dónde empiezan los píxeles de un PPM binario de 8 bits. Es lo que escribe `capture`.
+/// Width, height and where the pixels of a binary 8-bit PPM start. This is what `capture` writes.
 priv fn ppm(data: [u8]) -> Option<(u32, u32, u64)> {
     if data.len() < 11 || data[0] != 'P' || data[1] != '6' { return .None }
     let nums: [u32; 3] = [0, 0, 0]
@@ -90,14 +90,14 @@ priv fn from_ppm(rgb: [u8], w: u32, h: u32) -> image.Image {
     }
     image.Image { w, h, pixels }
 }
-test "un PPM cortado o mal escrito no se dibuja" {
+test "a PPM that is cut short or badly written is not drawn" {
     let good = "P6\n2 1\n255\nabcdef"
     assert ppm(good) == .Some((2, 1, 11))
     assert ppm(good[0..16]) == .None
     assert ppm("P6 9999999 1 255 a") == .None
 }
 
-/// Deja lista la imagen para dibujarla. Devuelve su clave, o 0 si no se pudo leer.
+/// Gets the image ready to draw. Returns its key, or 0 if it could not be read.
 pub fn Pictures.ensure(mut p: Pictures, src: str, w: i32, h: i32, cover: bool, radius: i32) -> u64 needs { std.sys.Fs } {
     if w <= 0 || h <= 0 || src.len() == 0 { return 0 }
     let k = key(src, w, h, cover, radius)
@@ -133,14 +133,14 @@ priv fn Pictures.decode(p: Pictures, src: str, w: i32, h: i32, cover: bool) -> i
     let data = std.sys.Fs.read(path)?
     if ppm(data) is .Some((pw, ph, at)) { return from_ppm(data[at..data.len()], pw, ph) }
     if !is_svg(path) { return image.decode(data, image.Caps.default())? }
-    // Un SVG se dibuja directo al tamaño pedido.
+    // An SVG is drawn directly at the requested size.
     let vp = svg.probe_svg_viewport(data, 0, 0)?
     let (fw, fh) = fit(vp.width.to_i32(), vp.height.to_i32(), w, h, cover)
     let s = svg.render(data, fw.to_u64(), fh.to_u64())?
     image.Image { w: s.width.to_u32(), h: s.height.to_u32(), pixels: s.pixels }
 }
 
-/// Tamaño al que hay que llevar la imagen para que entre en `w` por `h`, o para que lo tape.
+/// Size the image must be brought to so that it fits in `w` by `h`, or so that it covers them.
 priv fn fit(iw: i32, ih: i32, w: i32, h: i32, cover: bool) -> (i32, i32) {
     let kx = w.to_f32() / std.num.max(iw, 1).to_f32()
     let ky = h.to_f32() / std.num.max(ih, 1).to_f32()
@@ -148,7 +148,7 @@ priv fn fit(iw: i32, ih: i32, w: i32, h: i32, cover: bool) -> (i32, i32) {
     (std.num.max((iw.to_f32() * k + 0.5).to_i32(), 1), std.num.max((ih.to_f32() * k + 0.5).to_i32(), 1))
 }
 
-/// Centra, premultiplica y redondea las esquinas.
+/// Centers, premultiplies and rounds the corners.
 priv fn pack(key: u64, img: image.Image, w: i32, h: i32, radius: i32) -> Picture {
     let px = Vec.filled<u32>(w.to_u64() * h.to_u64(), 0)
     let iw = img.w.to_i32()
@@ -173,7 +173,7 @@ pub fn Pictures.get(p: Pictures, k: u64) -> Option<u64> {
 }
 pub fn Pictures.at(p: Pictures, i: u64) -> view Picture { p.ready[i] }
 
-/// Suelta lo que ninguna ventana muestra. `used` son las claves que siguen en pantalla.
+/// Releases what no window shows. `used` are the keys that are still on screen.
 pub fn Pictures.keep(mut p: Pictures, used: Vec<u64>) {
     let spare: u64 = 0
     for q in mut p.ready {

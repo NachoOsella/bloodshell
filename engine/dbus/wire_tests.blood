@@ -2,17 +2,17 @@ namespace bs.dbus.tests
 
 priv fn sample() -> bs.dbus.Msg {
     let icon: bs.dbus.Val = .Struct([bs.dbus.i(-2), bs.dbus.b(true), .Bytes([1, 2, 3])])
-    let nested: bs.dbus.Val = .Array { sig: "{ua{sv}}", items: [.Entry([bs.dbus.u(7), bs.dbus.dict([("a", .Num { code: 'd', bits: (-1.5f64).to_bits() }), ("b", bs.dbus.strings(["x", "ñandú"]))])])] }
+    let nested: bs.dbus.Val = .Array { sig: "{ua{sv}}", items: [.Entry([bs.dbus.u(7), bs.dbus.dict([("a", .Num { code: 'd', bits: (-1.5f64).to_bits() }), ("b", bs.dbus.strings(["x", "Zoë"]))])])] }
     bs.dbus.Msg {
         kind: bs.dbus.CALL, serial: 9, path: "/a/b", iface: "x.y", member: "Do", dest: "org.x", sender: ":1.2",
         body: [
-            bs.dbus.s("hola"), .Num { code: 'y', bits: 255 }, .Num { code: 'q', bits: 65535 }, bs.dbus.x(-9223372036854775807), .Num { code: 't', bits: 18446744073709551615 },
+            bs.dbus.s("hello"), .Num { code: 'y', bits: 255 }, .Num { code: 'q', bits: 65535 }, bs.dbus.x(-9223372036854775807), .Num { code: 't', bits: 18446744073709551615 },
             .Num { code: 'n', bits: 18446744073709551615 }, icon, nested, bs.dbus.variant(bs.dbus.variant(bs.dbus.o("/"))), .Array { sig: "(tt)", items: [] }, .Text { code: 'g', text: "a{sv}" },
         ],
     }
 }
 
-test "un mensaje con todos los tipos vuelve igual en los dos órdenes de bytes" {
+test "a message with all the types comes back the same in both byte orders" {
     let m = sample()
     for big in [false, true] {
         let raw = bs.dbus.encode(m, big)
@@ -25,8 +25,8 @@ test "un mensaje con todos los tipos vuelve igual en los dos órdenes de bytes" 
     assert m.body[8].str() == "/"
 }
 
-test "los bytes son los que dice la especificación" {
-    // Hello, tal como lo manda libdbus.
+test "the bytes are the ones the specification says" {
+    // Hello, as libdbus sends it.
     let m = bs.dbus.Msg { kind: bs.dbus.CALL, serial: 1, path: "/org/freedesktop/DBus", member: "Hello" }
     let raw = bs.dbus.encode(m, false)
     let head: [u8; 16] = ['l', 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 46, 0, 0, 0]
@@ -36,13 +36,13 @@ test "los bytes son los que dice la especificación" {
     assert raw.len() == 64
 }
 
-test "un mensaje cortado o cambiado nunca corta el programa" {
+test "a cut or changed message never stops the program" {
     let raw = bs.dbus.encode(sample(), false)
     for n in 0..raw.len() {
         let r = try bs.dbus.parse(raw.view_of()[0..n])
         assert r is .Err(_)
     }
-    // Cada byte con varios valores: puede leerse o fallar, pero no trabar ni pedir memoria de más.
+    // Each byte with several values: it can be read or fail, but it does not hang or ask for extra memory.
     let fine: u64 = 0
     for at in 0..raw.len() {
         for v in [0u8, 1, 0x7f, 0x80, 0xff, 'a', '(', 'v', '{'] {
@@ -54,8 +54,8 @@ test "un mensaje cortado o cambiado nunca corta el programa" {
     assert fine > 0
 }
 
-test "largos mentirosos, firmas rotas y anidado sin fin se rechazan" {
-    // Un variant que contiene un variant, muchas veces: "1 v 0" repetido.
+test "lying lengths, broken signatures and endless nesting are rejected" {
+    // A variant that contains a variant, many times: "1 v 0" repeated.
     let deep: Vec<u8> = []
     for _k in 0..80 { deep.push_bytes([1u8, 'v', 0]) }
     let head = bs.dbus.Msg { kind: bs.dbus.SIGNAL, serial: 1, path: "/", iface: "a.b", member: "C", body: [bs.dbus.variant(bs.dbus.b(true))] }
@@ -66,16 +66,16 @@ test "largos mentirosos, firmas rotas y anidado sin fin se rechazan" {
     base[4] = deep.len().to_u8()
     assert (try bs.dbus.parse(base)) is .Err(_)
 
-    // Una lista que dice medir 4 GiB, y un texto con la longitud pasada.
+    // A list that says it is 4 GiB long, and a text with a length past its end.
     let list = bs.dbus.encode(bs.dbus.Msg { kind: bs.dbus.SIGNAL, serial: 1, path: "/", iface: "a.b", member: "C", body: [bs.dbus.strings([])] }, false)
     let end = list.len()
     for k in end - 4..end { list[k] = 0xff }
     assert (try bs.dbus.parse(list)) is .Err(_)
-    let text = bs.dbus.encode(bs.dbus.Msg { kind: bs.dbus.SIGNAL, serial: 1, path: "/", iface: "a.b", member: "C", body: [bs.dbus.s("hola")] }, false)
+    let text = bs.dbus.encode(bs.dbus.Msg { kind: bs.dbus.SIGNAL, serial: 1, path: "/", iface: "a.b", member: "C", body: [bs.dbus.s("hiya")] }, false)
     text[text.len() - 9] = 250
     assert (try bs.dbus.parse(text)) is .Err(_)
 
-    // Encabezados imposibles.
+    // Impossible headers.
     let huge: [u8; 16] = ['l', 4, 0, 1, 0xff, 0xff, 0xff, 0x7f, 1, 0, 0, 0, 0, 0, 0, 0]
     assert (try bs.dbus.size(huge)) is .Err(_)
     let alien: [u8; 16] = [0u8; 16]

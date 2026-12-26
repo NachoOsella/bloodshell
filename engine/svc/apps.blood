@@ -1,24 +1,24 @@
-/// Los programas instalados: lista, lanzamiento y aviso cuando se instala o se borra uno.
+/// Installed programs: listing, launching, and a notice when one is installed or removed.
 namespace bs.apps
 
-/// Escrito y cerrado, movido, creado o borrado.
+/// Written and closed, moved, created or deleted.
 priv const MASK: u32 = 0x3c8
 
-/// `id` de los descriptores.
+/// `id` of the descriptors.
 priv const FILES: u32 = 0
 priv const TIMER: u32 = 1
 priv const CHILD: u32 = 2
 
 pub struct Apps {
     priv fd: i32
-    /// Una instalación toca muchos archivos: se vuelve a leer todo un segundo después del primero.
+    /// An install touches many files: everything is read again one second after the first.
     priv timer: i32
-    /// Lo que se lanzó, para despedirlo cuando termina.
+    /// What was launched, so that it can be reaped when it ends.
     priv children: Vec<bs.native.Child>
 }
 pub fn Apps.new() -> Apps { Apps { fd: -1, timer: -1, children: [] } }
 
-/// Las carpetas de datos, de más a menos importante.
+/// The data folders, from most to least important.
 pub fn data_dirs() -> Vec<str> needs { std.sys.Env } {
     let home = std.sys.Env.var("HOME") ?? ""
     let out: Vec<str> = [std.sys.Env.var("XDG_DATA_HOME") ?? "$home/.local/share"]
@@ -29,7 +29,7 @@ pub fn data_dirs() -> Vec<str> needs { std.sys.Env } {
     out
 }
 
-/// Junta (id, ruta) de una carpeta y las de adentro: kde/konsole.desktop es "kde-konsole".
+/// Gathers (id, path) of a folder and the ones inside it: kde/konsole.desktop is "kde-konsole".
 priv fn collect(dir: str, prefix: str, mut out: Vec<(str, str)>, mut seen: Set<str>, mut dirs: Vec<str>) needs { std.sys.Fs } {
     dirs.push(dir.clone())
     for e in std.sys.Fs.list(dir) ?? [] {
@@ -39,7 +39,7 @@ priv fn collect(dir: str, prefix: str, mut out: Vec<(str, str)>, mut seen: Set<s
             continue
         }
         let id = "$prefix${e.name[0..e.name.len() - 8]}"
-        // El primero tapa a los demás, aunque sea para esconderlos.
+        // The first one shadows the others, even if it is only to hide them.
         if seen.insert(id.clone()) { out.push((id, path)) }
     }
 }
@@ -69,10 +69,10 @@ priv fn installed(program: str) -> bool needs { std.sys.Fs, std.sys.Env } {
     false
 }
 
-/// Lee todo y lo publica. No se guarda nada: la lista vive en Lua.
+/// Reads everything and publishes it. Nothing is stored: the list lives in Lua.
 pub fn Apps.publish(mut a: Apps, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Fs, std.sys.Env } {
     let found = files()
-    // Repetir una carpeta no la duplica. Si falta, se espera a que la creen.
+    // Repeating a folder does not duplicate it. If it is missing, we wait for it to be created.
     for d in found.dirs { if bs.native.Sys.inotify_add(a.fd, d, MASK) < 0 { let _ = bs.native.Sys.inotify_add(a.fd, d[0..d.rfind("/") ?? 0], 0x100) } }
     let langs = bs.desktop.languages(locale())
     let desktops: Vec<str> = []
@@ -135,10 +135,10 @@ pub fn Apps.ready(mut a: Apps, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: b
     l.watch(a.timer, .Apps, TIMER)
 }
 
-/// Terminales que aceptan `-e programa argumentos`, si no hay una elegida en TERMINAL.
+/// Terminals that accept `-e program arguments`, if none is chosen in TERMINAL.
 priv const TERMINALS: [str; 7] = ["xdg-terminal-exec", "foot", "kitty", "alacritty", "ghostty", "konsole", "xterm"]
 
-/// Abre un programa por su id, esté o no en la lista.
+/// Opens a program by its id, whether or not it is in the list.
 pub fn Apps.launch(mut a: Apps, mut l: bs.poll.Loop, id: str, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs, std.sys.Env } {
     for f in files().apps {
         if f.0 != id { continue }

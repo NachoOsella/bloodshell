@@ -1,4 +1,4 @@
-/// Reproductores de música y video, por MPRIS.
+/// Music and video players, through MPRIS.
 namespace bs.media
 
 priv const PREFIX: str = "org.mpris.MediaPlayer2."
@@ -11,10 +11,10 @@ priv const RULES: [str; 3] = [
     "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0namespace='org.mpris.MediaPlayer2'",
 ]
 
-/// `position` son microsegundos en el momento `at`, en segundos desde 1970.
+/// `position` is in microseconds at the moment `at`, in seconds since 1970.
 priv struct Player { name: str, owner: str, position: f64, at: f64, track: str }
 
-/// Las propiedades se guardan con el nombre del reproductor en lugar de una ruta.
+/// The properties are stored under the player's name instead of a path.
 pub struct Media { priv players: Vec<Player>, priv store: bs.dbus.Store }
 pub fn Media.new() -> Media { Media { players: [], store: bs.dbus.Store.new() } }
 pub fn Media.reset(mut x: Media) {
@@ -49,11 +49,11 @@ priv fn Media.drop(mut x: Media, name: str) {
 priv fn Media.ask_position(_x: Media, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, name: str) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     b.call(mut l, bs.dbus.To { dest: name.clone(), path: PATH, iface: bs.dbus.PROPS, member: "Get" }, [bs.dbus.s(PLAYER), bs.dbus.s("Position")], ask("position", name), bs.dbus.TIMEOUT)
 }
-priv fn Media.place(mut x: Media, name: str, micros: f64) needs { std.sys.Clock } {
+priv fn Media.place(mut x: Media, name: str, usecs: f64) needs { std.sys.Clock } {
     let t = now()
     for p in mut x.players {
         if p.name != name { continue }
-        p.position = micros
+        p.position = usecs
         p.at = t
     }
 }
@@ -94,7 +94,7 @@ pub fn Media.signal(mut x: Media, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs
         if m.member != "PropertiesChanged" { continue }
         let iface = m.arg(0).str()
         x.store.merge(name, iface, m.arg(1), false)
-        // Hay reproductores que solo avisan que algo cambió, sin decir a qué.
+        // Some players only announce that something changed, without saying what.
         if m.arg(2).items().len() > 0 { b.get_all(mut l, name, PATH, iface, ask(if iface == ROOT { "root" } else { "player" }, name)) }
         if iface != PLAYER { continue }
         x.track(name)
@@ -103,7 +103,7 @@ pub fn Media.signal(mut x: Media, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs
     if x.players.len() > 0 { x.publish(mut news) }
 }
 
-/// Una pista nueva empieza de cero sin esperar a que el reproductor conteste dónde va.
+/// A new track starts from zero without waiting for the player to answer where it is.
 priv fn Media.track(mut x: Media, name: str) needs { std.sys.Clock } {
     let meta = x.store.get(name, PLAYER, "Metadata")
     let id = "${meta.at("mpris:trackid").str()} ${meta.at("xesam:url").str()} ${meta.at("xesam:title").str()}"
@@ -155,16 +155,16 @@ pub fn Media.call(mut x: Media, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, method:
             b.tell(mut l, to, [])
         },
         "seek" => {
-            let micros = std.num.max(bs.convert.num_at(args, 1).to_f64(), 0.0) * 1.0e6
+            let usecs = std.num.max(bs.convert.num_at(args, 1).to_f64(), 0.0) * 1.0e6
             let track = x.store.get(name, PLAYER, "Metadata").at("mpris:trackid").str()
             if bs.dbus.is_path(track) {
                 to.member = "SetPosition"
-                b.tell(mut l, to, [bs.dbus.o(track), bs.dbus.x(micros.to_i64())])
+                b.tell(mut l, to, [bs.dbus.o(track), bs.dbus.x(usecs.to_i64())])
             } else {
                 to.member = "Seek"
-                b.tell(mut l, to, [bs.dbus.x((micros - x.at(name)).to_i64())])
+                b.tell(mut l, to, [bs.dbus.x((usecs - x.at(name)).to_i64())])
             }
-            x.place(name, micros)
+            x.place(name, usecs)
             x.publish(mut news)
         },
         "set_shuffle" => b.set_prop(mut l, to, "Shuffle", bs.dbus.b(args.len() > 1 && bs.convert.truthy(args[1])), ask("", "")),
@@ -173,7 +173,7 @@ pub fn Media.call(mut x: Media, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, method:
     }
 }
 
-/// Por dónde va ahora, en microsegundos.
+/// Where it is now, in microseconds.
 priv fn Media.at(x: Media, name: str) -> f64 needs { std.sys.Clock } {
     let playing = x.store.get(name, PLAYER, "PlaybackStatus").str() == "Playing"
     for p in x.players { if p.name == name { return if playing { p.position + (now() - p.at) * 1.0e6 } else { p.position } } }

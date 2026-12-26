@@ -1,20 +1,20 @@
-/// Texto: qué fuente cubre cada carácter, líneas ya armadas y glifos ya dibujados. Las dos cachés
-/// tienen tope; al pasarlo se vacían entre cuadros y se rehacen solo con lo que sigue en pantalla.
+/// Text: which font covers each character, lines already built and glyphs already drawn. The two caches
+/// have a cap; when it is passed they are emptied between frames and rebuilt only with what is still on screen.
 namespace bs.text
 
-/// Topes de memoria de las cachés.
+/// Memory caps of the caches.
 pub const MAX_LINES: u64 = 512
 pub const MAX_GLYPH_BYTES: u64 = 786_432
 
-/// Todo lo que define cómo se ve una línea, salvo el color.
+/// Everything that defines how a line looks, except the color.
 pub struct Style {
     pub family: str
-    /// Tamaño en 1/64 de píxel del dispositivo.
+    /// Size in 1/64 of a device pixel.
     pub size: i32
     pub weight: i32 = 400
     pub italic: bool = false
     pub tnum: bool = true
-    /// Espacio de más entre letras, en 1/64 de píxel.
+    /// Extra space between letters, in 1/64 of a pixel.
     pub tracking: i32 = 0
 }
 
@@ -22,15 +22,15 @@ pub struct Style {
 pub struct Placed {
     pub font: i32
     pub gid: u32
-    /// Posición en la línea, en 1/64 de píxel.
+    /// Position in the line, in 1/64 of a pixel.
     pub x: i32
     pub y: i32
     pub advance: i32
-    /// Byte del texto donde empieza.
+    /// Byte of the text where it starts.
     pub cluster: u32
 }
 
-/// Lo que baja cada renglón, en píxeles lógicos: el alto de la letra subido a entero, por `leading`.
+/// How far each line goes down, in logical pixels: the height of the letter rounded up to a whole, times `leading`.
 pub fn pitch(high: i32, leading: f32, scale: f32) -> f32 { (high.to_f32() / 64.0 / scale - 0.01).ceil() * leading }
 
 pub struct Line {
@@ -39,7 +39,7 @@ pub struct Line {
     pub size: i32
     priv tracking: i32
     pub glyphs: Vec<Placed>
-    /// En 1/64 de píxel.
+    /// In 1/64 of a pixel.
     pub width: i32
     pub ascent: i32
     pub descent: i32
@@ -76,14 +76,14 @@ pub fn Cache.new() -> Cache {
     }
 }
 
-/// Bytes que guardan las cachés, para `bloodshell stats`.
+/// Bytes held by the caches, for `bloodshell stats`.
 pub fn Cache.bytes(c: Cache) -> u64 {
     let n = c.bits.len() + c.glyph_of.len() * 64
     for l in c.lines { n += l.glyphs.len() * 24 + 96 }
     n
 }
 
-/// Vacía lo que pasó el tope. Se llama entre cuadros, nunca durante uno.
+/// Empties what went past the cap. It is called between frames, never during one.
 pub fn Cache.trim(mut c: Cache) {
     if c.lines.len() > MAX_LINES {
         c.lines = []
@@ -95,7 +95,7 @@ pub fn Cache.trim(mut c: Cache) {
     }
 }
 
-/// FNV-1a de 64 bits.
+/// FNV-1a, 64 bits.
 @overflow(wrap)
 pub fn hash(seed: u64, bytes: [u8]) -> u64 {
     let h = seed ^ 0xcbf29ce484222325
@@ -108,7 +108,7 @@ pub fn hash_u64(seed: u64, v: u64) -> u64 {
     x ^ (x >> 29)
 }
 
-/// Abre la fuente de un estilo, o devuelve la ya abierta. -1 si no hay ninguna.
+/// Opens the font of a style, or returns the one already open. -1 if there is none.
 pub fn Cache.font(mut c: Cache, s: Style) -> i32 needs { bs.native.Type } {
     for f in c.fonts {
         if f.weight == s.weight && f.italic == s.italic && f.family == s.family { return f.id }
@@ -118,7 +118,7 @@ pub fn Cache.font(mut c: Cache, s: Style) -> i32 needs { bs.native.Type } {
     id
 }
 
-/// `❤️`: la letra más el pedido de color, aunque la fuente de siempre la tenga en blanco y negro.
+/// `❤️`: the letter plus the request for color, even if the usual font has it in black and white.
 priv fn Cache.emoji_for(mut c: Cache, base: i32, s: Style, cp: u32) -> i32 needs { bs.native.Type } {
     let key = (cp.to_u64() << 16) | 0xffff
     if c.fallback.get_cloned(key) is .Some(id) { return id }
@@ -139,7 +139,7 @@ priv fn Cache.font_for(mut c: Cache, base: i32, s: Style, cp: u32) -> i32 needs 
     id
 }
 
-/// Los que se muestran a color aunque nada lo pida (`Emoji_Presentation` de Unicode).
+/// The ones shown in color even when nothing asks for it (`Emoji_Presentation` of Unicode).
 priv fn is_emoji(cp: u32) -> bool {
     if cp >= 0x1f000 { return cp < 0x1fb00 }
     match cp {
@@ -150,12 +150,12 @@ priv fn is_emoji(cp: u32) -> bool {
     }
 }
 
-/// Los que se pegan al anterior: tono de piel, unión, «dibujalo a color», y las letras de una bandera.
+/// The ones that stick to the previous one: skin tone, joiner, "draw it in color", and the letters of a flag.
 priv fn joins(cp: u32) -> bool {
     cp == 0x200d || cp == 0xfe0e || cp == 0xfe0f || cp == 0x20e3 || cp >= 0x1f3fb && cp <= 0x1f3ff || cp >= 0xe0020 && cp <= 0xe007f
 }
 
-/// Arma la línea, o devuelve la que ya estaba. El índice vale hasta el próximo `trim`.
+/// Builds the line, or returns the one that was already there. The index is valid until the next `trim`.
 pub fn Cache.line(mut c: Cache, s: Style, text: str) -> u64 needs { bs.native.Type } {
     let base = c.font(s)
     let seed = (base.to_u64() << 40) ^ (s.size.to_u64() << 2) ^ (if s.tnum { 1u64 } else { 0u64 }) ^ (s.tracking.to_u64() << 48)
@@ -169,7 +169,7 @@ pub fn Cache.line(mut c: Cache, s: Style, text: str) -> u64 needs { bs.native.Ty
     if base >= 0 { let _ = bs.native.Type.font_metrics(base, s.size, mut m) }
     let line = Line { text: text.clone(), font: base, size: s.size, tracking: s.tracking, glyphs: [], width: 0, ascent: m.ascent, descent: m.descent }
     if base >= 0 {
-        // Un tramo por fuente: casi siempre es uno solo.
+        // One stretch per font: there is almost always only one.
         let from: u64 = 0
         let at: u64 = 0
         let run = base
@@ -235,14 +235,14 @@ priv fn Cache.shape_run(mut c: Cache, font: i32, s: Style, text: str, from: u64,
     }
 }
 
-/// Marcas dentro del texto: las pone `markup` y las entiende `line`.
+/// Marks inside the text: `markup` sets them and `line` understands them.
 priv const BOLD: u8 = 1
 priv const THIN: u8 = 2
 priv const ITALIC: u8 = 3
 priv const UPRIGHT: u8 = 4
 
-/// Pasa el marcado simple de las notificaciones (`<b>`, `<i>`, `<br>` y entidades) a texto con
-/// marcas. Las demás etiquetas se sacan y su contenido queda.
+/// Turns the simple markup of notifications (`<b>`, `<i>`, `<br>` and entities) into text with
+/// marks. The other tags are removed and their content stays.
 pub fn markup(src: str) -> str {
     let out: Vec<u8> = []
     let i: u64 = 0
@@ -278,14 +278,14 @@ pub fn markup(src: str) -> str {
             } else { false }
             if hit { continue }
         }
-        // Un carácter de control en un mensaje ajeno no puede hacerse pasar por una marca.
+        // A control character in a foreign message cannot pass itself off as a mark.
         if b >= 32 || b == '\n' || b == '\t' { out.push(b) }
         i += 1
     }
     std.text.from_utf8_lossy(out)
 }
 
-/// Las marcas que siguen abiertas al final de `text`, para continuar en el renglón de abajo.
+/// The marks still open at the end of `text`, to continue on the line below.
 priv fn open_marks(text: str) -> str {
     let bold = false
     let italic = false
@@ -304,18 +304,18 @@ priv fn open_marks(text: str) -> str {
     std.text.from_utf8_lossy(out)
 }
 
-test "el marcado se queda con negrita, cursiva y entidades" {
+test "markup keeps bold, italic and entities" {
     assert markup("a <b>b</b> &lt;x&gt; <a href=\"u\">c</a><br>d") == "a \u{1}b\u{2} <x> c\nd"
     assert markup("a < b & c") == "a < b & c"
-    assert open_marks("\u{1}hola \u{3}x\u{4}") == "\u{1}"
+    assert open_marks("\u{1}hello \u{3}x\u{4}") == "\u{1}"
 }
 
 pub fn Cache.at(c: Cache, id: u64) -> view Line { c.lines[id] }
 
-/// Margen de comparación: pasar de lógico a dispositivo y volver pierde fracciones de píxel.
+/// Comparison margin: going from logical to device and back loses fractions of a pixel.
 priv const SLACK: i32 = 32
 
-/// Recorta el texto para que entre en `max` (1/64 de píxel) y le agrega «…».
+/// Cuts the text so that it fits in `max` (1/64 of a pixel) and adds "…".
 pub fn Cache.elide(mut c: Cache, s: Style, text: str, max: i32) -> str needs { bs.native.Type } {
     let id = c.line(s, text)
     if c.lines[id].width <= max + SLACK { return text.clone() }
@@ -332,7 +332,7 @@ pub fn Cache.elide(mut c: Cache, s: Style, text: str, max: i32) -> str needs { b
     "${head.trim()}…"
 }
 
-/// Parte el texto en renglones de hasta `max` (1/64 de píxel). El último lleva «…» si no entró todo.
+/// Splits the text into lines of up to `max` (1/64 of a pixel). The last one carries "…" if not all of it fit.
 pub fn Cache.wrap(mut c: Cache, s: Style, text: str, max: i32, max_lines: u64) -> Vec<str> needs { bs.native.Type } {
     let out: Vec<str> = []
     let paras = text.split("\n")
@@ -367,7 +367,7 @@ pub fn Cache.wrap(mut c: Cache, s: Style, text: str, max: i32, max_lines: u64) -
     out
 }
 
-/// Cuántos bytes de `text` entran en un renglón, cortando en un espacio si se puede.
+/// How many bytes of `text` fit in a line, cutting at a space if possible.
 priv fn Cache.fit(mut c: Cache, s: Style, text: str, max: i32) -> u64 needs { bs.native.Type } {
     let id = c.line(s, text)
     if c.lines[id].width <= max + SLACK { return text.len() }
@@ -385,7 +385,7 @@ priv fn Cache.fit(mut c: Cache, s: Style, text: str, max: i32) -> u64 needs { bs
     cut
 }
 
-/// El dibujo de un glifo. `sub` es la fracción horizontal en cuartos de píxel.
+/// The drawing of a glyph. `sub` is the horizontal fraction in quarters of a pixel.
 pub fn Cache.glyph(mut c: Cache, font: i32, size: i32, gid: u32, sub: i32) -> Glyph needs { bs.native.Type } {
     let key = (font.to_u64() << 58) | (sub.to_u64() << 56) | (size.to_u64() << 32) | gid.to_u64()
     if c.glyph_of.get_cloned(key) is .Some(g) { return g }
@@ -404,7 +404,7 @@ pub fn Cache.glyph(mut c: Cache, font: i32, size: i32, gid: u32, sub: i32) -> Gl
     out
 }
 
-/// Dibuja una línea. `x` va en 1/64 de píxel y `baseline` en píxeles.
+/// Draws a line. `x` is in 1/64 of a pixel and `baseline` in pixels.
 pub fn Cache.draw(mut c: Cache, mut cv: bs.paint.Canvas, clip: bs.paint.Rect, id: u64, x: i32, baseline: i32, color: u32) needs { bs.native.Type } {
     let size = c.lines[id].size
     for i in 0..c.lines[id].glyphs.len() {

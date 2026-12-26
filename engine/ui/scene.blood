@@ -1,5 +1,5 @@
-/// Del árbol a la lista de dibujo, y de dos listas a los rectángulos que cambiaron. Comparar lo
-/// dibujado, y no los árboles, garantiza que el repintado parcial dé lo mismo que uno entero.
+/// From the tree to the draw list, and from two lists to the rectangles that changed. Comparing what
+/// was drawn, and not the trees, guarantees that a partial repaint gives the same as a whole one.
 namespace bs.scene
 
 @derive(Copy, Eq)
@@ -14,7 +14,7 @@ pub struct Item {
     pub border: f32 = 0.0
     pub text: str = ""
     pub style: Option<bs.text.Style> = .None
-    /// Inicio de la línea en 1/64 de píxel, y su base en píxeles.
+    /// Start of the line in 1/64 of a pixel, and its baseline in pixels.
     pub tx: i32 = 0
     pub ty: i32 = 0
     pub image: u64 = 0
@@ -24,7 +24,7 @@ pub struct Item {
 
 priv fn px(v: f32, scale: f32) -> i32 { (v * scale + 0.5).floor().to_i32() }
 
-/// Lleva un rectángulo lógico al dispositivo redondeando los bordes, así dos vecinos no dejan hueco.
+/// Takes a logical rectangle to the device, rounding the edges, so two neighbors leave no gap.
 pub fn to_device(x: f32, y: f32, w: f32, h: f32, scale: f32) -> bs.paint.Rect {
     let l = px(x, scale)
     let t = px(y, scale)
@@ -57,7 +57,7 @@ priv fn seal(mut it: Item) {
 @derive(Copy)
 priv struct Up { clip: bs.paint.Rect, opacity: f32, dx: f32, dy: f32 }
 
-/// Arma la lista de dibujo de un árbol ya medido.
+/// Builds the draw list of an already measured tree.
 pub fn build(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, size: bs.paint.Rect) -> Vec<Item> needs { bs.native.Type } {
     let out: Vec<Item> = []
     if t.nodes.len() > 0 {
@@ -102,7 +102,7 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
                 let line = fonts.at(id)
                 let pitch = bs.text.pitch(line.ascent + line.descent, n.leading, scale) * scale
                 let high = pitch.ceil().to_i32()
-                // Lo que agrega `leading` va arriba de cada renglón, como en Qt.
+                // What `leading` adds goes above each line, as in Qt.
                 let extra = pitch - pitch / std.num.max(n.leading, 0.1)
                 let top = inner.y + ((inner.h.to_f32() - pitch * rows) * 0.5 + pitch * r.to_f32() + extra + 0.5).floor().to_i32()
                 let spare = inner.w * 64 - line.width
@@ -111,7 +111,7 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
                     .End => spare,
                     _ => 0,
                 })
-                // Los glifos pueden asomar un poco de su caja, así que el daño lleva margen.
+                // Glyphs can poke a little out of their box, so the damage has a margin.
                 let pad = high / 3 + 1
                 let r2 = bs.paint.Rect { x: (tx >> 6) - pad, y: top - pad, w: (line.width >> 6) + 1 + pad * 2, h: high + pad * 2 }
                 let ty = top + ((line.ascent + 32) >> 6)
@@ -160,8 +160,8 @@ priv fn around(x0: f32, y0: f32, x1: f32, y1: f32, half: f32) -> bs.paint.Rect {
     bs.paint.Rect { x: l, y: t, w: (x1 + half + 1.0).ceil().to_i32() - l, h: (y1 + half + 1.0).ceil().to_i32() - t }
 }
 
-/// Un campo de texto: selección, texto o ayuda, y cursor. Si no entra, se corre para que el cursor
-/// siempre se vea.
+/// A text field: selection, text or hint, and cursor. If it does not fit, it is shifted so that the
+/// cursor is always visible.
 priv fn emit_input(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner: bs.paint.Rect, up: bs.paint.Rect, opacity: f32, mut out: Vec<Item>) needs { bs.native.Type } {
     let clip = up.intersect(inner)
     let style = n.style(scale)
@@ -200,7 +200,7 @@ priv fn emit_input(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner:
     }
 }
 
-/// Rectángulos que hay que repintar para pasar de `old` a `new`.
+/// Rectangles that must be repainted to go from `old` to `new`.
 pub fn changes(old: [Item], new: [Item]) -> Vec<bs.paint.Rect> {
     let out: Vec<bs.paint.Rect> = []
     let a: u64 = 0
@@ -215,7 +215,7 @@ pub fn changes(old: [Item], new: [Item]) -> Vec<bs.paint.Rect> {
         a_end -= 1
         b_end -= 1
     }
-    // En el medio, avanza por el primero que vuelva a coincidir en orden. Lo que se saltea cambió.
+    // In the middle, advance to the first one that matches again in order. What is skipped has changed.
     let place: Map<u64, u64> = Map.new()
     let k = b_end
     while k > b {
@@ -238,7 +238,7 @@ pub fn changes(old: [Item], new: [Item]) -> Vec<bs.paint.Rect> {
 
 priv fn mark(mut out: Vec<bs.paint.Rect>, it: Item) { add(mut out, it.rect.intersect(it.clip)) }
 
-/// Suma un rectángulo a la lista, uniendo los que se tocan o quedan cerca. Nunca hay más de 12.
+/// Adds a rectangle to the list, joining the ones that touch or are close. There are never more than 12.
 pub fn add(mut out: Vec<bs.paint.Rect>, r: bs.paint.Rect) {
     if r.is_empty() { return }
     let cur = r
@@ -262,7 +262,7 @@ pub fn add(mut out: Vec<bs.paint.Rect>, r: bs.paint.Rect) {
     }
 }
 
-/// Vuelve a dibujar todo lo que toca `area`.
+/// Draws again everything that touches `area`.
 pub fn draw(items: [Item], mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, mut cv: bs.paint.Canvas, area: bs.paint.Rect) needs { bs.native.Type } {
     bs.paint.clear(mut cv, area)
     for it in items {
@@ -293,19 +293,19 @@ priv fn box(x: i32, color: u32) -> Item {
     it
 }
 
-test "sin cambios no hay nada que repintar" {
+test "without changes there is nothing to repaint" {
     let a = [box(0, 0xff111111), box(20, 0xff222222)]
     assert changes(a, a).len() == 0
 }
 
-test "cambiar un color marca solo ese lugar" {
+test "changing a color marks only that place" {
     let a = [box(0, 0xff111111), box(20, 0xff222222), box(60, 0xff333333)]
     let b = [box(0, 0xff111111), box(20, 0xff999999), box(60, 0xff333333)]
     let c = changes(a, b)
     assert c.len() == 1 && c[0] == (bs.paint.Rect { x: 20, y: 0, w: 10, h: 10 })
 }
 
-test "invertir el orden de dibujo también cuenta como cambio" {
+test "reversing the drawing order also counts as a change" {
     let a = [box(0, 0xff111111), box(5, 0xff222222)]
     let b = [box(5, 0xff222222), box(0, 0xff111111)]
     assert changes(a, b).len() > 0

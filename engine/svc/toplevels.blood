@@ -1,4 +1,4 @@
-/// Las ventanas abiertas de los demás programas, en cualquier compositor con
+/// The open windows of the other programs, in any compositor with
 /// wlr-foreign-toplevel-management.
 namespace bs.toplevels
 
@@ -7,7 +7,7 @@ pub fn start(mut news: bs.value.News) needs { bs.native.Sys } {
     news.set("windows", [("available", .Bool(ok)), ("list", list())])
 }
 
-/// Un título larguísimo se corta en 1 KB.
+/// A very long title is cut at 1 KB.
 priv fn text(i: i32, which: i32) -> str needs { bs.native.Sys } {
     let buf: [u8; 1024] = [0u8; 1024]
     let n = bs.native.Sys.windows_text(i, which, mut buf)

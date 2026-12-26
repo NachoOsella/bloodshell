@@ -1,24 +1,24 @@
-/// El sonido. `csrc/audio.c` mira PipeWire y avisa; los pedidos los hace `wpctl`, que sabe cuándo el
-/// volumen va en el nodo y cuándo en la placa.
+/// The sound. `csrc/audio.c` watches PipeWire and reports; the requests are made by `wpctl`, which knows when the
+/// volume goes on the node and when on the card.
 namespace bs.audio
 
-/// Un archivo nuevo en la carpeta de los sockets.
+/// A new file in the sockets folder.
 priv const CREATED: u32 = 0x100
 
 priv struct Node { id: u32, kind: str, name: str, description: str, nick: str, app: str, volume: f64, muted: bool, is_virtual: bool }
-/// Un pedido a `wpctl`: "set-volume", "set-mute" o "set-default".
+/// A request to `wpctl`: "set-volume", "set-mute" or "set-default".
 priv struct Ask { verb: str, id: u32, value: f64 }
 
 pub struct Audio {
     priv fd: i32
-    /// Sin PipeWire se espera a que aparezca su socket, y un segundo más a que atienda.
+    /// Without PipeWire we wait for its socket to appear, and one more second for it to answer.
     priv dir_fd: i32
     priv retry_fd: i32
     priv nodes: Vec<Node>
     priv sink: u32
     priv source: u32
     priv child: bs.native.Child
-    /// El primero es el que está corriendo.
+    /// The first one is the one running.
     priv asks: Vec<Ask>
     priv error: str
 }
@@ -70,7 +70,7 @@ pub fn Audio.ready(mut a: Audio, mut l: bs.poll.Loop, fd: i32, mut news: bs.valu
         let what = bs.native.Sys.audio_pump()
         if what > 0 { a.read() }
         if what < 0 {
-            // PipeWire se reinició.
+            // PipeWire restarted.
             a.stop(mut l)
             a.retry(mut l)
         }
@@ -97,7 +97,7 @@ priv fn text(i: i32, which: i32) -> str needs { bs.native.Sys } {
     std.text.from_utf8_lossy(buf[0..n.to_u64()])
 }
 
-/// El id del nodo predeterminado. PipeWire lo da por nombre.
+/// The id of the default node. PipeWire gives it by name.
 priv fn Audio.default_node(a: Audio, which: i32) -> u32 needs { bs.native.Sys } {
     let buf: [u8; 512] = [0u8; 512]
     let n = bs.native.Sys.audio_default(which, mut buf)
@@ -115,7 +115,7 @@ priv fn Audio.read(mut a: Audio) needs { bs.native.Sys } {
         a.nodes.push(Node {
             id: n.id, kind: match n.kind { 1 => "sink", 2 => "source", 3 => "stream", 4 => "capture", _ => "video" },
             name: text(i, 0), description: text(i, 1), nick: text(i, 2), app: text(i, 3),
-            // Sin la cola de decimales que deja la raíz cúbica.
+            // Without the trailing decimals that the cube root leaves.
             volume: (n.volume.to_f64() * 1000.0).round() / 1000.0, muted: n.muted != 0, is_virtual: n.is_virtual != 0,
         })
         i += 1
@@ -124,7 +124,7 @@ priv fn Audio.read(mut a: Audio) needs { bs.native.Sys } {
     a.source = a.default_node(1)
 }
 
-/// Mientras se arrastra un control, lo pedido manda sobre lo que PipeWire todavía no aplicó.
+/// While a control is being dragged, what was asked wins over what PipeWire has not applied yet.
 priv fn Audio.wanted(a: Audio, verb: str, id: u32, now: f64) -> f64 {
     let v = now
     for x in a.asks { if x.id == id && x.verb == verb { v = x.value } }
@@ -173,7 +173,7 @@ pub fn Audio.call(mut a: Audio, mut l: bs.poll.Loop, method: str, args: [lua.Val
     }
 }
 
-/// Un solo `wpctl` por vez. De los que esperan queda uno por nodo y por cosa: el último.
+/// Only one `wpctl` at a time. Of those waiting, one per node and per thing stays: the last one.
 priv fn Audio.ask(mut a: Audio, mut l: bs.poll.Loop, verb: str, id: u32, value: f64, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
     if id == 0 { return }
     let v = if verb == "set-volume" { std.num.clamp(value, 0.0, 1.5) } else { value }
@@ -199,7 +199,7 @@ priv fn Audio.run(mut a: Audio, mut l: bs.poll.Loop) needs { bs.native.Sys, std.
             a.child = child
             return l.watch(child.pidfd, .Audio, 1)
         }
-        a.error = "falta wpctl, que viene con WirePlumber"
+        a.error = "wpctl is missing, it comes with WirePlumber"
         a.asks.drop_front(1)
     }
 }
@@ -210,8 +210,8 @@ priv fn Audio.finished(mut a: Audio, mut l: bs.poll.Loop, mut news: bs.value.New
     shut(mut l, a.child.pidfd)
     a.child = bs.native.Child {}
     a.asks.drop_front(1)
-    // El valor nuevo llega por PipeWire. Si falló no llega nada, y hay que volver al real.
-    let error = if code == 0 { "" } else { "wpctl no pudo cambiar el sonido" }
+    // The new value comes through PipeWire. If it failed, nothing arrives, so we have to go back to the real one.
+    let error = if code == 0 { "" } else { "wpctl could not change the sound" }
     if code != 0 || error != a.error {
         a.error = error
         a.publish(mut news)

@@ -1,11 +1,11 @@
-/// Lo que el kernel sabe de la red: cable conectado, direcciones, puerta de enlace y tráfico.
+/// What the kernel knows about the network: cable plugged in, addresses, gateway and traffic.
 namespace bs.links
 
 priv const NET: str = "/sys/class/net"
 
 priv fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
 
-/// La primera interfaz física con cable enchufado, o "".
+/// The first physical interface with a cable plugged in, or "".
 pub fn wired() -> str needs { std.sys.Fs } {
     let names: Vec<str> = []
     for e in std.sys.Fs.list(NET) ?? [] { names.push(e.name.clone()) }
@@ -23,7 +23,7 @@ pub fn address(name: str) -> str needs { bs.native.Sys } {
     std.text.from_utf8_lossy(buf[0..std.num.max(n, 0).to_u64()])
 }
 
-/// Por dónde se sale: la interfaz y la puerta de enlace de la ruta por defecto más barata.
+/// Where it goes out: the interface and the gateway of the cheapest default route.
 pub fn route(table: str) -> (str, str) {
     let best: (str, str) = ("", "")
     let cost: i64 = 9223372036854775807
@@ -38,7 +38,7 @@ pub fn route(table: str) -> (str, str) {
     }
     best
 }
-/// `0101A8C0` es 192.168.1.1: el kernel escribe el número tal como lo tiene en memoria.
+/// `0101A8C0` is 192.168.1.1: the kernel writes the number the way it has it in memory.
 priv fn dotted(hex: str) -> str {
     if hex.len() != 8 || hex == "00000000" { return "" }
     let out = ""
@@ -57,8 +57,8 @@ priv fn digit(c: u8) -> u32 {
 priv const EVERY: u64 = 2_000_000_000
 priv const SAMPLES: u64 = 30
 
-/// Velocidad de la interfaz por la que se sale. El kernel no avisa cuántos bytes pasaron: mientras
-/// alguien la muestra se lee el contador cada 2 segundos.
+/// Speed of the interface it goes out through. The kernel does not report how many bytes went through: while
+/// someone shows it, the counter is read every 2 seconds.
 pub struct Traffic { priv due: Option<u64>, priv name: str, priv gateway: str, priv rx: f64, priv tx: f64, priv at: u64, priv down: Vec<f64>, priv up: Vec<f64> }
 pub fn Traffic.new() -> Traffic { Traffic { due: .None, name: "", gateway: "", rx: -1.0, tx: -1.0, at: 0, down: [], up: [] } }
 pub fn Traffic.deadline(t: Traffic) -> Option<u64> { t.due }
@@ -107,8 +107,8 @@ pub fn Traffic.publish(t: Traffic, mut news: bs.value.News) {
     ])
 }
 
-test "la ruta por defecto más barata gana" {
-    let t = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\nwlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\neth0\t00000000\tFE00000A\t0003\t0\t0\t100\t00000000\t0\neth0\t0000000A\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\nroto\n"
+test "the cheapest default route wins" {
+    let t = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\nwlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\neth0\t00000000\tFE00000A\t0003\t0\t0\t100\t00000000\t0\neth0\t0000000A\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\nbroken\n"
     assert route(t) == ("eth0", "10.0.0.254")
     assert route("") == ("", "")
 }
