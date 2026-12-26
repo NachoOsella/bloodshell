@@ -1,85 +1,84 @@
-# Decisiones
+# Decisions
 
-Cada una dice qué se eligió, qué se midió y qué quedaría por revisar.
+Each one says what was chosen, what was measured, and what is still to review.
 
-## Las partes de una vista que cambian van en `component`
+## The parts of a view that change go in `component`
 
-La VM de Lua de Blood es el gasto principal: en la barra mínima con 10 cambios por segundo, cerca
-del 70 % de las instrucciones (callgrind) son del intérprete, no del dibujo. Volver a ejecutar la
-barra entera costaba 0,78 % de CPU; con los números y el contador en `component`, 0,55 %.
+Blood's Lua VM is the main cost: in the minimal bar with 10 changes per second, about 70% of the instructions
+(callgrind) belong to the interpreter, not to drawing. Running the whole bar again cost 0.78% CPU; with the numbers and
+the counter in `component`, 0.55%.
 
-## Los nodos no se copian
+## Nodes are not copied
 
-Los constructores (`row`, `text`...) marcan y devuelven la misma tabla que escribió la config, y
-Blood aplana listas y saltea `false`/`nil` al convertir. Con eso la barra mínima bajó de 0,55 % a
-0,51 % de CPU. La contra: no se puede usar la misma tabla en dos lugares del árbol.
+The constructors (`row`, `text`...) mark and return the same table the config wrote, and Blood flattens lists and skips
+`false`/`nil` when converting. With that, the minimal bar dropped from 0.55% to 0.51% CPU. The downside: the same table
+cannot be used in two places in the tree.
 
-## Un lienzo propio más dos o tres buffers
+## Its own canvas plus two or three buffers
 
-El dibujo va a un lienzo en memoria común y de ahí se copian al buffer libre solo los rectángulos que
-le faltan. Leer de memoria compartida para mezclar transparencias obligaría a volver a dibujar en
-cada buffer lo que cambió en el anterior. Cuesta un buffer más de memoria por ventana.
+Drawing goes to a canvas in shared memory, and from there only the rectangles that the free buffer lacks are copied
+into it. Reading from shared memory to blend transparencies would force redrawing, in each buffer, what changed in the
+previous one. It costs one more buffer of memory per window.
 
-## Hover y animaciones no pasan por Lua
+## Hover and animations do not go through Lua
 
-Los colores de hover, apretado y las transiciones se resuelven en Blood sobre el árbol ya convertido.
-Mover el puntero o avanzar un cuadro no ejecuta la config.
+Hover colors, pressed state and transitions are resolved in Blood on the already converted tree. Moving the pointer or
+advancing a frame does not run the config.
 
-## Quickshell de referencia en el contenedor
+## Reference Quickshell in the container
 
-Los hosts de Arch están bloqueados donde se desarrolla, así que se compara contra Quickshell 0.3.2
-de Nixpkgs, la misma versión. No es el paquete de Arch y el dibujo es por software: esos números
-orientan. Los que valen se sacan con `bench/run` en la máquina con la Intel Arc.
+Arch hosts are blocked where it is developed, so it is compared against Quickshell 0.3.2 from Nixpkgs, the same version.
+It is not the Arch package and drawing is done in software: those numbers are only indicative. The ones that matter are
+measured with `bench/run` on the machine with the Intel Arc.
 
-## `pkg/lua` va copiado en `vendor/lua`
+## `pkg/lua` is copied into `vendor/lua`
 
-El paquete de la 0.0.23 no guarda en qué línea está cada instrucción, y sin eso un error de la config
-no puede decir dónde fue. La copia agrega líneas y nombre de archivo a los errores, y hace que
-`error(mensaje, nivel)` respete el nivel. Los cambios están listados en `vendor/lua/README.md`; se
-puede volver al paquete original cuando Blood lo traiga.
+The 0.0.23 package does not record which line each instruction is on, and without that a config error cannot say where
+it happened. The copy adds lines and file names to errors, and makes `error(message, level)` respect the level. The
+changes are listed in `vendor/lua/README.md`. The original package can be used again once Blood includes these changes.
 
-## Una config nueva no hereda el `state` de la anterior
+## A new config does not inherit the previous `state`
 
-Al recargar se crea una máquina de Lua limpia. Pasar el estado viejo exigiría adivinar qué valores
-siguen teniendo sentido con el código nuevo. Lo que publican los servicios sí se conserva, y las
-ventanas que siguen existiendo reusan su superficie, así que no parpadean.
+On reload, a clean Lua VM is created. Passing the old state over would mean guessing which values still make sense
+with the new code. What the services publish is kept, and the windows that still exist reuse their surface, so they do
+not flicker.
 
-## El sonido se mira con libpipewire y se cambia con `wpctl`
+## Sound is read with libpipewire and changed with `wpctl`
 
-Con dos salidas y un micrófono virtuales, 200 cambios de volumen seguidos:
+With two virtual outputs and a virtual microphone, 200 volume changes in a row:
 
-| | Memoria (PSS) | CPU por cambio | Datos por cambio |
+| | Memory (PSS) | CPU per change | Data per change |
 | --- | --- | --- | --- |
-| `pw-dump --monitor` | 1,8 a 2,5 MB, en otro proceso | 0,6 ms, más leer el JSON | 12 KB |
-| `csrc/audio.c` | 0,6 a 1,3 MB, en el mismo | 0,4 ms con todo | nada que interpretar |
+| `pw-dump --monitor` | 1.8 to 2.5 MB, in another process | 0.6 ms, plus reading the JSON | 12 KB |
+| `csrc/audio.c` | 0.6 to 1.3 MB, in the same process | 0.4 ms with everything | nothing to parse |
 
-Una placa real publica bastante más que un nodo virtual, y `pw-dump` repite el objeto entero en cada
-cambio. Los pedidos sí van por `wpctl`: tarda unos 7 ms, sabe cuándo el volumen se guarda en la placa y
-no en el nodo, y se corre de a uno, así que arrastrar un control no acumula procesos.
+A real card publishes much more than a virtual node, and `pw-dump` repeats the whole object on every change. Requests
+do go through `wpctl`: it takes about 7 ms, it knows when the volume is saved on the card and not on the node, and it
+runs one at a time, so dragging a control does not pile up processes.
 
-## El portapapeles usa `wlr-data-control` y no `wl-clipboard`
+## The clipboard uses `wlr-data-control` and not `wl-clipboard`
 
-`wl-paste --watch` es un proceso más todo el tiempo y otro por cada cosa copiada, y `wl-copy` deja uno
-sirviendo el texto. Pesan poco (0,2 a 0,3 MB cada uno), pero con el protocolo son 100 líneas de C, ningún
-proceso y una dependencia menos. Lo copiado sigue disponible al cerrar el menú porque lo sirve
-bloodshell; a cambio, si bloodshell se cierra se pierde lo último que se copió desde él. Se usa `wlr-` y
-no `ext-data-control` porque lo tienen Hyprland, niri y Sway 1.9; el nuevo falta en el último.
+`wl-paste --watch` is one more process all the time and another for each copied item, and `wl-copy` leaves one serving
+the text. They take little memory (0.2 to 0.3 MB each), but with the protocol it is 100 lines of C, no process and one
+dependency fewer. What was copied stays available when the menu closes, because bloodshell serves it; in exchange, if
+bloodshell closes, the last thing copied from it is lost. `wlr-` is used and not `ext-data-control` because Hyprland,
+niri and Sway 1.9 have it; the new one is missing in the last.
 
-## El clic afuera de un menú se espera en una superficie transparente
+## The outside click on a menu is caught on a transparent surface
 
-Hyprland tiene su propio pedido (`hyprland-focus-grab`). En Sway y niri, mientras hay un menú con teclado
-abierto, cada monitor lleva atrás una superficie de un píxel estirada en la capa de la barra, sin
-tapar las barras que apartan lugar. `xdg_popup.grab` haría lo mismo sin superficies, pero solo vale
-con un clic o una tecla recién recibidos, y un menú también se abre por IPC.
+Hyprland has its own request (`hyprland-focus-grab`). On Sway and niri, while a menu with keyboard focus is open, each
+monitor has a one-pixel surface stretched behind it on the bar layer, without covering the bars that reserve space.
+`xdg_popup.grab` would do the same without surfaces, but it is only valid with a click or key just received, and a menu
+also opens through IPC.
 
-## Con la pantalla bloqueada, Lua no ve la contraseña ni puede desbloquear
+## With the screen locked, Lua does not see the password or unlock
 
-El campo se dibuja donde diga la config, pero las teclas van del compositor a una página de memoria de C y
-de ahí a un proceso aparte que usa PAM. Lua recibe el estado y nada más, así que ningún error suyo puede
-filtrarla ni abrir la sesión. La contra: no se puede hacer un campo propio que reaccione a cada letra.
+The field is drawn wherever the config says, but the keys go from the compositor to a C memory page and from there to a
+separate process that uses PAM. Lua receives the state and nothing else, so none of its errors can leak the password or
+open the session. The downside: you cannot make a custom field that reacts to each letter.
 
-El resultado es el código de salida de ese proceso y no un texto. La primera versión leía "SUCCESS" de la
-tubería, y cualquier programa de la misma persona podía escribirlo por `/proc/PID/fd` y desbloquear.
+The result is the exit code of that process and not a text. The first version read "SUCCESS" from the pipe, and any
+program of the same user could write it through `/proc/PID/fd` and unlock.
 
-Se usa el servicio `login` de PAM, que ya existe en todos lados: uno propio obligaría a instalar un archivo
-en `/etc`. Si falta algo para poder comprobar la contraseña no se bloquea, y se avisa: es peor quedar afuera.
+It uses PAM's `login` service, which already exists everywhere: a custom one would require installing a file in `/etc`.
+If something needed to check the password is missing, it does not lock, and it warns: being locked out is worse.

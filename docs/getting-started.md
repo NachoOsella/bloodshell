@@ -1,10 +1,10 @@
-# Empezar
+# Getting started
 
-Hace falta un compositor de Wayland con `wlr-layer-shell`: Hyprland, Sway, niri u otro.
+You need a Wayland compositor with `wlr-layer-shell`: Hyprland, Sway, niri or another.
 
-## Instalar
+## Install
 
-Con [Blood](https://github.com/anomalyco/blood) 0.0.23 y, en Arch,
+You need [Blood](https://github.com/anomalyco/blood) 0.0.23 and, on Arch,
 `wayland libxkbcommon freetype2 harfbuzz fontconfig libpipewire gcc pkgconf python`:
 
 ```sh
@@ -12,12 +12,12 @@ tools/build.sh
 sudo install -m755 build/bloodshell /usr/local/bin/bloodshell
 ```
 
-Para probar sin instalar alcanza con `build/bloodshell` en lugar de `bloodshell`.
+To try it without installing, `build/bloodshell` is enough instead of `bloodshell`.
 
-Algunos servicios usan programas de afuera, solo si se los lee: `wpctl` para cambiar el volumen, UPower para la
-batería, iwd para el Wi-Fi, BlueZ para el Bluetooth.
+Some services use external programs, only if something reads them: `wpctl` to change the volume, UPower for the
+battery, iwd for Wi-Fi, BlueZ for Bluetooth.
 
-## Correr un ejemplo
+## Running an example
 
 ```sh
 bloodshell run examples/full
@@ -25,16 +25,16 @@ bloodshell run examples/full
 
 | | |
 | --- | --- |
-| [`minimal`](../examples/minimal/init.lua) | Una barra corta: escritorios, hora, volumen y batería. |
-| [`full`](../examples/full/init.lua) | Barra con bandeja, menú, avisos, indicador de volumen y brillo, y lanzador. |
-| [`sway`](../examples/sway/init.lua) | Una barra de tareas abajo, para Sway y niri. |
+| [`minimal`](../examples/minimal/init.lua) | A short bar: workspaces, time, volume and battery. |
+| [`full`](../examples/full/init.lua) | Bar with tray, menu, notifications, volume and brightness indicator, and launcher. |
+| [`sway`](../examples/sway/init.lua) | A taskbar at the bottom, for Sway and niri. |
 
-Se corta con `ctrl+c`. Si ya hay otra barra se ven las dos; si hay otro programa de notificaciones, los
-avisos siguen llegándole a ese.
+Stop it with `ctrl+c`. If another bar is already running, both show; if there is another notifications program, the
+notifications still go to that one.
 
-## La primera barra
+## The first bar
 
-La config vive en `~/.config/bloodshell/init.lua`:
+The config lives in `~/.config/bloodshell/init.lua`:
 
 ```lua
 defaults { font = "sans-serif", size = 13, color = "#d8dee9" }
@@ -42,15 +42,15 @@ defaults { font = "sans-serif", size = 13, color = "#d8dee9" }
 window {
   name = "bar", each = "monitor", anchor = { "top", "left", "right" }, height = 30, reserve = true,
   view = function(monitor)
-    return row { h = 30, pad_x = 12, bg = "#2e3440", text { "Hola" }, spacer(), text { time.format("%H:%M") } }
+    return row { h = 30, pad_x = 12, bg = "#2e3440", text { "Hello" }, spacer(), text { time.format("%H:%M") } }
   end,
 }
 ```
 
-Con `bloodshell run`, sin carpeta, corre esa. No hace falta reiniciarla: al guardar se recarga sola. Si algo
-está mal sigue la anterior y aparece un cartel con el archivo y la línea.
+With `bloodshell run`, without a folder, it runs that one. There is no need to restart it: it reloads on save. If
+something is wrong, the previous one keeps running and a notice appears with the file and the line.
 
-Ahora un botón con estado. `ui` es una tabla vigilada: cuando cambia, se vuelve a dibujar lo que la leyó.
+Now a button with state. `ui` is a watched table: when it changes, whatever read it is redrawn.
 
 ```lua
 defaults { font = "sans-serif", size = 13, color = "#d8dee9" }
@@ -72,30 +72,30 @@ window {
 }
 ```
 
-Desde acá conviene copiar algo de `examples/` y cambiarlo, con la [API](api.md) al lado: primero
-[nodos](api/nodes.md) y [widgets](api/widgets.md).
+From here, it's a good idea to copy something from `examples/` and change it, with the [API](api.md) alongside: first
+[nodes](api/nodes.md) and [widgets](api/widgets.md).
 
-## Que arranque con el escritorio
+## Starting with the desktop
 
 | | |
 | --- | --- |
-| Hyprland, en `hyprland.conf` | `exec-once = bloodshell run` |
+| Hyprland, in `hyprland.conf` | `exec-once = bloodshell run` |
 | Sway | `exec bloodshell run` |
 | niri | `spawn-at-startup "bloodshell" "run"` |
 
-Lo que la config registra con `ipc.on` se llama desde un atajo del compositor. Con el ejemplo completo, en Sway:
+What the config registers with `ipc.on` is called from a compositor shortcut. With the full example, in Sway:
 
 ```
 bindsym $mod+d exec bloodshell ipc call launcher toggle
 ```
 
-## Cuando algo no sale
+## When something goes wrong
 
 | | |
 | --- | --- |
-| `bloodshell check carpeta` | Revisa la config sin abrir ventanas. |
-| `bloodshell inspect` | El árbol de cada ventana abierta, con la medida y el lugar de cada nodo. |
-| `bloodshell stats` | Cuadros, memoria y tiempo de Lua por ventana. |
-| `bloodshell reload` | Vuelve a leer la config. |
+| `bloodshell check folder` | Checks the config without opening windows. |
+| `bloodshell inspect` | The tree of each open window, with the measurements and position of each node. |
+| `bloodshell stats` | Frames, memory and Lua time per window. |
+| `bloodshell reload` | Reads the config again. |
 
-Los errores, y lo que la config escriba con `print`, salen en la terminal donde corre.
+Errors, and whatever the config writes with `print`, are printed to the terminal where it runs.

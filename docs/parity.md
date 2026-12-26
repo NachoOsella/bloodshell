@@ -1,72 +1,76 @@
-# Paridad con la config de Quickshell
+# Parity with the Quickshell config
 
-Compara `bloodshell/` con `quickshell/` de los dotfiles, función por función. La lista sale del
-`README.md` y los QML de la config original.
+Compares `bloodshell/` with `quickshell/` from the dotfiles, feature by feature. The list comes from the `README.md` and
+the QML of the original config.
 
-- **Hecha**: probada, hace lo mismo.
-- **Distinta**: probada, con una diferencia que se explica.
-- **Sin probar**: escrita, pero acá no había con qué comprobarla.
+- **Done**: tested, does the same thing.
+- **Different**: tested, with a difference that is explained.
+- **Untested**: written, but there was nothing here to check it with.
 
-No hay funciones faltantes.
+There are no missing features.
 
-## Cómo se probó
+## How it was tested
 
-- **Uso:** `tests/config/run.sh DOTFILES` maneja la config con puntero y teclado virtuales y revisa unas 145 cosas en 25 s.
-- **Aspecto:** `bench/parity.sh DOTFILES docs/parity 1 1.25` saca 19 pantallas de cada una, a la vez y con los mismos datos. Están en [1](parity/1) y [1.25](parity/1.25), Quickshell a la izquierda o arriba.
-- **Dónde:** Sway 1.12 sin pantalla, con Hyprland, iwd, BlueZ, UPower, perfiles de energía y reproductor de mentira. PipeWire, `cliphist` y `qalc` son los verdaderos.
+- **Use:** `tests/config/run.sh DOTFILES` drives the config with a virtual pointer and keyboard and checks about 145
+  things in 25 s.
+- **Appearance:** `bench/parity.sh DOTFILES docs/parity 1 1.25` takes 19 screenshots of each, at the same time and with
+  the same data. They are in [1](parity/1) and [1.25](parity/1.25), Quickshell on the left or on top.
+- **Where:** headless Sway 1.12, with Hyprland, iwd, BlueZ, UPower, power profiles and a fake media player. PipeWire,
+  `cliphist` and `qalc` are the real ones.
 
-**Falta correrlo en Hyprland de verdad**, con tu Wi-Fi, tu Bluetooth y tu batería. Las diferencias que podrían aparecer son las que dependen del compositor: foco de los menús, desenfoque del fondo y `hl.dsp.*`.
+**Still to run on real Hyprland**, with your Wi-Fi, your Bluetooth and your battery. The differences that could appear
+are the ones that depend on the compositor: focus of the menus, background blur and `hl.dsp.*`.
 
-## Barra
+## Bar
 
-| Función | Estado | Nota |
+| Feature | Status | Note |
 | --- | --- | --- |
-| Escritorios 1 a 5, 1 a 6 con dos monitores, los demás solo en uso | Hecha | vacío, ocupado, activo y urgente |
-| Clic y rueda en escritorios | Hecha | se comprobó el pedido que llega al socket de Hyprland |
-| Pista con avance, clic, play/pausa y rueda | Hecha | |
-| Grabación, pantalla compartida, micrófono en uso y no dormirse | Hecha | |
-| Bandeja: clic, medio, derecho y rueda; menús y submenús | Distinta | los íconos que no son cuadrados conservan la proporción; Quickshell los estira |
-| Bluetooth, red, volumen, batería, campana, reloj, control y sesión | Hecha | con sus clics del medio y derecho |
-| Memoria, solo arriba de 80 % | Hecha | con un `/proc/meminfo` falso |
-| Barra por monitor, conectar y desconectar uno | Hecha | |
+| Workspaces 1 to 5, 1 to 6 with two monitors, the rest only when in use | Done | empty, occupied, active and urgent |
+| Click and wheel on workspaces | Done | the request that reaches the Hyprland socket was checked |
+| Track with progress, click, play/pause and wheel | Done | |
+| Recording, screen sharing, microphone in use and keeping awake | Done | |
+| Tray: click, middle, right and wheel; menus and submenus | Different | icons that are not square keep their proportions; Quickshell stretches them |
+| Bluetooth, network, volume, battery, bell, clock, control and session | Done | with their middle and right clicks |
+| Memory, only above 80% | Done | with a fake `/proc/meminfo` |
+| Bar per monitor, connecting and disconnecting one | Done | |
 
-## Menús
+## Menus
 
-| Función | Estado | Nota |
+| Feature | Status | Note |
 | --- | --- | --- |
-| Uno solo abierto, Escape, Volver y cierre 700 ms después de irse el puntero | Hecha | |
-| Clic afuera en los que piden teclado | Sin probar | usa `hyprland-focus-grab-v1`, que Sway no tiene |
-| Control: interruptores, volumen, brillo, música, sistema y navegación | Hecha | |
-| Red: buscar, conectar con contraseña, desconectar y gráfico | Hecha | sin `iwd-client.py`: habla con iwd por D-Bus |
-| Sonido: volúmenes, programas y elegir salida | Hecha | elegir entrada, sin probar: había un solo micrófono |
-| Bluetooth: emparejar, desconectar, olvidar y batería | Hecha | |
-| Energía: batería, perfiles, automático y brillo | Distinta | «Health» muestra 94 %; Quickshell mostraba 9400 % |
-| Sistema: CPU, memoria, disco, temperaturas y procesos | Hecha | con sensores falsos |
-| Música: avance, controles, aleatorio y repetir | Hecha | varios reproductores a la vez, sin probar |
-| Calendario: meses, hoy y semana | Hecha | |
-| Notificaciones: grupos, descartar, limpiar y no molestar | Hecha | |
-| Sesión: letras L S E R P, y dos toques para reiniciar y apagar | Hecha | |
-| Portapapeles: buscar, pegar, borrar e imágenes | Hecha | |
-| Calculadora: teclado, botones, historial y copiar | Hecha | |
+| Only one open, Escape, Back and closing 700 ms after the pointer leaves | Done | |
+| Click outside for the ones that ask for keyboard | Untested | uses `hyprland-focus-grab-v1`, which Sway does not have |
+| Control: switches, volume, brightness, music, system and navigation | Done | |
+| Network: search, connect with password, disconnect and graph | Done | without `iwd-client.py`: it talks to iwd over D-Bus |
+| Sound: volumes, programs and choosing output | Done | choosing input, untested: there was only one microphone |
+| Bluetooth: pair, disconnect, forget and battery | Done | |
+| Power: battery, profiles, automatic and brightness | Different | "Health" shows 94%; Quickshell showed 9400% |
+| System: CPU, memory, disk, temperatures and processes | Done | with fake sensors |
+| Music: progress, controls, shuffle and repeat | Done | several players at once, untested |
+| Calendar: months, today and week | Done | |
+| Notifications: groups, dismiss, clear and do not disturb | Done | |
+| Session: letters L S E R P, and two presses to reboot and shut down | Done | |
+| Clipboard: search, paste, delete and images | Done | |
+| Calculator: keyboard, buttons, history and copy | Done | |
 
-## Avisos, OSD y captura
+## Notifications, OSD and screenshots
 
-| Función | Estado | Nota |
+| Feature | Status | Note |
 | --- | --- | --- |
-| Avisos: hasta tres, acciones, foto, vista previa, urgencia y cuenta regresiva | Hecha | |
-| OSD de volumen, micrófono y brillo | Hecha | |
-| Captura de región, ventana, pantalla y todo | Hecha | con el `screenshot-all.sh` verdadero: tamaño exacto, portapapeles y aviso |
-| Grabación: elegir qué, sonido, micrófono, tiempo y cortar | Distinta | falta probar con `gpu-screen-recorder`, que pide GPU; se usó un sustituto |
-| Luz nocturna y no dormirse | Hecha | se comprobó que arranca `hyprsunset` y que se pide el inhibidor |
-| Bloqueo con `hyprlock` | Hecha | se comprobó que lo llama |
+| Notifications: up to three, actions, photo, preview, urgency and countdown | Done | |
+| OSD for volume, microphone and brightness | Done | |
+| Screenshot of region, window, screen and everything | Done | with the real `screenshot-all.sh`: exact size, clipboard and notification |
+| Recording: choosing what, sound, microphone, time and stopping | Different | still to test with `gpu-screen-recorder`, which needs a GPU; a substitute was used |
+| Night light and keeping awake | Done | checked that `hyprsunset` starts and that the inhibitor is requested |
+| Lock with `hyprlock` | Done | checked that it calls it |
 
 ## IPC
 
-Los 20 nombres de grupo y función son los mismos. En `binds.lua` solo cambia `qs ipc call` por
-`bloodshell ipc call`.
+The 20 group and function names are the same. In `binds.lua` only `qs ipc call` changes to `bloodshell ipc call`.
 
-## Diferencias de dibujo
+## Drawing differences
 
-- Los textos caen a 1 o 2 píxeles de donde los pone Qt, y los módulos de la barra son 1 o 2 píxeles más angostos.
-- En las capturas, la calculadora y el portapapeles muestran el campo enfocado solo en bloodshell. Quickshell le pide el foco a Hyprland y en Sway no lo recibe.
-- Las muestras del gráfico de CPU no coinciden porque cada programa mide en su propio momento.
+- Text sits 1 or 2 pixels off from where Qt puts it, and the bar modules are 1 or 2 pixels narrower.
+- In the screenshots, the calculator and the clipboard show the focused field only in bloodshell. Quickshell asks
+  Hyprland for focus, and on Sway it does not receive it.
+- The samples in the CPU chart do not match because each program measures at its own moment.

@@ -1,65 +1,65 @@
-# Estado
+# Status
 
-| Fase | Estado |
+| Phase | Status |
 | --- | --- |
-| 0. Base y prueba de rendimiento | cerrada, a escala 1 y 1.25 |
-| 1. Runtime | cerrada |
-| 2. Widgets y animaciones | cerrada |
-| 3. Ventanas | cerrada |
-| 4. Servicios sin D-Bus | cerrada |
-| 5. D-Bus | cerrada |
-| 6. Completar | cerrada; niri y la pantalla de bloqueo son experimentales |
-| 7. Port de la config | hecho y probado con datos de mentira; el [corte](parity.md) espera la decisión de Nacho |
-| 8. Benchmarks | hechos [por software](benchmarks.md); faltan en la Intel Arc con Hyprland |
+| 0. Base and performance test | done, at scale 1 and 1.25 |
+| 1. Runtime | done |
+| 2. Widgets and animations | done |
+| 3. Windows | done |
+| 4. Services without D-Bus | done |
+| 5. D-Bus | done |
+| 6. Completion | done; niri and the lock screen are experimental |
+| 7. Config port | done and tested with fake data; the [cutover](parity.md) waits for the maintainer's decision |
+| 8. Benchmarks | done, [with software rendering](benchmarks.md); missing on the Intel Arc with Hyprland |
 
-## Lo que falta probar en la máquina de verdad
+## What is still to test on a real machine
 
-Todo se probó en un contenedor sin placa de video, con Sway sin pantalla y programas de D-Bus de mentira. No se vio todavía:
+Everything was tested in a container without a graphics card, with headless Sway and fake D-Bus programs. Not checked yet:
 
-- **Hyprland de verdad:** el foco con `hyprland-focus-grab-v1`, el desenfoque de `rules.lua` y sacar y poner el monitor HDMI.
-- **Equipos de verdad:** la tapa y la batería, un auricular Bluetooth, el Wi-Fi con iwd, el brillo del panel y Spotify.
-- **Permisos y bloqueo:** el agente de polkit y la pantalla de bloqueo con el PAM de Arch. El bloqueo viene apagado, y la config sigue usando hyprlock.
-- **Suspender y volver**, y un día entero de uso.
+- **Real Hyprland:** focus with `hyprland-focus-grab-v1`, the blur from `rules.lua`, and unplugging and plugging back in the HDMI monitor.
+- **Real hardware:** the lid and battery, a Bluetooth headset, Wi-Fi with iwd, panel brightness and Spotify.
+- **Permissions and lock:** the polkit agent and the lock screen with Arch's PAM. The lock is off by default, and the config still uses hyprlock.
+- **Suspend and resume**, and a full day of use.
 
-## Límites conocidos
+## Known limits
 
-- Un SVG con texto adentro (`<text>`) se dibuja sin ese texto.
-- En niri y Sway el servicio `wm` cubre lo básico: escritorios, ventana activa y monitores.
+- An SVG with text inside (`<text>`) is drawn without that text.
+- On niri and Sway, the `wm` service covers the basics: workspaces, active window and monitors.
 
-## Fase 0: barra mínima
+## Phase 0: minimal bar
 
-25 elementos, 1920x1200 a 1.25. Mediana de 20 arranques y 5 corridas de cada otro escenario, alternando el orden.
+25 elements, 1920x1200 at 1.25. Median of 20 startups and 5 runs of each other scenario, alternating the order.
 
-| Medida | Meta | bloodshell | Quickshell OpenGL | Quickshell Vulkan | Resultado |
+| Measure | Goal | bloodshell | Quickshell OpenGL | Quickshell Vulkan | Result |
 | --- | --- | --- | --- | --- | --- |
-| PSS en reposo | 8 veces menos | 4,8 MB | 176,8 MB | 137,8 MB | 28 veces menos que el mejor |
-| Arranque hasta ver la barra | 4 veces menos | 25 ms | 211 ms | 174 ms | 7,0 veces menos |
-| CPU con 10 cambios por segundo | 4 veces menos | 0,47 % | 3,17 % | 3,69 % | 6,7 veces menos |
-| CPU en reposo | menos de 0,1 % | 0,00 % | 0,00 % | 0,00 % | cumple |
+| PSS idle | 8 times less | 4.8 MB | 176.8 MB | 137.8 MB | 28 times less than the best |
+| Startup until the bar is visible | 4 times less | 25 ms | 211 ms | 174 ms | 7.0 times less |
+| CPU with 10 changes per second | 4 times less | 0.47% | 3.17% | 3.69% | 6.7 times less |
+| CPU idle | less than 0.1% | 0.00% | 0.00% | 0.00% | met |
 
-A escala 1, ya con el runtime de la fase 1 (6 arranques y 2 corridas de 6 a 8 s: medida rápida):
+At scale 1, already with the phase 1 runtime (6 startups and 2 runs of 6 to 8 s: quick measurement):
 
-| Medida | bloodshell | Mejor Quickshell | Veces menos |
+| Measure | bloodshell | Best Quickshell | Times less |
 | --- | --- | --- | --- |
-| PSS en reposo | 6,2 MB | 137,8 MB | 22 |
-| Arranque | 18,9 ms | 134,7 ms | 7,1 |
-| CPU con 10 cambios por segundo | 0,54 % | 2,84 % | 5,3 |
-| CPU en reposo | 0,00 % | 0,00 % | cumple |
+| PSS idle | 6.2 MB | 137.8 MB | 22 |
+| Startup | 18.9 ms | 134.7 ms | 7.1 |
+| CPU with 10 changes per second | 0.54% | 2.84% | 5.3 |
+| CPU idle | 0.00% | 0.00% | met |
 
-Los datos crudos están en `bench/results/phase0-125.jsonl` y `bench/results/phase1-1.jsonl`.
+The raw data is in `bench/results/phase0-125.jsonl` and `bench/results/phase1-1.jsonl`.
 
-Límites de esta medición:
+Limits of this measurement:
 
-- Se hizo en un contenedor sin GPU, con Sway sin pantalla. Quickshell dibuja por software, que es su peor caso. Falta repetirla en la Intel Arc con Hyprland, donde la diferencia de CPU puede ser menor.
-- Quickshell es 0.3.2, pero de Nixpkgs y no del paquete de Arch: los servidores de Arch no se alcanzan desde el contenedor.
-- El reposo se midió 20 s por corrida, no 60 s. La medición final usa 60 s.
+- It was done in a container without a GPU, with headless Sway. Quickshell draws in software, which is its worst case. It still needs to be repeated on the Intel Arc with Hyprland, where the CPU difference may be smaller.
+- Quickshell is 0.3.2, but from Nixpkgs, not the Arch package: Arch's servers cannot be reached from the container.
+- Idle was measured for 20 s per run, not 60 s. The final measurement uses 60 s.
 
-## Fase 1: runtime
+## Phase 1: runtime
 
-Probado con `engine/lua/runtime_tests.blood` y a mano en Sway sin pantalla:
+Tested with `engine/lua/runtime_tests.blood` and by hand on headless Sway:
 
-- Cambiar un dato reejecuta solo el componente que lo lee. Con 100 cambios, `stats` muestra la vista de la barra ejecutada 1 vez y el componente 100.
-- Un bucle infinito o un error en una vista deja andando a las demás, y la vista se recupera sola cuando cambia lo que leyó.
-- Un servicio arranca cuando alguien lo lee y se detiene cuando nadie lo usa.
-- Al guardar se recarga. Si la config nueva falla sigue la anterior, con archivo y línea en pantalla.
-- `run`, `check`, `ipc call`, `inspect`, `stats` y `reload`.
+- Changing a value re-runs only the component that reads it. With 100 changes, `stats` shows the bar view ran 1 time and the component 100 times.
+- An infinite loop or an error in one view leaves the others running, and the view recovers by itself when what it read changes.
+- A service starts when someone reads it and stops when nobody uses it.
+- It reloads on save. If the new config fails, the previous one keeps running, with the file and line on screen.
+- `run`, `check`, `ipc call`, `inspect`, `stats` and `reload`.
