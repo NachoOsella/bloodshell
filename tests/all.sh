@@ -16,11 +16,11 @@ one() {
     *) bench/lib/session.sh 1 bash tests/"$1"/run.sh ;;
   esac > "$LOGS/$1" 2>&1
   local rc=$?
-  if [[ $rc == 0 ]]; then echo "ok   $1"; else echo "FAIL $1"; tail -n 25 "$LOGS/$1"; fi
+  if [[ $rc == 0 ]]; then echo "ok   $1"; else echo "FAIL $1"; tail -n 25 "$LOGS/$1"; grep "FAIL" "$LOGS/$1"; fi
   return "$rc"
 }
 export -f one
 rc=0
-printf '%s\n' open-close dbus lock system audio apps clipboard windows wm wm-hyprland wm-hyprland-classic popups placement app-window session lua greeter preview preview-hyprland preview-turned brightness keyboard | xargs -P4 -I{} bash -c 'one {}' || rc=1
+printf '%s\n' open-close dbus lock system audio apps clipboard windows wm wm-hyprland wm-hyprland-classic popups placement app-window session lua greeter gpu preview preview-hyprland preview-turned brightness keyboard | xargs -P4 -I{} bash -c 'one {}' || rc=1
 if [[ $# -gt 0 ]]; then tests/config/run.sh "$1" || rc=1; fi
 exit $rc

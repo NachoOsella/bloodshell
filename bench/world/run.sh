@@ -46,7 +46,10 @@ until [[ -S $XDG_RUNTIME_DIR/system ]]; do sleep 0.02; done
 "$py" "$here/dbus_world.py" & pids+=($!)
 
 if command -v pipewire > /dev/null && [[ -z ${WORLD_SILENT:-} ]]; then
-  export XDG_CONFIG_HOME=$XDG_RUNTIME_DIR/cfg; mkdir -p "$XDG_CONFIG_HOME"
+  export XDG_CONFIG_HOME=$XDG_RUNTIME_DIR/cfg; mkdir -p "$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d"
+  # Only the invented devices. Otherwise it opens the sound card of the machine, that already belongs to the session:
+  # with several worlds at once, the driver of an Intel card crashed inside the kernel.
+  echo 'wireplumber.profiles = { main = { hardware.audio = disabled, hardware.bluetooth = disabled, hardware.video-capture = disabled } }' > "$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d/no-hardware.conf"
   pipewire > /dev/null 2>&1 & pids+=($!)
   until [[ -S $XDG_RUNTIME_DIR/pipewire-0 ]]; do sleep 0.02; done
   if [[ $(wireplumber --version) == *0.4.* ]]; then

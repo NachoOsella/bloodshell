@@ -385,9 +385,26 @@ priv fn Cache.fit(mut c: Cache, s: Style, text: str, max: i32) -> u64 needs { bs
     cut
 }
 
-/// The drawing of a glyph. `sub` is the horizontal fraction in quarters of a pixel.
+/// What tells a glyph apart from any other. `sub` is the horizontal fraction in quarters of a pixel.
+pub fn glyph_key(font: i32, size: i32, gid: u32, sub: i32) -> u64 {
+    (font.to_u64() << 58) | (sub.to_u64() << 56) | (size.to_u64() << 32) | gid.to_u64()
+}
+/// The coverage of a glyph without colors, one byte per pixel.
+pub fn Cache.bits_of(c: Cache, g: Glyph) -> Vec<u8> { c.bits.view_of()[g.start..g.start + (g.w * g.h).to_u64()].to_vec() }
+/// The pixels of a glyph with colors, premultiplied.
+pub fn Cache.colors_of(c: Cache, g: Glyph) -> Vec<u32> {
+    let n = (g.w * g.h).to_u64()
+    let out = Vec.with_capacity<u32>(n)
+    for k in 0..n {
+        let o = g.start + k * 4
+        out.push(c.bits[o].to_u32() | (c.bits[o + 1].to_u32() << 8) | (c.bits[o + 2].to_u32() << 16) | (c.bits[o + 3].to_u32() << 24))
+    }
+    out
+}
+
+/// The drawing of a glyph, as `glyph_key` identifies it.
 pub fn Cache.glyph(mut c: Cache, font: i32, size: i32, gid: u32, sub: i32) -> Glyph needs { bs.native.Type } {
-    let key = (font.to_u64() << 58) | (sub.to_u64() << 56) | (size.to_u64() << 32) | gid.to_u64()
+    let key = glyph_key(font, size, gid, sub)
     if c.glyph_of.get_cloned(key) is .Some(g) { return g }
     c.rasters += 1
     let box = bs.native.GlyphBox {}
@@ -416,16 +433,10 @@ pub fn Cache.draw(mut c: Cache, mut cv: bs.paint.Canvas, clip: bs.paint.Rect, id
         if g.w == 0 { continue }
         let gx = px + g.left
         let gy = baseline - g.top - (p.y >> 6)
-        let n = (g.w * g.h).to_u64()
         if g.color {
-            let img = Vec.with_capacity<u32>(n)
-            for k in 0..n {
-                let o = g.start + k * 4
-                img.push(c.bits[o].to_u32() | (c.bits[o + 1].to_u32() << 8) | (c.bits[o + 2].to_u32() << 16) | (c.bits[o + 3].to_u32() << 24))
-            }
-            bs.paint.image(mut cv, clip, gx, gy, g.w, g.h, img, color >> 24)
+            bs.paint.image(mut cv, clip, gx, gy, g.w, g.h, c.colors_of(g), color >> 24)
         } else {
-            bs.paint.mask(mut cv, clip, gx, gy, g.w, g.h, c.bits.view_of()[g.start..g.start + n], color)
+            bs.paint.mask(mut cv, clip, gx, gy, g.w, g.h, c.bits.view_of()[g.start..g.start + (g.w * g.h).to_u64()], color)
         }
     }
 }

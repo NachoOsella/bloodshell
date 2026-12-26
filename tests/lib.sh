@@ -6,7 +6,9 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 bs=$root/build/bloodshell
 fails=0
 pid=
-start() { [[ -x $bs ]] || { echo "build is missing: tools/build.sh"; exit 1; }; "$bs" run "$1" 2>"$XDG_RUNTIME_DIR/bs.log" & pid=$!; sleep "${2:-0.5}"; }
+# BLOODSHELL_ARGS=--gpu runs any of them with the graphics card.
+# shellcheck disable=SC2086  # no argument is not an empty one
+start() { [[ -x $bs ]] || { echo "build is missing: tools/build.sh"; exit 1; }; "$bs" run ${BLOODSHELL_ARGS:-} "$1" 2>"$XDG_RUNTIME_DIR/bs.log" & pid=$!; sleep "${2:-0.5}"; }
 call() { "$bs" ipc call t "$@"; }
 # check NAME EXPECTED GOT: the expected value is a bash pattern.
 check() {

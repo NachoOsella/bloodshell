@@ -118,6 +118,18 @@ pub extern service Wl {
     fn surf_app_ask(id: u32, what: i32, arg: i32) = "bs_surf_app_ask";
     fn surf_free(id: u32) = "bs_surf_free";
     fn surf_frame(id: u32) = "bs_surf_frame";
+    /// Drawing with the graphics card (`csrc/gpu.c`). It writes the name of the card, or why it cannot be used.
+    fn gpu_open(mut out: [u8]) -> i32 = "bs_gpu_open";
+    fn gpu_close() = "bs_gpu_close";
+    fn gpu_drop(id: u32) = "bs_gpu_drop";
+    fn gpu_begin(id: u32, w: i32, h: i32) -> i32 = "bs_gpu_begin";
+    fn gpu_clear(x: i32, y: i32, w: i32, h: i32) = "bs_gpu_clear";
+    fn gpu_draw(boxes: [f32], image: u32) = "bs_gpu_draw";
+    fn gpu_end(id: u32, rects: [i32]) -> i32 = "bs_gpu_end";
+    fn gpu_image(px: [u32], w: i32, h: i32) -> u32 = "bs_gpu_image";
+    fn gpu_image_free(image: u32) = "bs_gpu_image_free";
+    fn gpu_letter(bits: [u8], x: i32, y: i32, w: i32, h: i32) = "bs_gpu_letter";
+    fn gpu_ramp(row: i32, px: [u32]) = "bs_gpu_ramp";
     fn surf_damage(id: u32, x: i32, y: i32, w: i32, h: i32) = "bs_surf_damage";
     fn surf_dest(id: u32, w: i32, h: i32) = "bs_surf_dest";
     fn surf_opaque(id: u32, w: i32, h: i32) = "bs_surf_opaque";

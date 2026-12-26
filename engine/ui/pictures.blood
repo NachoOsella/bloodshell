@@ -5,7 +5,15 @@ namespace bs.pictures
 /// What stays stored even if no open window uses it.
 priv const SPARE_BYTES: u64 = 1 << 20
 
-pub struct Picture { priv key: u64, pub w: i32, pub h: i32, pub px: Vec<u32>, priv used: bool = true }
+pub struct Picture {
+    priv key: u64
+    pub w: i32
+    pub h: i32
+    pub px: Vec<u32>
+    /// No other one ever has it. The same key can come back with other pixels, if the file changed.
+    pub serial: u64 = 0
+    priv used: bool = true
+}
 priv struct Raw { name: str, w: u32, h: u32, rgba: Vec<u8> }
 
 pub struct Pictures {
@@ -18,9 +26,16 @@ pub struct Pictures {
     priv broken: Vec<u64>
     /// Those that are renewed: the key they are asked for with, and the one of the last copy.
     priv live: Vec<(u64, u64)>
+    priv made: u64
 }
 
-pub fn Pictures.new() -> Pictures { Pictures { ready: [], sizes: Map.new(), raw: [], broken: [], live: [] } }
+pub fn Pictures.new() -> Pictures { Pictures { ready: [], sizes: Map.new(), raw: [], broken: [], live: [], made: 0 } }
+
+priv fn Pictures.add(mut p: Pictures, move pic: Picture) {
+    p.made += 1
+    pic.serial = p.made
+    p.ready.push(move pic)
+}
 
 pub fn key(src: str, w: i32, h: i32, cover: bool, radius: i32) -> u64 {
     let k = bs.text.hash(99, src)
@@ -108,7 +123,7 @@ pub fn Pictures.ensure(mut p: Pictures, src: str, w: i32, h: i32, cover: bool, r
     if p.broken.contains(k) { return 0 }
     let made: Option<Picture> = try p.make(k, src, w, h, cover, radius)
     if move made is .Some(pic) {
-        p.ready.push(pic)
+        p.add(pic)
         return k
     }
     p.broken.push(k)
@@ -126,7 +141,7 @@ pub fn Pictures.put_live(mut p: Pictures, src: str, base: u64, img: image.Image,
     let now = bs.text.hash_u64(if old == 0 { base } else { old }, 1)
     p.ready.retain { q => q.key != old }
     p.live.retain { l => l.0 != base }
-    p.ready.push(pack(now, img, w, h, radius))
+    p.add(pack(now, img, w, h, radius))
     p.live.push((base, now))
     let grown = p.sizes.get_cloned(src) != .Some(full)
     p.sizes.insert(src.clone(), full)

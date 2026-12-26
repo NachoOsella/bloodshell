@@ -125,7 +125,16 @@ priv fn span(mut row: [u32], src: u32) {
         row.fill(src)
         return
     }
-    for p in mut row { p = over(src, p) }
+    // What is behind is almost always flat: the mix is computed again only when the color changes.
+    let seen: u32 = 0
+    let mix = over(src, seen)
+    for p in mut row {
+        if p != seen {
+            seen = p
+            mix = over(src, p)
+        }
+        p = mix
+    }
 }
 
 @inline
@@ -157,20 +166,21 @@ pub fn round(mut c: Canvas, clip: Rect, r: Rect, radius: f32, border: f32, color
     let rad = std.num.min(radius, std.num.min(half_w, half_h))
     let inner = std.num.max(rad - border, 0.0)
     let band = std.num.max(rad, border).ceil().to_i32()
+    let straight = border <= 0.0 || border == border.floor()
     for y in q.y..q.bottom() {
-        let edge_row = y - r.y < band || r.bottom() - 1 - y < band
+        let k = std.num.min(y - r.y, r.bottom() - 1 - y)
         let x: i32 = q.x
         while x < q.right() {
-            let edge_col = x - r.x < band || r.right() - 1 - x < band
-            if !edge_col && (!edge_row || border <= 0.0) {
-                // Straight stretch: resolved at once.
-                let stop = std.num.min(r.right() - band, q.right())
-                if border <= 0.0 {
-                    let at = c.at(x, y)
-                    let row = c.px.slice_mut(at, at + (stop - x).to_u64())
-                    span(mut row, src)
+            // Away from the corners each row is one stretch, or two if it only crosses the sides of the frame.
+            if straight && (k >= band || x - r.x >= band && r.right() - 1 - x >= band) {
+                let from = if k >= band { r.x } else { r.x + band }
+                let to = if k >= band { r.right() } else { r.right() - band }
+                let thick = border.to_i32()
+                if border <= 0.0 || k < thick { stretch(mut c, x, std.num.min(to, q.right()), y, src) } else if k >= band {
+                    stretch(mut c, x, std.num.min(from + thick, q.right()), y, src)
+                    stretch(mut c, std.num.max(x, std.num.max(to, from + thick * 2) - thick), q.right(), y, src)
                 }
-                x = stop
+                x = to
                 continue
             }
             let px = std.num.max((x - r.x).to_f32() + 0.5 - half_w, half_w - ((x - r.x).to_f32() + 0.5)) - half_w
@@ -181,6 +191,13 @@ pub fn round(mut c: Canvas, clip: Rect, r: Rect, radius: f32, border: f32, color
             x += 1
         }
     }
+}
+
+priv fn stretch(mut c: Canvas, from: i32, to: i32, y: i32, src: u32) {
+    if to <= from { return }
+    let at = c.at(from, y)
+    let row = c.px.slice_mut(at, at + (to - from).to_u64())
+    span(mut row, src)
 }
 
 /// Coverage of a corner: `px` and `py` are the distance (negative inside) to each edge.

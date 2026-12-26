@@ -1,0 +1,355 @@
+// Drawing with OpenGL ES 3, only when it is asked for with `--gpu`. Blood decides what is drawn, where and in
+// which order; this turns a list of boxes into one instanced call per texture. The libraries are opened with
+// dlopen: a bar that draws on the CPU never loads a graphics driver.
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES3/gl3.h>
+#include <dlfcn.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <wayland-client.h>
+#include <wayland-egl.h>
+
+#include "wl.h"
+
+#define EGL_FUNCTIONS(X) \
+    X(eglGetProcAddress) X(eglInitialize) X(eglTerminate) X(eglBindAPI) X(eglChooseConfig) X(eglCreateContext) \
+    X(eglDestroyContext) X(eglMakeCurrent) X(eglDestroySurface) X(eglSwapInterval) X(eglSwapBuffers) X(eglQuerySurface) \
+    X(eglQueryString) X(eglReleaseThread)
+#define GL_FUNCTIONS(X) \
+    X(glGetString) X(glGetError) X(glCreateShader) X(glShaderSource) X(glCompileShader) X(glGetShaderiv) X(glGetShaderInfoLog) \
+    X(glCreateProgram) X(glAttachShader) X(glLinkProgram) X(glGetProgramiv) X(glUseProgram) X(glDeleteShader) \
+    X(glGetUniformLocation) X(glUniform1i) X(glUniform2f) X(glGenBuffers) X(glBindBuffer) X(glBufferData) \
+    X(glVertexAttribPointer) X(glEnableVertexAttribArray) X(glVertexAttribDivisor) X(glDrawArraysInstanced) \
+    X(glGenTextures) X(glBindTexture) X(glActiveTexture) X(glTexParameteri) X(glTexImage2D) X(glTexSubImage2D) \
+    X(glDeleteTextures) X(glPixelStorei) X(glEnable) X(glDisable) X(glBlendFunc) X(glClear) X(glClearColor) X(glScissor) \
+    X(glViewport)
+#define SHARED_FUNCTIONS(X) X(wl_egl_window_create) X(wl_egl_window_destroy)
+
+#define DECLARE(f) static __typeof__(f) *p_##f;
+EGL_FUNCTIONS(DECLARE)
+GL_FUNCTIONS(DECLARE)
+SHARED_FUNCTIONS(DECLARE)
+static PFNEGLGETPLATFORMDISPLAYEXTPROC p_platform;
+static PFNEGLCREATEPLATFORMWINDOWSURFACEEXTPROC p_window;
+static PFNEGLSWAPBUFFERSWITHDAMAGEKHRPROC p_swap_damage;
+
+typedef struct { struct wl_egl_window *win; EGLSurface surf; int32_t w, h; } Target;
+#define MAX_TARGETS 64  // as many as surfaces in wl.c
+static Target targets[MAX_TARGETS];
+static EGLDisplay display;
+static EGLContext context;
+static EGLConfig config;
+static int has_age, current_h;
+static GLuint program, vertices, atlas, ramps;
+static GLint u_size;
+
+// How many numbers describe a box. The same order as `Batch.push` in `ui/gpu.blood`.
+#define FIELDS 28
+#define ATLAS 1024
+#define RAMPS 64
+
+static const char *const VERTEX =
+    "#version 300 es\n"
+    "layout(location=0) in vec4 a_quad;\n"   // what is painted, already clipped
+    "layout(location=1) in vec4 a_shape;\n"  // the whole shape
+    "layout(location=2) in vec4 a_color;\n"
+    "layout(location=3) in vec4 a_what;\n"   // kind, radius, border, opacity
+    "layout(location=4) in vec4 a_more;\n"   // depends on the kind
+    "layout(location=5) in vec4 a_span;\n"   // what a gradient spans, or the box a shadow leaves out
+    "layout(location=6) in vec4 a_turn;\n"   // sine, cosine, length and row of a gradient; row -1 is none
+    "uniform vec2 u_size;\n"
+    "flat out vec4 shape, color, what, more, span, turn;\n"
+    "void main() {\n"
+    "  vec2 at = a_quad.xy + a_quad.zw * vec2(gl_VertexID & 1, gl_VertexID >> 1);\n"
+    "  gl_Position = vec4(at.x / u_size.x * 2.0 - 1.0, 1.0 - at.y / u_size.y * 2.0, 0.0, 1.0);\n"
+    "  shape = a_shape; color = a_color; what = a_what; more = a_more; span = a_span; turn = a_turn;\n"
+    "}\n";
+
+// The same formulas as `ui/paint.blood` and `ui/effects.blood`, on the same pixel centers.
+static const char *const FRAGMENT =
+    "#version 300 es\n"
+    "precision highp float;\n"
+    "precision highp int;\n"
+    "uniform sampler2D u_atlas, u_image, u_ramps;\n"
+    "uniform vec2 u_size;\n"
+    "flat in vec4 shape, color, what, more, span, turn;\n"
+    "out vec4 result;\n"
+    "float corner(vec2 p, float r) {\n"
+    "  if (p.x > -r && p.y > -r && r > 0.0) return clamp(r + 0.5 - length(p + r), 0.0, 1.0);\n"
+    "  return clamp(0.5 - max(p.x, p.y), 0.0, 1.0);\n"
+    "}\n"
+    "float box(vec2 at, vec4 r, float radius, float border) {\n"
+    "  vec2 half_size = r.zw * 0.5;\n"
+    "  vec2 p = abs(at - r.xy - half_size) - half_size;\n"
+    "  float rad = min(radius, min(half_size.x, half_size.y));\n"
+    "  float c = corner(p, rad);\n"
+    "  return border > 0.0 ? c - corner(p + border, max(rad - border, 0.0)) : c;\n"
+    "}\n"
+    "float pick(float i, float len, float n) {\n"
+    "  float half_n = floor(n * 0.5);\n"
+    "  return i <= half_n ? i : i >= len - half_n ? i - len + n : half_n;\n"
+    "}\n"
+    "void main() {\n"
+    "  vec2 at = vec2(gl_FragCoord.x, u_size.y - gl_FragCoord.y);\n"
+    "  int kind = int(what.x);\n"
+    "  vec4 src = color;\n"
+    "  float cover = 1.0;\n"
+    "  if (kind == 0) {\n"  // box, full or only its frame
+    "    if (what.y >= 0.5 || what.z > 0.0) cover = box(at, shape, what.y, what.z);\n"
+    "  } else if (kind == 1) {\n"  // letter
+    "    cover = texelFetch(u_atlas, ivec2(at - shape.xy + more.xy), 0).r;\n"
+    "  } else if (kind == 2) {\n"  // image
+    "    src = texelFetch(u_image, ivec2(at - shape.xy), 0).bgra;\n"
+    "  } else if (kind == 3) {\n"  // shadow of a box
+    "    vec2 i = floor(at - shape.xy);\n"
+    "    ivec2 t = ivec2(vec2(pick(i.x, shape.z, more.y), pick(i.y, shape.w, more.z)) + more.x);\n"
+    "    float hole = span.z > 0.0 && all(greaterThan(at, span.xy)) && all(lessThan(at, span.xy + span.zw)) ? box(at, span, what.y, 0.0) : 0.0;\n"
+    "    cover = texelFetch(u_image, t, 0).a * (1.0 - hole);\n"
+    "  } else if (kind == 4) {\n"  // straight line
+    "    vec2 p = at - more.xy, d = more.zw - more.xy;\n"
+    "    cover = clamp(what.z * 0.5 - length(p - d * clamp(dot(p, d) / max(dot(d, d), 0.0001), 0.0, 1.0)) + 0.5, 0.0, 1.0);\n"
+    "  } else {\n"  // arc
+    "    vec2 d = at - more.xy;\n"
+    "    cover = clamp(what.z * 0.5 - abs(length(d) - more.z) + 0.5, 0.0, 1.0);\n"
+    "    float from = more.w, to = what.y;\n"
+    "    float a = atan(d.x, -d.y) / 6.2831853;\n"
+    "    a = (a < 0.0 ? a + 1.0 : a) * 100.0;\n"
+    "    if (!(a >= from && a <= to || a - 100.0 >= from && a - 100.0 <= to || a + 100.0 <= to)) cover = 0.0;\n"
+    "  }\n"
+    "  if (turn.w >= 0.0) {\n"
+    "    vec2 size = max(span.zw, vec2(1.0));\n"
+    "    vec2 d = at - span.xy - size * 0.5;\n"
+    "    float t = turn.z > 0.0 ? (d.x * turn.x - d.y * turn.y) / turn.z + 0.5 : length(d / size * 2.0);\n"
+    "    src = texelFetch(u_ramps, ivec2(int(clamp(t, 0.0, 1.0) * 255.0 + 0.5), int(turn.w)), 0).bgra;\n"
+    "  }\n"
+    "  result = src * cover * what.w;\n"
+    "}\n";
+
+static int say(uint8_t *out, size_t n, const char *text) {
+    size_t len = strlen(text);
+    if (len > n) len = n;
+    memcpy(out, text, len);
+    return (int)len;
+}
+
+static GLuint shader(GLenum kind, const char *text) {
+    GLuint s = p_glCreateShader(kind);
+    GLint ok = 0;
+    p_glShaderSource(s, 1, &text, NULL);
+    p_glCompileShader(s);
+    p_glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (ok) return s;
+    char why[512] = "";
+    p_glGetShaderInfoLog(s, sizeof why, NULL, why);
+    fprintf(stderr, "bloodshell: the graphics driver rejected a shader: %s\n", why);
+    return 0;
+}
+
+static GLuint texture(GLint format, GLenum layout, int32_t w, int32_t h, const void *px) {
+    GLuint t = 0;
+    p_glGenTextures(1, &t);
+    p_glBindTexture(GL_TEXTURE_2D, t);
+    p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    p_glTexImage2D(GL_TEXTURE_2D, 0, format, w, h, 0, layout, GL_UNSIGNED_BYTE, px);
+    return t;
+}
+
+// What needs a window to be current the first time: the shaders and the fixed textures.
+static int prepare(void) {
+    if (program) return 0;
+    GLuint v = shader(GL_VERTEX_SHADER, VERTEX), f = shader(GL_FRAGMENT_SHADER, FRAGMENT);
+    if (!v || !f) return -1;
+    GLuint made = p_glCreateProgram();
+    GLint ok = 0;
+    p_glAttachShader(made, v);
+    p_glAttachShader(made, f);
+    p_glLinkProgram(made);
+    p_glDeleteShader(v);
+    p_glDeleteShader(f);
+    p_glGetProgramiv(made, GL_LINK_STATUS, &ok);
+    if (!ok) return -1;
+    program = made;
+    p_glUseProgram(program);
+    u_size = p_glGetUniformLocation(program, "u_size");
+    p_glUniform1i(p_glGetUniformLocation(program, "u_atlas"), 0);
+    p_glUniform1i(p_glGetUniformLocation(program, "u_image"), 1);
+    p_glUniform1i(p_glGetUniformLocation(program, "u_ramps"), 2);
+    p_glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    p_glActiveTexture(GL_TEXTURE2);
+    ramps = texture(GL_RGBA8, GL_RGBA, 256, RAMPS, NULL);
+    p_glActiveTexture(GL_TEXTURE0);
+    atlas = texture(GL_R8, GL_RED, ATLAS, ATLAS, NULL);
+    p_glGenBuffers(1, &vertices);
+    p_glBindBuffer(GL_ARRAY_BUFFER, vertices);
+    for (GLuint i = 0; i < FIELDS / 4; i++) {
+        p_glVertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE, FIELDS * 4, (void *)(uintptr_t)(i * 16));
+        p_glEnableVertexAttribArray(i);
+        p_glVertexAttribDivisor(i, 1);
+    }
+    p_glEnable(GL_BLEND);
+    p_glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    p_glClearColor(0, 0, 0, 0);
+    return 0;
+}
+
+void bs_gpu_close(void) {
+    if (!display) return;
+    for (int i = 0; i < MAX_TARGETS; i++) if (targets[i].win) {
+        p_eglDestroySurface(display, targets[i].surf);
+        p_wl_egl_window_destroy(targets[i].win);
+        targets[i] = (Target){0};
+    }
+    p_eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    if (context) p_eglDestroyContext(display, context);
+    p_eglTerminate(display);
+    p_eglReleaseThread();
+    context = NULL;
+    display = NULL;
+    program = 0;
+}
+
+static int fail(uint8_t *out, size_t n, const char *why) {
+    bs_gpu_close();
+    return -say(out, n, why);
+}
+
+// Opens the driver on the connection of the bar. Returns the length of its name, or minus the length of the reason.
+int32_t bs_gpu_open(uint8_t *out, size_t n) {
+    void *shared = dlopen("libwayland-egl.so.1", RTLD_NOW | RTLD_LOCAL);
+    void *egl = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
+    void *gles = dlopen("libGLESv2.so.2", RTLD_NOW | RTLD_LOCAL);
+    if (!shared || !egl || !gles) return -say(out, n, "libEGL, libGLESv2 or libwayland-egl is missing");
+#define FROM(lib, f) if (!(p_##f = (__typeof__(p_##f))dlsym(lib, #f))) return -say(out, n, #f " is missing");
+#define FROM_SHARED(f) FROM(shared, f)
+#define FROM_EGL(f) FROM(egl, f)
+#define FROM_GL(f) FROM(gles, f)
+    SHARED_FUNCTIONS(FROM_SHARED)
+    EGL_FUNCTIONS(FROM_EGL)
+    GL_FUNCTIONS(FROM_GL)
+    p_platform = (PFNEGLGETPLATFORMDISPLAYEXTPROC)p_eglGetProcAddress("eglGetPlatformDisplayEXT");
+    p_window = (PFNEGLCREATEPLATFORMWINDOWSURFACEEXTPROC)p_eglGetProcAddress("eglCreatePlatformWindowSurfaceEXT");
+    const char *client = p_eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS);
+    if (!p_platform || !p_window || !client || !strstr(client, "wayland")) return -say(out, n, "EGL does not know Wayland");
+    display = p_platform(EGL_PLATFORM_WAYLAND_EXT, bs_shared_display(), NULL);
+    if (!display) return -say(out, n, "EGL did not accept the Wayland connection");
+    if (!p_eglInitialize(display, NULL, NULL)) { display = NULL; return -say(out, n, "EGL did not start"); }
+    static const EGLint want[] = {EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};
+    static const EGLint version[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+    EGLConfig found[64];
+    EGLint count = 0;
+    if (!p_eglBindAPI(EGL_OPENGL_ES_API) || !p_eglChooseConfig(display, want, found, 64, &count)) count = 0;
+    // The first ones can have more than 8 bits per color.
+    config = NULL;
+    PFNEGLGETCONFIGATTRIBPROC attrib = (PFNEGLGETCONFIGATTRIBPROC)dlsym(egl, "eglGetConfigAttrib");
+    for (EGLint i = count - 1; attrib && i >= 0; i--) {
+        EGLint r = 0, a = 0;
+        attrib(display, found[i], EGL_RED_SIZE, &r);
+        attrib(display, found[i], EGL_ALPHA_SIZE, &a);
+        if (r == 8 && a == 8) config = found[i];
+    }
+    if (!config) return fail(out, n, "there is no OpenGL ES 3 with transparency");
+    context = p_eglCreateContext(display, config, EGL_NO_CONTEXT, version);
+    if (!context) return fail(out, n, "there is no OpenGL ES 3");
+    const char *has = p_eglQueryString(display, EGL_EXTENSIONS);
+    has_age = has && strstr(has, "EGL_EXT_buffer_age");
+    if (has && strstr(has, "EGL_KHR_swap_buffers_with_damage")) p_swap_damage = (PFNEGLSWAPBUFFERSWITHDAMAGEKHRPROC)p_eglGetProcAddress("eglSwapBuffersWithDamageKHR");
+    else if (has && strstr(has, "EGL_EXT_swap_buffers_with_damage")) p_swap_damage = (PFNEGLSWAPBUFFERSWITHDAMAGEKHRPROC)p_eglGetProcAddress("eglSwapBuffersWithDamageEXT");
+    // Its name is known without a window only where a context can be current by itself, which is everywhere today.
+    const char *name = NULL;
+    if (p_eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context)) name = (const char *)p_glGetString(GL_RENDERER);
+    if (name && prepare() < 0) return fail(out, n, "the driver did not accept the shaders");
+    return say(out, n, name ? name : "unknown");
+}
+
+void bs_gpu_drop(uint32_t id) {
+    if (!display || id >= MAX_TARGETS || !targets[id].win) return;
+    p_eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context);
+    p_eglDestroySurface(display, targets[id].surf);
+    p_wl_egl_window_destroy(targets[id].win);
+    targets[id] = (Target){0};
+}
+
+// Gets ready to draw on a surface. Returns how many frames ago what its next buffer has was drawn, 0 if it has
+// nothing worth keeping, or -1 if it cannot draw.
+int32_t bs_gpu_begin(uint32_t id, int32_t w, int32_t h) {
+    if (!display || id >= MAX_TARGETS) return -1;
+    Target *t = &targets[id];
+    if (t->win && (t->w != w || t->h != h)) bs_gpu_drop(id);
+    if (!t->win) {
+        struct wl_surface *s = bs_shared_surface(id);
+        if (!s || !(t->win = p_wl_egl_window_create(s, w, h))) return -1;
+        t->surf = p_window(display, config, t->win, NULL);
+        if (!t->surf) { p_wl_egl_window_destroy(t->win); t->win = NULL; return -1; }
+        t->w = w;
+        t->h = h;
+        if (!p_eglMakeCurrent(display, t->surf, t->surf, context)) return -1;
+        // The compositor's own notice sets the pace: swapping never waits for the screen.
+        p_eglSwapInterval(display, 0);
+    } else if (!p_eglMakeCurrent(display, t->surf, t->surf, context)) return -1;
+    if (prepare() < 0) return -1;
+    current_h = h;
+    p_glViewport(0, 0, w, h);
+    p_glUniform2f(u_size, (float)w, (float)h);
+    EGLint age = 0;
+    if (has_age && !p_eglQuerySurface(display, t->surf, EGL_BUFFER_AGE_EXT, &age)) age = 0;
+    return age;
+}
+
+void bs_gpu_clear(int32_t x, int32_t y, int32_t w, int32_t h) {
+    p_glEnable(GL_SCISSOR_TEST);
+    p_glScissor(x, current_h - y - h, w, h);
+    p_glClear(GL_COLOR_BUFFER_BIT);
+    p_glDisable(GL_SCISSOR_TEST);
+}
+
+void bs_gpu_draw(const float *boxes, size_t n, uint32_t image) {
+    if (n < FIELDS) return;
+    p_glActiveTexture(GL_TEXTURE1);
+    p_glBindTexture(GL_TEXTURE_2D, image);
+    p_glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(n * sizeof *boxes), boxes, GL_STREAM_DRAW);
+    p_glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, (GLsizei)(n / FIELDS));
+}
+
+// Hands the frame over; `rects` is what changed, as x, y, width and height from the top. Returns -1 if the driver
+// stopped working, as after the card resets.
+int32_t bs_gpu_end(uint32_t id, const int32_t *rects, size_t n) {
+    Target *t = &targets[id];
+    EGLint flipped[64];
+    EGLint count = 0;
+    for (size_t i = 0; i + 3 < n && count < 16; i += 4, count++) {
+        flipped[count * 4] = rects[i];
+        flipped[count * 4 + 1] = t->h - rects[i + 1] - rects[i + 3];
+        flipped[count * 4 + 2] = rects[i + 2];
+        flipped[count * 4 + 3] = rects[i + 3];
+    }
+    EGLBoolean ok = p_swap_damage && count > 0 ? p_swap_damage(display, t->surf, flipped, count) : p_eglSwapBuffers(display, t->surf);
+    return ok && p_glGetError() == GL_NO_ERROR ? 0 : -1;
+}
+
+// Premultiplied ARGB, as Blood keeps it: the shader puts the colors in order.
+uint32_t bs_gpu_image(const uint32_t *px, size_t n, int32_t w, int32_t h) {
+    if (w <= 0 || h <= 0 || n < (size_t)w * (size_t)h) return 0;
+    p_glActiveTexture(GL_TEXTURE1);
+    return texture(GL_RGBA8, GL_RGBA, w, h, px);
+}
+void bs_gpu_image_free(uint32_t image) { if (display) p_glDeleteTextures(1, &image); }
+
+void bs_gpu_letter(const uint8_t *bits, size_t n, int32_t x, int32_t y, int32_t w, int32_t h) {
+    if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > ATLAS || y + h > ATLAS || n < (size_t)w * (size_t)h) return;
+    p_glActiveTexture(GL_TEXTURE0);
+    p_glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_RED, GL_UNSIGNED_BYTE, bits);
+}
+
+void bs_gpu_ramp(int32_t row, const uint32_t *px, size_t n) {
+    if (row < 0 || row >= RAMPS || n < 256) return;
+    p_glActiveTexture(GL_TEXTURE2);
+    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, row, 256, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+}

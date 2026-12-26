@@ -2,7 +2,8 @@
 namespace bs.main
 
 priv const USAGE: str = "usage:
-  bloodshell run [folder]                        runs the config (default ~/.config/bloodshell)
+  bloodshell run [--gpu] [folder]                runs the config (default ~/.config/bloodshell); with --gpu
+                                                 it draws with the graphics card instead of the CPU
   bloodshell check [folder]                      checks the config without opening windows
   bloodshell ipc call <group> <function> [args]  calls a function registered with ipc.on
   bloodshell ipc list                            the functions that can be called
@@ -70,7 +71,15 @@ pub fn main() -> u8 {
         let args = std.os.args()
         let verb = if args.len() > 0 { args[0].clone() } else { "run" }
         match verb {
-            "run" => try { bs.app.run(config_dir(args))? } catch {
+            "run" => try {
+                let gpu = args.contains("--gpu")
+                args.retain { x => x != "--gpu" }
+                if args.len() > 1 && args[1].starts_with("--") {
+                    std.sys.Stdio.eprintln(USAGE)
+                    return 2
+                }
+                bs.app.run(config_dir(args), gpu)?
+            } catch {
                 lua.Error { message, .. } => {
                     bs.app.log(message)
                     1

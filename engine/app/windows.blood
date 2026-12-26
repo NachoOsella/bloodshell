@@ -23,7 +23,7 @@ pub fn App.show(mut a: App, spec: lua.Value) needs { bs.native.Wl } {
         w.want_w = fresh.want_w
         w.want_h = fresh.want_h
         w.rebuild = true
-        w.dirty = true
+        w.touch()
         if w.app {
             bs.native.Wl.surf_app_text(w.surface, 0, bs.convert.field_text(spec, "title"))
         } else if w.surface != 0 && !w.popup { bs.native.Wl.surf_layer_apply(w.surface, layer_spec(a.outputs, w)) }
@@ -54,7 +54,7 @@ pub fn App.hide(mut a: App, id: str) needs { bs.native.Wl, std.sys.Clock } {
         } else if w.id == id {
             w.closing = true
             w.leave_by = now + 600.0
-            w.dirty = true
+            w.touch()
             if w.surface == 0 || w.w == 0 || !w.app && !a.outputs.any({ o => o.name == w.monitor }) || !w.tree.leave() { a.gone.push(id.clone()) }
         }
     }

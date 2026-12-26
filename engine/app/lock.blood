@@ -64,7 +64,7 @@ priv fn App.lock_typed(mut a: App, letters: i32) {
     for w in mut a.windows {
         if w.typed.is_none() { continue }
         w.typed = .Some(a.lock.typed)
-        w.dirty = true
+        w.touch()
     }
 }
 

@@ -100,7 +100,7 @@ def header():
     s.add("</g>")
     s.line(32, 154, ["bars, menus, notifications and overlays for ", ["WAYLAND"], "."], 15)
     s.line(32, 181, ["engine in ", ["BLOOD"], ", configuration in ", ["LUA"], ". save and it ", ["RELOADS ITSELF"], "."], 15)
-    s.line(32, 219, [("one process, one loop, no GPU. ", RED), ("idle, it costs almost nothing.", SOFT)], 15)
+    s.line(32, 219, [("one process, one loop, no GPU needed. ", RED), ("idle, it costs almost nothing.", SOFT)], 15)
     return s.svg()
 
 
