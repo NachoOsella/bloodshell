@@ -18,4 +18,14 @@ ipc.on("t", "monitors", function()
 end)
 ipc.on("t", "focus", function(name) for _, w in ipairs(wm.workspaces) do if w.name == name then wm.focus_workspace(w.id) end end end)
 ipc.on("t", "go", function(name) wm.focus_workspace(name) end)
+ipc.on("t", "command", function(text) wm.command(text) end)
+-- Only for Hyprland, and only while someone looks.
+local looking = state { on = false }
+watch(function() return looking.on and hypr.windows end, function() end)
+ipc.on("t", "look", function(on) looking.on = on == "true" end)
+ipc.on("t", "windows", function()
+  local out = {}
+  for i, w in ipairs(hypr.windows) do out[i] = ("%s@%s:%s%s%s"):format(w.class, w.workspace, w.width, w.floating and "f" or "", w.focused and "*" or "") end
+  return table.concat(out, " ")
+end)
 ipc.on("t", "show", function(on) s.shown = on == "true" end)

@@ -425,6 +425,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         bs_clipboard_global(r, name, iface, v);
         bs_session_global(r, name, iface, v);
         bs_windows_global(r, name, iface, v);
+        bs_spaces_global(r, name, iface, v);
     }
 }
 static void reg_remove(void *d, struct wl_registry *r, uint32_t name) {

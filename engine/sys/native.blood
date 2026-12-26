@@ -40,6 +40,7 @@ pub const EV_LOCK: u32 = 22
 pub const EV_IDLE: u32 = 23
 pub const EV_SHORTCUT: u32 = 24
 pub const EV_LIVE: u32 = 25
+pub const EV_SPACES: u32 = 26
 
 @repr(C)
 @derive(Copy)
@@ -216,6 +217,11 @@ pub extern service Sys {
     fn windows_get(i: i32, mut out: [u32]) -> u32 = "bs_windows_get";
     fn windows_text(i: i32, which: i32, mut out: [u8]) -> i32 = "bs_windows_text";
     fn windows_ask(id: u32, what: i32, on: i32) = "bs_windows_ask";
+    fn spaces_open() -> i32 = "bs_spaces_open";
+    fn spaces_close() = "bs_spaces_close";
+    fn spaces_get(i: i32, mut out: [u32]) -> u32 = "bs_spaces_get";
+    fn spaces_text(i: i32, which: i32, mut out: [u8]) -> i32 = "bs_spaces_text";
+    fn spaces_focus(id: u32) = "bs_spaces_focus";
     // See `csrc/audio.c`.
     fn audio_open() -> i32 = "bs_audio_open";
     fn audio_close() = "bs_audio_close";

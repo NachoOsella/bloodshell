@@ -14,6 +14,14 @@ until_is "asks for attention" "* 1!1@*" call all
 call focus 2
 call go 9
 until_is "go by id and by name" $'/dispatch workspace 2\n/dispatch workspace 9' cat "$XDG_RUNTIME_DIR/hypr.log"
+call command togglefloating
+until_is "a command" $'*\n/dispatch togglefloating' cat "$XDG_RUNTIME_DIR/hypr.log"
+check "nobody asked for the windows" "" "$(call windows)"
+call look true
+until_is "all the windows" "foot@1:760 zen@2:900 foot@2:620 org.gnome.Nautilus@2:700f discord@4:1500\*" call windows
+echo "workspace 2" > "$XDG_RUNTIME_DIR/hypr.ctl"
+until_is "and the one with focus" "foot@1:760 zen@2:900\* *" call windows
+call look false
 call show false
 sleep 0.2
 echo "workspace 1" > "$XDG_RUNTIME_DIR/hypr.ctl"

@@ -1096,10 +1096,8 @@ end
 function time.now() return __time() end
 function time.epoch(year, month, day, hour, min) return __epoch(year, month, day or 1, hour or 0, min or 0) end
 
-hypr = service("hypr", { "dispatch", "query" }, { available = false, monitors = {}, workspaces = {}, window = {}, urgent = {}, focused_monitor = "", active_workspace = 0 })
-
--- What Hyprland, Sway and niri have in common.
-wm = service("wm", { "focus_workspace" }, { kind = "", workspaces = {}, monitors = {}, window = { title = "", app = "" } })
+-- What Hyprland, Sway, niri and the ones with ext-workspace-v1 have in common.
+wm = service("wm", { "focus_workspace", "command" }, { kind = "", workspaces = {}, monitors = {}, window = { title = "", app = "" } })
 
 json = { decode = function(text) return __json(text) end, encode = function(value) return __json_text(value) end }
 
@@ -1120,6 +1118,10 @@ local function group(name, parts, methods, defaults)
     __newindex = function(_, k) error(name .. "." .. tostring(k) .. " is read-only", 2) end,
   })
 end
+
+-- All the windows are a separate part: Hyprland is asked for them only if someone reads them.
+hypr = group("hypr", { windows = { windows = {} } }, { "dispatch", "query" },
+  { available = false, monitors = {}, workspaces = {}, window = {}, urgent = {}, focused_monitor = "", active_workspace = 0 })
 
 system = group("system", {
   cpu = { cpu = 0, cores = {}, cpu_history = {} },

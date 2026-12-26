@@ -138,6 +138,7 @@ Each choice, with what was measured to make it, is in [decisions](docs/decisions
 | Sway | Where all the tests run. |
 | Hyprland | Full service, tested against a simulated Hyprland. Not yet tested on a real one. |
 | niri | Experimental: workspaces, active window and monitors. |
+| labwc | Windows, and workspaces through the generic protocol. Tested without a screen. |
 
 > [!WARNING]
 > bloodshell is new, and Blood is pre-alpha. The Lua API may change between versions. What has been tested, with what,
