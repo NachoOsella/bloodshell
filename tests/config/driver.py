@@ -64,12 +64,12 @@ def check(name, f, wait=1.5):
         except Exception as e: v = None; err = repr(e)
         if v: break
         time.sleep(.05)
-    print("ok " if v else "MAL", name, flush=True)
+    print("ok " if v else "FAIL", name, flush=True)
     if not v: bad += 1
 def step(f):
     global bad
     try: f()
-    except Exception as e: bad += 1; print("MAL", f.__name__, repr(e)[:400], flush=True)
+    except Exception as e: bad += 1; print("FAIL", f.__name__, repr(e)[:400], flush=True)
     close()
 exec(open(HERE / (sys.argv[2] + ".py")).read())
 alive = p.poll() is None

@@ -3,7 +3,7 @@
 
   bench/run --dots ~/DotFiles-V4            todo: barra mínima y config completa, a escala 1.25 y 1
   bench/run --dots ~/DotFiles-V4 --quick    pocas repeticiones, para orientarse
-  bench/run --only minima                   solo la barra mínima (no hace falta --dots)
+  bench/run --only minimal                   solo la barra mínima (no hace falta --dots)
   bench/run --out ARCHIVO                   si el archivo existe, sigue donde quedó
   bench/run --gpu                           dibuja con la placa de video en vez de por software
   bench/run --hyprland                      Hyprland anidado en vez de Sway (sin probar todavía)
@@ -15,7 +15,7 @@ import argparse, json, os, platform, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
-PARTS = ["minima", "completa", "largo"]
+PARTS = ["minimal", "full", "long"]
 p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 p.add_argument("--dots", help="carpeta de los dotfiles, con quickshell/ y bloodshell/")
 p.add_argument("--quick", action="store_true")
@@ -28,7 +28,7 @@ p.add_argument("--out")
 o = p.parse_args()
 
 parts = o.only or PARTS
-if not o.dots and (o.only is None or parts != ["minima"]):
+if not o.dots and (o.only is None or parts != ["minimal"]):
     p.error("para la config completa hace falta --dots")
 dots = o.dots and os.path.realpath(o.dots)
 if dots:
@@ -46,7 +46,7 @@ if o.hyprland:
 QS = ["bench/lib/quickshell.sh", "-p", "bench/min/quickshell/shell.qml"]
 MIN = {
     "bloodshell": ({}, ["build/bloodshell", "run", "bench/min/bloodshell"]),
-    "piso-c": ({}, ["build/bench/floor"]),
+    "c-floor": ({}, ["build/bench/floor"]),
     "quickshell-gl": ({"QSG_RHI_BACKEND": "opengl"}, QS),
     "quickshell-vk": ({"QSG_RHI_BACKEND": "vulkan"}, QS),
 }
@@ -131,10 +131,10 @@ def minimal(scale):
     ):
         for i in range(count):
             for name in turns(list(MIN), i):
-                key = ("minima", scale, scenario, name, i)
+                key = ("minimal", scale, scenario, name, i)
                 if todo(*key):
                     env, cmd = MIN[name]
-                    collect(session(scale, ["python3", "bench/lib/measure.py", args[0], name, *args[1:], "--", *cmd], env), key, content="minima", scale=scale, scenario=scenario, run=i)
+                    collect(session(scale, ["python3", "bench/lib/measure.py", args[0], name, *args[1:], "--", *cmd], env), key, content="minimal", scale=scale, scenario=scenario, run=i)
 
 
 def world(*args):
@@ -143,32 +143,32 @@ def world(*args):
 
 def full(scale, chips):
     env = {"BENCH_CHIPS": f"{chips}/{scale}.json"}
-    key = ("completa", scale, "startup")
+    key = ("full", scale, "startup")
     if todo(*key):
-        collect(session(scale, world("startup", starts, *FULL)), key, content="completa", scale=scale)
+        collect(session(scale, world("startup", starts, *FULL)), key, content="full", scale=scale)
     for name in FULL:
-        key = ("completa", scale, "pixels", name)
+        key = ("full", scale, "pixels", name)
         if todo(*key):
-            collect(session(scale, world("pixels", name, min(busy_s, 10))), key, content="completa", scale=scale, name=name)
+            collect(session(scale, world("pixels", name, min(busy_s, 10))), key, content="full", scale=scale, name=name)
     for i in range(runs):
         for name in turns(FULL, i):
-            key = ("completa", scale, "vida", name, i)
+            key = ("full", scale, "life", name, i)
             if todo(*key):
-                collect(session(scale, world("life", name, idle_s, busy_s), env), key, content="completa", scale=scale, name=name, run=i)
+                collect(session(scale, world("life", name, idle_s, busy_s), env), key, content="full", scale=scale, name=name, run=i)
 
 
 for scale in scales:
-    if "minima" in parts:
+    if "minimal" in parts:
         minimal(scale)
-    if "completa" in parts:
+    if "full" in parts:
         with tempfile.TemporaryDirectory() as chips:
             full(scale, chips)
-if "largo" in parts:
+if "long" in parts:
     # Acá se mira cómo crece la memoria, no la CPU: los dos corren a la vez.
-    names = [n for n in ("bloodshell", "quickshell-gl") if todo("largo", scales[0], n)]
+    names = [n for n in ("bloodshell", "quickshell-gl") if todo("long", scales[0], n)]
     running = [session(scales[0], world("long", n, minutes), limit=int(minutes * 60 + 300)) for n in names]
     for n, proc in zip(names, running):
-        collect(proc, ("largo", scales[0], n), content="completa", scale=scales[0], name=n)
+        collect(proc, ("long", scales[0], n), content="full", scale=scales[0], name=n)
 f.close()
 print(f"\nDatos crudos: {out_path}. {failed} fallas." if failed else f"\nDatos crudos: {out_path}")
 subprocess.run([sys.executable, "bench/report.py", out_path])

@@ -12,7 +12,7 @@ No hay funciones faltantes.
 ## Cómo se probó
 
 - **Uso:** `tests/config/run.sh DOTFILES` maneja la config con puntero y teclado virtuales y revisa unas 145 cosas en 25 s.
-- **Aspecto:** `bench/paridad.sh DOTFILES docs/paridad 1 1.25` saca 19 pantallas de cada una, a la vez y con los mismos datos. Están en [1](paridad/1) y [1.25](paridad/1.25), Quickshell a la izquierda o arriba.
+- **Aspecto:** `bench/parity.sh DOTFILES docs/parity 1 1.25` saca 19 pantallas de cada una, a la vez y con los mismos datos. Están en [1](parity/1) y [1.25](parity/1.25), Quickshell a la izquierda o arriba.
 - **Dónde:** Sway 1.12 sin pantalla, con Hyprland, iwd, BlueZ, UPower, perfiles de energía y reproductor de mentira. PipeWire, `cliphist` y `qalc` son los verdaderos.
 
 **Falta correrlo en Hyprland de verdad**, con tu Wi-Fi, tu Bluetooth y tu batería. Las diferencias que podrían aparecer son las que dependen del compositor: foco de los menús, desenfoque del fondo y `hl.dsp.*`.

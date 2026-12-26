@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Un menú que cambia de tamaño mientras está abierto. Sway 1.9 no sabe mover un popup y el 1.12 sí:
-# para probar los dos, SWAY_BIN=/ruta/a/sway bench/lib/session.sh 1 bash tests/ventanas/run.sh
+# para probar los dos, SWAY_BIN=/ruta/a/sway bench/lib/session.sh 1 bash tests/popups/run.sh
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/../lib.sh"
-start "$root/tests/ventanas"
+start "$root/tests/popups"
 # Alto pedido, y dónde y con qué tamaño quedó dibujado el agregado.
 menu() { "$bs" inspect | awk '/^menu@/ { m = 1; print $2 } /^[^ ]/ && !/^menu@/ { m = 0 } m && /key=extra/ { print $3 }' | tr '\n' ' '; }
 call popup

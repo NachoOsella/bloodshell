@@ -56,7 +56,7 @@ kill "$player" "$recorder"
 until_is "y se va de la lista" "no está" call node Musica
 
 read -ra flags <<< "$(pkg-config --cflags --libs libpipewire-0.3)"
-if cc -std=gnu11 "$root/tests/audio/placa.c" "${flags[@]}" -o "$XDG_RUNTIME_DIR/placa"; then
+if cc -std=gnu11 "$root/tests/audio/card.c" "${flags[@]}" -o "$XDG_RUNTIME_DIR/placa"; then
   "$XDG_RUNTIME_DIR/placa" & card=$!
   sleep 0.5
   id=$(pw-cli ls Device | awk '/^\tid/{i=$2} /device.name = "placa"/{print i}' | tr -d ,)

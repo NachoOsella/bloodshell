@@ -107,7 +107,7 @@ pub fn Brightness.write(mut b: Brightness, mut l: bs.poll.Loop, percent: f64, mu
 }
 
 priv fn Brightness.denied(mut b: Brightness, mut news: bs.value.News) needs { std.sys.Fs } {
-    b.error = "no se pudo cambiar el brillo: falta permiso o brightnessctl"
+    b.error = "could not change the brightness: no permission, or brightnessctl is missing"
     b.refresh(mut news)
 }
 

@@ -9,7 +9,7 @@
 | 4. Servicios sin D-Bus | cerrada |
 | 5. D-Bus | cerrada |
 | 6. Completar | cerrada; niri y la pantalla de bloqueo son experimentales |
-| 7. Port de la config | hecho y probado con datos de mentira; el [corte](paridad.md) espera la decisión de Nacho |
+| 7. Port de la config | hecho y probado con datos de mentira; el [corte](parity.md) espera la decisión de Nacho |
 | 8. Benchmarks | hechos [por software](benchmarks.md); faltan en la Intel Arc con Hyprland |
 
 ## Lo que falta probar en la máquina de verdad
@@ -46,7 +46,7 @@ A escala 1, ya con el runtime de la fase 1 (6 arranques y 2 corridas de 6 a 8 s:
 | CPU con 10 cambios por segundo | 0,54 % | 2,84 % | 5,3 |
 | CPU en reposo | 0,00 % | 0,00 % | cumple |
 
-Los datos crudos están en `bench/results/fase0-125.jsonl` y `bench/results/fase1-1.jsonl`.
+Los datos crudos están en `bench/results/phase0-125.jsonl` y `bench/results/phase1-1.jsonl`.
 
 Límites de esta medición:
 

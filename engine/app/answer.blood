@@ -39,7 +39,7 @@ priv fn smaps(name: str) -> u64 needs { std.sys.Fs } {
 
 pub fn App.stats(mut a: App) -> str needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let runs = a.call("__runs", [])
-    let out = "ventana                cuadros   píxeles  diseños  sin cambio  vistas  componentes  Lua ms  KB\n"
+    let out = "window                  frames    pixels  layouts   unchanged   views   components  Lua ms  KB\n"
     for w in a.windows {
         let nil = lua.Value.Nil
         let r = bs.convert.field(runs, w.id) ?? nil
@@ -48,8 +48,8 @@ pub fn App.stats(mut a: App) -> str needs { bs.native.Wl, std.sys.Clock, std.sys
     }
     let on = ""
     for s in a.hub.running() { on.push(" $s") }
-    out.push("\nmemoria: PSS ${smaps("Pss:")} KB, privada ${smaps("Private_Dirty:")} KB, glifos y líneas ${a.fonts.bytes() / 1024} KB, imágenes ${a.pictures.bytes() / 1024} KB, Lua ${a.rt.bytes() / 1024} KB\n")
-    out.push("servicios:${if on.len() == 0 { " ninguno" } else { on }}\nprocesos: ${a.procs.count()}\n")
+    out.push("\nmemory: PSS ${smaps("Pss:")} KB, private ${smaps("Private_Dirty:")} KB, glyphs and lines ${a.fonts.bytes() / 1024} KB, images ${a.pictures.bytes() / 1024} KB, Lua ${a.rt.bytes() / 1024} KB\n")
+    out.push("services:${if on.len() == 0 { " none" } else { on }}\nprocesses: ${a.procs.count()}\n")
     out
 }
 

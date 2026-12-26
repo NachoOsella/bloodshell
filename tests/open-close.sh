@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Abre y cierra 500 veces cada tipo de ventana, y saca y pone un monitor 60 veces. Cada caso corre en
 # su propio Sway, todos a la vez. Falla si la segunda mitad termina con más memoria privada que la
-# primera, con más descriptores o con una ventana de más. Uso: tests/ventanas.sh [VECES]
+# primera, con más descriptors o con una ventana de más. Uso: tests/open-close.sh [VECES]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 times=${1:-500}
 if [[ -z ${BENCH_COMP_PID:-} ]]; then
   pids=()
   for kind in popup overlay toast monitor; do
-    bench/lib/session.sh 1.25 "$PWD/tests/ventanas.sh" "$times" "$kind" 2> >(grep -v dbus-daemon >&2) & pids+=($!)
+    bench/lib/session.sh 1.25 "$PWD/tests/open-close.sh" "$times" "$kind" 2> >(grep -v dbus-daemon >&2) & pids+=($!)
   done
   fail=0
   for p in "${pids[@]}"; do wait "$p" || fail=1; done
@@ -16,7 +16,7 @@ if [[ -z ${BENCH_COMP_PID:-} ]]; then
 fi
 kind=$2
 bs=build/bloodshell
-$bs run tests/ventanas & pid=$!
+$bs run tests/popups & pid=$!
 trap 'kill $pid 2>/dev/null || true' EXIT
 sleep 0.6
 memory() { awk '/^Pss_Anon:/ { print $2 }' "/proc/$pid/smaps_rollup"; }
@@ -41,6 +41,6 @@ for ((i = 0; i < half; i++)); do once; done
 sleep 1.5; before=$(memory) fd=$(fds)
 for ((i = half; i < times; i++)); do once; done
 sleep 1.5; after=$(memory)
-echo "$kind x$times: $before -> $after KB privados, $fd -> $(fds) descriptores, $(windows) ventanas"
-if (( after - before > 400 || $(fds) != fd || $(windows) != 1 )); then echo "  FALLA"; exit 1; fi
+echo "$kind x$times: $before -> $after KB private, $fd -> $(fds) descriptors, $(windows) windows"
+if (( after - before > 400 || $(fds) != fd || $(windows) != 1 )); then echo "  FAIL"; exit 1; fi
 kill -0 $pid

@@ -1,13 +1,13 @@
 <p align="center">
-  <img src="docs/portada/cabecera.svg" width="920" alt="bloodshell: barras, menús, avisos y overlays para Wayland. Motor en Blood, configuración en Lua.">
+  <img src="docs/cover/header.svg" width="920" alt="bloodshell: barras, menús, avisos y overlays para Wayland. Motor en Blood, configuración en Lua.">
 </p>
 
 <p align="center">
-  <a href="docs/empezar.md">Empezar</a> ·
+  <a href="docs/getting-started.md">Empezar</a> ·
   <a href="docs/api.md">API</a> ·
   <a href="examples">Ejemplos</a> ·
   <a href="docs/benchmarks.md">Benchmarks</a> ·
-  <a href="docs/estado.md">Estado</a>
+  <a href="docs/status.md">Estado</a>
 </p>
 
 bloodshell es un toolkit para armar el escritorio en Wayland: la barra, los menús, las notificaciones, los
@@ -15,13 +15,13 @@ indicadores de volumen y brillo, el lanzador. La interfaz se escribe en Lua y se
 motor es un solo binario, escrito en [Blood](https://github.com/anomalyco/blood).
 
 <p align="center">
-  <img src="docs/portada/barra.png" width="920" alt="Una barra con escritorios, música, estado y hora; debajo, el menú de música y dos notificaciones.">
+  <img src="docs/cover/bar.png" width="920" alt="Una barra con escritorios, música, estado y hora; debajo, el menú de música y dos notificaciones.">
 </p>
 
 ## Rendimiento
 
 <p align="center">
-  <img src="docs/benchmarks/portada.svg" width="920" alt="Memoria, arranque, CPU y tiempo de apertura de menús de bloodshell contra Quickshell. Los números están en docs/benchmarks.md.">
+  <img src="docs/benchmarks/overview.svg" width="920" alt="Memoria, arranque, CPU y tiempo de apertura de menús de bloodshell contra Quickshell. Los números están en docs/benchmarks.md.">
 </p>
 
 Las dos barras muestran lo mismo, en la misma máquina y alternando el orden. La config completa es una de uso
@@ -38,7 +38,7 @@ modos de Quickshell, OpenGL y Vulkan.
 Para medirlo en tu máquina, sin tocar la sesión abierta:
 
 ```sh
-bench/run --quick --gpu --only minima --out bench/results/mi-maquina.jsonl
+bench/run --quick --gpu --only minimal --out bench/results/mi-maquina.jsonl
 bench/report.py bench/results/mi-maquina.jsonl
 ```
 
@@ -56,7 +56,7 @@ sudo install -m755 build/bloodshell /usr/local/bin/bloodshell
 Y para verlo andar:
 
 ```sh
-bloodshell run examples/completa
+bloodshell run examples/full
 ```
 
 ## Una barra
@@ -82,7 +82,7 @@ window {
 No hay suscripciones ni refrescos: el motor anota qué datos leyó cada vista y rehace solo esa cuando cambian. Leer
 `battery` prende el servicio de batería; si nadie lo lee, no corre.
 
-[Empezar](docs/empezar.md) sigue desde acá: estado propio, botones, atajos y arranque con el escritorio.
+[Empezar](docs/getting-started.md) sigue desde acá: estado propio, botones, atajos y arranque con el escritorio.
 
 ## Qué trae
 
@@ -99,7 +99,7 @@ No hay suscripciones ni refrescos: el motor anota qué datos leyó cada vista y 
 - **Fallas contenidas.** Un error o un bucle infinito en una vista no tira a las demás.
 
 <p align="center">
-  <img src="docs/portada/menus.png" width="920" alt="Tres menús: centro de control, red y sonido.">
+  <img src="docs/cover/menus.png" width="920" alt="Tres menús: centro de control, red y sonido.">
 </p>
 
 ## Cómo rinde
@@ -109,7 +109,7 @@ No hay suscripciones ni refrescos: el motor anota qué datos leyó cada vista y 
 - **Se repinta lo que cambió.** Un número nuevo cuesta el rectángulo de ese número, no la barra.
 - **Las animaciones van al ritmo del monitor**, y al terminar no queda nada despierto.
 
-Cada elección, con lo que se midió para tomarla, está en [decisiones](docs/decisiones.md).
+Cada elección, con lo que se midió para tomarla, está en [decisiones](docs/decisions.md).
 
 ## Órdenes
 
@@ -132,14 +132,14 @@ Cada elección, con lo que se midió para tomarla, está en [decisiones](docs/de
 
 > [!WARNING]
 > bloodshell es nuevo, y Blood está en pre-alpha. La API de Lua puede cambiar entre versiones. Qué está probado, con
-> qué y qué falta: [estado](docs/estado.md).
+> qué y qué falta: [estado](docs/status.md).
 
 ## Documentación
 
-- [Empezar](docs/empezar.md): instalar, la primera barra y qué hacer cuando algo no sale.
+- [Empezar](docs/getting-started.md): instalar, la primera barra y qué hacer cuando algo no sale.
 - [API de Lua](docs/api.md): ventanas, widgets y servicios, cada uno con un ejemplo que se prueba solo.
-- [Ejemplos](examples): `minima`, `completa` y `sway`.
-- [Benchmarks](docs/benchmarks.md) · [Decisiones](docs/decisiones.md) · [Capas de C](docs/ffi.md) · [Estado](docs/estado.md)
+- [Ejemplos](examples): `minimal`, `full` y `sway`.
+- [Benchmarks](docs/benchmarks.md) · [Decisiones](docs/decisions.md) · [Capas de C](docs/ffi.md) · [Estado](docs/status.md)
 
 ## Colaborar
 
@@ -150,7 +150,7 @@ Antes de cada commit tienen que pasar los dos; necesitan además `shellcheck` y 
 
 ```sh
 tools/ci.sh        # revisa, prueba, compila y comprueba ejemplos y documentación
-tests/todas.sh     # pruebas integrales, cada una en un Sway sin pantalla
+tests/all.sh     # pruebas integrales, cada una en un Sway sin pantalla
 ```
 
 El motor está en `engine/`, la máquina de Lua en `vendor/lua` y el banco de rendimiento en `bench/`.

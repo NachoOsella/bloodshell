@@ -2,7 +2,7 @@
 # Teclas muertas con un teclado español: lo que se escribe tiene que llegar compuesto al campo.
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/../lib.sh"
-start "$root/tests/teclado"
+start "$root/tests/keyboard"
 coproc KEYS { INPUT_LAYOUT=es LC_ALL=C.UTF-8 "$root/build/bench/input"; }
 key() { for k in "$@"; do echo "key $k" >&"${KEYS[1]}"; read -r _ <&"${KEYS[0]}"; done; }
 # El compositor manda el mapa con la primera tecla.

@@ -198,12 +198,12 @@ def menus(shell, mouse, where, times=2):
         box = bounds(clean, grab(f"0,30 {W}x{H - 30}"))
         shell.close()
         if not box:
-            out.append({"menu": menu, "how": "atajo", "ms": None})
+            out.append({"menu": menu, "how": "shortcut", "ms": None})
             continue
         point = (int((box[0] + box[2]) / 2 / SCALE), int(box[1] / SCALE) + 30 + 40)
-        for how in ("clic", "atajo"):
-            chip = where.get(menu) if how == "clic" else None
-            if how == "clic" and not chip:
+        for how in ("click", "shortcut"):
+            chip = where.get(menu) if how == "click" else None
+            if how == "click" and not chip:
                 continue
             for _ in range(times):
                 ms = opening(shell, mouse, menu, chip, point)

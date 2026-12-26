@@ -20,13 +20,13 @@ batería, iwd para el Wi-Fi, BlueZ para el Bluetooth.
 ## Correr un ejemplo
 
 ```sh
-bloodshell run examples/completa
+bloodshell run examples/full
 ```
 
 | | |
 | --- | --- |
-| [`minima`](../examples/minima/init.lua) | Una barra corta: escritorios, hora, volumen y batería. |
-| [`completa`](../examples/completa/init.lua) | Barra con bandeja, menú, avisos, indicador de volumen y brillo, y lanzador. |
+| [`minimal`](../examples/minimal/init.lua) | Una barra corta: escritorios, hora, volumen y batería. |
+| [`full`](../examples/full/init.lua) | Barra con bandeja, menú, avisos, indicador de volumen y brillo, y lanzador. |
 | [`sway`](../examples/sway/init.lua) | Una barra de tareas abajo, para Sway y niri. |
 
 Se corta con `ctrl+c`. Si ya hay otra barra se ven las dos; si hay otro programa de notificaciones, los
@@ -73,7 +73,7 @@ window {
 ```
 
 Desde acá conviene copiar algo de `examples/` y cambiarlo, con la [API](api.md) al lado: primero
-[nodos](api/nodos.md) y [widgets](api/widgets.md).
+[nodos](api/nodes.md) y [widgets](api/widgets.md).
 
 ## Que arranque con el escritorio
 

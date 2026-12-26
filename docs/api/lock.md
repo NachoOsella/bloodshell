@@ -11,7 +11,7 @@ lock_screen {
     return col { align = "center", justify = "center", gap = 12, bg = "#1d2021",
       text { time.format("%H:%M"), size = 64 },
       input { w = 280, h = 36, grow = 0, bg = "#282828", placeholder = lock.prompt },
-      text { lock.checking and "Comprobando..." or lock.error ~= "" and lock.error or lock.info },
+      text { lock.checking and "Checking..." or lock.error ~= "" and lock.error or lock.info },
     }
   end,
 }

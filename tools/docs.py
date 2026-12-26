@@ -40,9 +40,9 @@ def listed(text):
 body = convert[convert.index("priv fn set("):convert.index("pub fn num_at")]
 props = {n for names in re.findall(r'^        ((?:"\w+"(?: \| )?)+) =>', body, re.M) for n in re.findall(r"\w+", names)} - {"t", "id"}
 widgets = sections("widgets")
-common = listed(read("docs/api/nodos.md"))
-compare("nodos.md", common, set(), props)
-compare("nodos.md y widgets.md", common.union(*map(listed, widgets.values())) & props, props)
+common = listed(read("docs/api/nodes.md"))
+compare("nodes.md", common, set(), props)
+compare("nodes.md y widgets.md", common.union(*map(listed, widgets.values())) & props, props)
 kinds = set(re.findall(r'^        "(\w+)" => \.Some', convert, re.M)) - {"bar"}
 own = {}
 for name, code in re.findall(r"^(?:function (?=\w+\(n\))|(?=list = ))(\w+)(.*?)^end", lua, re.M | re.S):
@@ -59,8 +59,8 @@ specs = set(re.findall(r'\b(?:field\w*|size)\([\w.\[\]]*spec, "(\w+)"', app)) - 
 stack = lua[lua.index("function toast_stack"):lua.index("local PLAIN")]
 declared = lua[lua.index("local function sync_windows"):lua.index("-- vueltas")]
 specs |= set(re.findall(r"\bspec\.(\w+)", stack + declared)) - {"index", "kind"} | {"anchor"}
-compare("ventanas.md", listed(read("docs/api/ventanas.md")), specs)
-compare("ventanas.md", set(sections("ventanas")) - {"Propiedades de todas"}, {"window", "popup", "overlay", "toast_stack"})
+compare("windows.md", listed(read("docs/api/windows.md")), specs)
+compare("windows.md", set(sections("windows")) - {"Propiedades de todas"}, {"window", "popup", "overlay", "toast_stack"})
 
 # ---------------------------------------------------------------- servicios
 def table(text):
@@ -104,12 +104,12 @@ real["audio"] |= {"sink", "source"}
 real["hypr"] |= {"submap"}
 real["polkit"] |= {"request"}
 found = {}
-for page in ("sistema", "sonido", "red", "programas", "compositor", "permisos", "bloqueo"):
+for page in ("system", "sound", "network", "programs", "compositor", "permissions", "lock"):
     for name, text in sections(page).items():
         # Las páginas de un solo servicio tienen además secciones de texto.
-        if page not in ("permisos", "bloqueo") or name in real:
+        if page not in ("permissions", "lock") or name in real:
             found[name] = text
-compare("servicios", set(found), set(real))
+compare("services", set(found), set(real))
 for name in set(found) & set(real):
     names = listed(found[name]) - {"on"}
     compare(name, names, real[name])
@@ -119,9 +119,9 @@ for name in set(found) & set(real):
 
 # ---------------------------------------------------------------- funciones sueltas
 functions = set(re.findall(r"^function ([a-z]\w*(?:\.\w+)?)\(", lua, re.M)) | {"json.decode"}
-functions -= {n for n in functions if n.split(".")[0] in {"methods_of"}} | {"same"} | set(widgets) | set(sections("ventanas"))
-documented = listed(read("docs/api/estado.md")) | listed(read("docs/api/base.md"))
-compare("estado.md y base.md", documented, functions | {"component", "env.HOME"})
+functions -= {n for n in functions if n.split(".")[0] in {"methods_of"}} | {"same"} | set(widgets) | set(sections("windows"))
+documented = listed(read("docs/api/state.md")) | listed(read("docs/api/basics.md"))
+compare("state.md and basics.md", documented, functions | {"component", "env.HOME"})
 
 # ---------------------------------------------------------------- ejemplos
 binary = root / "build/bloodshell"

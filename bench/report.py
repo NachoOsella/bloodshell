@@ -22,11 +22,11 @@ for path in o.files:
         elif "key" not in r:
             rows.append(r)
 
-NAMES = {"bloodshell": "bloodshell", "piso-c": "Piso en C", "quickshell-gl": "Quickshell OpenGL", "quickshell-vk": "Quickshell Vulkan"}
+NAMES = {"bloodshell": "bloodshell", "c-floor": "Piso en C", "quickshell-gl": "Quickshell OpenGL", "quickshell-vk": "Quickshell Vulkan"}
 RIVALS = ["quickshell-gl", "quickshell-vk"]
 MENUS = {"control": "centro de control", "notifications": "avisos", "power": "apagar", "calculator": "calculadora", "clipboard": "portapapeles", "network": "red", "sound": "sonido", "energy": "energía", "system": "sistema", "media": "música", "calendar": "calendario"}
 SCENARIOS = {"idle": "Reposo", "hz10": "10 cambios por segundo", "hz60": "60 cambios por segundo", "music": "Música", "notifications": "20 avisos seguidos"}
-CONTENT = {"minima": "Barra mínima", "completa": "Config completa"}
+CONTENT = {"minimal": "Barra mínima", "full": "Config completa"}
 scales = [s for s in ("1.25", "1") if any(r["scale"] == s for r in rows)]
 
 
@@ -80,12 +80,12 @@ def goals():
             body.append([CONTENT[content], scale, "CPU en reposo", f"menos de {num(most, 1)} %", f"{num(statistics.median(v))} %", f"{num(min(best))} %" if best else "—", "", "sí" if statistics.median(v) < most else "**no**"])
 
     for scale in scales:
-        for content, k in (("minima", (8, 4, 4, 0.1)), ("completa", (4, 3, 3, 0.3))):
+        for content, k in (("minimal", (8, 4, 4, 0.1)), ("full", (4, 3, 3, 0.3))):
             ratio(content, scale, "Memoria (PSS)", "idle", "pss_kb", k[0], "MB", 1024)
             ratio(content, scale, "Arranque", "startup", "ms", k[1], "ms")
             ratio(content, scale, "CPU, 10 cambios/s", "hz10", "cpu_pct", k[2], "%")
             limit(content, scale, k[3])
-        for how in ("clic", "atajo"):
+        for how in ("click", "shortcut"):
             ours = [v for v in opens(scale, "bloodshell", how) if v]
             best = [p95(v) for n in RIVALS if (v := [x for x in opens(scale, n, how) if x])]
             if ours and best:
@@ -120,7 +120,7 @@ def menus():
     order = list(dict.fromkeys(x["menu"] for r in rows if r["scenario"] == "menus" for x in r["opens"]))
     for scale in scales:
         for m in order + [None]:
-            for how in ("clic", "atajo"):
+            for how in ("click", "shortcut"):
                 line = [scale, MENUS.get(m, m) or "**todos**", how]
                 for n in ["bloodshell", *RIVALS]:
                     v = opens(scale, n, how, m)
@@ -137,8 +137,8 @@ def painted():
     for scale in scales:
         for s, label in (("pixels-idle", "Reposo"), ("pixels-hz10", "10 cambios por segundo"), ("pixels-music", "Música")):
             for n in ["bloodshell", *RIVALS]:
-                if c := pick("completa", scale, s, n, "commits_s"):
-                    v = pick("completa", scale, s, n, "pixels_s")
+                if c := pick("full", scale, s, n, "commits_s"):
+                    v = pick("full", scale, s, n, "pixels_s")
                     body.append([scale, label, NAMES[n], num(c[0]), num(v[0], 0), num(v[0] / c[0], 0) if c[0] else "—"])
     return table(["Escala", "Escenario", "Programa", "Cuadros/s", "Píxeles/s", "Píxeles por cuadro"], body)
 
@@ -169,8 +169,8 @@ def compared(content, scale):
         best = [statistics.median(v) for n in RIVALS if (v := pick(content, scale, scenario, n, field))]
         if ours and best:
             out.append((label, statistics.median(ours) / div, min(best) / div, unit))
-    ours = [v for v in opens(scale, "bloodshell", "clic") if v] if content == "completa" else []
-    best = [p95(v) for n in RIVALS if (v := [x for x in opens(scale, n, "clic") if x])]
+    ours = [v for v in opens(scale, "bloodshell", "click") if v] if content == "full" else []
+    best = [p95(v) for n in RIVALS if (v := [x for x in opens(scale, n, "click") if x])]
     if ours and best:
         out.append(("abrir un menú, p95", p95(ours), min(best), "ms"))
     return out
@@ -208,7 +208,7 @@ def summary(content, scale):
 
 def cover(scale):
     """El gráfico del README: la config completa y la barra mínima juntas."""
-    full, small = compared("completa", scale), compared("minima", scale)
+    full, small = compared("full", scale), compared("minimal", scale)
     if not full:
         return None
     s = ink.Sheet(920, 148 + len(full) * 34 + (104 + len(small) * 34 if small else 0), "Rendimiento de bloodshell contra Quickshell")
@@ -224,7 +224,7 @@ def cover(scale):
 
 def menu_chart(scale):
     order = list(dict.fromkeys(x["menu"] for r in rows if r["scenario"] == "menus" for x in r["opens"]))
-    data = {(m, n): v for m in order for n in ["bloodshell", *RIVALS] if (v := [x for x in opens(scale, n, "atajo", m) if x])}
+    data = {(m, n): v for m in order for n in ["bloodshell", *RIVALS] if (v := [x for x in opens(scale, n, "shortcut", m) if x])}
     if not data:
         return None
     top = max(statistics.median(v) for v in data.values())
@@ -291,7 +291,7 @@ if o.docs:
     import ink
     charts = {f"{c}-{s}.svg": summary(c, s) for c in CONTENT for s in scales}
     charts |= {f"menus-{s}.svg": menu_chart(s) for s in scales}
-    charts |= {"largo.svg": long_chart(), "portada.svg": cover(scales[0])}
+    charts |= {"long.svg": long_chart(), "overview.svg": cover(scales[0])}
 charts = {k: v for k, v in charts.items() if v}
 
 
@@ -310,7 +310,7 @@ if any(r["scenario"] == "menus" for r in rows):
 if any(r["scenario"].startswith("pixels") for r in rows):
     out.append(f"## Píxeles repintados\n\nLo que cada uno le declara al compositor, con la config completa.\n\n{painted()}")
 if any(r["scenario"] == "long" for r in rows):
-    out.append(f"## Uso largo\n\nCambios de escritorio, avisos, música y los 12 menús en vueltas seguidas. PSS / privada, en MB.\n\n{image('largo.svg', 'Memoria durante el uso largo')}\n{long()}")
+    out.append(f"## Uso largo\n\nCambios de escritorio, avisos, música y los 12 menús en vueltas seguidas. PSS / privada, en MB.\n\n{image('long.svg', 'Memoria durante el uso largo')}\n{long()}")
 # Una corrida que falló y después salió bien al repetirla también se cuenta.
 if errors:
     out.append("## Corridas que fallaron\n\n" + table(["Contenido", "Escala", "Programa", "Error"], [[e.get("content", ""), e.get("scale", ""), str(e.get("name", "")), e["error"]] for e in errors]))

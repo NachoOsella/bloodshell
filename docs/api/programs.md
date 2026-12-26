@@ -1,7 +1,7 @@
 # Programas
 
 Lo que instalan, copian, avisan y dejan en la bandeja los demás programas. Cómo se usan todos:
-[servicios](servicios.md).
+[servicios](services.md).
 
 ## `apps`
 
@@ -120,4 +120,4 @@ Un menú es `{ id, label, enabled, visible, separator, toggle, checked, icon, su
 iguales en `children`. `toggle` es `""`, `"checkmark"` o `"radio"`.
 
 Si ya hay otro `StatusNotifierWatcher` se usa su lista, y se ocupa su lugar cuando termine. Un menú dibujado
-entero está en [`examples/completa/tray.lua`](../../examples/completa/tray.lua).
+entero está en [`examples/full/tray.lua`](../../examples/full/tray.lua).

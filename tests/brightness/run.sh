@@ -37,5 +37,5 @@ until_is "sin permiso usa brightnessctl" "240" cat "$dev/brightness"
 check "y junta los pedidos de un arrastre" "2" "$(wc -l < "$XDG_RUNTIME_DIR/veces")"
 printf '#!/bin/sh\nexit 1\n' > "$XDG_RUNTIME_DIR/bin/brightnessctl"
 call set 90
-until_is "si tampoco puede, avisa y vuelve al real" "true 60 no se pudo*" call get
+until_is "si tampoco puede, avisa y vuelve al real" "true 60 could not*" call get
 finish

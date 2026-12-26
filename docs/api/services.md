@@ -20,12 +20,12 @@ end)
 
 | Página | Servicios |
 | --- | --- |
-| [Sistema](sistema.md) | `system`, `brightness`, `battery`, `power` |
-| [Sonido](sonido.md) | `audio`, `media` |
-| [Red](red.md) | `network`, `bluetooth` |
-| [Programas](programas.md) | `apps`, `clipboard`, `notifications`, `tray` |
+| [Sistema](system.md) | `system`, `brightness`, `battery`, `power` |
+| [Sonido](sound.md) | `audio`, `media` |
+| [Red](network.md) | `network`, `bluetooth` |
+| [Programas](programs.md) | `apps`, `clipboard`, `notifications`, `tray` |
 | [Compositor](compositor.md) | `wm`, `windows`, `hypr` |
-| [Permisos](permisos.md) | `polkit` |
+| [Permisos](permissions.md) | `polkit` |
 
 ## Los que van por D-Bus
 

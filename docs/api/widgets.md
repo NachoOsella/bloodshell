@@ -1,6 +1,6 @@
 # Widgets
 
-Todos aceptan además las propiedades de [cualquier nodo](nodos.md).
+Todos aceptan además las propiedades de [cualquier nodo](nodes.md).
 
 ## `row`, `col` y `stack`
 
