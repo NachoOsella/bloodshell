@@ -1,4 +1,4 @@
--- Una lista de escritorios. Afuera de `shown` nadie lee `wm`, y el servicio se apaga.
+-- A list of workspaces. Outside `shown` nobody reads `wm`, and the service turns off.
 local s = state { shown = true }
 local function all()
   local out = {}
