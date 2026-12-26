@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Prueba el bloqueo de pantalla en un Sway sin pantalla, con el PAM de verdad y una política de mentira.
-# La política se monta sobre /etc/pam.d en un espacio de montaje propio (`unshare`): el sistema no se
-# entera, y el binario es el de siempre, sin nada que active un verificador falso.
-# Hace falta: sway, foot, util-linux y Python. Uso: tests/lock/run.sh
+# Tests the screen lock in a Sway without a screen, with the real PAM and a fake policy.
+# The policy is mounted over /etc/pam.d in its own mount namespace (`unshare`): the system does not
+# notice, and the binary is the usual one, with nothing that enables a fake verifier.
+# Needs: sway, foot, util-linux and Python. Usage: tests/lock/run.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [[ -x build/bloodshell ]] || tools/build.sh
 [[ -x build/bench/input ]] || bench/lib/build.sh || [[ -x build/bench/input ]]
-unshare -rmpf --mount-proc true || { echo "hace falta unshare con espacios de usuario" >&2; exit 1; }
+unshare -rmpf --mount-proc true || { echo "unshare with user namespaces is needed" >&2; exit 1; }
 exec unshare -rmpf --mount-proc bench/lib/session.sh 1 python3 tests/lock/run.py

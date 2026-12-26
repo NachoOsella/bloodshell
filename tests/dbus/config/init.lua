@@ -1,4 +1,4 @@
--- Config de prueba: muestra por IPC lo que publica cada servicio.
+-- Test config: shows over IPC what each service publishes.
 local names = { "battery", "power", "media", "notifications", "bluetooth", "network", "tray", "polkit" }
 local services = {}
 for _, n in ipairs(names) do services[n] = _G[n]; services[n].keep() end
@@ -23,14 +23,14 @@ end
 local events = {}
 for _, n in ipairs { "error", "added", "closed", "updated" } do
   for name, s in pairs(services) do
-    -- De un aviso alcanza con el número.
+    -- For a notification, the number is enough.
     s.on(n, function(v, ...) events[#events + 1] = { name, n, type(v) == "table" and v.id or v, ... } end)
   end
 end
 
 ipc.on("t", "get", function(service, field) return dump(services[service][field]) end)
 ipc.on("t", "events", function() local e = events; events = {}; return dump(e) end)
--- Los argumentos llegan como texto: "#12" es un número y "?true" un booleano.
+-- Arguments arrive as text: "#12" is a number and "?true" a boolean.
 ipc.on("t", "call", function(service, method, ...)
   local args = { ... }
   for i, a in ipairs(args) do
@@ -38,4 +38,4 @@ ipc.on("t", "call", function(service, method, ...)
   end
   services[service][method](unpack(args))
 end)
-window { name = "w", anchor = { "top" }, width = 200, height = 20, view = function() return text { "prueba" } end }
+window { name = "w", anchor = { "top" }, width = 200, height = 20, view = function() return text { "test" } end }

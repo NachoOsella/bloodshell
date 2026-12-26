@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Usa la config completa de los dotfiles en un escritorio de mentira y falla si algo no responde.
-#   tests/config/run.sh DOTFILES [CAPTURAS]
-# Pide lo de bench/parity.sh, más cliphist, qalc, jq, ImageMagick y pw-record.
+# Uses the full dotfiles config on a fake desktop, and fails if something does not respond.
+#   tests/config/run.sh DOTFILES [SHOTS]
+# Needs what bench/parity.sh needs, plus cliphist, qalc, jq, ImageMagick and pw-record.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd) root=$(cd "$(dirname "$0")/../.." && pwd)
 dots=$(realpath "$1") shots=${2:-}

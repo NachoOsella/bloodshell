@@ -1,6 +1,6 @@
-"""Usa la config completa como una persona, con puntero y teclado virtuales, y mira qué pasa.
-Lo que apagaría o grabaría la máquina se reemplaza por programas que solo anotan el pedido.
-Lo corre tests/config/run.sh: uso.py CONFIG GUION [CAPTURAS]"""
+"""Uses the full config the way a person would, with a virtual pointer and keyboard, and watches what happens.
+Programs that would power off or record the machine are replaced by stubs that only log the request.
+Run by tests/config/run.sh. Usage: driver.py CONFIG SCRIPT [SHOTS]"""
 import os, re, subprocess as sp, sys, time, pathlib, json
 HERE = pathlib.Path(__file__).resolve().parent; ROOT = HERE.parent.parent
 B = str(ROOT / "build/bloodshell"); CFG = pathlib.Path(sys.argv[1]).resolve(); SHOTS = sys.argv[3] if len(sys.argv) > 3 else None
@@ -12,11 +12,11 @@ def stub(path, body=""): path.write_text(f'#!/bin/sh\necho "{path.name} $*" >> {
 for n in "systemctl loginctl hyprlock pavucontrol kitty poweroff reboot".split(): stub(bin_ / n)
 stub(bin_ / "hyprsunset", "exec sleep 1000")
 stub(scripts / "screenshot-all.sh"); stub(scripts / "screen-record.sh", 'trap "echo /tmp/x.mp4; exit 0" INT; while :; do sleep 0.05; done')
-luz = pathlib.Path(R) / "luz/intel"; luz.mkdir(parents=True, exist_ok=True); (luz / "max_brightness").write_text("400"); (luz / "brightness").write_text("240")
-env = {**os.environ, "HOME": str(home), "BLOODSHELL_BACKLIGHT": R + "/luz", "XDG_CACHE_HOME": R + "/cache", "XDG_DATA_HOME": os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share"))}
+light = pathlib.Path(R) / "light/intel"; light.mkdir(parents=True, exist_ok=True); (light / "max_brightness").write_text("400"); (light / "brightness").write_text("240")
+env = {**os.environ, "HOME": str(home), "BLOODSHELL_BACKLIGHT": R + "/light", "XDG_CACHE_HOME": R + "/cache", "XDG_DATA_HOME": os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share"))}
 os.environ.update(env)
-for t in ("primero", "segundo texto", "https://ejemplo.org"): sp.run(["cliphist", "store"], input=t.encode()); time.sleep(.01)
-p = sp.Popen([B, "run", str(CFG)], stderr=open(R + "/uso.log", "w")); time.sleep(1.2)
+for t in ("first", "second text", "https://example.org"): sp.run(["cliphist", "store"], input=t.encode()); time.sleep(.01)
+p = sp.Popen([B, "run", str(CFG)], stderr=open(R + "/usage.log", "w")); time.sleep(1.2)
 inp = sp.Popen([str(ROOT / "build/bench/input")], stdin=sp.PIPE, stdout=sp.PIPE, text=True)
 def do(s): inp.stdin.write(s + "\n"); inp.stdin.flush(); inp.stdout.readline()
 do(f"size {W} {H}")
@@ -40,9 +40,9 @@ def origin(win, t):
 OPEN = ["control"]
 def at(win, what, nth=0):
     t = tree()
-    if win not in t: raise LookupError(f"{win} no está abierta: {list(t)}")
+    if win not in t: raise LookupError(f"{win} is not open: {list(t)}")
     f = [n for n in t[win]["n"] if (n["text"] == what or n["key"] == what)]
-    if len(f) <= nth: raise LookupError(f"no hay {what!r} en {win}: {texts(win)}")
+    if len(f) <= nth: raise LookupError(f"there is no {what!r} in {win}: {texts(win)}")
     ox, oy = origin(win, t); n = f[nth]; return ox + n["x"] + n["w"] / 2, oy + n["y"] + n["h"] / 2
 def move(win, what, nth=0, dx=0): x, y = at(win, what, nth); do(f"move {x + dx:.0f} {y:.0f}"); time.sleep(.03)
 def click(win, what, button="left", nth=0, dx=0): move(win, what, nth, dx); do(f"click {button}"); time.sleep(.15)
@@ -73,6 +73,6 @@ def step(f):
     close()
 exec(open(HERE / (sys.argv[2] + ".py")).read())
 alive = p.poll() is None
-print("fallas:", bad); print(open(R + "/uso.log").read()[:1500])
+print("failures:", bad); print(open(R + "/usage.log").read()[:1500])
 inp.stdin.close(); p.terminate(); p.wait()
 sys.exit(0 if alive and bad == 0 else 1)
