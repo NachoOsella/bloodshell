@@ -59,6 +59,7 @@ pub fn App.stats(mut a: App) -> str needs { bs.native.Wl, std.sys.Clock, std.sys
     let on = ""
     for s in a.hub.running() { on.push(" $s") }
     out.push("\nmemory: PSS ${smaps("Pss:")} KB, private ${smaps("Private_Dirty:")} KB, glyphs and lines ${a.fonts.bytes() / 1024} KB, images ${a.pictures.bytes() / 1024} KB, Lua ${a.rt.bytes() / 1024} KB\n")
+    out.push("drawing: ${if a.painter.on { "GPU, ${a.painter.name}, images ${a.painter.bytes / 1024} KB" } else { "CPU" }}\n")
     out.push("services:${if on.len() == 0 { " none" } else { on }}\nprocesses: ${a.procs.count()}\n")
     out
 }

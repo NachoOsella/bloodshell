@@ -16,7 +16,7 @@ light = pathlib.Path(R) / "light/intel"; light.mkdir(parents=True, exist_ok=True
 env = {**os.environ, "HOME": str(home), "BLOODSHELL_BACKLIGHT": R + "/light", "XDG_CACHE_HOME": R + "/cache", "XDG_DATA_HOME": os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share"))}
 os.environ.update(env)
 for t in ("first", "second text", "https://example.org"): sp.run(["cliphist", "store"], input=t.encode()); time.sleep(.01)
-p = sp.Popen([B, "run", str(CFG)], stderr=open(R + "/usage.log", "w")); time.sleep(1.2)
+p = sp.Popen([B, "run", *os.environ.get("BLOODSHELL_ARGS", "").split(), str(CFG)], stderr=open(R + "/usage.log", "w")); time.sleep(1.2)
 inp = sp.Popen([str(ROOT / "build/bench/input")], stdin=sp.PIPE, stdout=sp.PIPE, text=True)
 def do(s): inp.stdin.write(s + "\n"); inp.stdin.flush(); inp.stdout.readline()
 do(f"size {W} {H}")

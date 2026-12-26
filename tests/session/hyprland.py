@@ -43,8 +43,9 @@ class Link:
         self.client, self.server = client, socket.socket(socket.AF_UNIX)
         self.server.connect(real)
         self.rest = {self.client: b"", self.server: b""}
-        self.ours, self.names, self.hidden, self.registry = {}, {}, set(), 0
-        self.shm, self.pools, self.buffers, self.fds, self.later, self.copies = 0, {}, {}, [], [], 0
+        # A graphics driver looks at the globals on its own, so there can be more than one registry.
+        self.ours, self.names, self.hidden, self.registries = {}, {}, set(), set()
+        self.shms, self.pools, self.buffers, self.fds, self.later, self.copies = set(), {}, {}, [], [], 0
 
     def take(self, obj, kind):
         # The real compositor expects every number in order: a `sync` uses this one up over there.
@@ -54,10 +55,11 @@ class Link:
 
     def request(self, obj, op, body, whole):
         if obj == 1 and op == 1:
-            self.registry = struct.unpack_from("I", body)[0]
+            new = struct.unpack_from("I", body)[0]
+            self.registries.add(new)
             for name, (kind, version) in FAKES.items():
-                self.client.sendall(message(self.registry, 0, name, kind, version))
-        elif obj == self.registry and op == 0 and struct.unpack_from("I", body)[0] in FAKES:
+                self.client.sendall(message(new, 0, name, kind, version))
+        elif obj in self.registries and op == 0 and struct.unpack_from("I", body)[0] in FAKES:
             return self.take(struct.unpack_from("I", body, len(body) - 4)[0], FAKES[struct.unpack_from("I", body)[0]][0])
         elif self.ours.get(obj) == KEYS and op == 0:
             new = struct.unpack_from("I", body)[0]
@@ -81,9 +83,9 @@ class Link:
             del self.ours[obj]
             self.client.sendall(message(1, 1, obj))
             return b""
-        elif obj == self.registry and op == 0 and text(body, 4)[0] == "wl_shm":
-            self.shm = struct.unpack_from("I", body, len(body) - 4)[0]
-        elif self.shm and obj == self.shm and op == 0:
+        elif obj in self.registries and op == 0 and text(body, 4)[0] == "wl_shm":
+            self.shms.add(struct.unpack_from("I", body, len(body) - 4)[0])
+        elif obj in self.shms and op == 0:
             new, size = struct.unpack("II", body)
             self.pools[new] = mmap.mmap(self.fds.pop(0), size)
         elif obj in self.pools and op == 0:
@@ -105,6 +107,9 @@ class Link:
     def event(self, obj, op, body, whole):
         if obj in self.hidden and op == 0:
             return b""  # the answer to that `sync`
+        if obj == 1 and op == 1:
+            self.registries.discard(struct.unpack_from("I", body)[0])
+            self.shms.discard(struct.unpack_from("I", body)[0])
         if obj == 1 and op == 1 and struct.unpack_from("I", body)[0] in self.hidden:
             self.hidden.discard(struct.unpack_from("I", body)[0])
             return b""

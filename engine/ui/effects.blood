@@ -28,7 +28,7 @@ pub fn grow(r: bs.paint.Rect, by: i32) -> bs.paint.Rect { bs.paint.Rect { x: r.x
 // ---------------------------------------------------------------- gradients
 
 /// The 256 steps of a gradient, premultiplied.
-priv fn steps(g: Gradient) -> Vec<u32> {
+pub fn steps(g: Gradient) -> Vec<u32> {
     let out = Vec.with_capacity<u32>(256)
     let last = g.colors.len() - 1
     for i in 0..256u32 {
@@ -152,26 +152,38 @@ priv fn columns(from: [u32], mut to: [u32], w: u64, h: u64, k: u64) {
     }
 }
 
-/// The shadow of a box: `r` is the shadow's own, already moved and grown, and `hole` is the box, under
-/// which it is not drawn so it does not darken a translucent background. Only one corner of each size
-/// is blurred; the sides repeat it.
-pub fn box_shadow(mut c: bs.paint.Canvas, clip: bs.paint.Rect, r: bs.paint.Rect, radius: f32, amount: f32, hole: bs.paint.Rect, hole_radius: f32, color: u32) {
-    if r.is_empty() { return }
+/// The smallest box whose shadow has every pixel of the one of `r`. Only one corner of each size is blurred; the
+/// sides repeat it.
+@derive(Copy)
+pub struct Tile { pub w: i32, pub h: i32, pub far: i32, radius: f32, blur: f32 }
+pub fn shadow_tile(r: bs.paint.Rect, radius: f32, amount: f32) -> Tile {
     let far = reach(amount)
-    let q = grow(r, far).intersect(clip).intersect(c.bounds())
-    if q.is_empty() { return }
     // From here inwards, the blur no longer notices the corner.
     let edge = far + radius.ceil().to_i32() + 1
-    let tw = std.num.min(r.w, edge * 2 + 1)
-    let th = std.num.min(r.h, edge * 2 + 1)
-    let tile = bs.paint.Canvas.layer(grow(bs.paint.Rect { w: tw, h: th }, far))
-    let all = tile.bounds()
-    bs.paint.round(mut tile, all, bs.paint.Rect { w: tw, h: th }, radius, 0.0, 0xffffffff)
-    blur(mut tile, amount, color)
+    Tile { w: std.num.min(r.w, edge * 2 + 1), h: std.num.min(r.h, edge * 2 + 1), far, radius, blur: amount }
+}
+/// It measures `far` more on each side.
+pub fn Tile.draw(t: Tile, color: u32) -> bs.paint.Canvas {
+    let box = bs.paint.Rect { w: t.w, h: t.h }
+    let c = bs.paint.Canvas.layer(grow(box, t.far))
+    let all = c.bounds()
+    bs.paint.round(mut c, all, box, t.radius, 0.0, 0xffffffff)
+    blur(mut c, t.blur, color)
+    c
+}
+
+/// The shadow of a box: `r` is the shadow's own, already moved and grown, and `hole` is the box, under
+/// which it is not drawn so it does not darken a translucent background.
+pub fn box_shadow(mut c: bs.paint.Canvas, clip: bs.paint.Rect, r: bs.paint.Rect, radius: f32, amount: f32, hole: bs.paint.Rect, hole_radius: f32, color: u32) {
+    if r.is_empty() { return }
+    let t = shadow_tile(r, radius, amount)
+    let q = grow(r, t.far).intersect(clip).intersect(c.bounds())
+    if q.is_empty() { return }
+    let tile = t.draw(color)
     // The stretch of each row that the box covers whole.
     let band = hole_radius.ceil().to_i32()
     for y in q.y..q.bottom() {
-        let from = pick(y - r.y, r.h, th) + far
+        let from = pick(y - r.y, r.h, t.h) + t.far
         let side = if y >= hole.y + band && y < hole.bottom() - band { 0 } else { band }
         let l = hole.x + side
         let stop = if y >= hole.y && y < hole.bottom() { hole.right() - side } else { l }
@@ -182,7 +194,7 @@ pub fn box_shadow(mut c: bs.paint.Canvas, clip: bs.paint.Rect, r: bs.paint.Rect,
                 continue
             }
             let open = 255 - bs.paint.round_cover(hole, hole_radius, x, y)
-            if open > 0 { bs.paint.put(mut c, x, y, tile.px[(from * tile.w + pick(x - r.x, r.w, tw) + far).to_u64()], open) }
+            if open > 0 { bs.paint.put(mut c, x, y, tile.px[(from * tile.w + pick(x - r.x, r.w, t.w) + t.far).to_u64()], open) }
             x += 1
         }
     }

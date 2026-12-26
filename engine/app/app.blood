@@ -43,6 +43,7 @@ pub struct App {
     pub lock: bs.app.Lock
     /// Something changed after drawing: another turn is needed without sleeping.
     pub again: bool
+    pub painter: bs.gpu.Painter
     /// Surfaces that now have the keyboard because of an open menu.
     grabbed: Vec<u32>
     timers: Vec<Timer>
@@ -468,17 +469,37 @@ priv fn App.draw(mut a: App) needs { bs.native.Wl, bs.native.Type, std.sys.Clock
     a.arrange(now)
     let expired: Vec<u32> = []
     for w in mut a.windows {
-        w.draw(mut a.fonts, mut a.pictures, now)
+        w.draw(mut a.fonts, mut a.pictures, mut a.painter, now)
         expired.append_copy(w.look.expired)
         w.look.expired.clear()
         if w.closing && (!w.dirty && !w.waiting || now > w.leave_by) { a.gone.push(w.id.clone()) }
     }
     a.sweep()
     a.fonts.trim()
+    if a.painter.on { a.painter.trim() }
+    if a.painter.broken { a.leave_card() }
     for id in expired {
         a.dispatch(id, [])
         a.again = true
     }
+}
+
+/// The graphics card stopped answering: everything is drawn again on the CPU.
+priv fn App.leave_card(mut a: App) needs { bs.native.Wl, std.sys.Stdio } {
+    log("the graphics card stopped working: drawing on the CPU")
+    for w in mut a.windows {
+        w.release()
+        w.dirty = true
+        w.waiting = false
+    }
+    a.painter.close()
+    a.again = true
+}
+
+/// Asked for with `--gpu`. Without a usable card the bar works the same, on the CPU.
+priv fn App.open_card(mut a: App) needs { bs.native.Wl, std.sys.Stdio } {
+    let text = a.painter.open()
+    if !a.painter.on { log("cannot draw with the graphics card, drawing on the CPU: $text") } else if a.painter.is_software() { log("there is no driver for the graphics card ($text): without --gpu it is faster") }
 }
 
 priv fn App.run_timers(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
@@ -553,7 +574,7 @@ priv fn App.wake(mut a: App, w: bs.poll.Wake) needs { bs.native.Wl, bs.native.Sy
 }
 
 /// Runs until the compositor closes the connection.
-pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Poll } fails { lua.Error, std.sys.IoError } {
+pub fn run(dir: str, gpu: bool) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Poll } fails { lua.Error, std.sys.IoError } {
     bs.native.Sys.setup()
     let .Some(config) = bs.config.read(dir) else {
         log("could not read $dir/init.lua")
@@ -573,8 +594,9 @@ pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, 
     let a = App {
         rt: bs.runtime.Runtime.new("monospace")?, config, poll, ipc, fonts: bs.text.Cache.new(), windows: [], outputs: [],
         pictures: bs.pictures.Pictures.new(), hub: bs.hub.Hub.new(), procs: bs.procs.Procs.new(), files: bs.files.Files.new(), news: bs.value.News.new(),
-        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], sockets: bs.sockets.Sockets.new(), insist: false, awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, lost: false, gone: [],
+        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, painter: bs.gpu.Painter.new(), grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], sockets: bs.sockets.Sockets.new(), insist: false, awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, lost: false, gone: [],
     }
+    if gpu { a.open_card() }
     // A broken config at startup does not close the program: it shows the error and waits for a fix.
     a.rt = start(a.config, .Nil) catch { e => {
         a.report(e.message)
@@ -608,7 +630,9 @@ pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, 
         }
         a.sync_grab()
         a.sync_live()
-        if bs.native.Wl.flush() < 0 { break }
+        let sent = bs.native.Wl.flush()
+        if sent < 0 { break }
+        if sent > 0 { a.again = true }
         let nap: Option<u64> = if a.again { .Some(0) } else { a.sleep() }
         a.again = false
         for w in a.poll.wait(nap)? { a.wake(w) }

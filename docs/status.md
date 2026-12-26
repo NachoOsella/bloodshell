@@ -20,6 +20,7 @@ Everything was tested in a container without a graphics card, with headless Sway
 - **Real Hyprland:** focus with `hyprland-focus-grab-v1`, the background blur (`blur`, already seen on a real niri, and the one from `rules.lua`), and unplugging and plugging back in the HDMI monitor.
 - **Real hardware:** the lid and battery, a Bluetooth headset, Wi-Fi with iwd or NetworkManager, panel brightness and Spotify.
 - **Permissions and lock:** the polkit agent and the lock screen with Arch's PAM. The lock is off by default, and the config still uses hyprlock.
+- **`--gpu` on a graphics card:** only against Mesa's software driver, where the whole config gives the same picture as on the CPU.
 - **Global shortcuts, previews of windows and the list of windows of Hyprland:** only against imitations of it.
 - **The login screen:** with greetd's `fakegreet`, not with a real login.
 - **Suspend and resume**, and a full day of use.

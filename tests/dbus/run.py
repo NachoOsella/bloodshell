@@ -514,7 +514,7 @@ try:
     fake("start_rival()", "session")
     os.environ.pop("XDG_SESSION_ID", None)
     os.environ["BS_LOG"] = f"{tmp}/helper"
-    shell = subprocess.Popen([BIN, "run", os.path.join(HERE, "config")])
+    shell = subprocess.Popen([BIN, "run", *os.environ.get("BLOODSHELL_ARGS", "").split(), os.path.join(HERE, "config")])
     started.append(shell)
     wait(lambda: subprocess.run([BIN, "ipc", "call", "t", "events"], capture_output=True).returncode == 0, "bloodshell startup")
     only = sys.argv[1:]

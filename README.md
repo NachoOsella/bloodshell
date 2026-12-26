@@ -47,7 +47,7 @@ bench/report.py bench/results/my-machine.jsonl
 You need a compositor with `wlr-layer-shell` and Blood 0.0.23. On Arch:
 
 ```sh
-sudo pacman -S --needed wayland libxkbcommon freetype2 harfbuzz fontconfig libpipewire gcc pkgconf python
+sudo pacman -S --needed wayland libxkbcommon freetype2 harfbuzz fontconfig libpipewire libglvnd gcc pkgconf python
 git clone https://github.com/NachoOsella/bloodshell && cd bloodshell
 tools/build.sh
 sudo install -m755 build/bloodshell /usr/local/bin/bloodshell
@@ -114,7 +114,8 @@ That window is [about 70 lines of Lua](examples/drawing/init.lua), without image
 
 - **One process and one loop.** Nothing is polled at intervals when the system can notify it. Without changes there is
   no frame.
-- **Drawing is done on the CPU**, in shared memory. It does not load a video driver to show text.
+- **Drawing is done on the CPU**, in shared memory. It does not load a video driver to show text. If you prefer the
+  graphics card, `--gpu` [draws the same with it](docs/getting-started.md#drawing-with-the-graphics-card).
 - **Only what changed is repainted.** A new number costs the rectangle of that number, not the whole bar.
 - **Animations run at the monitor's refresh rate**, and when they finish, nothing is left awake.
 
@@ -125,6 +126,7 @@ Each choice, with what was measured to make it, is in [decisions](docs/decisions
 | | |
 | --- | --- |
 | `bloodshell run [folder]` | Runs the config. Without a folder, `~/.config/bloodshell`. |
+| `bloodshell run --gpu [folder]` | The same, drawing with the graphics card (OpenGL ES 3) instead of the CPU. |
 | `bloodshell check [folder]` | Tests the config without opening windows. |
 | `bloodshell reload` | Reads it again. |
 | `bloodshell ipc call <group> <function>` | Calls a function of the config, for example from a shortcut. `ipc list` shows them all. |

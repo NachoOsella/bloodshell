@@ -45,6 +45,9 @@ priv fn Item.margin(it: Item) -> i32 {
 /// It needs a layer of its own.
 priv fn Item.layered(it: Item) -> bool { it.gradient is .Some(_) || it.turn != 0.0 || it.blur >= 0.0 }
 
+/// The card does not know how to draw it: it draws it as an image that the CPU makes.
+pub fn Item.drawn_apart(it: Item) -> bool { it.turn != 0.0 || it.blur >= 0.0 || it.what is .Area | .Line | .Path }
+
 priv fn px(v: f32, scale: f32) -> i32 { (v * scale + 0.5).floor().to_i32() }
 
 /// Takes a logical rectangle to the device, rounding the edges, so two neighbors leave no gap.
@@ -456,16 +459,20 @@ pub fn draw(items: [Item], mut fonts: bs.text.Cache, pictures: bs.pictures.Pictu
     bs.paint.clear(mut cv, area)
     for it in items {
         let clip = it.clip.intersect(area)
-        if it.area.intersect(clip).is_empty() { continue }
-        if it.what is .BoxShadow {
-            bs.effects.box_shadow(mut cv, clip, it.rect, it.radius, it.blur, it.hole, it.hole_radius, it.color)
-        } else if it.layered() {
-            let q = clip.intersect(it.area)
-            let layer = effect(it, mut fonts, pictures, q)
-            bs.paint.image(mut cv, q, layer.x, layer.y, layer.w, layer.h, layer.px, if it.gradient is .Some(_) && it.blur < 0.0 { it.color >> 24 } else { 255 })
-        } else {
-            plain(it, mut fonts, pictures, mut cv, clip, it.color)
-        }
+        if !it.area.intersect(clip).is_empty() { draw_item(it, mut fonts, pictures, mut cv, clip) }
+    }
+}
+
+/// One drawing, with its effects.
+pub fn draw_item(it: Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, mut cv: bs.paint.Canvas, clip: bs.paint.Rect) needs { bs.native.Type } {
+    if it.what is .BoxShadow {
+        bs.effects.box_shadow(mut cv, clip, it.rect, it.radius, it.blur, it.hole, it.hole_radius, it.color)
+    } else if it.layered() {
+        let q = clip.intersect(it.area)
+        let layer = effect(it, mut fonts, pictures, q)
+        bs.paint.image(mut cv, q, layer.x, layer.y, layer.w, layer.h, layer.px, if it.gradient is .Some(_) && it.blur < 0.0 { it.color >> 24 } else { 255 })
+    } else {
+        plain(it, mut fonts, pictures, mut cv, clip, it.color)
     }
 }
 
