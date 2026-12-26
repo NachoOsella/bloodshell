@@ -918,4 +918,51 @@ brightness = service("brightness", { "set" }, { available = false, percent = 0, 
 
 audio = service("audio", { "set_volume", "set_muted", "set_mic_volume", "set_mic_muted", "set_node_volume", "set_node_muted", "set_default" },
   { available = false, volume = 0, muted = false, mic_volume = 0, mic_muted = false, nodes = {}, error = "" })
+
+do
+  local service = service("apps", { "launch" }, { list = {} })
+  local values = services.apps.values
+  local folders, icons, count, index, seen = nil, {}, 0, {}, nil
+  local extra = {}
+  apps = setmetatable({}, {
+    __index = function(_, k) return extra[k] or service[k] end,
+    __newindex = function(_, k) error("apps." .. tostring(k) .. " es de solo lectura", 2) end,
+  })
+
+  -- Si se instala o se borra un programa, lo que se sabía de íconos y nombres ya no vale.
+  local function fresh()
+    if values.list ~= seen then folders, icons, count, index, seen = nil, {}, 0, {}, values.list end
+  end
+  -- La ruta del ícono, o nil. Con una ruta completa responde la misma, si existe.
+  function extra.icon(name)
+    if not name or name == "" then return end
+    fresh()
+    local path = icons[name]
+    if path == nil then
+      local home = env.HOME or ""
+      folders = folders or __icon_folders(home, env.XDG_CONFIG_HOME or home .. "/.config",
+        (env.XDG_DATA_HOME or home .. "/.local/share") .. ":" .. (env.XDG_DATA_DIRS or "/usr/local/share:/usr/share"))
+      path = __icon(folders, (name:gsub("^file://", "")))
+      if count == 512 then icons, count = {}, 0 end
+      icons[name], count = path, count + 1
+    end
+    return path ~= "" and path or nil
+  end
+  -- El programa de una ventana o de una notificación: por id, clase, nombre u orden, sin mirar mayúsculas (salvo con tilde).
+  function extra.find(name)
+    if not name or name == "" then return end
+    local list = service.list
+    fresh()
+    if not next(index) then
+      local function put(k, app) k = k:lower(); if k ~= "" and not index[k] then index[k] = app end end
+      for _, app in ipairs(list) do put(app.id, app) end
+      for _, app in ipairs(list) do put(app.class, app) end
+      for _, app in ipairs(list) do put(app.name, app) end
+      -- org.gnome.Nautilus también es "nautilus".
+      for _, app in ipairs(list) do put(app.id:match("([^.]*)$"), app) end
+      for _, app in ipairs(list) do put(app.exec:match("^\"?([^%s\"]*)"):match("([^/]*)$"), app) end
+    end
+    return index[name:lower()] or index[name:lower():gsub("%.desktop$", "")]
+  end
+end
 "##

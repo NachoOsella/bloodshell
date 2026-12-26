@@ -1,0 +1,167 @@
+/// Los programas instalados: lista, lanzamiento y aviso cuando se instala o se borra uno.
+namespace bs.apps
+
+/// Escrito y cerrado, movido, creado o borrado.
+priv const MASK: u32 = 0x3c8
+
+/// `id` de los descriptores.
+priv const FILES: u32 = 0
+priv const TIMER: u32 = 1
+priv const CHILD: u32 = 2
+
+pub struct Apps {
+    priv fd: i32
+    /// Una instalación toca muchos archivos: se vuelve a leer todo un segundo después del primero.
+    priv timer: i32
+    /// Lo que se lanzó, para despedirlo cuando termina.
+    priv children: Vec<bs.native.Child>
+}
+pub fn Apps.new() -> Apps { Apps { fd: -1, timer: -1, children: [] } }
+
+/// Las carpetas de datos, de más a menos importante.
+pub fn data_dirs() -> Vec<str> needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let out: Vec<str> = [std.sys.Env.var("XDG_DATA_HOME") ?? "$home/.local/share"]
+    for d in (std.sys.Env.var("XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share").split(":") {
+        let dir = if d.ends_with("/") { d[0..d.len() - 1] } else { d }
+        if dir.len() > 0 && !out.contains(dir) { out.push(dir.clone()) }
+    }
+    out
+}
+
+/// Junta (id, ruta) de una carpeta y las de adentro: kde/konsole.desktop es "kde-konsole".
+priv fn collect(dir: str, prefix: str, mut out: Vec<(str, str)>, mut seen: Set<str>, mut dirs: Vec<str>) needs { std.sys.Fs } {
+    dirs.push(dir.clone())
+    for e in std.sys.Fs.list(dir) ?? [] {
+        let path = "$dir/${e.name}"
+        if !e.name.ends_with(".desktop") {
+            if e.kind == .Dir { collect(path, "$prefix${e.name}-", mut out, mut seen, mut dirs) }
+            continue
+        }
+        let id = "$prefix${e.name[0..e.name.len() - 8]}"
+        // El primero tapa a los demás, aunque sea para esconderlos.
+        if seen.insert(id.clone()) { out.push((id, path)) }
+    }
+}
+
+priv struct Files { apps: Vec<(str, str)>, dirs: Vec<str> }
+priv fn files() -> Files needs { std.sys.Fs, std.sys.Env } {
+    let apps: Vec<(str, str)> = []
+    let dirs: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for d in data_dirs() { collect("$d/applications", "", mut apps, mut seen, mut dirs) }
+    Files { apps, dirs }
+}
+
+priv fn locale() -> str needs { std.sys.Env } {
+    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] { if std.sys.Env.var(name) is .Some(v) { if v.len() > 0 { return v } } }
+    ""
+}
+
+priv fn read(id: str, path: str, langs: [str], desktops: [str]) -> Option<bs.desktop.App> needs { std.sys.Fs } {
+    let .Ok(bytes) = (try std.sys.Fs.read(path)) else { return .None }
+    bs.desktop.parse(id, std.text.from_utf8_lossy(bytes), langs, desktops)
+}
+
+priv fn installed(program: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    if program.starts_with("/") { return std.sys.Fs.exists(program) ?? false }
+    for dir in (std.sys.Env.var("PATH") ?? "").split(":") { if std.sys.Fs.exists("$dir/$program") ?? false { return true } }
+    false
+}
+
+/// Lee todo y lo publica. No se guarda nada: la lista vive en Lua.
+pub fn Apps.publish(mut a: Apps, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Fs, std.sys.Env } {
+    let found = files()
+    // Repetir una carpeta no la duplica. Si falta, se espera a que la creen.
+    for d in found.dirs { if bs.native.Sys.inotify_add(a.fd, d, MASK) < 0 { let _ = bs.native.Sys.inotify_add(a.fd, d[0..d.rfind("/") ?? 0], 0x100) } }
+    let langs = bs.desktop.languages(locale())
+    let desktops: Vec<str> = []
+    for d in (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").split(":") { desktops.push(d.clone()) }
+    let apps: Vec<(str, lua.Value)> = []
+    for f in found.apps {
+        let .Some(x) = read(f.0, f.1, langs, desktops) else { continue }
+        if !x.shown || x.exec.len() == 0 || x.try_exec.len() > 0 && !installed(x.try_exec) { continue }
+        let words: Vec<lua.Value> = []
+        for k in x.keywords { words.push(bs.value.s(k)) }
+        apps.push((x.name.lower(), bs.value.obj([
+            ("id", bs.value.s(x.id)), ("name", bs.value.s(x.name)), ("generic", bs.value.s(x.generic)), ("comment", bs.value.s(x.comment)),
+            ("icon", bs.value.s(x.icon)), ("exec", bs.value.s(x.exec)), ("terminal", .Bool(x.terminal)), ("keywords", bs.value.list(words)),
+            ("class", bs.value.s(x.class)),
+        ])))
+    }
+    apps.sort_by_key { x => x.0.clone() }
+    let list: Vec<lua.Value> = []
+    for x in move apps { list.push(x.1) }
+    news.set("apps", [("list", bs.value.list(list))])
+}
+
+pub fn Apps.start(mut a: Apps, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs, std.sys.Env } {
+    if a.fd < 0 {
+        a.fd = bs.native.Sys.inotify()
+        l.watch(a.fd, .Apps, FILES)
+    }
+    a.publish(mut news)
+}
+
+pub fn Apps.stop(mut a: Apps, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    for fd in [a.fd, a.timer] {
+        if fd >= 0 {
+            l.forget(fd)
+            bs.native.Sys.close(fd)
+        }
+    }
+    a.fd = -1
+    a.timer = -1
+}
+
+pub fn Apps.ready(mut a: Apps, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Env } {
+    if w.id == CHILD {
+        for c in a.children { if c.pidfd == w.fd { let _ = bs.native.Sys.reap(c.pid) } }
+        a.children.retain { c => c.pidfd != w.fd }
+        l.forget(w.fd)
+        return bs.native.Sys.close(w.fd)
+    }
+    if w.id == TIMER {
+        l.forget(w.fd)
+        bs.native.Sys.close(w.fd)
+        a.timer = -1
+        return a.publish(mut news)
+    }
+    let buf: [u8; 4096] = [0u8; 4096]
+    while bs.native.Sys.read(w.fd, mut buf) > 0 {}
+    if a.timer >= 0 { return }
+    a.timer = bs.native.Sys.clock_fd()
+    bs.native.Sys.clock_set(a.timer, std.time.wall_ns() / 1_000_000_000 + 1)
+    l.watch(a.timer, .Apps, TIMER)
+}
+
+/// Terminales que aceptan `-e programa argumentos`, si no hay una elegida en TERMINAL.
+priv const TERMINALS: [str; 7] = ["xdg-terminal-exec", "foot", "kitty", "alacritty", "ghostty", "konsole", "xterm"]
+
+/// Abre un programa por su id, esté o no en la lista.
+pub fn Apps.launch(mut a: Apps, mut l: bs.poll.Loop, id: str, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs, std.sys.Env } {
+    for f in files().apps {
+        if f.0 != id { continue }
+        let .Some(app) = read(id, f.1, bs.desktop.languages(locale()), []) else { break }
+        let line = ""
+        for x in bs.desktop.argv(app, f.1) { line = "$line$x\0" }
+        if line.len() == 0 { break }
+        if app.dir.len() > 0 { line = "env\0-C\0${app.dir}\0$line" }
+        if !app.terminal {
+            if a.run(mut l, line) { return }
+            break
+        }
+        if std.sys.Env.var("TERMINAL") is .Some(t) { if t.len() > 0 && a.run(mut l, "$t\0-e\0$line") { return } }
+        for t in TERMINALS { if a.run(mut l, if t == "xdg-terminal-exec" { "$t\0$line" } else { "$t\0-e\0$line" }) { return } }
+        break
+    }
+    news.emit("apps", "error", [bs.value.s(id)])
+}
+
+priv fn Apps.run(mut a: Apps, mut l: bs.poll.Loop, argv: str) -> bool needs { bs.native.Sys, std.sys.Poll } {
+    let child = bs.native.Child {}
+    if bs.native.Sys.spawn(argv, 0, mut child) < 0 { return false }
+    a.children.push(child)
+    l.watch(child.pidfd, .Apps, CHILD)
+    true
+}

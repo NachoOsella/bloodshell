@@ -1,0 +1,141 @@
+/// Los íconos del tema, según la especificación de freedesktop: temas con herencia y varios tamaños.
+namespace bs.icons
+
+/// Tamaño que se busca. Los menús muestran íconos de 16 a 48, y achicar se ve mejor que agrandar.
+priv const WANT: i64 = 48
+
+/// Una carpeta de un tema, con qué tan lejos está del tamaño buscado.
+priv struct Folder { name: str, far: i64 }
+
+/// El valor de `clave=` en un archivo de los de `[secciones]`.
+priv fn setting(path: str, key: str) -> str needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? ""
+    for line in text.split("\n") {
+        let .Some(eq) = (try line.find("=")).ok() else { continue }
+        if line[0..eq].trim() == key { return line[eq + 1..line.len()].trim().clone() }
+    }
+    ""
+}
+
+priv struct Theme { parents: Vec<str>, folders: Vec<Folder> }
+
+/// Lee index.theme. Las carpetas quedan ordenadas de mejor a peor tamaño.
+priv fn theme(text: str) -> Theme {
+    let out = Theme { parents: [], folders: [] }
+    let name = ""
+    let size: i64 = 0
+    let low: i64 = 0
+    let high: i64 = 0
+    let scale: i64 = 1
+    let kind = ""
+    for raw in "$text\n[".split("\n") {
+        let line = raw.trim()
+        if line.starts_with("[") {
+            if size > 0 && scale == 1 {
+                let (a, b) = match kind { "Fixed" => (size, size), "Scalable" => (if low > 0 { low } else { size }, if high > 0 { high } else { size }), _ => (size - 2, size + 2) }
+                out.folders.push(Folder { name: name.clone(), far: if WANT < a { a - WANT } else if WANT > b { (WANT - b) * 1000 } else { 0 } })
+            }
+            name = if line.len() > 2 { line[1..line.len() - 1].clone() } else { "" }
+            size = 0
+            low = 0
+            high = 0
+            scale = 1
+            kind = ""
+            continue
+        }
+        let .Some(eq) = (try line.find("=")).ok() else { continue }
+        let value = line[eq + 1..line.len()].trim()
+        match line[0..eq].trim() {
+            "Inherits" => for p in value.split(",") { out.parents.push(p.trim().clone()) },
+            "Size" => size = std.num.parse_i64(value) ?? 0,
+            "MinSize" => low = std.num.parse_i64(value) ?? 0,
+            "MaxSize" => high = std.num.parse_i64(value) ?? 0,
+            "Scale" => scale = std.num.parse_i64(value) ?? 1,
+            "Type" => kind = value.clone(),
+            _ => {},
+        }
+    }
+    out.folders.sort_by_key { f => f.far }
+    out
+}
+
+priv fn index(bases: [str], name: str) -> Option<str> needs { std.sys.Fs } {
+    for b in bases {
+        let found: Option<str> = try std.sys.Fs.read_text("$b/$name/index.theme")
+        if found.is_some() { return found }
+    }
+    .None
+}
+
+/// Todas las carpetas donde buscar, en orden y una por línea. `data` son las de datos, con `:`.
+pub fn folders(home: str, config: str, data: str) -> str needs { std.sys.Fs } {
+    let bases: Vec<str> = ["$home/.icons"]
+    for d in data.split(":") { if d.len() > 0 { bases.push("$d/icons") } }
+    let queue: Vec<str> = []
+    for from in [("qt6ct/qt6ct.conf", "icon_theme"), ("qt5ct/qt5ct.conf", "icon_theme"), ("gtk-3.0/settings.ini", "gtk-icon-theme-name"), ("gtk-4.0/settings.ini", "gtk-icon-theme-name")] {
+        let name = setting("$config/${from.0}", from.1)
+        // Uno elegido y no instalado no cuenta.
+        if name.len() > 0 && index(bases, name).is_some() {
+            queue.push(name)
+            break
+        }
+    }
+    if queue.len() == 0 { queue.push("Adwaita") }
+    let out: Vec<u8> = []
+    let done: Vec<str> = ["hicolor"]
+    let at: u64 = 0
+    while at < queue.len() {
+        let name = queue[at].clone()
+        at += 1
+        if !done.contains(name) {
+            done.push(name.clone())
+            for p in add(bases, name, mut out) { queue.push(p.clone()) }
+        }
+    }
+    // El de todos va siempre, y último.
+    let _ = add(bases, "hicolor", mut out)
+    for d in data.split(":") { if d.len() > 0 { put(mut out, "$d/pixmaps") } }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn put(mut out: Vec<u8>, dir: str) needs { std.sys.Fs } {
+    if std.sys.Fs.exists(dir) ?? false {
+        out.push_bytes(dir)
+        out.push('\n')
+    }
+}
+
+/// Suma las carpetas de un tema que existen y devuelve de quiénes hereda.
+priv fn add(bases: [str], name: str, mut out: Vec<u8>) -> Vec<str> needs { std.sys.Fs } {
+    let .Some(text) = index(bases, name) else { return [] }
+    let t = theme(text)
+    let here: Vec<str> = []
+    for b in bases { if std.sys.Fs.exists("$b/$name") ?? false { here.push("$b/$name") } }
+    for f in t.folders { for b in here { put(mut out, "$b/${f.name}") } }
+    t.parents
+}
+
+/// La ruta de un ícono, o "" si no está. `dirs` es lo que devolvió `folders`.
+pub fn find(dirs: str, name: str) -> str needs { std.sys.Fs } {
+    if name.starts_with("/") { return if std.sys.Fs.exists(name) ?? false { name.clone() } else { "" } }
+    if name.len() == 0 || name.contains("/") { return "" }
+    // Hay quien escribe el nombre con su extensión.
+    let bare = name
+    for e in [".png", ".svg", ".xpm"] { if name.ends_with(e) { bare = name[0..name.len() - 4] } }
+    for dir in dirs.split("\n") {
+        if dir.len() == 0 { continue }
+        for e in ["svg", "png"] {
+            let path = "$dir/$bare.$e"
+            if std.sys.Fs.exists(path) ?? false { return path }
+        }
+    }
+    ""
+}
+
+test "de un tema gana la carpeta del tamaño buscado, después las más grandes" {
+    let t = theme("[Icon Theme]\nInherits=breeze, hicolor\n[16/apps]\nSize=16\nType=Fixed\n[64/apps]\nSize=64\n[48/apps@2]\nSize=48\nScale=2\n[s/apps]\nSize=16\nMinSize=8\nMaxSize=512\nType=Scalable\n[32/apps]\nSize=32\n")
+    assert t.parents == ["breeze", "hicolor"]
+    let names: Vec<str> = []
+    for f in t.folders { names.push(f.name.clone()) }
+    assert names == ["s/apps", "64/apps", "32/apps", "16/apps"]
+}

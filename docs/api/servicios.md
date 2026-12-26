@@ -45,3 +45,19 @@ PipeWire, con los volúmenes de 0 a 1,5 en la escala de `wpctl` y de los control
 Pedidos: `set_volume(v)`, `set_muted(b)`, `set_mic_volume(v)`, `set_mic_muted(b)`,
 `set_node_volume(id, v)`, `set_node_muted(id, b)` y `set_default(id)`. Los hace `wpctl`, que viene con
 WirePlumber.
+
+## `apps`
+
+Los programas instalados, por sus archivos `.desktop`. Se actualiza solo cuando se instala o se borra
+uno.
+
+| | |
+| --- | --- |
+| `list` | `{ id, name, generic, comment, icon, exec, terminal, keywords, class }`, por orden alfabético y en el idioma del sistema. `class` es la clase de sus ventanas, si la declara. |
+| `launch(id)` | Lo abre. Los de terminal usan `$TERMINAL` o la primera que encuentre. Si no puede, avisa con `apps.on("error", f(id))`. |
+| `icon(nombre)` | La ruta del ícono, o `nil`. Responde en el acto. Una ruta completa también vale. |
+| `find(nombre)` | El programa de una ventana o una notificación: compara id, clase, nombre y orden. `nil` si no hay. |
+
+El tema de íconos sale de `qt6ct`, `qt5ct`, `gtk-3.0` o `gtk-4.0`, el primero que nombre uno instalado,
+y si no, Adwaita. Cambiarlo se nota al recargar la config. Buscar un ícono que falta cuesta hasta
+2 ms con Papirus; las respuestas se guardan, hasta 512.
