@@ -11,6 +11,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <wayland-client.h>
+#include <xkbcommon/xkbcommon-compose.h>
 #include <xkbcommon/xkbcommon.h>
 
 #include "gen/cursor-shape-v1.h"
@@ -113,6 +114,7 @@ static Buffer buffers[MAX_BUFFERS];
 static struct xkb_context *xkb;
 static struct xkb_keymap *keymap;
 static struct xkb_state *xkb_state;
+static struct xkb_compose_state *compose;
 
 static uint32_t surface_id(struct wl_surface *s) {
     if (!s) return 0;
@@ -255,20 +257,57 @@ static void k_keymap(void *d, struct wl_keyboard *k, uint32_t fmt, int32_t fd, u
     xkb_state = xkb_state_new(km);
 }
 static void k_enter(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s, struct wl_array *a) {
+    if (compose) xkb_compose_state_reset(compose);
     push(EV_KEY_FOCUS, surface_id(s))->ev.b = 1;
 }
 static void k_leave(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) { push(EV_KEY_FOCUS, surface_id(s)); }
+// Teclas muertas («´» y después «a») y Compose. La tabla se carga con la primera: pesa cerca de 1 MB y
+// en muchos teclados no se usa nunca. Devuelve 0 si la tecla quedó esperando a la que sigue.
+static int compose_key(xkb_keysym_t *sym, char *text, size_t cap) {
+    static int tried;
+    int dead = (*sym >= 0xfe50 && *sym <= 0xfe93) || *sym == XKB_KEY_Multi_key;
+    if (!compose) {
+        if (!dead || tried) return 1;
+        tried = 1;
+        const char *names[] = {getenv("LC_ALL"), getenv("LC_CTYPE"), getenv("LANG"), "en_US.UTF-8"};
+        struct xkb_compose_table *t = NULL;
+        for (int i = 0; i < 4 && !t; i++)
+            if (names[i] && names[i][0] && strstr(names[i], "UTF-8")) t = xkb_compose_table_new_from_locale(xkb, names[i], 0);
+        if (!t) t = xkb_compose_table_new_from_locale(xkb, "en_US.UTF-8", 0);
+        if (!t) return 1;
+        compose = xkb_compose_state_new(t, 0);
+        xkb_compose_table_unref(t);
+        if (!compose) return 1;
+    }
+    if (xkb_compose_state_feed(compose, *sym) == XKB_COMPOSE_FEED_IGNORED) return 1;
+    switch (xkb_compose_state_get_status(compose)) {
+    case XKB_COMPOSE_COMPOSING: return 0;
+    case XKB_COMPOSE_CANCELLED: xkb_compose_state_reset(compose); return 0;
+    case XKB_COMPOSE_COMPOSED:
+        *sym = xkb_compose_state_get_one_sym(compose);
+        xkb_compose_state_get_utf8(compose, text, cap);
+        xkb_compose_state_reset(compose);
+        return 1;
+    default: return 1;
+    }
+}
 static void k_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t t, uint32_t key, uint32_t st) {
     input_serial = serial;
     if (!xkb_state) return;
+    xkb_keysym_t sym = xkb_state_key_get_one_sym(xkb_state, key + 8);
+    char text[sizeof(((Slot *)0)->text)] = "";
+    xkb_state_key_get_utf8(xkb_state, key + 8, text, sizeof text);
+    if (st == WL_KEYBOARD_KEY_STATE_PRESSED && !compose_key(&sym, text, sizeof text)) return;
     Slot *e = push(EV_KEY, 0);
-    e->ev.a = (int32_t)xkb_state_key_get_one_sym(xkb_state, key + 8);
+    e->ev.a = (int32_t)sym;
+    e->ev.x = key;  // al soltarla puede llamarse distinto: por un acento o por Shift
     e->ev.b = st == WL_KEYBOARD_KEY_STATE_PRESSED;
     e->ev.d = xkb_keymap_key_repeats(keymap, key + 8);
     static const char *mods[] = {XKB_MOD_NAME_SHIFT, XKB_MOD_NAME_CTRL, XKB_MOD_NAME_ALT, XKB_MOD_NAME_LOGO};
     for (int i = 0; i < 4; i++)
         if (xkb_state_mod_name_is_active(xkb_state, mods[i], XKB_STATE_MODS_EFFECTIVE) > 0) e->ev.c |= 1 << i;
-    xkb_state_key_get_utf8(xkb_state, key + 8, e->text, sizeof e->text);
+    memcpy(e->text, text, sizeof text);
+    explicit_bzero(text, sizeof text);
 }
 static void k_mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t dep, uint32_t lat, uint32_t lock, uint32_t grp) {
     if (xkb_state) xkb_state_update_mask(xkb_state, dep, lat, lock, 0, 0, grp);

@@ -118,14 +118,41 @@ pub fn Cache.font(mut c: Cache, s: Style) -> i32 needs { bs.native.Type } {
     id
 }
 
+/// `❤️`: la letra más el pedido de color, aunque la fuente de siempre la tenga en blanco y negro.
+priv fn Cache.emoji_for(mut c: Cache, base: i32, s: Style, cp: u32) -> i32 needs { bs.native.Type } {
+    let key = (cp.to_u64() << 16) | 0xffff
+    if c.fallback.get_cloned(key) is .Some(id) { return id }
+    let id = bs.native.Type.font_open("emoji", 400, 0, cp)
+    if id < 0 { id = c.font_for(base, s, cp) }
+    c.fallback.insert(key, id)
+    id
+}
+
 priv fn Cache.font_for(mut c: Cache, base: i32, s: Style, cp: u32) -> i32 needs { bs.native.Type } {
     if cp < 0x80 || bs.native.Type.font_has(base, cp) != 0 { return base }
     let key = (cp.to_u64() << 16) | s.weight.to_u64()
     if c.fallback.get_cloned(key) is .Some(id) { return id }
-    let found = bs.native.Type.font_open(s.family, s.weight, 0, cp)
-    let id = if found < 0 { base } else { found }
+    let id = if is_emoji(cp) { bs.native.Type.font_open("emoji", 400, 0, cp) } else { -1 }
+    if id < 0 { id = bs.native.Type.font_open(s.family, s.weight, 0, cp) }
+    if id < 0 { id = base }
     c.fallback.insert(key, id)
     id
+}
+
+/// Los que se muestran a color aunque nada lo pida (`Emoji_Presentation` de Unicode).
+priv fn is_emoji(cp: u32) -> bool {
+    if cp >= 0x1f000 { return cp < 0x1fb00 }
+    match cp {
+        0x231a | 0x231b | 0x23e9 | 0x23ea | 0x23eb | 0x23ec | 0x23f0 | 0x23f3 | 0x25fd | 0x25fe | 0x2614 | 0x2615 | 0x267f | 0x2693 | 0x26a1 | 0x26aa | 0x26ab => true,
+        0x26bd | 0x26be | 0x26c4 | 0x26c5 | 0x26ce | 0x26d4 | 0x26ea | 0x26f2 | 0x26f3 | 0x26f5 | 0x26fa | 0x26fd | 0x2705 | 0x270a | 0x270b | 0x2728 => true,
+        0x274c | 0x274e | 0x2753 | 0x2754 | 0x2755 | 0x2757 | 0x2795 | 0x2796 | 0x2797 | 0x27b0 | 0x27bf | 0x2b1b | 0x2b1c | 0x2b50 | 0x2b55 => true,
+        _ => cp >= 0x2648 && cp <= 0x2653,
+    }
+}
+
+/// Los que se pegan al anterior: tono de piel, unión, «dibujalo a color», y las letras de una bandera.
+priv fn joins(cp: u32) -> bool {
+    cp == 0x200d || cp == 0xfe0e || cp == 0xfe0f || cp == 0x20e3 || cp >= 0x1f3fb && cp <= 0x1f3ff || cp >= 0xe0020 && cp <= 0xe007f
 }
 
 /// Arma la línea, o devuelve la que ya estaba. El índice vale hasta el próximo `trim`.
@@ -167,7 +194,12 @@ pub fn Cache.line(mut c: Cache, s: Style, text: str) -> u64 needs { bs.native.Ty
             }
             let d = std.text.decode_char(text, at)
             let cp: u32 = d.c
-            let f = c.font_for(main, cur, cp)
+            let next = at + d.len
+            let f = if at > from && joins(cp) {
+                run
+            } else if cp >= 0x80 && next < text.len() && std.text.decode_char(text, next).c == 0xfe0f {
+                c.emoji_for(main, cur, cp)
+            } else { c.font_for(main, cur, cp) }
             if f != run {
                 c.shape_run(run, cur, text, from, at, mut line)
                 from = at

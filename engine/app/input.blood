@@ -201,7 +201,7 @@ priv fn App.key_target(a: App) -> Option<u64> {
 
 pub fn App.key(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     if ev.b == 0 {
-        if a.input.repeat is .Some((held, _)) && held.a == ev.a { a.input.repeat = .None }
+        if a.input.repeat is .Some((held, _)) && held.x == ev.x { a.input.repeat = .None }
         return
     }
     a.input.repeat = .None

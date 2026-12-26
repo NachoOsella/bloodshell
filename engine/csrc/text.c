@@ -40,7 +40,8 @@ static int32_t open_pattern(FcPattern *m, int want_weight) {
     return -1;
 }
 
-// Abre la mejor fuente para la familia. `cp` distinto de 0 exige que tenga ese carácter.
+// Abre la mejor fuente para la familia. `cp` distinto de 0 exige que tenga ese carácter. Con la
+// familia «emoji» vale solo una fuente a color.
 int32_t bs_font_open(const uint8_t *family, size_t n, int32_t weight, int32_t italic, uint32_t cp) {
     char name[256];
     if (n > 255) n = 255;
@@ -51,7 +52,8 @@ int32_t bs_font_open(const uint8_t *family, size_t n, int32_t weight, int32_t it
     FcPatternAddString(p, FC_FAMILY, (FcChar8 *)name);
     FcPatternAddInteger(p, FC_WEIGHT, fc_weight);
     FcPatternAddInteger(p, FC_SLANT, italic ? FC_SLANT_ITALIC : FC_SLANT_ROMAN);
-    FcPatternAddBool(p, FC_SCALABLE, FcTrue);
+    int emoji = strcmp(name, "emoji") == 0;
+    FcPatternAddBool(p, emoji ? FC_COLOR : FC_SCALABLE, FcTrue);
     if (cp) {
         FcCharSet *cs = FcCharSetCreate();
         FcCharSetAddChar(cs, cp);
@@ -66,6 +68,8 @@ int32_t bs_font_open(const uint8_t *family, size_t n, int32_t weight, int32_t it
     if (m) {
         FcCharSet *cs;
         int has = !cp || (FcPatternGetCharSet(m, FC_CHARSET, 0, &cs) == FcResultMatch && FcCharSetHasChar(cs, cp));
+        FcBool color = FcFalse;
+        if (emoji && (FcPatternGetBool(m, FC_COLOR, 0, &color) != FcResultMatch || !color)) has = 0;
         if (has) id = open_pattern(m, fc_weight);
         FcPatternDestroy(m);
     }

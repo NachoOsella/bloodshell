@@ -66,7 +66,8 @@ int main(void) {
     if (!seat || !pm || !km) { fprintf(stderr, "input: el compositor no acepta entrada virtual\n"); return 1; }
     ptr = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(pm, seat);
     kbd = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(km, seat);
-    map = xkb_keymap_new_from_names(xkb_context_new(0), &(struct xkb_rule_names){.layout = "us"}, 0);
+    const char *layout = getenv("INPUT_LAYOUT");
+    map = xkb_keymap_new_from_names(xkb_context_new(0), &(struct xkb_rule_names){.layout = layout ? layout : "us"}, 0);
     char *text = xkb_keymap_get_as_string(map, XKB_KEYMAP_FORMAT_TEXT_V1);
     size_t size = strlen(text) + 1;
     int fd = memfd_create("keymap", MFD_CLOEXEC);
