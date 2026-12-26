@@ -1,4 +1,4 @@
--- Aparece un momento cuando cambia el volumen o el brillo, venga de donde venga el cambio.
+-- Shows for a moment when the volume or brightness changes, no matter where the change came from.
 local theme = require("theme")
 local osd = state { on = false, name = "", value = 0 }
 local hide
@@ -9,12 +9,12 @@ local function show(name, value)
   hide = timer(1400, function() osd.on = false end)
 end
 
--- El primer valor que llega es el de siempre, no un cambio.
+-- The first value received is the usual one, not a change.
 local function follow(name, get)
   watch(get, function(now, before) if now and before then show(name, now) end end)
 end
-follow("Volumen", function() return audio.available and (audio.muted and 0 or audio.volume) end)
-follow("Brillo", function() return brightness.available and brightness.percent / 100 end)
+follow("Volume", function() return audio.available and (audio.muted and 0 or audio.volume) end)
+follow("Brightness", function() return brightness.available and brightness.percent / 100 end)
 
 overlay {
   name = "osd", anchor = { "bottom" }, margin = { bottom = 90 }, width = 280, click_through = true,
