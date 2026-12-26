@@ -11,20 +11,24 @@
 | 6. Completion | done; niri and the lock screen are experimental |
 | 7. Config port | done and tested with fake data; the [cutover](parity.md) waits for the maintainer's decision |
 | 8. Benchmarks | done, [with software rendering](benchmarks.md); missing on the Intel Arc with Hyprland |
+| After the plan | what Quickshell had and this did not: [the comparison](quickshell.md) |
 
 ## What is still to test on a real machine
 
 Everything was tested in a container without a graphics card, with headless Sway and fake D-Bus programs. Not checked yet:
 
 - **Real Hyprland:** focus with `hyprland-focus-grab-v1`, the background blur (`blur`, already seen on a real niri, and the one from `rules.lua`), and unplugging and plugging back in the HDMI monitor.
-- **Real hardware:** the lid and battery, a Bluetooth headset, Wi-Fi with iwd, panel brightness and Spotify.
+- **Real hardware:** the lid and battery, a Bluetooth headset, Wi-Fi with iwd or NetworkManager, panel brightness and Spotify.
 - **Permissions and lock:** the polkit agent and the lock screen with Arch's PAM. The lock is off by default, and the config still uses hyprlock.
+- **Global shortcuts, previews of windows and the list of windows of Hyprland:** only against imitations of it.
+- **The login screen:** with greetd's `fakegreet`, not with a real login.
 - **Suspend and resume**, and a full day of use.
 
 ## Known limits
 
 - An SVG with text inside (`<text>`) is drawn without that text.
 - On niri and Sway, the `wm` service covers the basics: workspaces, active window and monitors.
+- What Quickshell can do and this cannot: [the comparison](quickshell.md#what-is-missing-here).
 
 ## Phase 0: minimal bar
 

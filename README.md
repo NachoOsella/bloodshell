@@ -87,12 +87,14 @@ desktop.
 
 ## What it includes
 
-- **Windows.** Bars, menus that close on an outside click, overlays and notifications, per monitor, with native
-  fractional scaling.
+- **Windows.** Bars, menus and submenus that close on an outside click, overlays, notifications and normal windows, per
+  monitor, with native fractional scaling.
 - **Widgets.** Rows, columns, lists, text fields, sliders, images, SVG icons, charts and animations.
 - **Drawing.** Gradients, soft shadows, text at any angle, polygons, SVG curves and background blur.
-- **Desktop.** Workspaces and windows from Hyprland, Sway and niri.
-- **Hardware.** Sound, brightness, battery, network, Bluetooth, CPU, memory and disks.
+- **Desktop.** Workspaces and windows from Hyprland, Sway, niri and others, live previews, global shortcuts, screen lock
+  (experimental) and the login screen.
+- **Hardware.** Sound with its level meters, brightness, battery, Bluetooth, CPU, memory, disks, and the network with iwd
+  or NetworkManager.
 - **Apps.** Notifications, tray, music players, launcher, clipboard, screenshots and polkit permissions.
 - **Live reload.** Changes show up on save. If the new config fails, the previous one keeps running, with the file and
   the line of the error on screen.
@@ -149,6 +151,7 @@ Each choice, with what was measured to make it, is in [decisions](docs/decisions
 - [Getting started](docs/getting-started.md): installing, the first bar, and what to do when something goes wrong.
 - [Lua API](docs/api.md): windows, widgets and services, each with an example that is tested automatically.
 - [Examples](examples): `minimal`, `full`, `sway` and `drawing`.
+- [Compared with Quickshell](docs/quickshell.md): what there is in both, what is missing here, and what only this has.
 - [Benchmarks](docs/benchmarks.md) · [Decisions](docs/decisions.md) · [C layers](docs/ffi.md) · [Status](docs/status.md)
 
 ## Contributing
