@@ -5,6 +5,7 @@
 #endif
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <pwd.h>
 #include <signal.h>
 #include <spawn.h>
@@ -152,6 +153,44 @@ int32_t bs_clock_fd(void) { return timerfd_create(CLOCK_REALTIME, TFD_CLOEXEC | 
 void bs_clock_set(int32_t fd, int64_t at) {
     struct itimerspec t = {.it_value = {.tv_sec = at}};
     timerfd_settime(fd, TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &t, NULL);
+}
+
+// Reads a small file in a thread of its own and leaves the content in a pipe. For sensors whose read sleeps inside
+// the kernel, which `O_NONBLOCK` and epoll do not avoid in a regular file. Returns the end to read, or -1.
+typedef struct { int32_t out; char path[256]; } Later;
+static void *read_later(void *d) {
+    Later *w = d;
+    char buf[256];
+    int fd = open(w->path, O_RDONLY | O_CLOEXEC);
+    ssize_t n = fd < 0 ? 0 : read(fd, buf, sizeof buf);
+    if (fd >= 0) close(fd);
+    // It fits whole in the pipe. If nobody waits for it any more there is an EPIPE, with the signal blocked.
+    if (n > 0) n = write(w->out, buf, (size_t)n);
+    close(w->out);
+    free(w);
+    return NULL;
+}
+int32_t bs_read_later(const uint8_t *path, size_t len) {
+    int p[2];
+    Later *w = len < sizeof w->path ? calloc(1, sizeof *w) : NULL;
+    if (!w) return -1;
+    if (pipe2(p, O_CLOEXEC) < 0) { free(w); return -1; }
+    memcpy(w->path, path, len);
+    w->out = p[1];
+    sigset_t all, old;
+    pthread_attr_t attr;
+    pthread_t t;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, 64 * 1024);
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &old);
+    int bad = pthread_create(&t, &attr, read_later, w);
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+    pthread_attr_destroy(&attr);
+    if (bad) { close(p[0]); close(p[1]); free(w); return -1; }
+    nonblock(p[0]);
+    return p[0];
 }
 
 int32_t bs_disk(const uint8_t *path, size_t len, int64_t *out, size_t n) {

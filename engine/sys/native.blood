@@ -205,6 +205,7 @@ pub extern service Sys {
     fn inotify_add(fd: i32, path: [u8], mask: u32) -> i32 = "bs_inotify_add";
     fn inotify_rm(fd: i32, wd: i32) = "bs_inotify_rm";
     fn clock_fd() -> i32 = "bs_clock_fd";
+    fn read_later(path: [u8]) -> i32 = "bs_read_later";
     fn clock_set(fd: i32, at: i64) = "bs_clock_set";
     fn disk(path: [u8], mut out: [i64]) -> i32 = "bs_disk";
     fn page_size() -> i32 = "bs_page_size";
