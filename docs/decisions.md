@@ -27,6 +27,23 @@ Intel Arc, idle memory goes from 20.6 to 50.7 MB and startup from 50 to 83 ms. W
 animated surfaces it takes 12 to 20% off the bar and Hyprland together, and the card works more:
 [the numbers](benchmarks.md#conclusion).
 
+## Graphs with `--gpu`
+
+A moving graph used to build two images on the CPU and upload them every frame. Now each pair of samples describes
+a strip of the line or its fill. The shader draws those strips with the other shapes. When only one sample changes,
+both painters repaint just the neighboring segments.
+
+For a 960×360 graph with 120 changing samples and a gradient, CPU time per frame went from 7.62 to 0.83 ms.
+The process kept the GPU busy 1.29% of the time, down from 3.37%, and its resident GPU memory went from 63.8 to
+15.9 MiB. Both builds delivered 247 frames in four seconds. These are medians of five runs per build, alternating
+with `1dcdd86`, on an Intel Arc in headless Sway at scale 1.25. The everyday bar showed little change in GPU use.
+
+To compare two release binaries with the same graph, save the first as `build/before` and run the following after building the second.
+
+```sh
+BENCH_GPU=1 bench/lib/session.sh 1.25 python3 bench/graph.py build/before build/bloodshell
+```
+
 ## A box that moves repaints only its edge
 
 The changes come from comparing two draw lists. When a plain box or a frame changes only its place or its size, what both
