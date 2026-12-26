@@ -160,7 +160,7 @@ pub fn Edit.key(mut e: Edit, name: str, text: str, mods: i32) -> Outcome {
         "Return" | "KP_Enter" => .Submit,
         "BackSpace" | "shift+BackSpace" => e.cut(back(e.text, e.caret), e.caret),
         "ctrl+BackSpace" | "ctrl+w" => e.cut(word_back(e.text, e.caret), e.caret),
-        "Delete" => if e.caret < end || e.all { e.cut(e.caret, ahead(e.text, e.caret)) } else { .Moved },
+        "Delete" => if e.caret < end || e.all { e.cut(e.caret, ahead(e.text, e.caret)) } else { .Ignored },
         "ctrl+Delete" => e.cut(e.caret, word_ahead(e.text, e.caret)),
         "ctrl+u" => e.cut(0, e.caret),
         "ctrl+k" => e.cut(e.caret, end),
@@ -197,4 +197,7 @@ test "editar en el medio respeta los caracteres de varios bytes" {
     let _ = e.key("x", "x", 0)
     assert e.text == "x" && e.caret == 1
     assert e.key("Escape", "\u{1b}", 0) is .Ignored
+    e.secret = true
+    let _ = e.key("ctrl+a", "", 2)
+    assert e.key("ctrl+c", "", 2) is .Ignored
 }

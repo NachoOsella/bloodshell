@@ -187,6 +187,10 @@ class Gadget(Obj):
         self.faces[BZ + ".Battery1"] = {"Percentage": dbus.Byte(70)}
         bluez.InterfacesAdded(self.path, {BZ + ".Battery1": sv(self.faces[BZ + ".Battery1"])})
 
+    @dbus.service.method(BZ + ".Device1")
+    def Disconnect(self):
+        self.put(BZ + ".Device1", "Connected", False)
+
 
 def start_bluez():
     global bluez, adapter
