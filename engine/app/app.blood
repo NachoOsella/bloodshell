@@ -53,6 +53,7 @@ pub struct App {
     captures: Vec<(u32, u32)>
     /// Surfaces that get the compositor's own shortcuts too.
     deaf: Vec<u32>
+    lives: Vec<Live>
     /// The config asked that the screen not turn off.
     awake: bool
     /// The compositor asked for a frame since the last turn.
@@ -406,6 +407,7 @@ priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, bs.nati
             for c in a.captures.clone() { if c.0 == id { a.dispatch(c.1, [.Bool(ev.a != 0)]) } }
             a.captures.retain { c => c.0 != id }
         },
+        bs.native.EV_LIVE => a.live_ready(ev.id, ev.a != 0),
         bs.native.EV_IDLE | bs.native.EV_SHORTCUT => a.dispatch(ev.id, [.Bool(ev.a != 0)]),
         bs.native.EV_GRAB_CLEARED => for s in a.grabbed.clone() { a.closed_popup(s) },
         _ => a.hub.event(mut a.poll, ev, mut a.news),
@@ -475,7 +477,7 @@ priv fn App.sleep(a: App) -> Option<u64> needs { std.sys.Clock } {
     first = std.num.min(first, a.hub.deadline() ?? std.u64.MAX)
     for t in a.timers { first = std.num.min(first, t.due) }
     for w in a.windows { if w.resume_at > 0.0 { first = std.num.min(first, (w.resume_at * 1.0e6).to_u64() + 1000) } }
-    first = std.num.min(first, a.next_step())
+    first = std.num.min(first, std.num.min(a.next_step(), a.live_due()))
     for w in a.windows { if w.closing { first = std.num.min(first, (w.leave_by * 1.0e6).to_u64() + 1_000_000) } }
     if first == std.u64.MAX { return .None }
     let now = std.sys.Clock.now()
@@ -521,7 +523,7 @@ pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, 
     let a = App {
         rt: bs.runtime.Runtime.new("monospace")?, config, poll, ipc, fonts: bs.text.Cache.new(), windows: [], outputs: [],
         pictures: bs.pictures.Pictures.new(), hub: bs.hub.Hub.new(), procs: bs.procs.Procs.new(), files: bs.files.Files.new(), news: bs.value.News.new(),
-        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, gone: [],
+        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, gone: [],
     }
     // A broken config at startup does not close the program: it shows the error and waits for a fix.
     a.rt = start(a.config) catch { e => {
@@ -555,6 +557,7 @@ pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, 
             if a.windows[i].surface == a.input.over { a.rehover() }
         }
         a.sync_grab()
+        a.sync_live()
         if bs.native.Wl.flush() < 0 { break }
         let nap: Option<u64> = if a.again { .Some(0) } else { a.sleep() }
         a.again = false

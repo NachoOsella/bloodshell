@@ -47,6 +47,8 @@ pub struct Window {
     items: Vec<bs.scene.Item> = []
     /// What the compositor was asked to blur behind it.
     blur: Vec<i32> = []
+    /// The live pictures it shows.
+    pub shots: Vec<bs.app.Shot> = []
     /// With `click_through = "background"`, the boxes that take clicks.
     solid: Vec<i32> = []
     canvas: Option<bs.paint.Canvas> = .None
@@ -140,6 +142,7 @@ pub fn Window.detach(mut w: Window) needs { bs.native.Wl } {
     w.release()
     w.blur = []
     w.solid = []
+    w.shots = []
     w.surface = 0
     w.w = 0
     w.h = 0
@@ -241,11 +244,18 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     if w.look.follow(mut w.tree, now_ms) { moving = true }
     w.settled = true
     let whole = bs.paint.Rect { w: cw, h: ch }
+    w.shots.clear()
     for n in mut w.tree.nodes {
         // What is outside the view is not decoded.
         if n.src.len() == 0 || n.y + n.rh < 0.0 || n.y > w.h.to_f32() { continue }
         let r = bs.scene.to_device(n.x, n.y, n.rw, n.rh, scale)
-        n.image = pictures.ensure(n.src, r.w, r.h, n.cover, (n.radius * scale + 0.5).to_i32())
+        let radius = (n.radius * scale + 0.5).to_i32()
+        if n.src.starts_with("live:") {
+            // Without a size yet, a dot is enough to learn the original's.
+            let s = bs.app.Shot { src: n.src.clone(), w: std.num.max(r.w, 1), h: std.num.max(r.h, 1), cover: n.cover, radius }
+            n.image = pictures.live(s.key())
+            if !w.shots.contains(s) { w.shots.push(s) }
+        } else { n.image = pictures.ensure(n.src, r.w, r.h, n.cover, radius) }
     }
     let items = bs.scene.build(w.tree, mut fonts, scale, whole)
     let first = w.canvas.is_none()

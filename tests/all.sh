@@ -9,6 +9,8 @@ one() {
   case $1 in
     dbus | lock) tests/"$1"/run.sh ;;
     open-close) tests/open-close.sh "${ROUNDS:-200}" ;;
+    preview-turned) bench/lib/session.sh 1 bash tests/preview/turned.sh ;;
+    preview-hyprland) FAKE=1 bench/lib/session.sh 1 bash tests/preview/run.sh ;;
     *) bench/lib/session.sh 1 bash tests/"$1"/run.sh ;;
   esac > "$LOGS/$1" 2>&1
   local rc=$?
@@ -17,6 +19,6 @@ one() {
 }
 export -f one
 rc=0
-printf '%s\n' open-close dbus lock system audio apps clipboard windows wm popups placement app-window session brightness keyboard | xargs -P4 -I{} bash -c 'one {}' || rc=1
+printf '%s\n' open-close dbus lock system audio apps clipboard windows wm popups placement app-window session preview preview-hyprland preview-turned brightness keyboard | xargs -P4 -I{} bash -c 'one {}' || rc=1
 if [[ $# -gt 0 ]]; then tests/config/run.sh "$1" || rc=1; fi
 exit $rc

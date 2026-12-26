@@ -347,6 +347,13 @@ function switch(n)
 end
 
 
+-- preview { monitor = "HDMI-A-1", w = 240 } or preview { window = windows.active.id }: what is shown there, live.
+function preview(n)
+  local window, monitor = pick(n, "window"), pick(n, "monitor", "")
+  n.src = "live:" .. pick(n, "fps", 10) .. ":" .. (window and "window:" .. window or "monitor:" .. monitor)
+  return image(n)
+end
+
 -- defaults { font = "...", size = 14, color = "#ffffff" }: what applies to all text that does not set
 -- its own. Called once, at the start of the config.
 local base

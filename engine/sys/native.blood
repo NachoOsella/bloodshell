@@ -39,6 +39,7 @@ pub const EV_WINDOWS: u32 = 21
 pub const EV_LOCK: u32 = 22
 pub const EV_IDLE: u32 = 23
 pub const EV_SHORTCUT: u32 = 24
+pub const EV_LIVE: u32 = 25
 
 @repr(C)
 @derive(Copy)
@@ -128,6 +129,11 @@ pub extern service Wl {
     fn idle_remove(id: u32) = "bs_idle_remove";
     fn shortcut_add(id: u32, name: [u8], about: [u8]) -> i32 = "bs_shortcut_add";
     fn session_clear() = "bs_session_clear";
+    fn live_open(output: i32, window: u32, w: i32, h: i32, cover: i32) -> u32 = "bs_live_open";
+    fn live_next(id: u32) = "bs_live_next";
+    fn live_size(id: u32, mut out: [i32]) = "bs_live_size";
+    fn live_read(id: u32, mut out: [u8]) = "bs_live_read";
+    fn live_close(id: u32) = "bs_live_close";
     fn buf_new(w: i32, h: i32) -> u32 = "bs_buf_new";
     fn buf_busy(id: u32) -> i32 = "bs_buf_busy";
     fn buf_free(id: u32) = "bs_buf_free";

@@ -82,6 +82,30 @@ image { src = "/usr/share/pixmaps/debian-logo.png", w = 24, h = 24, radius = 4 }
 | `src` | A path, a `file://` URL, or the `"mem:..."` that services provide. For an icon by name: `apps.icon("firefox")`. |
 | `fit` | `"cover"` fills the space and crops what is left over. Otherwise the whole image fits. |
 
+## `preview`
+
+What is on another monitor or in another window, live: for a window switcher or an overview.
+
+```lua
+local all = { gap = 10 }
+for i, w in ipairs(windows.list) do
+  all[i] = preview { key = w.id, window = w.id, w = 200, h = 120, radius = 6, on_click = function() windows.focus(w.id) end }
+end
+row(all)
+```
+
+| | |
+| --- | --- |
+| `window` | The `id` of one in [`windows.list`](compositor.md#windows). |
+| `monitor` | Or the name of a monitor. |
+| `fps` | At most how many times per second it is renewed: 10. If nothing changes, nothing is copied. |
+
+It is an `image`: it has the same `fit`, and with only `w` or only `h` it keeps the shape of the original. The
+copying stops when the window that shows it closes. It goes through memory, not through the card: a 1920x1200
+monitor that changes all the time costs about 3 % of a core at 10 per second, and 9 MB while it is shown.
+
+Windows need Hyprland, or Sway 1.11 or later. In the others the space stays empty.
+
 ## `button`
 
 A centered row, with the hand pointer. Otherwise it behaves like a `row`.

@@ -108,6 +108,22 @@ void bs_windows_close(void) {
     mgr = NULL;
 }
 
+Handle *bs_windows_handle(uint32_t id) {
+    for (Win *w = list; w; w = w->next) if (w->id == id) return w->handle;
+    return NULL;
+}
+// `twin`: how many before it have the same title and program.
+const char *bs_windows_name(uint32_t id, int which, int *twin) {
+    Win *w = list;
+    while (w && w->id != id) w = w->next;
+    if (!w) return NULL;
+    *twin = 0;
+    for (Win *o = list; o != w; o = o->next)
+        if (!strcmp(o->title ? o->title : "", w->title ? w->title : "") && !strcmp(o->app ? o->app : "", w->app ? w->app : "")) ++*twin;
+    const char *t = which ? w->app : w->title;
+    return t ? t : "";
+}
+
 static Win *at(int32_t i) {
     Win *w = list;
     for (; w; w = w->next) if (w->ready && i-- == 0) return w;

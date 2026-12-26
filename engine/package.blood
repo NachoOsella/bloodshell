@@ -35,6 +35,7 @@ Package {
                 "csrc/gen/wlr-screencopy-unstable-v1.c",
                 "csrc/gen/ext-idle-notify-v1.c",
                 "csrc/gen/hyprland-global-shortcuts-v1.c",
+                "csrc/gen/hyprland-toplevel-export-v1.c",
                 "csrc/gen/keyboard-shortcuts-inhibit-unstable-v1.c",
                 "csrc/gen/xdg-decoration-unstable-v1.c",
                 "csrc/gen/xdg-output-unstable-v1.c",
