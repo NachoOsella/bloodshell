@@ -4,6 +4,7 @@ import os
 import sys
 
 import dbus
+import dbus.lowlevel
 import dbus.service
 from dbus.mainloop.glib import DBusGMainLoop
 from gi.repository import GLib
@@ -110,7 +111,7 @@ def start_upower():
     upower = UPower(system, "/org/freedesktop/UPower", {UP: {"OnBattery": True}})
     base = dict(Type=dbus.UInt32(2), PowerSupply=True, IsPresent=True, State=dbus.UInt32(2), Percentage=D(57.4), TimeToEmpty=dbus.Int64(7200), TimeToFull=dbus.Int64(0), EnergyRate=D(8.5), Energy=D(30.0), EnergyFull=D(52.0))
     display = Obj(system, "/org/freedesktop/UPower/devices/DisplayDevice", {UP + ".Device": base})
-    laptop = upower.add("battery_BAT0", Capacity=D(91.6), Model="BAT", **base)
+    laptop = upower.add("battery_BAT0", Capacity=D(91.6), Model="BAT", NativePath="BAT0", **base)
     upower.add("line_power_AC", Type=dbus.UInt32(1), Online=False)
     upower.add("mouse_x", Type=dbus.UInt32(5), IsPresent=True, Percentage=D(80.0), Model="MX Master", PowerSupply=False)
     system.request_name(UP)
@@ -119,7 +120,8 @@ def start_upower():
 def start_ppd(name="org.freedesktop.UPower.PowerProfiles"):
     global ppd
     path = "/" + name.replace(".", "/")
-    ppd = Obj(system, path, {name: {"ActiveProfile": "balanced", "Profiles": dbus.Array([sv({"Profile": p, "Driver": "x"}) for p in ("power-saver", "balanced", "performance")], signature="a{sv}")}})
+    ppd = Obj(system, path, {name: {"ActiveProfile": "balanced", "Profiles": dbus.Array([sv({"Profile": p, "Driver": "x"}) for p in ("power-saver", "balanced", "performance")], signature="a{sv}"),
+        "PerformanceDegraded": "lap-detected", "ActiveProfileHolds": dbus.Array([sv({"ApplicationId": "game", "Profile": "performance", "Reason": "Playing"})], signature="a{sv}")}})
     system.request_name(name)
 
 
@@ -131,14 +133,22 @@ class Player(Obj):
     def __init__(self, name, **props):
         self.bus = dbus.bus.BusConnection(os.environ["DBUS_SESSION_BUS_ADDRESS"])
         meta = sv({"mpris:trackid": dbus.ObjectPath("/track/1"), "xesam:title": "Naïve ß", "xesam:artist": dbus.Array(["Ann", "Bob"], signature="s"), "xesam:album": "Album", "mpris:artUrl": "file:///x.png", "mpris:length": dbus.Int64(200_000_000)})
-        face = dict(PlaybackStatus="Paused", Metadata=meta, Position=dbus.Int64(42_000_000), Rate=D(1), CanGoNext=True, CanGoPrevious=False, CanPlay=True, CanPause=True, CanSeek=True, CanControl=True, Shuffle=False, LoopStatus="None")
-        super().__init__(self.bus, "/org/mpris/MediaPlayer2", {MP: {"Identity": name.title(), "DesktopEntry": name}, MP + ".Player": {**face, **props}})
+        face = dict(PlaybackStatus="Paused", Metadata=meta, Position=dbus.Int64(42_000_000), Rate=D(1), CanGoNext=True, CanGoPrevious=False, CanPlay=True, CanPause=True, CanSeek=True, CanControl=True, Shuffle=False, LoopStatus="None", Volume=D(0.5), MinimumRate=D(0.5), MaximumRate=D(2))
+        super().__init__(self.bus, "/org/mpris/MediaPlayer2", {MP: {"Identity": name.title(), "DesktopEntry": name, "CanRaise": True, "CanQuit": False, "CanSetFullscreen": True, "Fullscreen": False}, MP + ".Player": {**face, **props}})
         self.bus.request_name(MP + "." + name)
 
     @dbus.service.method(MP + ".Player")
     def PlayPause(self):
         calls.append("PlayPause")
         self.put(MP + ".Player", "PlaybackStatus", "Playing" if self.faces[MP + ".Player"]["PlaybackStatus"] == "Paused" else "Paused")
+
+    @dbus.service.method(MP)
+    def Raise(self):
+        calls.append("Raise")
+
+    @dbus.service.method(MP + ".Player", in_signature="s")
+    def OpenUri(self, uri):
+        calls.append(("OpenUri", str(uri)))
 
     @dbus.service.method(MP + ".Player")
     def Previous(self):
@@ -176,9 +186,15 @@ class Adapter(Obj):
 
 
 class Gadget(Obj):
+    @dbus.service.method(BZ + ".Device1")
+    def CancelPairing(self):
+        self.canceled = True
+
     @dbus.service.method(BZ + ".Device1", async_callbacks=("ok", "bad"))
     def Pair(self, ok, bad):
         def later():
+            if getattr(self, "canceled", False):
+                return bad(dbus.DBusException("Authentication Canceled", name="org.bluez.Error.AuthenticationCanceled"))
             self.put(BZ + ".Device1", "Paired", True)
             ok()
         GLib.timeout_add(300, later)
@@ -199,10 +215,10 @@ class Gadget(Obj):
 def start_bluez():
     global bluez, adapter
     bluez = Manager(system)
-    adapter = Adapter(system, "/org/bluez/hci0", {BZ + ".Adapter1": {"Powered": True, "Discovering": False}}, bluez)
+    adapter = Adapter(system, "/org/bluez/hci0", {BZ + ".Adapter1": {"Powered": True, "Discovering": False, "Discoverable": False, "Pairable": True, "Alias": "laptop"}}, bluez)
     for mac, name in (("AA_BB", "Auris"), ("11_22", "")):
         address = mac.replace("_", ":")
-        props = {"Address": address, "Alias": name or address.replace(":", "-"), "Paired": False, "Connected": False, "Trusted": False, "Icon": "audio-headset", "Adapter": dbus.ObjectPath("/org/bluez/hci0")}
+        props = {"Address": address, "Alias": name or address.replace(":", "-"), "Paired": False, "Connected": False, "Trusted": False, "Blocked": False, "Icon": "audio-headset", "Adapter": dbus.ObjectPath("/org/bluez/hci0")}
         Gadget(system, "/org/bluez/hci0/dev_" + mac, {BZ + ".Device1": props}, bluez)
     system.request_name(BZ)
 
@@ -286,6 +302,102 @@ def start_iwd():
         Net(system, "/net/connman/iwd/0/3/" + name, {IW + ".Network": {"Name": name, "Type": kind, "Connected": False, "Device": dbus.ObjectPath(station.path)}}, iwd)
     Known(system, "/net/connman/iwd/known", {IW + ".KnownNetwork": {"Name": "home"}}, iwd)
     system.request_name(IW)
+
+
+# ------------------------------------------------------------------ NetworkManager
+NM = "org.freedesktop.NetworkManager"
+NMP = "/org/freedesktop/NetworkManager"
+U = dbus.UInt32
+
+
+class NmRoot(Obj):
+    count = 0
+
+    @dbus.service.method(NM, in_signature="ooo", out_signature="o")
+    def ActivateConnection(self, profile, device, point):
+        return self.join(nm.children[profile], point)
+
+    @dbus.service.method(NM, in_signature="a{sa{sv}}oo", out_signature="oo")
+    def AddAndActivateConnection(self, settings, device, point):
+        ssid = nm.children[point].faces[NM + ".AccessPoint"]["Ssid"]
+        profile = nm_profile(ssid, settings.get("802-11-wireless-security", {}).get("psk"))
+        return profile.path, self.join(profile, point)
+
+    def join(self, profile, point):
+        NmRoot.count += 1
+        path = f"{NMP}/ActiveConnection/{self.count}"
+        Obj(nm_bus, path, {NM + ".Connection.Active": {"State": U(1), "Connection": dbus.ObjectPath(profile.path)}}, nm)
+        wifi.put(NM + ".Device", "State", U(50))
+        GLib.timeout_add(250, self.finish, path, profile, point)
+        return path
+
+    def finish(self, path, profile, point):
+        calls.append(("psk", str(profile.psk)))
+        good = profile.psk in (None, "right password")
+        send = dbus.lowlevel.SignalMessage(path, NM + ".Connection.Active", "StateChanged")
+        send.append(U(2 if good else 4), U(1 if good else 9), signature="uu")
+        nm_bus.send_message(send)
+        wifi.put(NM + ".Device.Wireless", "ActiveAccessPoint", dbus.ObjectPath(point if good else "/"))
+        wifi.put(NM + ".Device", "ActiveConnection", dbus.ObjectPath(path if good else "/"))
+        wifi.put(NM + ".Device", "State", U(100 if good else 30))
+        if good:
+            nm.children[path].put(NM + ".Connection.Active", "State", U(2))
+        else:
+            nm.children[path].gone()
+
+    @dbus.service.method(NM, in_signature="o")
+    def DeactivateConnection(self, path):
+        nm.children[path].gone()
+        wifi.put(NM + ".Device", "State", U(30))
+
+
+class NmWifi(Obj):
+    @dbus.service.method(NM + ".Device.Wireless", in_signature="a{sv}")
+    def RequestScan(self, options):
+        GLib.timeout_add(250, lambda: self.put(NM + ".Device.Wireless", "LastScan", dbus.Int64(5)))
+
+
+class NmProfile(Obj):
+    ssid, psk = b"", None
+
+    @dbus.service.method(NM + ".Settings.Connection", out_signature="a{sa{sv}}")
+    def GetSettings(self):
+        # Like the real one: without the password.
+        return dbus.Dictionary({"connection": sv({"id": "x", "uuid": "1234"}), "802-11-wireless": sv({"ssid": dbus.ByteArray(self.ssid)}),
+                                "802-11-wireless-security": sv({"key-mgmt": "wpa-psk"})}, signature="sa{sv}")
+
+    @dbus.service.method(NM + ".Settings.Connection", in_signature="a{sa{sv}}")
+    def Update(self, settings):
+        assert settings["connection"]["uuid"] == "1234" and settings["802-11-wireless-security"]["key-mgmt"] == "wpa-psk"
+        self.psk = str(settings["802-11-wireless-security"]["psk"])
+
+    @dbus.service.method(NM + ".Settings.Connection")
+    def Delete(self):
+        calls.append("Delete")
+        self.gone()
+
+
+def nm_profile(ssid, psk):
+    NmRoot.count += 1
+    new = NmProfile.__new__(NmProfile)
+    new.ssid, new.psk = bytes(ssid), psk and str(psk)
+    new.__init__(nm_bus, f"{NMP}/Settings/{NmRoot.count}", {NM + ".Settings.Connection": {"Unsaved": False}}, nm)
+    return new
+
+
+def start_nm():
+    global nm, nm_bus, nm_root, wifi
+    nm_bus = dbus.bus.BusConnection(os.environ["DBUS_SYSTEM_BUS_ADDRESS"])
+    nm = Manager(nm_bus, "/org/freedesktop")
+    nm_root = NmRoot(nm_bus, NMP, {NM: {"WirelessEnabled": True, "Connectivity": U(4)}}, nm)
+    points = []
+    # The same network from two antennas, an open one, a company one and a hidden one.
+    for i, (ssid, strength, flags, rsn) in enumerate((("house", 60, 1, 0x188), ("house", 90, 1, 0x588), ("Café ß", 40, 0, 0), ("work", 30, 1, 0x288), ("", 99, 1, 0x188))):
+        points.append(Obj(nm_bus, f"{NMP}/AccessPoint/{i}", {NM + ".AccessPoint": {"Ssid": dbus.ByteArray(ssid.encode()), "Strength": dbus.Byte(strength), "Flags": U(flags), "WpaFlags": U(0), "RsnFlags": U(rsn)}}, nm))
+    aps = dbus.Array([dbus.ObjectPath(p.path) for p in points], signature="o")
+    wifi = NmWifi(nm_bus, NMP + "/Devices/3", {NM + ".Device": {"Interface": "wlan7", "Managed": True, "State": U(30), "ActiveConnection": dbus.ObjectPath("/")},
+                                               NM + ".Device.Wireless": {"AccessPoints": aps, "ActiveAccessPoint": dbus.ObjectPath("/"), "LastScan": dbus.Int64(1)}}, nm)
+    nm_bus.request_name(NM)
 
 
 # ------------------------------------------------------------------ tray

@@ -3,7 +3,14 @@
 /// went well or "1" if not, and it ends when the socket is closed.
 namespace bs.ipc
 
-priv struct Client { id: u32, stream: bs.poll.Stream, answered: bool }
+priv struct Client {
+    id: u32
+    stream: bs.poll.Stream
+    answered: bool
+    /// The event it waits for, and whether it leaves with the first one.
+    topic: str = ""
+    once: bool = false
+}
 pub struct Server { priv fd: i32, priv next: u32, priv clients: Vec<Client> }
 pub struct Request { pub client: u32, pub args: Vec<str> }
 
@@ -38,7 +45,8 @@ pub fn Server.ready(mut s: Server, mut l: bs.poll.Loop, id: u32) -> Option<Reque
     for c in mut s.clients {
         if c.id != id { continue }
         if c.answered {
-            gone = !c.stream.push() || !c.stream.pending()
+            gone = !c.stream.push() || (if c.topic.len() > 0 { !c.stream.fill() } else { !c.stream.pending() })
+            if !gone && !c.stream.pending() { l.want_write(c.stream.fd, .IpcClient, id, false) }
             continue
         }
         let open = c.stream.fill()
@@ -85,16 +93,35 @@ pub fn Server.answer(mut s: Server, mut l: bs.poll.Loop, id: u32, ok: bool, body
     if done { s.drop(mut l, id) }
 }
 
+/// This client stays: each event with that name goes to it.
+pub fn Server.follow(mut s: Server, id: u32, topic: str, once: bool) needs { bs.native.Sys } {
+    for c in mut s.clients {
+        if c.id != id { continue }
+        c.answered = true
+        c.topic = topic.clone()
+        c.once = once
+        c.stream.queue("0")
+        let _ = c.stream.push()
+    }
+}
+/// How much a follower that stopped reading can owe.
+priv const MAX_OWED: u64 = 1_048_576
+pub fn Server.emit(mut s: Server, mut l: bs.poll.Loop, topic: str, line: str) needs { bs.native.Sys, std.sys.Poll } {
+    let done: Vec<u32> = []
+    for c in mut s.clients {
+        if c.topic != topic { continue }
+        c.stream.queue(line)
+        c.stream.queue("\n")
+        if !c.stream.push() || c.once || c.stream.owed() > MAX_OWED { done.push(c.id) }
+        if c.stream.pending() { l.want_write(c.stream.fd, .IpcClient, c.id, true) }
+    }
+    for id in done { s.drop(mut l, id) }
+}
+
 /// The client side: sends `args` and waits for the whole answer.
 pub fn ask(at: str, args: [str]) -> Option<(bool, str)> needs { bs.native.Sys, std.sys.Poll } fails { std.sys.IoError } {
-    let fd = bs.native.Sys.unix_connect(at)
-    if fd < 0 { return .None }
-    let s = bs.poll.Stream.new(fd)
-    for a in args {
-        s.queue(a)
-        s.queue([0u8])
-    }
-    s.queue([0u8])
+    let .Some(s) = send(at, args) else { return .None }
+    let fd = s.fd
     let l = bs.poll.Loop.new()?
     l.watch(fd, .Ipc, 0)
     if !s.push() { return .None }
@@ -106,4 +133,36 @@ pub fn ask(at: str, args: [str]) -> Option<(bool, str)> needs { bs.native.Sys, s
     bs.native.Sys.close(fd)
     if s.input.len() == 0 { return .None }
     .Some((s.input[0] == '0', std.text.from_utf8_lossy(s.input.view_of()[1..s.input.len()])))
+}
+
+priv fn send(at: str, args: [str]) -> Option<bs.poll.Stream> needs { bs.native.Sys } {
+    let fd = bs.native.Sys.unix_connect(at)
+    if fd < 0 { return .None }
+    let s = bs.poll.Stream.new(fd)
+    for a in args {
+        s.queue(a)
+        s.queue([0u8])
+    }
+    s.queue([0u8])
+    .Some(s)
+}
+
+/// Sends `args` and writes whatever arrives, as it arrives, until the bar closes. Returns whether it was there.
+pub fn listen(at: str, args: [str]) -> bool needs { bs.native.Sys, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(s) = send(at, args) else { return false }
+    let l = bs.poll.Loop.new()?
+    l.watch(s.fd, .Ipc, 0)
+    if !s.push() { return false }
+    let first = true
+    let open = true
+    while open {
+        open = s.fill()
+        let from: u64 = if first && s.input.len() > 0 { 1 } else { 0 }
+        if s.input.len() > 0 { first = false }
+        if s.input.len() > from { std.sys.Stdio.write_out(std.text.from_utf8_lossy(s.input.view_of()[from..s.input.len()]))? }
+        s.input.clear()
+        if open { let _ = l.wait(.None)? }
+    }
+    bs.native.Sys.close(s.fd)
+    !first
 }

@@ -1,0 +1,99 @@
+/// Pictures of a monitor or of another window that are renewed by themselves, for the `preview` nodes. One is
+/// open only while a node shows it: a menu that closes stops the copying.
+namespace bs.app
+
+/// What a node shows: `live:FPS:monitor:NAME` or `live:FPS:window:ID`, at a size in pixels.
+@derive(Eq)
+pub struct Shot { pub src: str, pub w: i32, pub h: i32, pub cover: bool, pub radius: i32 }
+
+pub struct Live {
+    shot: Shot
+    /// Number of the copy in the C layer; 0 if it could not be opened yet.
+    job: u32 = 0
+    /// Nothing is asked before this, and what is asked arrives when it changes.
+    due: u64 = 0
+    asked: bool = false
+}
+
+/// How long before trying again with something that cannot be copied.
+priv const RETRY: u64 = 500_000_000
+
+priv struct Aim { every: u64, monitor: str, window: u32 }
+priv fn aim(src: str) -> Aim {
+    let parts: Vec<str> = src.split(":")
+    if parts.len() < 4 { return Aim { every: RETRY, monitor: "", window: 0 } }
+    let fps = std.num.clamp(std.num.parse_f64(parts[1]) ?? 10.0, 0.1, 60.0)
+    let name = src[parts[0].len() + parts[1].len() + parts[2].len() + 3..src.len()].clone()
+    let every = (1.0e9 / fps).to_u64()
+    if parts[2] == "window" { Aim { every, monitor: "", window: (std.num.parse_f64(name) ?? 0.0).to_u32() } } else { Aim { every, monitor: name, window: 0 } }
+}
+test "what a preview shows" {
+    let a = aim("live:20:monitor:DP-1:2")
+    assert a.every == 50_000_000 && a.monitor == "DP-1:2" && a.window == 0
+    assert aim("live:10:window:7").window == 7
+}
+
+/// Opens what the windows show now, closes the rest and asks for what is due.
+pub fn App.sync_live(mut a: App) needs { bs.native.Wl, std.sys.Clock } {
+    if a.lives.len() == 0 && !a.windows.any({ w => w.shots.len() > 0 }) { return }
+    let want: Vec<Shot> = []
+    for w in a.windows {
+        if w.closing || w.surface == 0 { continue }
+        for s in w.shots { if !want.contains(s) { want.push(s.clone()) } }
+    }
+    for l in a.lives {
+        if want.contains(l.shot) { continue }
+        if l.job != 0 { bs.native.Wl.live_close(l.job) }
+        a.pictures.drop_live(l.shot.key())
+    }
+    a.lives.retain { l => want.contains(l.shot) }
+    for s in want { if !a.lives.any({ l => l.shot == s }) { a.lives.push(Live { shot: s.clone() }) } }
+    let now = std.sys.Clock.now()
+    for i in 0..a.lives.len() {
+        if a.lives[i].asked || a.lives[i].due > now { continue }
+        let what = aim(a.lives[i].shot.src)
+        if a.lives[i].job == 0 {
+            let s = a.lives[i].shot.clone()
+            a.lives[i].job = bs.native.Wl.live_open(a.output_id(what.monitor), what.window, s.w, s.h, if s.cover { 1 } else { 0 })
+        }
+        if a.lives[i].job == 0 {
+            a.lives[i].due = now + RETRY
+            continue
+        }
+        a.lives[i].asked = true
+        a.lives[i].due = now + what.every
+        bs.native.Wl.live_next(a.lives[i].job)
+    }
+}
+pub fn Shot.key(s: Shot) -> u64 { bs.pictures.key(s.src, s.w, s.h, s.cover, s.radius) }
+
+/// A copy arrived, or it can no longer be made.
+pub fn App.live_ready(mut a: App, job: u32, ok: bool) needs { bs.native.Wl, std.sys.Clock } {
+    let .Some(i) = a.lives.find_index({ l => l.job == job }) else { return }
+    a.lives[i].asked = false
+    if !ok {
+        bs.native.Wl.live_close(job)
+        a.lives[i].job = 0
+        a.lives[i].due = std.sys.Clock.now() + RETRY
+        return
+    }
+    let size: [i32; 4] = [0, 0, 0, 0]
+    bs.native.Wl.live_size(job, mut size)
+    let rgba = Vec.filled<u8>(size[0].to_u64() * size[1].to_u64() * 4, 0)
+    bs.native.Wl.live_read(job, mut rgba)
+    let s = a.lives[i].shot.clone()
+    let grown = a.pictures.put_live(s.src, s.key(), image.Image { w: size[0].to_u32(), h: size[1].to_u32(), pixels: rgba }, s.w, s.h, s.radius, (size[2].to_u32(), size[3].to_u32()))
+    for w in mut a.windows {
+        if !w.shots.contains(s) { continue }
+        w.dirty = true
+        // Now it is known how big it is: a node that did not say its size gets one.
+        if grown { w.rebuild = true }
+    }
+}
+
+/// When there is something to ask for.
+pub fn App.live_due(a: App) -> u64 {
+    let first = std.u64.MAX
+    for l in a.lives { if !l.asked { first = std.num.min(first, l.due) } }
+    first
+}

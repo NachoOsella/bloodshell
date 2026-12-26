@@ -30,4 +30,20 @@ watch(function() return ui.count end, function(now, before) print(before, now) e
 | `watch(read, function(now, before))` | Reports when what `read` returns changes. Does not call on startup. Returns something with `stop()`. |
 | `defaults { font, size, color }` | The font of the texts that do not say otherwise. Goes once, at the beginning. |
 
-`state` is emptied when the config is reloaded.
+## What survives
+
+`state` is emptied when the config is reloaded. These two are used the same way, but they last longer:
+
+```lua
+local tabs = keep("tabs", { page = 1 })
+local settings = persist("settings", { night = false, volume = 40 })
+print(settings.night, tabs.page)
+```
+
+| | |
+| --- | --- |
+| `keep(name, defaults)` | Survives a reload, and is lost when the program closes. |
+| `persist(name, defaults)` | It is also stored, as JSON, in `~/.local/state/bloodshell/settings.json`. The name can be a full path. It is written when something changes, and twice per second at most. |
+
+They hold numbers, texts, booleans, and tables of them. A new field in `defaults` appears by itself in what was
+already stored.

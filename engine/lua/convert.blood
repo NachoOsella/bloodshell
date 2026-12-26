@@ -246,7 +246,7 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
             n.exit_dx = field_num(v, "x", 0.0)
             n.exit_dy = field_num(v, "y", 0.0)
         },
-        "ease" => n.ease = match text(v) { "in" => .In, "linear" => .Linear, _ => .Out },
+        "ease" => n.ease = ease(v),
         "slide" => n.slide = num(v),
         "countdown" => n.countdown = num(v),
         "wrap" => n.wrap = truthy(v),
@@ -299,6 +299,35 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
         "on_change" => n.on.change = num(v).to_u32(),
         "on_submit" => n.on.submit = num(v).to_u32(),
         _ => ctx.problem("unknown property '$name'"),
+    }
+}
+
+pub fn hex(c: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out = "#"
+    for i in 0u32..6 {
+        let at = ((c >> (20 - i * 4)) & 15).to_u64()
+        out.push(digits[at..at + 1])
+    }
+    out
+}
+test "a color as text" { assert hex(0x0a1bff) == "#0a1bff" }
+
+/// The name of a curve, or `{ x1, y1, x2, y2 }`.
+pub fn ease(v: lua.Value) -> bs.tree.Ease {
+    if v is .Table(_) {
+        let p = bs.value.items(v)
+        return .Bezier(std.num.clamp(num_at(p, 0), 0.0, 1.0), num_at(p, 1), std.num.clamp(num_at(p, 2), 0.0, 1.0), num_at(p, 3))
+    }
+    match text(v) {
+        "in" => .In,
+        "in_out" => .InOut,
+        "linear" => .Linear,
+        "in_back" => .InBack,
+        "out_back" => .OutBack,
+        "out_elastic" => .OutElastic,
+        "out_bounce" => .OutBounce,
+        _ => .Out,
     }
 }
 

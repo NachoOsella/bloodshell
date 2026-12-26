@@ -7,7 +7,22 @@ priv struct Tween { id: u32, start: u64, ms: f64, ease: bs.tree.Ease }
 
 @derive(Copy)
 priv struct Timer { id: u32, due: u64, every: u64 }
-pub struct Output { pub id: u32, pub name: str, pub w: i32, pub h: i32, pub scale: i32 }
+pub struct Output {
+    pub id: u32
+    pub name: str
+    pub w: i32
+    pub h: i32
+    pub scale: i32
+    pub x: i32 = 0
+    pub y: i32 = 0
+    /// Hertz times 1000.
+    pub refresh: i32 = 0
+    /// Its width in pixels.
+    pub pixels: i32 = 0
+    pub make: str = ""
+    pub model: str = ""
+    pub about: str = ""
+}
 
 pub struct App {
     pub rt: bs.runtime.Runtime
@@ -36,6 +51,12 @@ pub struct App {
     stepped: u64
     /// Requested captures: their number and the function that waits for the result.
     captures: Vec<(u32, u32)>
+    /// Surfaces that get the compositor's own shortcuts too.
+    deaf: Vec<u32>
+    lives: Vec<Live>
+    sockets: bs.sockets.Sockets
+    /// The next reload happens even if the files are the same.
+    insist: bool
     /// The config asked that the screen not turn off.
     awake: bool
     /// The compositor asked for a frame since the last turn.
@@ -46,6 +67,8 @@ pub struct App {
     /// Last error, so it is not repeated on every frame.
     last_error: str
     quit: bool
+    /// The compositor closed the connection.
+    lost: bool
     /// Windows that can be freed now.
     gone: Vec<str>
 }
@@ -55,19 +78,12 @@ priv const RELOAD_WAIT: u64 = 60_000_000
 
 pub fn log(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("bloodshell: $line") }
 
-/// Variables the config can read with `env`.
-priv fn environment() -> Vec<(str, str)> needs { std.sys.Env } {
-    let vars: Vec<(str, str)> = []
-    for name in ["HOME", "USER", "LANG", "PATH", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_STATE_HOME", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "XDG_CURRENT_DESKTOP", "BENCH_HZ"] {
-        if std.sys.Env.var(name) is .Some(v) { vars.push((name.clone(), v)) }
-    }
-    vars
-}
 
 /// A Lua machine with the config already run.
-pub fn start(c: bs.config.Config) -> bs.runtime.Runtime needs { std.sys.Clock, std.sys.Env, std.sys.Fs } fails { lua.Error } {
+pub fn start(c: bs.config.Config, kept: lua.Value) -> bs.runtime.Runtime needs { std.sys.Clock, std.sys.Env, std.sys.Fs } fails { lua.Error } {
     let rt = bs.runtime.Runtime.new("monospace")?
-    rt.set_env(environment())?
+    rt.set_env(std.sys.Env.vars(), c.dir)?
+    rt.set_kept(kept)?
     rt.load(c.modules, c.main)?
     rt
 }
@@ -75,7 +91,11 @@ pub fn start(c: bs.config.Config) -> bs.runtime.Runtime needs { std.sys.Clock, s
 pub fn monitors(outputs: [Output]) -> lua.Value {
     let list: Vec<lua.Value> = []
     for o in outputs {
-        list.push(bs.value.obj([("name", bs.value.s(o.name)), ("width", .Num(o.w.to_f64())), ("height", .Num(o.h.to_f64()))]))
+        let scale = if o.pixels > 0 && o.w > 0 { (o.pixels.to_f64() / o.w.to_f64() * 120.0).round() / 120.0 } else { o.scale.to_f64() }
+        list.push(bs.value.obj([
+            ("name", bs.value.s(o.name)), ("width", .Num(o.w.to_f64())), ("height", .Num(o.h.to_f64())), ("x", .Num(o.x.to_f64())), ("y", .Num(o.y.to_f64())),
+            ("scale", .Num(scale)), ("refresh", .Num(o.refresh.to_f64() / 1000.0)), ("make", bs.value.s(o.make)), ("model", bs.value.s(o.model)), ("description", bs.value.s(o.about)),
+        ]))
     }
     bs.value.list(list)
 }
@@ -160,6 +180,7 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
     match bs.convert.field_text(e, "op") {
         "show" => a.show(e),
         "hide" => a.hide(bs.convert.field_text(e, "window")),
+        "app" => a.app_ask(e),
         "timer" => {
             let ns = (std.num.max(bs.convert.field_num(e, "ms", 0.0), 1.0).to_f64() * 1.0e6).to_u64()
             let every = if bs.convert.field_true(e, "again") { ns } else { 0 }
@@ -172,13 +193,26 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
             for o in a.outputs { if o.name == name { job = bs.native.Wl.capture(o.id.to_i32(), bs.convert.field_text(e, "path")) } }
             if job != 0 { a.captures.push((job, handler)) } else { a.dispatch(handler, [.Bool(false)]) }
         },
+        "idle" => {
+            let ms = (std.num.max(bs.convert.field_num(e, "after", 0.0), 0.1).to_f64() * 1000.0).to_u32()
+            if bs.native.Wl.idle_add(id, ms, if bs.convert.field_true(e, "own") { 1 } else { 0 }) != 0 { log("idle: the compositor does not say when nobody is there") }
+        },
+        "idle_stop" => bs.native.Wl.idle_remove(id),
+        "shortcut" => {
+            let name = bs.convert.field_text(e, "name")
+            match bs.native.Wl.shortcut_add(id, name, bs.convert.field_text(e, "description")) {
+                0 => {},
+                -1 => log("shortcut `$name`: only Hyprland has these; elsewhere bind the key to `bloodshell ipc`"),
+                _ => a.report("there are two shortcuts called `$name`"),
+            }
+        },
         "idle_inhibit" => {
             a.awake = bs.convert.field_true(e, "on")
             a.keep_awake()
         },
         "animate" => a.tweens.push(Tween {
             id, start: std.sys.Clock.now(), ms: std.num.max(bs.convert.field_num(e, "ms", 0.0), 1.0).to_f64(),
-            ease: match bs.convert.field_text(e, "ease") { "in" => .In, "linear" => .Linear, _ => .Out },
+            ease: if bs.convert.field(e, "ease") is .Some(v) { bs.convert.ease(v) } else { .Out },
         }),
         "animate_stop" => a.tweens.retain { t => t.id != id },
         "timer_stop" => a.timers.retain { t => t.id != id },
@@ -197,8 +231,16 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
         "file_read" => a.news.call(handler, [read_file(path)]),
         "file_write" => {
             let bytes = if bs.convert.field(e, "text") is .Some(v) { bs.convert.bytes(v).to_vec() } else { [] }
-            try { std.sys.Fs.write(path, bytes)? } catch { std.sys.IoError { .. } => a.report("could not write $path") }
+            if !write_file(path, bytes, bs.convert.field_true(e, "whole")) { a.report("could not write $path") }
         },
+        "socket" => a.sockets.open(mut a.poll, id, path, handler, bs.convert.field_true(e, "framed"), mut a.news),
+        "socket_server" => if !a.sockets.serve(mut a.poll, id, path, handler) { log("could not serve $path: another program does, or it cannot be created") },
+        "socket_adopt" => a.sockets.adopt(mut a.poll, id, handler),
+        "socket_write" => if bs.convert.field(e, "bytes") is .Some(v) { a.sockets.write(mut a.poll, id, bs.convert.bytes(v)) },
+        "socket_close" => a.sockets.drop(mut a.poll, id),
+        "emit" => a.ipc.emit(mut a.poll, bs.convert.field_text(e, "topic"), bs.convert.field_text(e, "text")),
+        "reload" => a.reload_soon(),
+        "quit" => a.leave_now(),
         "file_watch" => {
             a.files.add(mut a.poll, path, false, handler)
             a.watched.push((handler, path.clone()))
@@ -216,6 +258,23 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
 
 priv fn read_file(path: str) -> lua.Value needs { std.sys.Fs } {
     try { .Str(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .Nil }
+}
+
+/// Creates the folder if it is missing. `whole`: nobody can read it half written.
+priv fn write_file(path: str, bytes: Vec<u8>, whole: bool) -> bool needs { std.sys.Fs } {
+    for _try in 0..2 {
+        let ok = try {
+            if whole { std.sys.Fs.write_atomic(path, bytes)? } else { std.sys.Fs.write(path, bytes)? }
+            true
+        } catch { std.sys.IoError { .. } => false }
+        if ok { return true }
+        let at: u64 = 1
+        while at < path.len() {
+            if path.byte(at) == '/' { std.sys.Fs.create_dir(path[0..at].clone()) ?? () }
+            at += 1
+        }
+    }
+    false
 }
 
 /// Distributes what a Lua turn returned among the windows.
@@ -251,14 +310,37 @@ priv fn App.flush(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock
     a.rt.tidy()
 }
 
+/// Ends the program. With the session locked it stays: without it nobody could unlock.
+pub fn App.leave_now(mut a: App) needs { std.sys.Stdio } {
+    if a.lock.on { log("the session is locked: not closing") } else { a.quit = true }
+}
+
+/// The next turn reads the config again, even if it did not change.
+pub fn App.reload_soon(mut a: App) needs { std.sys.Clock } {
+    a.insist = true
+    a.reload_at = .Some(std.sys.Clock.now() + RELOAD_WAIT)
+}
+
+/// Writes what `persist` had pending and returns what `keep` leaves for the next config.
+priv fn App.leave(mut a: App) -> lua.Value needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let out = a.call("__leave", [])
+    if bs.convert.field(out, "files") is .Some(files) {
+        for f in bs.value.items(files) { let _ = write_file(bs.convert.field_text(f, "path"), std.bytes.of_str(bs.convert.field_text(f, "text")), true) }
+    }
+    if bs.convert.field(out, "kept") is .Some(v) { return v.to_owned() }
+    .Nil
+}
+
 /// Reads the config again. If the new one fails at any step, the current one keeps running.
 priv fn App.reload(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
     let .Some(next) = bs.config.read(a.config.dir) else { return a.report("could not read ${a.config.dir}/init.lua") }
-    if next.same(a.config) && a.last_error.len() == 0 { return }
+    if next.same(a.config) && a.last_error.len() == 0 && !a.insist { return }
+    a.insist = false
     let known = bs.value.News.new()
     a.hub.snapshot(mut known)
     a.lock.publish(mut known)
-    let rt: bs.runtime.Runtime = start(next) catch { e => return a.report(e.message) }
+    let kept = a.leave()
+    let rt: bs.runtime.Runtime = start(next, kept) catch { e => return a.report(e.message) }
     let turn: bs.runtime.Turn = try {
         let _ = rt.call("__monitors", [monitors(a.outputs)])?
         for v in known.values { let _ = rt.call("__set_service", [bs.value.s(v.0), bs.value.obj(v.1.clone())])? }
@@ -271,6 +353,10 @@ priv fn App.reload(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Cloc
     a.procs.orphan()
     a.timers.clear()
     a.awake = false
+    a.captures.clear()
+    bs.native.Wl.session_clear()
+    a.sockets.clear(mut a.poll)
+    a.hub.renew()
     a.tweens.clear()
     for w in a.watched { a.files.remove(w.0) }
     a.watched.clear()
@@ -289,6 +375,7 @@ priv fn App.reload(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Cloc
         if !a.wants(turn, name) { a.hub.set(mut a.poll, name, false, mut a.news) }
     }
     a.keep_awake()
+    for i in 0..a.windows.len() { a.tell_app(i) }
     log("config reloaded")
 }
 
@@ -310,12 +397,23 @@ priv fn event_text() -> str needs { bs.native.Wl } {
     std.text.from_utf8_lossy(buf.view_of()[0..std.num.max(n, 0).to_u64()])
 }
 
+priv fn output_text(id: u32, which: i32) -> str needs { bs.native.Wl } {
+    let buf: [u8; 128] = [0u8; 128]
+    let n = bs.native.Wl.output_text(id, which, mut buf)
+    std.text.from_utf8_lossy(buf[0..n.to_u64()])
+}
+
 priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll } {
     match ev.kind {
         bs.native.EV_OUTPUT => {
-            let id = ev.id
-            a.outputs.retain { o => o.id != id }
-            a.outputs.push(Output { id, name: event_text(), w: ev.a, h: ev.b, scale: ev.c })
+            let more: [i32; 5] = [0, 0, 0, 0, 0]
+            bs.native.Wl.output_info(ev.id, mut more)
+            let new = Output {
+                id: ev.id, name: event_text(), w: ev.a, h: ev.b, scale: ev.c, x: more[0], y: more[1], refresh: more[2], pixels: more[3],
+                make: output_text(ev.id, 0), model: output_text(ev.id, 1), about: output_text(ev.id, 2),
+            }
+            // In its place: the first one is where the windows that do not say a monitor go.
+            if a.outputs.find_index({ o => o.id == new.id }) is .Some(i) { a.outputs[i] = new } else { a.outputs.push(new) }
             a.outputs_changed = true
         },
         bs.native.EV_OUTPUT_GONE => {
@@ -324,7 +422,13 @@ priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, bs.nati
             a.outputs.retain { o => o.id != id }
             a.outputs_changed = true
         },
-        bs.native.EV_CONFIGURE => for w in mut a.windows { if w.surface == ev.id { w.configure(ev.a, ev.b) } },
+        bs.native.EV_CONFIGURE => {
+            for w in mut a.windows {
+                // Zero leaves it up to the window.
+                if w.surface == ev.id { w.configure(if ev.a > 0 { ev.a } else { w.ask_w }, if ev.b > 0 { ev.b } else { w.ask_h }) }
+            }
+            a.app_configured(ev)
+        },
         bs.native.EV_SCALE => for w in mut a.windows { if w.surface == ev.id { w.rescale(ev.a) } },
         bs.native.EV_FRAME => {
             a.framed = true
@@ -351,6 +455,8 @@ priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, bs.nati
             for c in a.captures.clone() { if c.0 == id { a.dispatch(c.1, [.Bool(ev.a != 0)]) } }
             a.captures.retain { c => c.0 != id }
         },
+        bs.native.EV_LIVE => a.live_ready(ev.id, ev.a != 0),
+        bs.native.EV_IDLE | bs.native.EV_SHORTCUT => a.dispatch(ev.id, [.Bool(ev.a != 0)]),
         bs.native.EV_GRAB_CLEARED => for s in a.grabbed.clone() { a.closed_popup(s) },
         _ => a.hub.event(mut a.poll, ev, mut a.news),
     }
@@ -419,7 +525,7 @@ priv fn App.sleep(a: App) -> Option<u64> needs { std.sys.Clock } {
     first = std.num.min(first, a.hub.deadline() ?? std.u64.MAX)
     for t in a.timers { first = std.num.min(first, t.due) }
     for w in a.windows { if w.resume_at > 0.0 { first = std.num.min(first, (w.resume_at * 1.0e6).to_u64() + 1000) } }
-    first = std.num.min(first, a.next_step())
+    first = std.num.min(first, std.num.min(a.next_step(), a.live_due()))
     for w in a.windows { if w.closing { first = std.num.min(first, (w.leave_by * 1.0e6).to_u64() + 1_000_000) } }
     if first == std.u64.MAX { return .None }
     let now = std.sys.Clock.now()
@@ -428,11 +534,13 @@ priv fn App.sleep(a: App) -> Option<u64> needs { std.sys.Clock } {
 
 priv fn App.wake(mut a: App, w: bs.poll.Wake) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
     match w.owner {
-        .Wayland => if bs.native.Wl.pump() < 0 { a.quit = true },
+        .Wayland => if bs.native.Wl.pump() < 0 { a.lost = true },
         .Ipc => a.ipc.accept(mut a.poll),
         .IpcClient => if a.ipc.ready(mut a.poll, w.id) is .Some(r) { a.answer(r) },
         .Proc => a.procs.ready(mut a.poll, w.id, mut a.news),
         .Lock => a.lock_heard(w.fd),
+        .Socket => a.sockets.ready(mut a.poll, w.id, mut a.news),
+        .SocketDoor => a.sockets.accept(w.id, mut a.news),
         .Files => for target in a.files.ready() {
             if target == 0 {
                 a.reload_at = .Some(std.sys.Clock.now() + RELOAD_WAIT)
@@ -465,16 +573,16 @@ pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, 
     let a = App {
         rt: bs.runtime.Runtime.new("monospace")?, config, poll, ipc, fonts: bs.text.Cache.new(), windows: [], outputs: [],
         pictures: bs.pictures.Pictures.new(), hub: bs.hub.Hub.new(), procs: bs.procs.Procs.new(), files: bs.files.Files.new(), news: bs.value.News.new(),
-        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, gone: [],
+        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], sockets: bs.sockets.Sockets.new(), insist: false, awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, lost: false, gone: [],
     }
     // A broken config at startup does not close the program: it shows the error and waits for a fix.
-    a.rt = start(a.config) catch { e => {
+    a.rt = start(a.config, .Nil) catch { e => {
         a.report(e.message)
         bs.runtime.Runtime.new("monospace")?
     } }
     a.watch_config()
     let _ = bs.native.Wl.pump()
-    while !a.quit {
+    while !a.quit && !a.lost {
         let ev = bs.native.Event {}
         while bs.native.Wl.next(mut ev) != 0 { a.event(ev) }
         if a.outputs_changed {
@@ -499,11 +607,14 @@ pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, 
             if a.windows[i].surface == a.input.over { a.rehover() }
         }
         a.sync_grab()
+        a.sync_live()
         if bs.native.Wl.flush() < 0 { break }
         let nap: Option<u64> = if a.again { .Some(0) } else { a.sleep() }
         a.again = false
         for w in a.poll.wait(nap)? { a.wake(w) }
     }
+    let _ = a.leave()
+    if a.quit { return 0 }
     log("the connection to the compositor was closed")
     1
 }

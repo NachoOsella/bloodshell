@@ -18,8 +18,8 @@ window {
 
 | | |
 | --- | --- |
-| `list` | `{ id, name, generic, comment, icon, exec, terminal, keywords, class }`, in alphabetical order and in the system language. `class` is the class of its windows, if it declares one. |
-| `launch(id)` | Opens it. Terminal programs use `$TERMINAL` or the first one it finds. |
+| `list` | `{ id, name, generic, comment, icon, exec, terminal, keywords, class, categories, actions }`, in alphabetical order and in the system language. `class` is the class of its windows, if it declares one. |
+| `launch(id, action)` | Opens it, or one of its `actions`, which are `{ id, name, icon }`: a private window, a new note. Terminal programs use `$TERMINAL` or the first one it finds. |
 | `icon(name)` | The icon path, or `nil`. It answers right away. A full path works too. |
 | `find(name)` | The program of a window or a notification: compares id, class, name and command. `nil` if there is none. |
 | `on("error", f)` | `f(id)`: that one could not be opened. |
@@ -67,7 +67,9 @@ window {
 | `expire(id)` | Closes it because it expired. The engine does not expire it by itself: that is up to the config. |
 | `invoke(id, action)` | Tells the program, and closes it unless it is `resident`. |
 | `on("added", f)`, `on("updated", f)` | `f(notification)`: one arrived, or a program replaced one. |
-| `on("closed", f)` | `f(id)`. |
+| `on("closed", f)` | `f(id, why)`, with `why` `"dismissed"`, `"expired"`, or `"closed"` by the program. |
+| `reply(id, text)` | Answers a message, if `can_reply`. Closes it unless it is `resident`. |
+| `support(list)` | What else your config shows, so the programs send it: see below. |
 
 Each notification has:
 
@@ -78,7 +80,17 @@ Each notification has:
 - `urgency`: 0 low, 1 normal, 2 critical;
 - `actions`: a list of `{ id, label }`. `"default"` is the click on the notification;
 - `timeout`: what the program asked for, in ms. -1 leaves it to the config, 0 never expires;
-- `resident`, it does not close when an action is used, and `transient`, it does not need to be kept.
+- `resident`, it does not close when an action is used, and `transient`, it does not need to be kept;
+- `can_reply`, it accepts an answer in text, and `placeholder`, what the empty field should say;
+- `action_icons`: the `id` of each action is also the name of an icon;
+- `hints`: whatever else the program sent, such as `["sound-name"]` or `value`, for a progress bar.
+
+The programs only send some things if the server says it understands them. The engine announces what always works;
+the rest depends on what your config draws:
+
+```lua
+notifications.support { "inline-reply", "action-icons", "body-hyperlinks" }
+```
 
 ## `tray`
 

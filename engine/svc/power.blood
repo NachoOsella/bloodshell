@@ -61,7 +61,12 @@ pub fn Power.choose(mut x: Power, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, profi
 pub fn Power.publish(x: Power, mut news: bs.value.News) {
     let names: Vec<lua.Value> = []
     for p in x.props.at("Profiles").items() { names.push(bs.value.s(p.at("Profile").str())) }
+    let holds: Vec<lua.Value> = []
+    for h in x.props.at("ActiveProfileHolds").items() {
+        holds.push(bs.value.obj([("app", bs.value.s(h.at("ApplicationId").str())), ("profile", bs.value.s(h.at("Profile").str())), ("reason", bs.value.s(h.at("Reason").str()))]))
+    }
     news.set("power", [
+        ("degraded", bs.value.s(x.props.at("PerformanceDegraded").str())), ("holds", bs.value.list(holds)),
         ("available", .Bool(x.name.len() > 0)), ("profile", bs.value.s(x.props.at("ActiveProfile").str())), ("profiles", bs.value.list(names)),
     ])
 }

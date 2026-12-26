@@ -16,6 +16,8 @@ until_is "two windows" "* 1\*v2@* | two:Title two" call all
 until_is "the title changes by itself" "* | two:Other title" call all
 call go 'odd "3"'
 until_is "create one by its name" '* 12@* odd "3"\*v0@* | :' call all
+call command "rename workspace to odd"
+until_is "a command of its own" "* odd\*v0@* | :" call all
 call go 1
 until_is "go back" "sway 1\*v2@HEADLESS-1 2v0@HEADLESS-2 | two:*" call all
 call focus 2

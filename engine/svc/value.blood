@@ -93,6 +93,69 @@ pub fn parse(text: str) -> lua.Value {
     from_json(v)
 }
 
+/// The other way around. A table with items 1, 2, 3... is a list, and an empty one, an object.
+pub fn to_json(v: lua.Value, depth: u32, mut out: str) {
+    match v {
+        .Bool(x) => out.push(if x { "true" } else { "false" }),
+        .Num(x) => out.push(if x.is_nan() || x.abs() > 1.0e300 { "null" } else { bs.convert.text(v) }),
+        .Str(_) => quote(bs.convert.text(v), mut out),
+        .Table(entries) => {
+            // Nobody writes something this deep: it is a table that contains itself.
+            if depth > 64 { return out.push("null") }
+            let list = items(v)
+            if list.len() > 0 && list.len() == entries.len() {
+                for i in 0..list.len() {
+                    out.push(if i == 0 { "[" } else { "," })
+                    to_json(list[i], depth + 1, mut out)
+                }
+                return out.push("]")
+            }
+            // Sorted, so the same table always gives the same text.
+            let keys: Vec<(str, u64)> = []
+            for i in 0..entries.len() { keys.push((bs.convert.text(entries[i].key), i)) }
+            keys.sort_by { a, b => a.0.cmp(b.0) }
+            out.push("{")
+            for i in 0..keys.len() {
+                if i > 0 { out.push(",") }
+                quote(keys[i].0, mut out)
+                out.push(":")
+                to_json(entries[keys[i].1].value, depth + 1, mut out)
+            }
+            out.push("}")
+        },
+        _ => out.push("null"),
+    }
+}
+priv const HEX: str = "0123456789abcdef"
+priv fn quote(s: str, mut out: str) {
+    out.push("\"")
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 32 && b != '"' && b != '\\' { continue }
+        out.push(s[from..i])
+        from = i + 1
+        match b {
+            '"' => out.push("\\\""),
+            '\\' => out.push("\\\\"),
+            '\n' => out.push("\\n"),
+            '\t' => out.push("\\t"),
+            _ => {
+                let v = b.to_u64()
+                out.push("\\u00${HEX[v / 16..v / 16 + 1]}${HEX[v % 16..v % 16 + 1]}")
+            },
+        }
+    }
+    out.push(s[from..s.len()])
+    out.push("\"")
+}
+test "a value goes to JSON and back" {
+    let v = obj([("b", list([.Num(1.0), .Num(2.5), .Bool(true)])), ("a", s("x\"\n\u{1}é"))])
+    let out = ""
+    to_json(v, 0, mut out)
+    assert out == "{\"a\":\"x\\\"\\n\\u0001é\",\"b\":[1,2.5,true]}"
+}
+
 pub fn from_json(v: std.json.Value) -> lua.Value {
     match v {
         .Null => .Nil,

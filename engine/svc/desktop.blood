@@ -1,6 +1,9 @@
 /// The .desktop files, following the freedesktop specification: what they say and how they run.
 namespace bs.desktop
 
+/// Something else the program can open, such as a private window.
+pub struct Action { pub id: str, pub name: str = "", pub icon: str = "", pub exec: str = "" }
+
 pub struct App {
     pub id: str
     pub name: str
@@ -11,6 +14,8 @@ pub struct App {
     pub exec: str
     pub terminal: bool
     pub keywords: Vec<str>
+    pub categories: Vec<str>
+    pub actions: Vec<Action>
     /// The name its windows are shown with.
     pub class: str
     /// The folder it runs from. Empty means bloodshell's.
@@ -86,22 +91,25 @@ priv fn items(text: str) -> Vec<str> {
 
 /// `None` if it is not a program. `desktops` is XDG_CURRENT_DESKTOP split by `:`.
 pub fn parse(id: str, text: str, langs: [str], desktops: [str]) -> Option<App> {
-    let app = App { id: id.clone(), name: "", generic: "", comment: "", icon: "", exec: "", terminal: false, keywords: [], class: "", dir: "", try_exec: "", shown: true }
+    let app = App { id: id.clone(), name: "", generic: "", comment: "", icon: "", exec: "", terminal: false, keywords: [], categories: [], actions: [], class: "", dir: "", try_exec: "", shown: true }
     // How precise the language of each text was: 0 is the best, and `plain` is no language.
     let plain = langs.len()
     let best: [u64; 5] = [plain + 1; 5]
     let inside = false
+    // Which of its actions is being read.
+    let action: Option<u64> = .None
     let is_app = false
     for raw in text.split("\n") {
         let line = raw.trim()
         if line.len() == 0 || line.starts_with("#") { continue }
         if line.starts_with("[") {
-            // Then come the actions, which repeat the same names.
-            if inside { break }
+            // After it come the actions, which repeat the same names.
             inside = line == "[Desktop Entry]"
+            action = app.actions.find_index { x => line == "[Desktop Action ${x.id}]" }
+            best = [plain + 1; 5]
             continue
         }
-        if !inside { continue }
+        if !inside && action is .None { continue }
         let .Some(eq) = (try line.find("=")).ok() else { continue }
         let full = line[0..eq].trim()
         let value = line[eq + 1..line.len()].trim()
@@ -117,12 +125,23 @@ pub fn parse(id: str, text: str, langs: [str], desktops: [str]) -> Option<App> {
             if rank >= best[slot] { continue }
             best[slot] = rank
         }
+        if action is .Some(i) {
+            match key {
+                "Name" => app.actions[i].name = unescape(value),
+                "Icon" => app.actions[i].icon = unescape(value),
+                "Exec" => app.actions[i].exec = unescape(value),
+                _ => {},
+            }
+            continue
+        }
         match key {
             "Name" => app.name = unescape(value),
             "GenericName" => app.generic = unescape(value),
             "Comment" => app.comment = unescape(value),
             "Icon" => app.icon = unescape(value),
             "Keywords" => app.keywords = items(value),
+            "Categories" => app.categories = items(value),
+            "Actions" => for x in items(value) { app.actions.push(Action { id: x.clone() }) },
             "Type" => is_app = value == "Application",
             "Exec" => app.exec = unescape(value),
             "TryExec" => app.try_exec = unescape(value),
@@ -136,6 +155,7 @@ pub fn parse(id: str, text: str, langs: [str], desktops: [str]) -> Option<App> {
         }
     }
     if !is_app || app.name.len() == 0 { return .None }
+    app.actions.retain { x => x.name.len() > 0 && x.exec.len() > 0 }
     .Some(app)
 }
 
@@ -146,12 +166,12 @@ priv fn shares(a: [str], b: [str]) -> bool {
 
 /// The arguments of `Exec`, without quotes and with their codes resolved. The ones for files and paths
 /// become nothing, because here the program is always opened alone.
-pub fn argv(app: App, path: str) -> Vec<str> {
+pub fn argv(app: App, exec: str, path: str) -> Vec<str> {
     let out: Vec<str> = []
     let word: Vec<u8> = []
     let any = false
     let quoted = false
-    let b: [u8] = app.exec
+    let b: [u8] = exec
     let i: u64 = 0
     while i < b.len() {
         let c = b[i]
@@ -203,9 +223,15 @@ Keywords=one;two\\;three;;
 Icon=x
 Exec=\"/opt/my program\" --a=\"b \\\\\"c\\\\\" \\\\$$d\" %F 100%% -t %c%U
 OnlyShowIn=GNOME;Hyprland;
+Categories=Utility;Editor;
+Actions=new;gone;
 [Desktop Action new]
 Name=Other
-Exec=other
+Name[es]=Otra
+Exec=other %F -n
+[Desktop Action unlisted]
+Name=No
+Exec=no
 "
 
 test "a .desktop picks the language and does not confuse the actions with the program" {
@@ -215,6 +241,11 @@ test "a .desktop picks the language and does not confuse the actions with the pr
     assert parse("x", SAMPLE, [], ["sway"]) is .Some(b) && b.name == "Plain" && !b.shown
 }
 
+test "the actions keep their own name and command" {
+    assert parse("x", SAMPLE, ["es"], []) is .Some(a) && a.categories == ["Utility", "Editor"] && a.actions.len() == 1
+        && a.actions[0].id == "new" && a.actions[0].name == "Otra" && argv(a, a.actions[0].exec, "") == ["other", "-n"]
+}
+
 test "Exec respects the quotes and resolves its codes" {
-    assert parse("x", SAMPLE, [], []) is .Some(a) && argv(a, "/x.desktop") == ["/opt/my program", "--a=b \"c\" $$d", "100%", "-t", "Plain"]
+    assert parse("x", SAMPLE, [], []) is .Some(a) && argv(a, a.exec, "/x.desktop") == ["/opt/my program", "--a=b \"c\" $$d", "100%", "-t", "Plain"]
 }

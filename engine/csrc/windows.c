@@ -15,7 +15,9 @@ typedef struct Win {
     struct Win *next;
     Handle *handle;
     uint32_t id;
-    int32_t active, ready;
+    uint32_t states;  // a bit per zwlr_foreign_toplevel_handle_v1_state
+    int32_t ready;
+    Handle *parent;
     char *title, *app;
     struct wl_output *outs[8];
 } Win;
@@ -57,8 +59,8 @@ static void w_leave(void *d, Handle *h, struct wl_output *o) {
 }
 static void w_state(void *d, Handle *h, struct wl_array *states) {
     uint32_t *s;
-    ((Win *)d)->active = 0;
-    wl_array_for_each(s, states) if (*s == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_ACTIVATED) ((Win *)d)->active = 1;
+    ((Win *)d)->states = 0;
+    wl_array_for_each(s, states) if (*s < 32) ((Win *)d)->states |= 1u << *s;
 }
 static void w_done(void *d, Handle *h) {
     ((Win *)d)->ready = 1;
@@ -66,6 +68,7 @@ static void w_done(void *d, Handle *h) {
 }
 static void drop(Win *w) {
     for (Win **p = &list; *p; p = &(*p)->next) if (*p == w) { *p = w->next; break; }
+    for (Win *o = list; o; o = o->next) if (o->parent == w->handle) o->parent = NULL;
     zwlr_foreign_toplevel_handle_v1_destroy(w->handle);
     free(w->title);
     free(w->app);
@@ -75,7 +78,7 @@ static void w_closed(void *d, Handle *h) {
     drop(d);
     tell();
 }
-static void w_parent(void *d, Handle *h, Handle *p) {}
+static void w_parent(void *d, Handle *h, Handle *p) { ((Win *)d)->parent = p; }
 static const struct zwlr_foreign_toplevel_handle_v1_listener win_listener = {w_title, w_app, w_enter, w_leave, w_state, w_done, w_closed, w_parent};
 
 static void m_toplevel(void *d, Manager *m, Handle *h) {
@@ -108,16 +111,36 @@ void bs_windows_close(void) {
     mgr = NULL;
 }
 
+Handle *bs_windows_handle(uint32_t id) {
+    for (Win *w = list; w; w = w->next) if (w->id == id) return w->handle;
+    return NULL;
+}
+// `twin`: how many before it have the same title and program.
+const char *bs_windows_name(uint32_t id, int which, int *twin) {
+    Win *w = list;
+    while (w && w->id != id) w = w->next;
+    if (!w) return NULL;
+    *twin = 0;
+    for (Win *o = list; o != w; o = o->next)
+        if (!strcmp(o->title ? o->title : "", w->title ? w->title : "") && !strcmp(o->app ? o->app : "", w->app ? w->app : "")) ++*twin;
+    const char *t = which ? w->app : w->title;
+    return t ? t : "";
+}
+
 static Win *at(int32_t i) {
     Win *w = list;
     for (; w; w = w->next) if (w->ready && i-- == 0) return w;
     return NULL;
 }
-// The id of window number `i`, or 0 if there are not that many. `active` is 1 if it has focus.
-uint32_t bs_windows_get(int32_t i, int32_t *active, size_t n) {
+// The id of window number `i`, or 0 if there are not that many. In `out`, its states and the id of its parent.
+uint32_t bs_windows_get(int32_t i, uint32_t *out, size_t n) {
     Win *w = at(i);
     told = 0;
-    if (w && n) active[0] = w->active;
+    if (w && n > 1) {
+        out[0] = w->states;
+        out[1] = 0;
+        for (Win *o = list; o && w->parent; o = o->next) if (o->handle == w->parent) out[1] = o->id;
+    }
     return w ? w->id : 0;
 }
 // `which`: 0 title, 1 program, 2 onwards its monitors. Length of the text; 0 if there is none.
@@ -132,10 +155,16 @@ int32_t bs_windows_text(int32_t i, int32_t which, uint8_t *out, size_t cap) {
     if (n) memcpy(out, t, n);
     return (int32_t)n;
 }
-// `what`: 0 focuses it, 1 asks it to close.
-void bs_windows_ask(uint32_t id, int32_t what) {
+enum { ASK_FOCUS, ASK_CLOSE, ASK_MAXIMIZE, ASK_MINIMIZE, ASK_FULLSCREEN };
+void bs_windows_ask(uint32_t id, int32_t what, int32_t on) {
     for (Win *w = list; w; w = w->next) if (w->id == id) {
-        if (what == 1) zwlr_foreign_toplevel_handle_v1_close(w->handle);
-        else if (bs_shared_seat()) zwlr_foreign_toplevel_handle_v1_activate(w->handle, bs_shared_seat());
+        Handle *h = w->handle;
+        if (what == ASK_CLOSE) zwlr_foreign_toplevel_handle_v1_close(h);
+        else if (what == ASK_MAXIMIZE) (on ? zwlr_foreign_toplevel_handle_v1_set_maximized : zwlr_foreign_toplevel_handle_v1_unset_maximized)(h);
+        else if (what == ASK_MINIMIZE) (on ? zwlr_foreign_toplevel_handle_v1_set_minimized : zwlr_foreign_toplevel_handle_v1_unset_minimized)(h);
+        else if (what == ASK_FULLSCREEN && version >= 2) {
+            if (on) zwlr_foreign_toplevel_handle_v1_set_fullscreen(h, NULL);
+            else zwlr_foreign_toplevel_handle_v1_unset_fullscreen(h);
+        } else if (what == ASK_FOCUS && bs_shared_seat()) zwlr_foreign_toplevel_handle_v1_activate(h, bs_shared_seat());
     }
 }

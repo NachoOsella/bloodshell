@@ -26,6 +26,12 @@ until_is() {
 }
 finish() {
   [[ -s $XDG_RUNTIME_DIR/bs.log ]] && sed 's/^/log   /' "$XDG_RUNTIME_DIR/bs.log"
-  kill "$pid"
+  kill "$pid" 2> /dev/null
   exit "$((fails > 0))"
 }
+# pixel X Y: the color of a point on the first monitor, in pixels.
+pixel() { grim -o HEADLESS-1 -t ppm - | python3 -c 'import sys
+data = sys.stdin.buffer.read()
+head = data.split(b"\n", 3)
+at = (int(sys.argv[2]) * int(head[1].split()[0]) + int(sys.argv[1])) * 3
+print(head[3][at:at + 3].hex())' "$1" "$2"; }

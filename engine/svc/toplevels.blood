@@ -16,10 +16,11 @@ priv fn text(i: i32, which: i32) -> str needs { bs.native.Sys } {
 
 priv fn list() -> lua.Value needs { bs.native.Sys } {
     let out: Vec<lua.Value> = []
-    let active: [i32; 1] = [0]
+    // Its states, a bit each, and its parent.
+    let more: [u32; 2] = [0, 0]
     let i: i32 = 0
     loop {
-        let id = bs.native.Sys.windows_get(i, mut active)
+        let id = bs.native.Sys.windows_get(i, mut more)
         if id == 0 { break }
         let monitors: Vec<lua.Value> = []
         for k in 2..10 {
@@ -29,11 +30,30 @@ priv fn list() -> lua.Value needs { bs.native.Sys } {
         }
         out.push(bs.value.obj([
             ("id", .Num(id.to_f64())), ("title", bs.value.s(text(i, 0))), ("app", bs.value.s(text(i, 1))),
-            ("active", .Bool(active[0] != 0)), ("monitors", bs.value.list(monitors)),
+            ("active", .Bool(more[0] & 4 != 0)), ("monitors", bs.value.list(monitors)),
+            ("maximized", .Bool(more[0] & 1 != 0)), ("minimized", .Bool(more[0] & 2 != 0)), ("fullscreen", .Bool(more[0] & 8 != 0)),
+            ("parent", if more[1] > 0 { .Num(more[1].to_f64()) } else { .Nil }),
         ]))
         i += 1
     }
     bs.value.list(out)
 }
 
+/// Title and program of the one with focus.
+pub fn active() -> (str, str) needs { bs.native.Sys } {
+    let more: [u32; 2] = [0, 0]
+    let i: i32 = 0
+    while bs.native.Sys.windows_get(i, mut more) != 0 {
+        if more[0] & 4 != 0 { return (text(i, 0), text(i, 1)) }
+        i += 1
+    }
+    ("", "")
+}
+
 pub fn changed(mut news: bs.value.News) needs { bs.native.Sys } { news.set("windows", [("list", list())]) }
+
+/// `focus(id)`, `close(id)`, and with true or false `set_maximized`, `set_minimized` and `set_fullscreen`.
+pub fn call(method: str, args: [lua.Value]) needs { bs.native.Sys } {
+    let what: i32 = match method { "focus" => 0, "close" => 1, "set_maximized" => 2, "set_minimized" => 3, "set_fullscreen" => 4, _ => return }
+    bs.native.Sys.windows_ask(bs.convert.num_at(args, 0).to_u32(), what, if args.len() > 1 && bs.convert.truthy(args[1]) { 1 } else { 0 })
+}

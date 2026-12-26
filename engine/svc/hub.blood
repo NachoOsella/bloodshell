@@ -27,6 +27,11 @@ pub fn Hub.set(mut h: Hub, mut l: bs.poll.Loop, name: str, on: bool, mut news: b
     match name {
         "minute" | "second" => h.clock.set(mut l, name, on, mut news),
         "hypr" => if on { h.hypr.start(mut l, mut news) } else { h.rest_hypr(mut l) },
+        "hypr.windows" => {
+            if on && !was { h.hypr.start(mut l, mut news) }
+            h.hypr.watch_windows(mut l, on, mut news)
+            if !on { h.rest_hypr(mut l) }
+        },
         "wm" => {
             if on {
                 if bs.wm.on_hyprland() { h.hypr.start(mut l, mut news) }
@@ -34,13 +39,14 @@ pub fn Hub.set(mut h: Hub, mut l: bs.poll.Loop, name: str, on: bool, mut news: b
             } else {
                 h.wm.stop(mut l)
                 h.rest_hypr(mut l)
+                h.rest_windows()
             }
         },
         "brightness" => if on { h.brightness.start(mut l, mut news) } else { h.brightness.stop(mut l) },
         "audio" => if on { h.audio.start(mut l, mut news) } else { h.audio.stop(mut l) },
         "apps" => if on { h.apps.start(mut l, mut news) } else { h.apps.stop(mut l) },
         "clipboard" => if on { h.clipboard.start(mut l, mut news) } else { h.clipboard.stop(mut l) },
-        "windows" => if on { bs.toplevels.start(mut news) } else { bs.native.Sys.windows_close() },
+        "windows" => if on { bs.toplevels.start(mut news) } else { h.rest_windows() },
         "network.traffic" => if on && was { h.traffic.publish(mut news) } else { h.traffic.set(on, mut news) },
         _ => if name.starts_with("system.") { h.system.set(mut l, name[7..name.len()].clone(), on, mut news) } else if bs.desk.owns(name) { h.desk.set(mut l, name, on, mut news) },
     }
@@ -48,7 +54,11 @@ pub fn Hub.set(mut h: Hub, mut l: bs.poll.Loop, name: str, on: bool, mut news: b
 
 /// `wm` also uses the connection to Hyprland: it is cut when neither of the two uses it.
 priv fn Hub.rest_hypr(mut h: Hub, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
-    if !h.on.contains("hypr") && !h.on.contains("wm") { h.hypr.stop(mut l) }
+    if !h.on.contains("hypr") && !h.on.contains("hypr.windows") && !h.on.contains("wm") { h.hypr.stop(mut l) }
+}
+/// And the list of windows, by `windows` and sometimes by `wm`.
+priv fn Hub.rest_windows(h: Hub) needs { bs.native.Sys } {
+    if !h.on.contains("windows") && !h.wm.uses_windows() { bs.native.Sys.windows_close() }
 }
 
 /// Handles a descriptor. Returns `false` if it is not from any service.
@@ -62,7 +72,10 @@ pub fn Hub.ready(mut h: Hub, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: bs.
         .Wm => h.wm.ready(mut l, mut news),
         .System => h.system.ready(mut l, w.fd, mut news),
         .Brightness => h.brightness.ready(mut l, w.fd, mut news),
-        .Audio => h.audio.ready(mut l, w.fd, mut news),
+        .Audio => {
+            h.audio.ready(mut l, w.fd, mut news)
+            h.audio.peaks(mut news)
+        },
         .Apps => h.apps.ready(mut l, w, mut news),
         .SystemBus | .SessionBus => h.desk.ready(mut l, w.owner, mut news),
         .Links => h.desk.links(mut news),
@@ -79,7 +92,12 @@ pub fn Hub.event(mut h: Hub, mut l: bs.poll.Loop, ev: bs.native.Event, mut news:
         bs.native.EV_CLIPBOARD => h.clipboard.changed(mut l, ev.a != 0, mut news),
         bs.native.EV_CLIPBOARD_SEND => h.clipboard.send(mut l, ev.a),
         bs.native.EV_CLIPBOARD_LOST => h.clipboard.lost(mut l),
-        bs.native.EV_WINDOWS => bs.toplevels.changed(mut news),
+        bs.native.EV_WINDOWS => {
+            // What was read to know the active one is also what lets the next notice arrive.
+            if h.on.contains("windows") { bs.toplevels.changed(mut news) }
+            h.wm.wayland_changed(mut news)
+        },
+        bs.native.EV_SPACES => h.wm.wayland_changed(mut news),
         _ => {},
     }
 }
@@ -90,18 +108,18 @@ pub fn Hub.call(mut h: Hub, mut l: bs.poll.Loop, service: str, method: str, args
         // hypr.dispatch("workspace 3"), and hypr.query("j/clients", f(text)).
         "hypr" => if method == "dispatch" { h.hypr.ask(mut l, "/dispatch ${bs.convert.text_at(args, 0)}", bs.hypr.NOBODY) } else { h.hypr.ask(mut l, bs.convert.text_at(args, 0), bs.convert.num_at(args, 1).to_u32()) },
         "wm" => if args.len() > 0 {
-            let order = h.wm.focus(mut l, args[0])
-            if order.len() > 0 { h.hypr.ask(mut l, order, bs.hypr.NOBODY) }
+            let order = if method == "command" { h.wm.command(mut l, bs.convert.text_at(args, 0)) } else { h.wm.focus(mut l, args[0]) }
+            if order.len() > 0 { if method == "command" { h.hypr.ask(mut l, "/dispatch $order", bs.hypr.NOBODY) } else { h.hypr.go(mut l, order) } }
         },
         "brightness" => h.brightness.write(mut l, bs.convert.num_at(args, 0).to_f64(), mut news),
         "audio" => h.audio.call(mut l, method, args, mut news),
-        "apps" => if method == "launch" { h.apps.launch(mut l, bs.convert.text_at(args, 0), mut news) },
+        "apps" => if method == "launch" { h.apps.launch(mut l, bs.convert.text_at(args, 0), bs.convert.text_at(args, 1), mut news) },
         "clipboard" => match method {
             "copy" => h.clipboard.offer(bs.convert.text_at(args, 0), mut news),
             "read" => h.clipboard.read(mut l, bs.convert.num_at(args, 0).to_u32(), mut news),
             _ => {},
         },
-        "windows" => bs.native.Sys.windows_ask(bs.convert.num_at(args, 0).to_u32(), if method == "close" { 1 } else { 0 }),
+        "windows" => bs.toplevels.call(method, args),
         "system" => if method == "top_memory" { h.system.top_memory(mut l, bs.convert.num_at(args, 0).to_u32()) },
         _ => h.desk.call(mut l, service, method, args, mut news),
     }
@@ -110,6 +128,7 @@ pub fn Hub.call(mut h: Hub, mut l: bs.poll.Loop, service: str, method: str, args
 /// What is already known about the services that are on, for a config that was just reloaded.
 pub fn Hub.snapshot(mut h: Hub, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     if h.on.contains("hypr") { h.hypr.snapshot(mut news) }
+    if h.on.contains("hypr.windows") { h.hypr.show_windows(mut news) }
     if h.on.contains("wm") { h.wm.publish(mut news) }
     h.clipboard.orphan()
     h.system.snapshot(mut news)
@@ -121,6 +140,12 @@ pub fn Hub.snapshot(mut h: Hub, mut news: bs.value.News) needs { bs.native.Sys, 
     h.desk.snapshot(mut news)
     if h.on.contains("network.traffic") { h.traffic.publish(mut news) }
     if h.on.contains("minute") || h.on.contains("second") { h.clock.publish(mut news) }
+}
+
+/// Another config is starting: what the previous one declared does not count.
+pub fn Hub.renew(mut h: Hub) needs { bs.native.Sys } {
+    h.desk.renew()
+    h.audio.renew()
 }
 
 /// When `tick` has to be called even if nothing arrives: a request that expires or a reconnection.

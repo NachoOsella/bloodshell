@@ -56,7 +56,7 @@ changes are listed in `vendor/lua/README.md`. The original package can be used a
 
 On reload, a clean Lua VM is created. Passing the old state over would mean guessing which values still make sense
 with the new code. What the services publish is kept, and the windows that still exist reuse their surface, so they do
-not flicker.
+not flicker. What has to survive is asked for by name: `keep` across a reload, and `persist` also on disk.
 
 ## Sound is read with libpipewire and changed with `wpctl`
 

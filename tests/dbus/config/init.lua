@@ -3,6 +3,7 @@ local names = { "battery", "power", "media", "notifications", "bluetooth", "netw
 local services = {}
 for _, n in ipairs(names) do services[n] = _G[n]; services[n].keep() end
 network.keep("traffic")
+notifications.support { "inline-reply", "action-icons" }
 
 local function dump(v)
   if type(v) == "table" then
@@ -29,6 +30,9 @@ for _, n in ipairs { "error", "added", "closed", "updated" } do
 end
 
 ipc.on("t", "get", function(service, field) return dump(services[service][field]) end)
+local answer = nil
+ipc.on("t", "metadata", function(id) media.metadata(id, function(all) answer = all end) end)
+ipc.on("t", "answer", function() return dump(answer) end)
 ipc.on("t", "events", function() local e = events; events = {}; return dump(e) end)
 -- Arguments arrive as text: "#12" is a number and "?true" a boolean.
 ipc.on("t", "call", function(service, method, ...)

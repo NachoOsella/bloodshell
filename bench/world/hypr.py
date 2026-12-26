@@ -81,7 +81,8 @@ def answer(q):
     if word == "activeworkspace":
         return json.dumps(next(w for w in workspaces() if w["id"] == active))
     if word == "status":
-        return json.dumps({"configProvider": "lua"})
+        # The versions without a config in Lua do not know the question.
+        return "unknown request" if os.environ.get("HYPR_CLASSIC") else json.dumps({"configProvider": "lua"})
     log.write(q + "\n")
     return "ok"
 

@@ -22,6 +22,8 @@
 #include "gen/viewporter.h"
 #include "gen/ext-background-effect-v1.h"
 #include "gen/wlr-layer-shell-unstable-v1.h"
+#include "gen/keyboard-shortcuts-inhibit-unstable-v1.h"
+#include "gen/xdg-decoration-unstable-v1.h"
 #include "gen/xdg-output-unstable-v1.h"
 #include "gen/xdg-shell.h"
 #include "wl.h"
@@ -29,7 +31,7 @@
 enum {
     EV_OUTPUT = 1,     // id, a=width, b=height (logical), c=whole scale, text=name
     EV_OUTPUT_GONE,    // id
-    EV_CONFIGURE,      // id=surface, a=width, b=height (logical)
+    EV_CONFIGURE,      // id=surface, a=width, b=height (logical), c=state of a normal window
     EV_CLOSED,         // id=surface
     EV_SCALE,          // id=surface, a=scale*120
     EV_FRAME,          // id=surface, a=milliseconds
@@ -72,12 +74,23 @@ static Slot *push(uint32_t kind, uint32_t id) {
 #define MAX_SURFACES 64
 #define MAX_BUFFERS 192
 
-typedef struct { struct wl_output *out; struct zxdg_output_v1 *logical; int32_t lw, lh; uint32_t name; int32_t w, h, scale, transform; char label[64]; } Output;
+typedef struct {
+    struct wl_output *out;
+    struct zxdg_output_v1 *logical;
+    int32_t x, y, lw, lh;  // logical
+    uint32_t name;
+    int32_t w, h, scale, transform, refresh;
+    char label[64], make[64], model[64], desc[128];
+} Output;
 typedef struct {
     struct wl_surface *surf;
     struct zwlr_layer_surface_v1 *layer;
     struct xdg_surface *xdg;
     struct xdg_popup *popup;
+    struct xdg_toplevel *top;
+    struct zxdg_toplevel_decoration_v1 *border;
+    struct zwp_keyboard_shortcuts_inhibitor_v1 *shortcuts;
+    int32_t state;  // of a normal window: 1 focused, 2 maximized, 4 full screen
     struct wp_viewport *viewport;
     struct wp_fractional_scale_v1 *frac;
     struct wl_callback *frame;
@@ -97,6 +110,8 @@ static struct wl_pointer *pointer;
 static struct wl_keyboard *keyboard;
 static struct zwlr_layer_shell_v1 *layer_shell;
 static struct xdg_wm_base *wm_base;
+static struct zxdg_decoration_manager_v1 *border_mgr;
+static struct zwp_keyboard_shortcuts_inhibit_manager_v1 *shortcuts_mgr;
 static struct zxdg_output_manager_v1 *output_mgr;
 static struct wp_viewporter *viewporter;
 static struct wp_fractional_scale_manager_v1 *frac_mgr;
@@ -127,9 +142,15 @@ static uint32_t surface_id(struct wl_surface *s) {
 
 // --- monitors ---
 static void out_geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph,
-                         int32_t sp, const char *mk, const char *md, int32_t t) { ((Output *)d)->transform = t; }
+                         int32_t sp, const char *mk, const char *md, int32_t t) {
+    Output *out = d;
+    out->transform = t;
+    if (!out->logical) { out->x = x; out->y = y; }
+    strncpy(out->make, mk, sizeof out->make - 1);
+    strncpy(out->model, md, sizeof out->model - 1);
+}
 static void out_mode(void *d, struct wl_output *o, uint32_t flags, int32_t w, int32_t h, int32_t r) {
-    if (flags & WL_OUTPUT_MODE_CURRENT) { ((Output *)d)->w = w; ((Output *)d)->h = h; }
+    if (flags & WL_OUTPUT_MODE_CURRENT) { ((Output *)d)->w = w; ((Output *)d)->h = h; ((Output *)d)->refresh = r; }
 }
 static void out_done(void *d, struct wl_output *wo) {
     Output *o = d;
@@ -140,10 +161,10 @@ static void out_done(void *d, struct wl_output *wo) {
 }
 static void out_scale(void *d, struct wl_output *o, int32_t f) { ((Output *)d)->scale = f; }
 static void out_name(void *d, struct wl_output *o, const char *n) { strncpy(((Output *)d)->label, n, 63); }
-static void out_desc(void *d, struct wl_output *o, const char *n) {}
+static void out_desc(void *d, struct wl_output *o, const char *n) { strncpy(((Output *)d)->desc, n, sizeof(((Output *)d)->desc) - 1); }
 static const struct wl_output_listener output_listener = {out_geometry, out_mode, out_done, out_scale, out_name, out_desc};
 
-static void logical_position(void *d, struct zxdg_output_v1 *o, int32_t x, int32_t y) {}
+static void logical_position(void *d, struct zxdg_output_v1 *o, int32_t x, int32_t y) { ((Output *)d)->x = x; ((Output *)d)->y = y; }
 static void logical_size(void *d, struct zxdg_output_v1 *o, int32_t w, int32_t h) { ((Output *)d)->lw = w; ((Output *)d)->lh = h; }
 static void logical_done(void *d, struct zxdg_output_v1 *o) {}
 static void logical_name(void *d, struct zxdg_output_v1 *o, const char *n) {}
@@ -153,6 +174,24 @@ static void watch_logical(Output *o) {
     if (!output_mgr || !o->out || o->logical) return;
     o->logical = zxdg_output_manager_v1_get_xdg_output(output_mgr, o->out);
     zxdg_output_v1_add_listener(o->logical, &logical_listener, o);
+}
+
+// Position, hertz times 1000 and size in pixels, as it is mounted. Without that output it writes nothing.
+void bs_output_info(uint32_t id, int32_t *out, size_t n) {
+    if (id >= MAX_OUTPUTS || !outputs[id].out || n < 5) return;
+    Output *o = &outputs[id];
+    int turned = o->transform & 1;
+    out[0] = o->x; out[1] = o->y; out[2] = o->refresh;
+    out[3] = turned ? o->h : o->w; out[4] = turned ? o->w : o->h;
+}
+// `which`: 0 maker, 1 model, 2 description. Length of the text.
+int32_t bs_output_text(uint32_t id, int32_t which, uint8_t *out, size_t cap) {
+    if (id >= MAX_OUTPUTS || !outputs[id].out) return 0;
+    const char *t = which == 0 ? outputs[id].make : which == 1 ? outputs[id].model : outputs[id].desc;
+    size_t n = strlen(t);
+    if (n > cap) n = cap;
+    memcpy(out, t, n);
+    return (int32_t)n;
 }
 
 // --- click outside the menus, without Hyprland's grab ---
@@ -359,6 +398,8 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (IS(wl_shm)) shm = BIND(wl_shm, 1);
     else if (IS(zwlr_layer_shell_v1)) layer_shell = BIND(zwlr_layer_shell_v1, 4);
     else if (IS(xdg_wm_base)) { wm_base = BIND(xdg_wm_base, 3); xdg_wm_base_add_listener(wm_base, &wm_listener, NULL); }
+    else if (IS(zwp_keyboard_shortcuts_inhibit_manager_v1)) shortcuts_mgr = BIND(zwp_keyboard_shortcuts_inhibit_manager_v1, 1);
+    else if (IS(zxdg_decoration_manager_v1)) border_mgr = BIND(zxdg_decoration_manager_v1, 1);
     else if (IS(zxdg_output_manager_v1) && v >= 3) { output_mgr = BIND(zxdg_output_manager_v1, 3); for (int i = 1; i < MAX_OUTPUTS; i++) watch_logical(&outputs[i]); }
     else if (IS(wp_viewporter)) viewporter = BIND(wp_viewporter, 1);
     else if (IS(wp_fractional_scale_manager_v1)) frac_mgr = BIND(wp_fractional_scale_manager_v1, 1);
@@ -382,7 +423,9 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else {
         bs_capture_global(r, name, iface, v);
         bs_clipboard_global(r, name, iface, v);
+        bs_session_global(r, name, iface, v);
         bs_windows_global(r, name, iface, v);
+        bs_spaces_global(r, name, iface, v);
     }
 }
 static void reg_remove(void *d, struct wl_registry *r, uint32_t name) {
@@ -487,7 +530,7 @@ typedef struct {
     int32_t output, layer, anchor, exclusive, w, h;
     int32_t top, right, bottom, left;
     int32_t keyboard;     // 0 none, 1 exclusive, 2 on demand
-    int32_t passthrough;  // 1: clicks pass through
+    int32_t passthrough;  // 1: clicks pass through; 2: Blood says where with bs_surf_input
 } LayerSpec;
 
 static void layer_state(Surface *s, const LayerSpec *o) {
@@ -496,9 +539,11 @@ static void layer_state(Surface *s, const LayerSpec *o) {
     zwlr_layer_surface_v1_set_exclusive_zone(s->layer, o->exclusive);
     zwlr_layer_surface_v1_set_margin(s->layer, o->top, o->right, o->bottom, o->left);
     zwlr_layer_surface_v1_set_keyboard_interactivity(s->layer, (uint32_t)o->keyboard);
-    struct wl_region *r = o->passthrough ? wl_compositor_create_region(compositor) : NULL;
-    wl_surface_set_input_region(s->surf, r);
-    if (r) wl_region_destroy(r);
+    if (o->passthrough != 2) {
+        struct wl_region *r = o->passthrough ? wl_compositor_create_region(compositor) : NULL;
+        wl_surface_set_input_region(s->surf, r);
+        if (r) wl_region_destroy(r);
+    }
     wl_surface_commit(s->surf);
 }
 uint32_t bs_surf_layer(const LayerSpec *o, const uint8_t *ns, size_t ns_len) {
@@ -525,7 +570,7 @@ static void xdg_configure(void *d, struct xdg_surface *x, uint32_t serial) {
     xdg_surface_ack_configure(x, serial);
     Surface *s = &surfaces[(uintptr_t)d];
     Slot *e = push(EV_CONFIGURE, (uint32_t)(uintptr_t)d);
-    e->ev.a = s->pw; e->ev.b = s->ph;
+    e->ev.a = s->pw; e->ev.b = s->ph; e->ev.c = s->state;
 }
 static const struct xdg_surface_listener xdg_listener = {xdg_configure};
 static void popup_configure(void *d, struct xdg_popup *p, int32_t x, int32_t y, int32_t w, int32_t h) {
@@ -535,32 +580,32 @@ static void popup_done(void *d, struct xdg_popup *p) { push(EV_CLOSED, (uint32_t
 static void popup_moved(void *d, struct xdg_popup *p, uint32_t token) {}
 static const struct xdg_popup_listener popup_listener = {popup_configure, popup_done, popup_moved};
 
-typedef struct { int32_t ax, ay, aw, ah, w, h, dx, dy, grab; } PopupSpec;
+typedef struct { int32_t ax, ay, aw, ah, w, h, dx, dy, grab, anchor, gravity, adjust; } PopupSpec;
 
 static struct xdg_positioner *positioner(const PopupSpec *p) {
     struct xdg_positioner *q = xdg_wm_base_create_positioner(wm_base);
     xdg_positioner_set_size(q, p->w, p->h);
     xdg_positioner_set_anchor_rect(q, p->ax, p->ay, p->aw > 0 ? p->aw : 1, p->ah > 0 ? p->ah : 1);
-    xdg_positioner_set_anchor(q, XDG_POSITIONER_ANCHOR_BOTTOM);
-    xdg_positioner_set_gravity(q, XDG_POSITIONER_GRAVITY_BOTTOM);
+    xdg_positioner_set_anchor(q, (uint32_t)p->anchor);
+    xdg_positioner_set_gravity(q, (uint32_t)p->gravity);
     xdg_positioner_set_offset(q, p->dx, p->dy);
-    xdg_positioner_set_constraint_adjustment(q, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
-                                                XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y);
+    xdg_positioner_set_constraint_adjustment(q, (uint32_t)p->adjust);
     return q;
 }
-// Popup hanging from a layer surface. The anchor is in the parent's logical coordinates.
+// Popup hanging from a layer surface or from another popup. The anchor is in the parent's logical coordinates.
 uint32_t bs_surf_popup(uint32_t parent, const PopupSpec *p) {
-    if (!wm_base || !surfaces[parent].layer) return 0;
+    Surface *up = &surfaces[parent];
+    if (!wm_base || !(up->layer || up->xdg)) return 0;
     uint32_t id = surface_new();
     if (!id) return 0;
     Surface *s = &surfaces[id];
     s->xdg = xdg_wm_base_get_xdg_surface(wm_base, s->surf);
     xdg_surface_add_listener(s->xdg, &xdg_listener, (void *)(uintptr_t)id);
     struct xdg_positioner *q = positioner(p);
-    s->popup = xdg_surface_get_popup(s->xdg, NULL, q);
+    s->popup = xdg_surface_get_popup(s->xdg, up->xdg, q);
     xdg_positioner_destroy(q);
     xdg_popup_add_listener(s->popup, &popup_listener, (void *)(uintptr_t)id);
-    zwlr_layer_surface_v1_get_popup(surfaces[parent].layer, s->popup);
+    if (up->layer) zwlr_layer_surface_v1_get_popup(up->layer, s->popup);
     if (p->grab && seat && input_serial) xdg_popup_grab(s->popup, seat, input_serial);
     wl_surface_commit(s->surf);
     return id;
@@ -572,6 +617,56 @@ int bs_surf_popup_move(uint32_t id, const PopupSpec *p) {
     xdg_popup_reposition(surfaces[id].popup, q, 0);
     xdg_positioner_destroy(q);
     return 1;
+}
+
+// --- normal windows ---
+static void top_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *states) {
+    Surface *s = &surfaces[(uintptr_t)d];
+    s->pw = w; s->ph = h; s->state = 0;
+    uint32_t *v;
+    wl_array_for_each(v, states)
+        s->state |= *v == XDG_TOPLEVEL_STATE_ACTIVATED ? 1 : *v == XDG_TOPLEVEL_STATE_MAXIMIZED ? 2 : *v == XDG_TOPLEVEL_STATE_FULLSCREEN ? 4 : 0;
+}
+static void top_close(void *d, struct xdg_toplevel *t) { push(EV_CLOSED, (uint32_t)(uintptr_t)d); }
+static const struct xdg_toplevel_listener top_listener = {.configure = top_configure, .close = top_close};
+// Minimum and maximum size, 0 if there is none. It is not seen until bs_surf_commit: before that go its texts.
+uint32_t bs_surf_app(const int32_t *limits, size_t n) {
+    uint32_t id = wm_base && n >= 4 ? surface_new() : 0;
+    if (!id) return 0;
+    Surface *s = &surfaces[id];
+    s->xdg = xdg_wm_base_get_xdg_surface(wm_base, s->surf);
+    xdg_surface_add_listener(s->xdg, &xdg_listener, (void *)(uintptr_t)id);
+    s->top = xdg_surface_get_toplevel(s->xdg);
+    xdg_toplevel_add_listener(s->top, &top_listener, (void *)(uintptr_t)id);
+    xdg_toplevel_set_min_size(s->top, limits[0], limits[1]);
+    xdg_toplevel_set_max_size(s->top, limits[2], limits[3]);
+    if (border_mgr) {
+        s->border = zxdg_decoration_manager_v1_get_toplevel_decoration(border_mgr, s->top);
+        zxdg_toplevel_decoration_v1_set_mode(s->border, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    }
+    return id;
+}
+// `which`: 0 title, 1 the program it says it is.
+void bs_surf_app_text(uint32_t id, int32_t which, const uint8_t *text, size_t n) {
+    char t[512];
+    if (!surfaces[id].top) return;
+    if (n > sizeof t - 1) n = sizeof t - 1;
+    memcpy(t, text, n); t[n] = 0;
+    if (which == 0) xdg_toplevel_set_title(surfaces[id].top, t); else xdg_toplevel_set_app_id(surfaces[id].top, t);
+}
+// `what`: 0 maximized, 1 full screen, 2 minimize, 3 move with the pointer, 4 resize from the edge `arg` (as
+// xdg_toplevel numbers them), 5 it belongs to the window `arg`.
+void bs_surf_app_ask(uint32_t id, int32_t what, int32_t arg) {
+    struct xdg_toplevel *t = surfaces[id].top;
+    if (!t) return;
+    switch (what) {
+        case 0: if (arg) xdg_toplevel_set_maximized(t); else xdg_toplevel_unset_maximized(t); break;
+        case 1: if (arg) xdg_toplevel_set_fullscreen(t, NULL); else xdg_toplevel_unset_fullscreen(t); break;
+        case 2: xdg_toplevel_set_minimized(t); break;
+        case 3: if (seat) xdg_toplevel_move(t, seat, input_serial); break;
+        case 4: if (seat) xdg_toplevel_resize(t, seat, input_serial, (uint32_t)arg); break;
+        case 5: if (arg > 0 && arg < MAX_SURFACES) xdg_toplevel_set_parent(t, surfaces[arg].top); break;
+    }
 }
 
 // --- session lock ---
@@ -618,7 +713,10 @@ void bs_surf_free(uint32_t id) {
     if (s->frac) wp_fractional_scale_v1_destroy(s->frac);
     if (s->viewport) wp_viewport_destroy(s->viewport);
     if (s->effect) ext_background_effect_surface_v1_destroy(s->effect);
+    if (s->shortcuts) zwp_keyboard_shortcuts_inhibitor_v1_destroy(s->shortcuts);
     if (s->popup) xdg_popup_destroy(s->popup);
+    if (s->border) zxdg_toplevel_decoration_v1_destroy(s->border);
+    if (s->top) xdg_toplevel_destroy(s->top);
     if (s->xdg) xdg_surface_destroy(s->xdg);
     if (s->layer) zwlr_layer_surface_v1_destroy(s->layer);
     if (s->lock) ext_session_lock_surface_v1_destroy(s->lock);
@@ -652,15 +750,34 @@ void bs_surf_opaque(uint32_t id, int32_t w, int32_t h) {
     wl_surface_set_opaque_region(surfaces[id].surf, r);
     wl_region_destroy(r);
 }
+static struct wl_region *region(const int32_t *boxes, uint64_t n) {
+    struct wl_region *r = wl_compositor_create_region(compositor);
+    for (uint64_t i = 0; i + 3 < n; i += 4) if (boxes[i + 2] > 0 && boxes[i + 3] > 0) wl_region_add(r, boxes[i], boxes[i + 1], boxes[i + 2], boxes[i + 3]);
+    return r;
+}
 // Blurs what is behind these boxes (x, y, width, height), in logical coordinates. It is seen from the next
 // commit. Without the protocol it does nothing.
 void bs_surf_blur(uint32_t id, const int32_t *boxes, uint64_t n) {
     Surface *s = &surfaces[id];
     if (!s->surf || !effect_mgr) return;
     if (!s->effect) s->effect = ext_background_effect_manager_v1_get_background_effect(effect_mgr, s->surf);
-    struct wl_region *r = wl_compositor_create_region(compositor);
-    for (uint64_t i = 0; i + 3 < n; i += 4) if (boxes[i + 2] > 0 && boxes[i + 3] > 0) wl_region_add(r, boxes[i], boxes[i + 1], boxes[i + 2], boxes[i + 3]);
+    struct wl_region *r = region(boxes, n);
     ext_background_effect_surface_v1_set_blur_region(s->effect, r);
+    wl_region_destroy(r);
+}
+// While this surface has the keyboard, the compositor's own shortcuts reach it like any other key.
+void bs_surf_shortcuts(uint32_t id, int32_t on) {
+    Surface *s = &surfaces[id];
+    if (!s->surf || !shortcuts_mgr || !seat || on == (s->shortcuts != NULL)) return;
+    if (on) { s->shortcuts = zwp_keyboard_shortcuts_inhibit_manager_v1_inhibit_shortcuts(shortcuts_mgr, s->surf, seat); return; }
+    zwp_keyboard_shortcuts_inhibitor_v1_destroy(s->shortcuts);
+    s->shortcuts = NULL;
+}
+// Only these boxes take clicks, from the next commit on.
+void bs_surf_input(uint32_t id, const int32_t *boxes, uint64_t n) {
+    if (!surfaces[id].surf) return;
+    struct wl_region *r = region(boxes, n);
+    wl_surface_set_input_region(surfaces[id].surf, r);
     wl_region_destroy(r);
 }
 void bs_surf_commit(uint32_t id, uint32_t buf) {

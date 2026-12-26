@@ -10,4 +10,10 @@ window { name = "bar", anchor = { "top" }, width = 400, height = 20, view = func
 ipc.on("t", "names", names)
 ipc.on("t", "focus", function(app) windows.focus(id(app)) end)
 ipc.on("t", "close", function(app) windows.close(id(app)) end)
+ipc.on("t", "fullscreen", function(app, on) windows.set_fullscreen(id(app), on == "true") end)
+ipc.on("t", "maximize", function(app, on) windows.set_maximized(id(app), on == "true") end)
+ipc.on("t", "minimize", function(app, on) windows.set_minimized(id(app), on == "true") end)
+ipc.on("t", "states", function(app)
+  for _, w in ipairs(windows.list) do if w.app == app then return ("%s %s %s %s"):format(w.maximized, w.minimized, w.fullscreen, w.parent) end end
+end)
 ipc.on("t", "show", function(on) s.shown = on == "true" end)

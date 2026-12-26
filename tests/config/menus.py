@@ -30,7 +30,7 @@ def cap():
     check("region", lambda: f"{W} {H} 300 300 400 300" in cmds()); check("closes", lambda: not opens("screenshot"))
     ipc("shell", "toggleScreenshotMenu"); check("opens", lambda: opens("screenshot"), 3); time.sleep(.3); key("w"); do("move 200 500"); time.sleep(.2); shot("window"); do("click"); check("window", lambda: cmds().count("--frozen") == 2)
     ipc("shell", "toggleScreenshotMenu"); check("opens", lambda: opens("screenshot"), 3); time.sleep(.15); key("Escape"); check("Escape", lambda: not opens("screenshot"))
-    ipc("shell", "toggleRecording"); check("record opens", lambda: "Record" in texts("screenshot"), 3); key("s"); shot("rec"); key("Return"); check("records", lambda: "screen-record.sh 1 0 monitor HEADLESS-1" in cmds()); check("indicator", lambda: "0:01" in texts("bar"), 3); ipc("shell", "toggleRecording"); check("stops", lambda: "0:0" not in " ".join(texts("bar")), 3)
+    ipc("shell", "toggleRecording"); check("record opens", lambda: "Record" in texts("screenshot"), 3); key("s"); shot("rec"); key("Return"); check("records", lambda: "screen-record.sh 1 0 monitor HEADLESS-1" in cmds()); check("indicator", lambda: {"󰻃", "0:01"} <= set(texts("bar")), 3); ipc("shell", "toggleRecording"); check("stops", lambda: "󰻃" not in " ".join(texts("bar")), 3)
 def night():
     ipc("session", "toggleNightLight"); check("night light", lambda: "hyprsunset -t 4500" in cmds()); ipc("session", "toggleNightLight"); ipc("session", "toggleIdleInhibit"); check("keep awake", lambda: "󰅶" in " ".join(texts("bar")))
 step(bright)

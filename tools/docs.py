@@ -39,7 +39,7 @@ def listed(text):
 
 
 # ---------------------------------------------------------------- nodes and widgets
-body = convert[convert.index("priv fn set("):convert.index("pub fn num_at")]
+body = convert[convert.index("priv fn set("):convert.index("pub fn hex")]
 props = {n for names in re.findall(r'^        ((?:"\w+"(?: \| )?)+) =>', body, re.M) for n in re.findall(r"\w+", names)} - {"t", "id"}
 widgets = sections("widgets")
 common = listed(read("docs/api/nodes.md"))
@@ -61,8 +61,14 @@ specs = set(re.findall(r'\b(?:field\w*|size)\([\w.\[\]]*spec, "(\w+)"', app)) - 
 stack = lua[lua.index("function toast_stack"):lua.index("local PLAIN")]
 declared = lua[lua.index("local function sync_windows"):lua.index("-- turns")]
 specs |= set(re.findall(r"\bspec\.(\w+)", stack + declared)) - {"index", "kind"} | {"anchor"}
-compare("windows.md", listed(read("docs/api/windows.md")), specs)
-compare("windows.md", set(sections("windows")) - {"Properties of all of them"}, {"window", "popup", "overlay", "toast_stack"})
+screen = read("engine/app/app.blood")
+screen = set(re.findall(r'\("(\w+)", ', screen[screen.index("pub fn monitors("):screen.index("pub fn App.output_id")]))
+compare("windows.md, monitors", listed(sections("windows")["monitors"]), screen)
+given = sections("windows")["app_window"].split("What it returns")[1]
+now = re.search(r"local now = state \{(.*?)\}", lua)[1]
+compare("windows.md, app_window", listed(given), set(re.findall(r"(\w+) =", now)) | set(re.findall(r"^function app_methods:(\w+)", lua, re.M)))
+compare("windows.md", listed(read("docs/api/windows.md").replace(sections("windows")["monitors"], "").replace(given, "")), specs)
+compare("windows.md", set(sections("windows")) - {"Properties of all of them"}, {"window", "popup", "overlay", "app_window", "toast_stack", "monitors"})
 
 # ---------------------------------------------------------------- services
 def table(text):
@@ -105,11 +111,12 @@ for path in (root / "engine/svc").glob("*.blood"):
 real["audio"] |= {"sink", "source"}
 real["hypr"] |= {"submap"}
 real["polkit"] |= {"request"}
+real["greetd"] = {"available"} | set(re.findall(r"(\w+) =", re.search(r"local now = state \{ (stage = .*?) \}", lua)[1])) | set(re.findall(r"^  function greetd\.(\w+)", lua, re.M))
 found = {}
-for page in ("system", "sound", "network", "programs", "compositor", "permissions", "lock"):
+for page in ("system", "sound", "network", "programs", "compositor", "permissions", "lock", "greeter"):
     for name, text in sections(page).items():
         # The single-service pages also have text sections.
-        if page not in ("permissions", "lock") or name in real:
+        if page not in ("permissions", "lock", "greeter") or name in real:
             found[name] = text
 compare("services", set(found), set(real))
 for name in set(found) & set(real):
@@ -120,7 +127,7 @@ for name in set(found) & set(real):
     problems.extend(f"{name}: the field `{n}` is missing" for n in sorted(inner.get(name, set()) - words))
 
 # ---------------------------------------------------------------- standalone functions
-functions = set(re.findall(r"^function ([a-z]\w*(?:\.\w+)?)\(", lua, re.M)) | {"json.decode"}
+functions = set(re.findall(r"^function ([a-z]\w*(?:\.\w+)?)\(", lua, re.M)) | {"json.decode", "json.encode"}
 functions -= {n for n in functions if n.split(".")[0] in {"methods_of"}} | {"same"} | set(widgets) | set(sections("windows"))
 documented = listed(read("docs/api/state.md")) | listed(read("docs/api/basics.md"))
 compare("state.md and basics.md", documented, functions | {"component", "env.HOME"})

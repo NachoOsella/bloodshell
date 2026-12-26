@@ -1,0 +1,96 @@
+/// The colors that stand out in an image, by cutting the space of colors in halves.
+namespace bs.palette
+
+/// Its side, once shrunk: enough to know its colors.
+priv const SIDE: i32 = 96
+
+@derive(Copy)
+priv struct Dot { r: u8, g: u8, b: u8 }
+
+/// Up to `n` colors, the most common first. Empty if the image cannot be read.
+pub fn of(path: str, n: u64) -> Vec<u32> needs { std.sys.Fs } {
+    let .Some(img) = bs.pictures.Pictures.new().small(path, SIDE) else { return [] }
+    let dots: Vec<Dot> = []
+    for i in 0..img.pixels.len() / 4 {
+        if img.pixels[i * 4 + 3] >= 128 { dots.push(Dot { r: img.pixels[i * 4], g: img.pixels[i * 4 + 1], b: img.pixels[i * 4 + 2] }) }
+    }
+    cut(move dots, n)
+}
+
+/// The widest channel of a group, and how wide it is.
+priv fn widest(box: [Dot]) -> (u32, u32) {
+    let low: [u32; 3] = [255, 255, 255]
+    let high: [u32; 3] = [0, 0, 0]
+    for d in box {
+        let v: [u32; 3] = [d.r.to_u32(), d.g.to_u32(), d.b.to_u32()]
+        for k in 0u64..3 {
+            low[k] = std.num.min(low[k], v[k])
+            high[k] = std.num.max(high[k], v[k])
+        }
+    }
+    let at: u32 = 0
+    let most: u32 = 0
+    for k in 0u64..3 {
+        if high[k] >= low[k] && high[k] - low[k] > most {
+            most = high[k] - low[k]
+            at = k.to_u32()
+        }
+    }
+    (at, most)
+}
+priv fn channel(d: Dot, k: u32) -> u8 { match k { 0 => d.r, 1 => d.g, _ => d.b } }
+
+priv fn cut(move dots: Vec<Dot>, n: u64) -> Vec<u32> {
+    if dots.len() == 0 { return [] }
+    let boxes: Vec<Vec<Dot>> = [dots]
+    while boxes.len() < n {
+        // The one with the most to separate: many points, and far apart.
+        let best: Option<(u64, u32)> = .None
+        let most: u64 = 0
+        for i in 0..boxes.len() {
+            let (k, wide) = widest(boxes[i])
+            let score = wide.to_u64() * wide.to_u64() * boxes[i].len()
+            if wide > 8 && score > most {
+                most = score
+                best = .Some((i, k))
+            }
+        }
+        let .Some((i, k)) = best else { break }
+        let all = boxes[i].clone()
+        all.sort_by { a, b => channel(a, k).cmp(channel(b, k)) }
+        // It is cut at the largest gap near the middle, so a color is not split in two.
+        let at = all.len() / 2
+        let gap: i32 = -1
+        for j in all.len() / 4 + 1..std.num.max(all.len() * 3 / 4, all.len() / 4 + 2) {
+            if j >= all.len() { break }
+            let d = channel(all[j], k).to_i32() - channel(all[j - 1], k).to_i32()
+            if d > gap {
+                gap = d
+                at = j
+            }
+        }
+        boxes[i] = all.view_of()[0..at].to_vec()
+        boxes.push(all.view_of()[at..all.len()].to_vec())
+    }
+    boxes.sort_by { a, b => b.len().cmp(a.len()) }
+    let out: Vec<u32> = []
+    for box in boxes {
+        let sum: [u64; 3] = [0, 0, 0]
+        for d in box {
+            sum[0] += d.r.to_u64()
+            sum[1] += d.g.to_u64()
+            sum[2] += d.b.to_u64()
+        }
+        let m = std.num.max(box.len(), 1)
+        out.push(((sum[0] / m) << 16 | (sum[1] / m) << 8 | sum[2] / m).to_u32())
+    }
+    out
+}
+
+test "the colors of an image come out by how much there is of each" {
+    let dots: Vec<Dot> = []
+    for _i in 0..60 { dots.push(Dot { r: 200, g: 0, b: 0 }) }
+    for _i in 0..30 { dots.push(Dot { r: 0, g: 0, b: 200 }) }
+    assert cut(move dots, 4) == [0xc80000, 0x0000c8]
+    assert cut([], 4).len() == 0
+}

@@ -1,0 +1,278 @@
+/// Wi-Fi through NetworkManager, for whoever does not use iwd on its own. It goes ahead only when
+/// NetworkManager is running and manages a Wi-Fi card.
+namespace bs.nm
+
+pub const NAME: str = "org.freedesktop.NetworkManager"
+priv const ROOT: str = "/org/freedesktop/NetworkManager"
+priv const DEVICE: str = "org.freedesktop.NetworkManager.Device"
+priv const WIFI: str = "org.freedesktop.NetworkManager.Device.Wireless"
+priv const POINT: str = "org.freedesktop.NetworkManager.AccessPoint"
+priv const ACTIVE: str = "org.freedesktop.NetworkManager.Connection.Active"
+priv const PROFILE: str = "org.freedesktop.NetworkManager.Settings.Connection"
+priv const SECURITY: str = "802-11-wireless-security"
+
+priv const CONNECTIVITY: [str; 5] = ["unknown", "none", "portal", "limited", "full"]
+
+/// What was asked and has not finished.
+priv enum Doing {
+    Nothing
+    /// Waiting for a reply.
+    Asking
+    /// Changing the password of a saved network: its profile and where to connect afterwards.
+    Renewing { profile: str, point: str, password: str }
+    /// It accepted, and now it is the connection that says how it went. `made`: the profile was created for this.
+    Joining { active: str, made: str }
+}
+
+pub struct Nm {
+    priv store: bs.dbus.Store
+    priv owner: str
+    /// The saved networks: the profile and its name on the air.
+    priv saved: Vec<(str, str)>
+    priv doing: Doing
+    priv scanning: bool
+}
+pub fn Nm.new() -> Nm { Nm { store: bs.dbus.Store.new(), owner: "", saved: [], doing: .Nothing, scanning: false } }
+pub fn Nm.reset(mut x: Nm) { x = Nm.new() }
+pub fn Nm.owner(x: Nm) -> str { x.owner.clone() }
+
+priv fn ask(what: str, arg: str) -> bs.dbus.Ask { bs.dbus.Ask { who: .Network, what: "nm $what", arg: arg.clone() } }
+priv fn at(path: str, iface: str, member: str) -> bs.dbus.To { bs.dbus.To { dest: NAME, path: path.clone(), iface: iface.clone(), member: member.clone() } }
+
+/// Nothing is asked until it is known to be running, so nobody starts it by accident.
+pub fn Nm.up(_x: Nm, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    b.follow(mut l, NAME, true)
+    b.ask_bus(mut l, "GetNameOwner", [bs.dbus.s(NAME)], ask("owner", ""))
+}
+pub fn Nm.down(mut x: Nm, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    b.follow(mut l, NAME, false)
+    x.reset()
+}
+/// It appeared or left.
+pub fn Nm.owned(mut x: Nm, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, owner: str) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    x.reset()
+    x.owner = owner.clone()
+    if owner.len() == 0 { return }
+    b.call(mut l, at("/org/freedesktop", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects"), [], ask("objects", ""), bs.dbus.TIMEOUT)
+}
+
+/// The Wi-Fi card that it manages; the connected one if there are several.
+priv fn Nm.card(x: Nm) -> str {
+    let first = ""
+    for p in x.store.paths(WIFI) {
+        if !x.store.get(p, DEVICE, "Managed").yes() { continue }
+        if x.store.get(p, DEVICE, "State").num() == 100.0 { return p.clone() }
+        if first.len() == 0 { first = p.clone() }
+    }
+    first
+}
+pub fn Nm.leads(x: Nm) -> bool { x.card().len() > 0 }
+pub fn Nm.connectivity(x: Nm) -> str { CONNECTIVITY[std.num.clamp(x.store.get(ROOT, NAME, "Connectivity").num(), 0.0, 4.0).to_u64()].clone() }
+
+priv fn Nm.ssid(x: Nm, point: str) -> str { std.text.from_utf8_lossy(x.store.get(point, POINT, "Ssid").bytes()) }
+priv fn Nm.profile(x: Nm, ssid: str) -> str {
+    for p in x.saved { if p.1 == ssid { return p.0.clone() } }
+    ""
+}
+/// `open`, `psk` or `8021x`, with the same names as iwd.
+priv fn Nm.kind(x: Nm, point: str) -> str {
+    let wpa = x.store.get(point, POINT, "WpaFlags").id()
+    let rsn = x.store.get(point, POINT, "RsnFlags").id()
+    let all = wpa | rsn
+    // WPA-PSK and SAE; then 802.1X in its two strengths; the open one with encryption counts as open.
+    if all & 0x500 != 0 { return "psk" }
+    if all & 0x2200 != 0 { return "8021x" }
+    if all == 0 && x.store.get(point, POINT, "Flags").id() & 1 != 0 { "wep" } else { "open" }
+}
+
+priv fn Nm.read_profiles(x: Nm, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    for p in x.store.paths(PROFILE) { if !x.saved.any({ s => s.0 == p }) { read_profile(mut b, mut l, p) } }
+}
+priv fn read_profile(mut b: bs.dbus.Bus, mut l: bs.poll.Loop, path: str) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    b.call(mut l, at(path, PROFILE, "GetSettings"), [], ask("profile", path), bs.dbus.TIMEOUT)
+}
+
+pub fn Nm.reply(mut x: Nm, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a: bs.dbus.Ask, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    let failed = m.kind == bs.dbus.ERROR
+    match a.what {
+        "nm owner" => if !failed { x.owned(mut b, mut l, m.arg(0).str()) },
+        "nm objects" => if !failed {
+            x.store.load(m.arg(0))
+            x.read_profiles(mut b, mut l)
+        },
+        "nm profile" => {
+            x.saved.retain { s => s.0 != a.arg }
+            let ssid = std.text.from_utf8_lossy(m.arg(0).at("802-11-wireless").at("ssid").bytes())
+            if !failed && ssid.len() > 0 { x.saved.push((a.arg.clone(), ssid)) }
+        },
+        "nm settings" => {
+            let .Renewing { profile, point, password } = x.doing.clone() else { return }
+            if failed { return x.finish(mut b, mut l, reason(m), mut news) }
+            b.call(mut l, at(profile, PROFILE, "Update"), [with_password(m.arg(0), password)], ask("updated", ""), bs.dbus.TIMEOUT)
+        },
+        "nm updated" => {
+            let .Renewing { profile, point, .. } = x.doing.clone() else { return }
+            if failed { return x.finish(mut b, mut l, reason(m), mut news) }
+            x.activate(mut b, mut l, profile, point)
+        },
+        "nm join" => {
+            if failed { return x.finish(mut b, mut l, reason(m), mut news) }
+            // A new profile brings its path first, and then the connection.
+            let made = a.arg == "new"
+            x.doing = .Joining { active: m.arg(if made { 1 } else { 0 }).str(), made: if made { m.arg(0).str() } else { "" } }
+            x.check_join(mut b, mut l, mut news)
+        },
+        "nm done" => x.finish(mut b, mut l, if failed { reason(m) } else { "" }, mut news),
+        _ => {},
+    }
+}
+priv fn reason(m: bs.dbus.Msg) -> str {
+    let why = m.arg(0).str()
+    if why.len() > 0 { why } else { m.error.clone() }
+}
+
+/// The same settings with another password. NetworkManager wants them whole.
+priv fn with_password(settings: bs.dbus.Val, password: str) -> bs.dbus.Val {
+    let groups: Vec<bs.dbus.Val> = []
+    let fields: Vec<(str, bs.dbus.Val)> = [("key-mgmt", bs.dbus.s("wpa-psk"))]
+    for g in settings.items() {
+        let kv = g.items()
+        if kv.len() != 2 { continue }
+        if kv[0].str() != SECURITY {
+            groups.push(g.clone())
+            continue
+        }
+        fields.clear()
+        for f in kv[1].fields() { if f.0 != "psk" && f.0 != "psk-flags" { fields.push((f.0.clone(), f.1.clone())) } }
+    }
+    fields.push(("psk", bs.dbus.s(password)))
+    groups.push(.Entry([bs.dbus.s(SECURITY), bs.dbus.dict(fields)]))
+    .Array { sig: "{sa{sv}}", items: groups }
+}
+
+priv fn Nm.activate(mut x: Nm, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, profile: str, point: str) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    x.doing = .Asking
+    b.call(mut l, at(ROOT, NAME, "ActivateConnection"), [bs.dbus.o(profile), bs.dbus.o(x.card()), bs.dbus.o(point)], ask("join", ""), bs.dbus.TIMEOUT)
+}
+
+/// Ends the request in progress, with an error if there was one. A network that was saved now and did not
+/// work is not left behind with its wrong password.
+priv fn Nm.finish(mut x: Nm, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, error: str, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    if error.len() > 0 {
+        if x.doing is .Joining { made, .. } { if made.len() > 0 { b.tell(mut l, at(made, PROFILE, "Delete"), []) } }
+        news.emit("network", "error", [bs.value.s(error)])
+    }
+    x.doing = .Nothing
+}
+
+/// How the connection that was asked for is going: 2 is connected, and 4, or not being there anymore, that it failed.
+priv fn Nm.check_join(mut x: Nm, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    let .Joining { active, .. } = x.doing.clone() else { return }
+    if !x.store.has(active, ACTIVE) { return }
+    match x.store.get(active, ACTIVE, "State").id() {
+        2 => x.finish(mut b, mut l, "", mut news),
+        4 => x.finish(mut b, mut l, "Could not connect to that network", mut news),
+        _ => {},
+    }
+}
+
+pub fn Nm.signal(mut x: Nm, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.dbus.Msg, mut news: bs.value.News) -> bool needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    if x.doing is .Joining { active, .. } {
+        let path = active.clone()
+        // It comes with the reason, which the property does not have. 9 and 10 are about the password.
+        if m.iface == ACTIVE && m.member == "StateChanged" && m.path == path && m.arg(0).id() == 4 {
+            x.finish(mut b, mut l, match m.arg(1).id() { 9 | 10 => "Wrong password", 6 => "The network did not answer in time", _ => "Could not connect to that network" }, mut news)
+            return true
+        }
+        if m.member == "InterfacesRemoved" && m.arg(0).str() == path { x.finish(mut b, mut l, "Could not connect to that network", mut news) }
+    }
+    if m.iface == PROFILE && m.member == "Updated" {
+        read_profile(mut b, mut l, m.path)
+        return false
+    }
+    let .Some(iface) = x.store.signal(m) else { return false }
+    if m.member == "InterfacesRemoved" {
+        let gone = m.arg(0).str()
+        x.saved.retain { s => s.0 != gone }
+    }
+    if m.member == "InterfacesAdded" { x.read_profiles(mut b, mut l) }
+    if iface == WIFI && m.arg(1).field("LastScan").is_some() { x.scanning = false }
+    x.check_join(mut b, mut l, mut news)
+    // What it says about addresses and leases is not used here.
+    iface == "" || iface == DEVICE || iface == WIFI || iface == POINT || iface == NAME || iface == ACTIVE
+}
+
+pub fn Nm.call(mut x: Nm, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, method: str, args: [lua.Value], mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    let card = x.card()
+    let target = bs.convert.text_at(args, 0)
+    let on = x.store.get(ROOT, NAME, "WirelessEnabled").yes()
+    let trouble = if !(x.doing is .Nothing) { "A Wi-Fi operation is already in progress" } else if !on && method != "set_enabled" && method != "forget" { "Wi-Fi is off" } else { "" }
+    if trouble.len() > 0 { return news.emit("network", "error", [bs.value.s(trouble)]) }
+    match method {
+        "set_enabled" => b.set_prop(mut l, at(ROOT, NAME, ""), "WirelessEnabled", bs.dbus.b(args.len() > 0 && bs.convert.truthy(args[0])), ask("done", "")),
+        "scan" => {
+            x.scanning = true
+            b.call(mut l, at(card, WIFI, "RequestScan"), [bs.dbus.dict([])], ask("done", ""), bs.dbus.TIMEOUT)
+        },
+        "disconnect" => {
+            let active = x.store.get(card, DEVICE, "ActiveConnection").str()
+            if active.len() < 2 { return }
+            b.call(mut l, at(ROOT, NAME, "DeactivateConnection"), [bs.dbus.o(active)], ask("done", ""), bs.dbus.TIMEOUT)
+        },
+        "forget" => {
+            let profile = x.profile(x.ssid(target))
+            if profile.len() == 0 { return }
+            b.call(mut l, at(profile, PROFILE, "Delete"), [], ask("done", ""), bs.dbus.TIMEOUT)
+        },
+        "connect" => {
+            if !x.store.has(target, POINT) { return news.emit("network", "error", [bs.value.s("The selected Wi-Fi network is no longer available")]) }
+            let password = bs.convert.text_at(args, 1)
+            let profile = x.profile(x.ssid(target))
+            if profile.len() > 0 && password.len() == 0 { return x.activate(mut b, mut l, profile, target) }
+            if profile.len() > 0 {
+                b.call(mut l, at(profile, PROFILE, "GetSettings"), [], ask("settings", ""), bs.dbus.TIMEOUT)
+                x.doing = .Renewing { profile, point: target, password }
+                return
+            }
+            // What is missing, name and encryption, it takes from the access point.
+            let settings: bs.dbus.Val = .Array { sig: "{sa{sv}}", items: if password.len() > 0 { [.Entry([bs.dbus.s(SECURITY), bs.dbus.dict([("psk", bs.dbus.s(password))])])] } else { [] } }
+            b.call(mut l, at(ROOT, NAME, "AddAndActivateConnection"), [settings, bs.dbus.o(card), bs.dbus.o(target)], ask("join", "new"), bs.dbus.TIMEOUT)
+        },
+        _ => return,
+    }
+    x.doing = .Asking
+}
+
+/// The Wi-Fi fields of `network`, and the name of the card.
+pub fn Nm.fields(x: Nm) -> (str, Vec<(str, lua.Value)>) {
+    let card = x.card()
+    let state = x.store.get(card, DEVICE, "State").num()
+    let current = x.store.get(card, WIFI, "ActiveAccessPoint").str()
+    let ssid = x.ssid(current)
+    // One entry per name, with the antenna that is heard best or the one in use.
+    let best: Vec<(str, str, f64)> = []
+    for p in x.store.get(card, WIFI, "AccessPoints").items() {
+        let path = p.str()
+        let name = x.ssid(path)
+        if name.len() == 0 { continue }
+        let strength = x.store.get(path, POINT, "Strength").num() / 100.0
+        let known = best.find_index { n => n.1 == name }
+        if known is .Some(i) {
+            if best[i].0 != current && (path == current || strength > best[i].2) { best[i] = (path, name, strength) }
+        } else { best.push((path, name, strength)) }
+    }
+    best.sort_by { a, b => if a.2 > b.2 { .Less } else if a.2 < b.2 { .Greater } else { a.1.cmp(b.1) } }
+    let list: Vec<lua.Value> = []
+    for n in best {
+        list.push(bs.value.obj([
+            ("path", bs.value.s(n.0)), ("name", bs.value.s(n.1)), ("type", bs.value.s(x.kind(n.0))), ("known", .Bool(x.profile(n.1).len() > 0)),
+            ("connected", .Bool(state == 100.0 && n.0 == current)), ("strength", .Num(n.2)),
+        ]))
+    }
+    (x.store.get(card, DEVICE, "Interface").str(), [
+        ("available", .Bool(true)), ("enabled", .Bool(x.store.get(ROOT, NAME, "WirelessEnabled").yes())), ("wifi_connected", .Bool(state == 100.0)),
+        ("ssid", bs.value.s(if state == 100.0 { ssid } else { "" })), ("strength", .Num(if state == 100.0 { x.store.get(current, POINT, "Strength").num() / 100.0 } else { 0.0 })),
+        ("networks", bs.value.list(list)), ("busy", .Bool(!(x.doing is .Nothing))), ("scanning", .Bool(x.scanning)),
+        ("state", bs.value.s(if state == 100.0 { "connected" } else if state == 110.0 { "disconnecting" } else if state >= 40.0 && state < 100.0 { "connecting" } else { "disconnected" })),
+    ])
+}

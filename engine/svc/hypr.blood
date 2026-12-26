@@ -6,6 +6,8 @@ priv const QUERY: str = "[[BATCH]]j/monitors;j/workspaces;j/activewindow"
 
 /// A request in flight: its connection and the Lua function that waits for the text. 0 is the own state.
 pub const NOBODY: u32 = 4294967295
+/// The answer says which language its config is in.
+priv const STATUS: u32 = NOBODY - 1
 priv struct Ask { id: u32, stream: bs.poll.Stream, handler: u32 }
 
 pub struct Hypr {
@@ -18,9 +20,18 @@ pub struct Hypr {
     fields: Vec<(str, lua.Value)>
     /// Windows that asked for attention and have not been looked at yet.
     urgent: Vec<str>
+    /// Somebody reads `hypr.windows`, and the last list.
+    all: bool
+    windows: Vec<lua.Value>
+    language: Language
+    /// The desktops somebody asked for before knowing the language.
+    held: Vec<str>
 }
+/// With its config in Lua, Hyprland takes its commands in Lua too.
+@derive(Copy)
+priv enum Language { Unknown, Asked, Classic, Lua }
 
-pub fn Hypr.new() -> Hypr { Hypr { dir: "", events: bs.poll.Stream.new(-1), asks: [], next: 1, dirty: false, fields: [], urgent: [] } }
+pub fn Hypr.new() -> Hypr { Hypr { dir: "", events: bs.poll.Stream.new(-1), asks: [], next: 1, dirty: false, fields: [], urgent: [], all: false, windows: [], language: .Unknown, held: [] } }
 
 priv fn find_dir() -> str needs { std.sys.Env } {
     let sig = std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") ?? ""
@@ -39,7 +50,34 @@ pub fn Hypr.start(mut h: Hypr, mut l: bs.poll.Loop, mut news: bs.value.News) nee
     if fd < 0 { return }
     h.events = bs.poll.Stream.new(fd)
     l.watch(fd, .Hypr, 0)
+    h.learn(mut l)
     h.refresh(mut l)
+}
+
+priv fn Hypr.learn(mut h: Hypr, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
+    if !(h.language is .Unknown) { return }
+    h.language = .Asked
+    h.ask(mut l, "j/status", STATUS)
+    // Nobody is there to ask.
+    if h.asks.len() == 0 { h.language = .Unknown }
+}
+
+/// Goes to a desktop: its number, or whatever Hyprland accepts, like `name:web` or `e+1`.
+pub fn Hypr.go(mut h: Hypr, mut l: bs.poll.Loop, to: str) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
+    h.learn(mut l)
+    if h.language is .Asked { return h.held.push(to.clone()) }
+    h.ask(mut l, visit_command(to, h.language is .Lua), NOBODY)
+}
+priv fn visit_command(to: str, in_lua: bool) -> str {
+    if !in_lua { return "/dispatch workspace $to" }
+    let number = to.len() > 0
+    for i in 0..to.len() { number = number && to.byte(i) >= '0' && to.byte(i) <= '9' }
+    "/dispatch hl.dsp.focus({workspace = ${if number { to.clone() } else { "\"${to.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }}})"
+}
+test "going to a desktop is said in the language of the config" {
+    assert visit_command("e+1", false) == "/dispatch workspace e+1"
+    assert visit_command("3", true) == "/dispatch hl.dsp.focus({workspace = 3})"
+    assert visit_command("name:a\"b", true) == "/dispatch hl.dsp.focus({workspace = \"name:a\\\"b\"})"
 }
 
 pub fn Hypr.stop(mut h: Hypr, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
@@ -49,6 +87,8 @@ pub fn Hypr.stop(mut h: Hypr, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sy
     }
     h.events = bs.poll.Stream.new(-1)
     h.dirty = false
+    if h.language is .Asked { return }
+    h.language = .Unknown
 }
 
 /// Sends a request to the commands socket and delivers the answer when it arrives whole.
@@ -75,7 +115,7 @@ priv fn Hypr.refresh(mut h: Hypr, mut l: bs.poll.Loop) needs { bs.native.Sys, st
         }
     }
     h.dirty = false
-    h.ask(mut l, if h.urgent.len() > 0 { "$QUERY;j/clients" } else { QUERY }, 0)
+    h.ask(mut l, if h.urgent.len() > 0 || h.all { "$QUERY;j/clients" } else { QUERY }, 0)
 }
 
 pub fn Hypr.ready(mut h: Hypr, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
@@ -101,6 +141,13 @@ pub fn Hypr.ready(mut h: Hypr, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: b
     let text = std.text.from_utf8_lossy(done.stream.input)
     if done.handler != 0 {
         if done.handler == NOBODY { return }
+        if done.handler == STATUS {
+            // The ones that do not know the question only have the classic one.
+            h.language = if bs.convert.field_text(bs.value.parse(text), "configProvider") == "lua" { .Lua } else { .Classic }
+            for to in h.held.clone() { h.ask(mut l, visit_command(to, h.language is .Lua), NOBODY) }
+            h.held.clear()
+            return h.snapshot(mut news)
+        }
         news.call(done.handler, [bs.value.s(text)])
         return
     }
@@ -108,11 +155,27 @@ pub fn Hypr.ready(mut h: Hypr, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: b
     h.fields = state_of(text)
     h.fields.push(("urgent", h.calling(text)))
     h.snapshot(mut news)
+    if h.all {
+        h.windows = windows_of(text)
+        h.show_windows(mut news)
+    }
     if h.dirty { h.refresh(mut l) }
 }
 
 pub fn Hypr.snapshot(h: Hypr, mut news: bs.value.News) {
-    if h.fields.len() > 0 { news.set("hypr", h.fields.clone()) }
+    if h.fields.len() == 0 { return }
+    news.set("hypr", h.fields.clone())
+    news.set("hypr", [("lua", .Bool(h.language is .Lua))])
+}
+
+pub fn Hypr.show_windows(h: Hypr, mut news: bs.value.News) { news.set("hypr.windows", [("windows", bs.value.list(h.windows.clone()))]) }
+
+/// They are asked along with the rest, only while somebody reads them.
+pub fn Hypr.watch_windows(mut h: Hypr, mut l: bs.poll.Loop, on: bool, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
+    if on == h.all { return if on { h.show_windows(mut news) } }
+    h.all = on
+    h.windows.clear()
+    if on && h.events.fd >= 0 { h.refresh(mut l) }
 }
 
 /// The desktops with a window that asks for attention. The one being seen no longer counts.
@@ -285,6 +348,32 @@ pub fn state_of(text: str) -> Vec<(str, lua.Value)> {
             ("address", bs.value.s(bs.convert.field_text(win, "address"))),
         ])),
     ]
+}
+
+/// The windows, from the fourth document of the answer.
+priv fn windows_of(text: str) -> Vec<lua.Value> {
+    let docs = documents(text)
+    if docs.len() < 4 { return [] }
+    let monitors = bs.value.items(bs.value.parse(docs[0]))
+    let active = bs.convert.field_text(bs.value.parse(docs[2]), "address")
+    let out: Vec<lua.Value> = []
+    for c in bs.value.items(bs.value.parse(docs[3])) {
+        // The ones a program created but did not show yet.
+        if !bs.convert.field_true(c, "mapped") { continue }
+        let monitor = lua.Value.Nil
+        for m in monitors { if get(m, "id") == get(c, "monitor") { monitor = get(m, "name") } }
+        let place = bs.value.items(get(c, "at"))
+        let size = bs.value.items(get(c, "size"))
+        out.push(bs.value.obj([
+            ("address", get(c, "address")), ("title", get(c, "title")), ("class", get(c, "class")), ("pid", get(c, "pid")), ("monitor", monitor),
+            ("workspace", get(get(c, "workspace"), "id")), ("workspace_name", get(get(c, "workspace"), "name")),
+            ("x", .Num(bs.convert.num_at(place, 0).to_f64())), ("y", .Num(bs.convert.num_at(place, 1).to_f64())),
+            ("width", .Num(bs.convert.num_at(size, 0).to_f64())), ("height", .Num(bs.convert.num_at(size, 1).to_f64())),
+            ("floating", get(c, "floating")), ("pinned", get(c, "pinned")), ("fullscreen", get(c, "fullscreen")), ("xwayland", get(c, "xwayland")),
+            ("focused", .Bool(active.len() > 0 && bs.convert.field_text(c, "address") == active)),
+        ]))
+    }
+    out
 }
 
 test "Hyprland events are split correctly even if the title has commas" {

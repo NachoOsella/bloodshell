@@ -5,7 +5,12 @@ namespace bs.audio
 /// A new file in the sockets folder.
 priv const CREATED: u32 = 0x100
 
-priv struct Node { id: u32, kind: str, name: str, description: str, nick: str, app: str, volume: f64, muted: bool, is_virtual: bool }
+priv struct Node { id: u32, kind: str, name: str, description: str, nick: str, app: str, title: str, icon: str, volume: f64, muted: bool, is_virtual: bool, channels: Vec<f64>, links: Vec<u32> }
+/// A function of the config that wants to know how loud a node sounds.
+@derive(Copy)
+priv struct Listener { node: u32, handler: u32, last: u64 }
+/// Between one report and the next: about 30 per second.
+priv const PEAKS_EVERY: u64 = 30_000_000
 /// A request to `wpctl`: "set-volume", "set-mute" or "set-default".
 priv struct Ask { verb: str, id: u32, value: f64 }
 
@@ -21,9 +26,10 @@ pub struct Audio {
     /// The first one is the one running.
     priv asks: Vec<Ask>
     priv error: str
+    priv listeners: Vec<Listener>
 }
 pub fn Audio.new() -> Audio {
-    Audio { fd: -1, dir_fd: -1, retry_fd: -1, nodes: [], sink: 0, source: 0, child: bs.native.Child {}, asks: [], error: "" }
+    Audio { fd: -1, dir_fd: -1, retry_fd: -1, nodes: [], sink: 0, source: 0, child: bs.native.Child {}, asks: [], error: "", listeners: [] }
 }
 
 pub fn Audio.start(mut a: Audio, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
@@ -114,7 +120,7 @@ priv fn Audio.read(mut a: Audio) needs { bs.native.Sys } {
     while bs.native.Sys.audio_node(i, mut n) != 0 {
         a.nodes.push(Node {
             id: n.id, kind: match n.kind { 1 => "sink", 2 => "source", 3 => "stream", 4 => "capture", _ => "video" },
-            name: text(i, 0), description: text(i, 1), nick: text(i, 2), app: text(i, 3),
+            name: text(i, 0), description: text(i, 1), nick: text(i, 2), app: text(i, 3), title: text(i, 4), icon: text(i, 5), channels: channels(i), links: links(i),
             // Without the trailing decimals that the cube root leaves.
             volume: (n.volume.to_f64() * 1000.0).round() / 1000.0, muted: n.muted != 0, is_virtual: n.is_virtual != 0,
         })
@@ -122,6 +128,54 @@ priv fn Audio.read(mut a: Audio) needs { bs.native.Sys } {
     }
     a.sink = a.default_node(0)
     a.source = a.default_node(1)
+}
+
+priv fn channels(i: i32) -> Vec<f64> needs { bs.native.Sys } {
+    let raw: [f32; 8] = [0.0f32; 8]
+    let n = bs.native.Sys.audio_channels(i, mut raw)
+    let out: Vec<f64> = []
+    for k in 0..n.to_u64() { out.push((raw[k].to_f64() * 1000.0).round() / 1000.0) }
+    out
+}
+priv fn links(i: i32) -> Vec<u32> needs { bs.native.Sys } {
+    let out: Vec<u32> = []
+    loop {
+        let id = bs.native.Sys.audio_link(i, out.len().to_i32())
+        if id == 0 { return out }
+        out.push(id)
+    }
+}
+
+/// Tells the listeners how loud it was since the last time. Whoever listened to a node that left gets nil, once.
+pub fn Audio.peaks(mut a: Audio, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Clock } {
+    if a.listeners.len() == 0 { return }
+    let now = std.sys.Clock.now()
+    let raw: [f32; 8] = [0.0f32; 8]
+    let nodes: Vec<u32> = []
+    for x in a.listeners {
+        // That a node left is told right away: there may not be another chance.
+        if !nodes.contains(x.node) && (now - x.last >= PEAKS_EVERY || !a.nodes.any({ n => n.id == x.node })) { nodes.push(x.node) }
+    }
+    for node in nodes {
+        let n = if a.fd < 0 { -1 } else { bs.native.Sys.audio_peaks(node, mut raw) }
+        if n == 0 { continue }
+        let values: Vec<lua.Value> = []
+        for k in 0..std.num.max(n, 0).to_u64() { values.push(.Num(std.num.min(raw[k].to_f64(), 1.0))) }
+        for y in mut a.listeners {
+            if y.node != node { continue }
+            y.last = if n < 0 { 0 } else { now }
+            news.call(y.handler, [if n < 0 { .Nil } else { bs.value.list(values.clone()) }])
+        }
+        if n < 0 {
+            bs.native.Sys.audio_deafen(node)
+            a.listeners.retain { y => y.node != node }
+        }
+    }
+}
+/// The config that listened is gone.
+pub fn Audio.renew(mut a: Audio) needs { bs.native.Sys } {
+    for x in a.listeners { bs.native.Sys.audio_deafen(x.node) }
+    a.listeners.clear()
 }
 
 /// While a control is being dragged, what was asked wins over what PipeWire has not applied yet.
@@ -149,7 +203,12 @@ pub fn Audio.publish(a: Audio, mut news: bs.value.News) {
             fields[3].1 = .Num(volume)
             fields[4].1 = .Bool(muted)
         }
+        let each: Vec<lua.Value> = []
+        for v in n.channels { each.push(.Num(v)) }
+        let peers: Vec<lua.Value> = []
+        for v in n.links { peers.push(.Num(v.to_f64())) }
         list.push(bs.value.obj([
+            ("title", bs.value.s(n.title)), ("icon", bs.value.s(n.icon)), ("channels", bs.value.list(each)), ("links", bs.value.list(peers)),
             ("id", .Num(n.id.to_f64())), ("kind", bs.value.s(n.kind)), ("name", bs.value.s(n.name)), ("description", bs.value.s(n.description)),
             ("nick", bs.value.s(n.nick)), ("app", bs.value.s(n.app)), ("volume", .Num(volume)), ("muted", .Bool(muted)), ("virtual", .Bool(n.is_virtual)),
         ]))
@@ -168,6 +227,28 @@ pub fn Audio.call(mut a: Audio, mut l: bs.poll.Loop, method: str, args: [lua.Val
         "set_mic_muted" => a.ask(mut l, "set-mute", a.source, last, mut news),
         "set_node_volume" => a.ask(mut l, "set-volume", first.to_u32(), last, mut news),
         "set_node_muted" => a.ask(mut l, "set-mute", first.to_u32(), last, mut news),
+        "set_channels" => {
+            let v: Vec<f32> = []
+            for x in bs.value.items(if args.len() > 1 { args[1] } else { .Nil }) { v.push(std.num.clamp(bs.convert.num(x), 0.0, 1.5)) }
+            if bs.native.Sys.audio_set_channels(first.to_u32(), v) < 0 {
+                a.error = "set_channels expects one volume per channel"
+                a.publish(mut news)
+            }
+        },
+        "listen" => {
+            let handler = bs.convert.num_at(args, 1).to_u32()
+            a.listeners.push(Listener { node: first.to_u32(), handler, last: 0 })
+            if bs.native.Sys.audio_listen(first.to_u32()) < 0 && a.fd >= 0 {
+                a.listeners.retain { x => x.handler != handler }
+                news.call(handler, [.Nil])
+            }
+        },
+        "deafen" => {
+            let node: u32 = 0
+            for x in a.listeners { if x.handler == first.to_u32() { node = x.node } }
+            a.listeners.retain { x => x.handler != first.to_u32() }
+            if node != 0 && !a.listeners.any({ x => x.node == node }) { bs.native.Sys.audio_deafen(node) }
+        },
         "set_default" => a.ask(mut l, "set-default", first.to_u32(), 0.0, mut news),
         _ => {},
     }

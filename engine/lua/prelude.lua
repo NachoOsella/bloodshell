@@ -83,6 +83,19 @@ local function handler(f)
   return id
 end
 
+-- One that belongs to no view: it lasts until `release`.
+local function outside(f)
+  local before = owner
+  owner = nil
+  local id = f and handler(f) or 0
+  owner = before
+  return id
+end
+
+local function release(...)
+  for _, id in ipairs { ... } do if id ~= 0 then handlers[id] = nil end end
+end
+
 local function execute(o, ...)
   forget(o)
   o.used = 0
@@ -168,13 +181,52 @@ local function store(service)
   return values, cells, cell, set
 end
 
-function state(init)
+-- `hook` runs on every write, for what is stored.
+local function make_state(init, hook)
   local values, _, cell, set = store(nil)
   for k, v in pairs(init or {}) do values[k] = v end
   return setmetatable({}, {
     __index = function(_, k) if owner then read(cell(k)) end; return values[k] end,
-    __newindex = function(_, k, v) set(k, v) end,
-  })
+    __newindex = function(_, k, v) set(k, v); if hook then hook() end end,
+  }), values
+end
+function state(init) return make_state(init) end
+
+-- keep("name", { page = 1 }): a state that survives reading the config again, but not closing the program.
+local keeps = {}
+local function with(defaults, saved)
+  local out = {}
+  for k, v in pairs(defaults or {}) do out[k] = v end
+  for k, v in pairs(type(saved) == "table" and saved or {}) do out[k] = v end
+  return out
+end
+function keep(name, defaults)
+  local s, values = make_state(with(defaults, __kept and __kept[name]))
+  keeps[name] = values
+  return s
+end
+
+-- persist("name", { volume = 50 }): a state that is stored in a file, and starts as it was left.
+local persists = {}
+function persist(name, defaults)
+  local path = name:sub(1, 1) == "/" and name or paths.state .. "/" .. name .. ".json"
+  local p = { path = path, last = -1000 }
+  local s
+  s, p.values = make_state(with(defaults, json.decode(__read(path) or "")), function()
+    if p.wait then return end
+    -- What a function changes at once is written once, and what changes all the time, twice per second.
+    p.wait = timer(math.max(1, 500 - (__clock() - p.last)), function()
+      p.wait, p.last = nil, __clock()
+      effect { op = "file_write", path = path, text = __json_text(p.values), whole = true }
+    end)
+  end)
+  persists[#persists + 1] = p
+  return s
+end
+function __leave()
+  local files = {}
+  for _, p in ipairs(persists) do if p.wait then files[#files + 1] = { path = p.path, text = __json_text(p.values) } end end
+  return { kept = keeps, files = files }
 end
 
 -- A service lives in Blood. Reading a value inside a view or a `watch` starts it; when
@@ -334,6 +386,13 @@ function switch(n)
 end
 
 
+-- preview { monitor = "HDMI-A-1", w = 240 } or preview { window = windows.active.id }: what is shown there, live.
+function preview(n)
+  local window, monitor = pick(n, "window"), pick(n, "monitor", "")
+  n.src = "live:" .. pick(n, "fps", 10) .. ":" .. (window and "window:" .. window or "monitor:" .. monitor)
+  return image(n)
+end
+
 -- defaults { font = "...", size = 14, color = "#ffffff" }: what applies to all text that does not set
 -- its own. Called once, at the start of the config.
 local base
@@ -438,8 +497,14 @@ end)
 
 ---------------------------------------------------------------- windows
 
-local declared, monitors = {}, {}
+local declared, screens = {}, {}
 local shown = {}
+-- monitors.list: the ones plugged in, for the views that show all of them.
+local plugged = state { list = {} }
+monitors = setmetatable({}, {
+  __index = function(_, k) if k == "list" then return plugged.list end end,
+  __newindex = function(_, k) error("monitors." .. tostring(k) .. " is read-only", 2) end,
+})
 
 local function declare(kind, spec)
   spec.kind = kind
@@ -453,6 +518,43 @@ function overlay(spec)
   spec.layer = spec.layer or "overlay"
   return declare("window", spec)
 end
+
+-- app_window { name, title, width, height, view = f(self), ... }: a normal window, that the compositor places and
+-- decorates like any program's. It returns `self`: how it is now, and what can be asked of it. Without `visible`,
+-- it starts closed and self:show() opens it.
+local app_methods, app_states = {}, {}
+function app_window(spec)
+  local now = state { focused = false, maximized = false, fullscreen = false, width = 0, height = 0, open = false }
+  if spec.name and spec.visible == nil then
+    -- One that is open stays open when the config is read again.
+    local before = keep("app_window:" .. spec.name, { open = false })
+    now.open = before.open
+    watch(function() return now.open end, function(on) before.open = on end)
+  end
+  local self = setmetatable({}, { __index = function(_, k) return app_methods[k] or now[k] end,
+    __newindex = function(_, k) error("app_window." .. tostring(k) .. " is read-only", 2) end })
+  if spec.visible == nil then
+    local asked = spec.on_close
+    spec.visible = function() return now.open end
+    spec.on_close = function() now.open = false; if asked then asked() end end
+  end
+  local view = spec.view
+  spec.view = function() return view(self) end
+  declare("app", spec)
+  app_states[self], app_states[spec.index .. "@"] = spec, now
+  if type(spec.title) == "function" then watch(spec.title, function(t) effect { op = "app", window = spec.index .. "@", what = "title", value = t } end) end
+  return self
+end
+local function ask_app(self, what, value) effect { op = "app", window = app_states[self].index .. "@", what = what, value = value } end
+function app_methods:show() app_states[app_states[self].index .. "@"].open = true end
+function app_methods:hide() app_states[app_states[self].index .. "@"].open = false end
+function app_methods:set_maximized(on) ask_app(self, "maximized", on and true or false) end
+function app_methods:set_fullscreen(on) ask_app(self, "fullscreen", on and true or false) end
+function app_methods:minimize() ask_app(self, "minimize") end
+-- They follow the pointer until it is released: they go inside `on_drag`.
+function app_methods:move() ask_app(self, "move") end
+function app_methods:resize(edge) ask_app(self, "resize", edge) end
+function __app(id, values) for k, v in pairs(values) do app_states[id][k] = v end end
 
 -- Width and height of an image file, or 0, 0 if it cannot be read.
 local sizes = {}
@@ -522,7 +624,9 @@ local PLAIN = { string = true, number = true, boolean = true }
 local function sync_windows()
   local want = {}
   for _, spec in ipairs(declared) do
-    for i, m in ipairs(monitors) do
+    -- A normal window belongs to no monitor.
+    if spec.kind == "app" then want[spec.index .. "@"] = { spec = spec, monitor = { name = "" } } end
+    for i, m in ipairs(spec.kind == "app" and {} or screens) do
       if spec.each == "monitor" or spec.monitor == m.name or not spec.monitor and i == 1 then
         want[(spec.kind == "lock" and "!lock" or spec.index) .. "@" .. m.name] = { spec = spec, monitor = m }
       end
@@ -538,7 +642,12 @@ local function sync_windows()
   for id, w in pairs(want) do
     local s = shown[id]
     if s then
-      s.monitor = w.monitor
+      -- The same one can come back with another size or scale.
+      if not same(s.monitor, w.monitor) then
+        s.monitor = w.monitor
+        mark(s.gate)
+        if s.open then mark(s.view) end
+      end
     else
       s = { id = id, spec = w.spec, monitor = w.monitor, open = false }
       s.gate = new_owner(function()
@@ -555,7 +664,7 @@ local function sync_windows()
 end
 
 function __monitors(list)
-  monitors = list
+  screens, plugged.list = list, list
   sync_windows()
 end
 
@@ -563,7 +672,7 @@ local function open_spec(s)
   local e = { op = "show", window = s.id, monitor = s.monitor.name }
   for k, v in pairs(s.spec) do
     if PLAIN[type(v)] then e[k] = v
-    elseif (k == "width" or k == "height" or k == "anchor_to" or k == "keyboard") and type(v) == "function" then e[k] = v(s.monitor)
+    elseif (k == "width" or k == "height" or k == "anchor_to" or k == "keyboard" or k == "title") and type(v) == "function" then e[k] = v(s.monitor)
     elseif k == "anchor" or k == "margin" then e[k] = v
     elseif (k == "on_close" or k == "on_key") and v then
       s[k] = s[k] or handler(v)
@@ -733,15 +842,12 @@ function Timer:stop()
 end
 function timer(a, f)
   local spec = type(a) == "table" and a or { after = a, run = f }
-  local before = owner
-  owner = nil
   local t = setmetatable({}, Timer)
   local again = spec.every ~= nil
-  t.id = handler(function()
+  t.id = outside(function()
     if not again then handlers[t.id] = nil; t.id = nil end
     spec.run()
   end)
-  owner = before
   effect { op = "timer", id = t.id, ms = spec.every or spec.after, again = again }
   return t
 end
@@ -760,27 +866,46 @@ function Tween:stop()
 end
 function animate(spec)
   local from, to = spec.from or 0, spec.to or 1
-  local before = owner
-  owner = nil
   local t = setmetatable({}, Tween)
-  t.id = handler(function(k, over)
+  t.id = outside(function(k, over)
     if over then handlers[t.id] = nil; t.id = nil end
     spec.step(from + (to - from) * k)
     if over and spec.done then spec.done() end
   end)
-  owner = before
   effect { op = "animate", id = t.id, ms = spec.ms or 200, ease = spec.ease }
   return t
 end
 
 env = setmetatable({}, { __index = function(_, k) return __env[k] end })
 __env = {}
+-- Where things go. The last three are created with the first file written there.
+local function under(var, default) return function() return (env[var] or (env.HOME or "") .. default) .. "/bloodshell" end end
+local places = {
+  config = function() return __config end, runtime = function() return env.XDG_RUNTIME_DIR end,
+  state = under("XDG_STATE_HOME", "/.local/state"), cache = under("XDG_CACHE_HOME", "/.cache"), data = under("XDG_DATA_HOME", "/.local/share"),
+}
+paths = setmetatable({}, { __index = function(_, k) return places[k] and places[k]() end })
+
+function reload() effect { op = "reload" } end
+function quit() effect { op = "quit" } end
 
 local ipc_groups = {}
 ipc = {}
 function ipc.on(group, name, f)
   ipc_groups[group] = ipc_groups[group] or {}
   ipc_groups[group][name] = f
+end
+-- For whoever is waiting with `bloodshell ipc wait` or `listen`.
+function ipc.emit(group, event, ...)
+  local words = {}
+  for i = 1, select("#", ...) do words[i] = tostring((select(i, ...))) end
+  effect { op = "emit", topic = group .. " " .. event, text = table.concat(words, "\t") }
+end
+function __ipc_list()
+  local out = {}
+  for group, all in pairs(ipc_groups) do for name in pairs(all) do out[#out + 1] = group .. " " .. name end end
+  table.sort(out)
+  return table.concat(out, "\n")
 end
 function __ipc(group, name, ...)
   local g = ipc_groups[group]
@@ -793,19 +918,6 @@ end
 ---------------------------------------------------------------- processes and files
 
 local next_job = 1
-local function outside(f)
-  local before = owner
-  owner = nil
-  local id = f and handler(f) or 0
-  owner = before
-  return id
-end
-
--- A function that is used until `done` says no: after that its number is released.
-local function release(...)
-  for _, id in ipairs { ... } do if id ~= 0 then handlers[id] = nil end end
-end
-
 function __once(f)
   local id
   id = outside(function(...) release(id); f(...) end)
@@ -819,7 +931,16 @@ function Job:close() if self.running then effect { op = "job_write", id = self.i
 function Job:signal(n) if self.running then effect { op = "job_signal", id = self.id, signal = n or 15 } end end
 
 -- spawn { cmd = { ... } or "shell line", on_line = f(line), on_exit = f(output, code, errors),
---         input = "text", stdin = true }
+--         input = "text", stdin = true, dir = "/folder", env = { NAME = "value" }, clear_env = true }
+local function command(spec)
+  if not (spec.dir or spec.env or spec.clear_env) then return spec.cmd end
+  local out = { "env" }
+  if spec.clear_env then out[2] = "-i" end
+  if spec.dir then out[#out + 1] = "--chdir=" .. spec.dir end
+  for k, v in pairs(spec.env or {}) do out[#out + 1] = k .. "=" .. tostring(v) end
+  for _, a in ipairs(type(spec.cmd) == "table" and spec.cmd or { "sh", "-c", spec.cmd }) do out[#out + 1] = a end
+  return out
+end
 function spawn(spec)
   local job = setmetatable({ id = next_job, running = true }, Job)
   next_job = next_job + 1
@@ -831,7 +952,7 @@ function spawn(spec)
       if spec.on_exit then spec.on_exit(out, code, err) end
     end)
   end
-  effect { op = "spawn", id = job.id, cmd = spec.cmd, input = spec.input, stdin = spec.stdin, on_line = line, on_exit = exit or 0 }
+  effect { op = "spawn", id = job.id, cmd = command(spec), input = spec.input, stdin = spec.stdin, on_line = line, on_exit = exit or 0 }
   return job
 end
 
@@ -840,6 +961,172 @@ function exec(cmd, f)
   if f then return spawn { cmd = cmd, on_exit = f } end
   effect { op = "spawn", id = next_job, cmd = cmd }
   next_job = next_job + 1
+end
+
+-- image_colors("/path.png", 5, f({ "#aabbcc", ... })): the colors that stand out, the most common first.
+function image_colors(path, n, f)
+  spawn { cmd = { "/proc/self/exe", "image-colors", tostring(n), path }, on_exit = function(out)
+    local list = {}
+    for c in out:gmatch("#%x+") do list[#list + 1] = c end
+    f(list)
+  end }
+end
+
+-- socket { path, on_open = f(self), on_line = f(line, self), on_close = f(self) }
+local Socket, next_socket, sockets = {}, 1, {}
+function Socket:write(bytes) effect { op = "socket_write", id = sockets[self].id, bytes = bytes } end
+function Socket:close()
+  local me = sockets[self]
+  if not me.handler then return end
+  effect { op = "socket_close", id = me.id }
+  release(me.handler)
+  me.handler, me.now.connected = nil, false
+end
+local function connection(id, spec)
+  local me = { id = id, now = state { connected = false } }
+  local self = setmetatable({}, { __index = function(_, k) return Socket[k] or me.now[k] end })
+  sockets[self] = me
+  me.handler = outside(function(what, line)
+    if what == "line" then
+      if spec.on_line then spec.on_line(line, self) end
+    elseif what == "open" then
+      me.now.connected = true
+      if spec.on_open then spec.on_open(self) end
+    else
+      me.now.connected = false
+      release(me.handler)
+      if spec.on_close then spec.on_close(self) end
+      effect { op = "socket_close", id = id }
+      me.id, me.handler = 0, nil
+    end
+  end)
+  return self, me
+end
+function socket(spec)
+  local self, me = connection(next_socket, spec)
+  next_socket = next_socket + 1
+  effect { op = "socket", id = me.id, path = spec.path, handler = me.handler, framed = spec.framed }
+  return self
+end
+
+-- socket_server { path, on_open, on_line, on_close }: the same functions, for each one that connects.
+function socket_server(spec)
+  local id = next_socket
+  next_socket = id + 1
+  local handler = outside(function(who)
+    local self, me = connection(who, spec)
+    effect { op = "socket_adopt", id = who, handler = me.handler }
+    me.now.connected = true
+    if spec.on_open then spec.on_open(self) end
+  end)
+  effect { op = "socket_server", id = id, path = spec.path, handler = handler }
+  return { stop = function() release(handler); effect { op = "socket_close", id = id } end }
+end
+
+-- greetd: the login screen. It answers in order, so `asked` has what each answer that is missing is about.
+do
+  local link, asked = nil, {}
+  local now = state { stage = "idle", user = "", prompt = "", secret = false, busy = false, info = "", error = "" }
+  local function set(values) for k, v in pairs(values) do now[k] = v end end
+  local function ask(kind, text)
+    asked[#asked + 1] = kind
+    now.busy = true
+    link:write(text)
+  end
+  local function drop()
+    ask("cancel_session", '{"type":"cancel_session"}')
+    set { stage = "idle", prompt = "", secret = false }
+  end
+  -- `stale`: it was about a login that was already canceled.
+  local function heard(text)
+    local m, kind, stale = json.decode(text) or {}, table.remove(asked, 1), false
+    if kind == "cancel_session" then
+      now.busy = #asked > 0
+      return
+    end
+    for _, k in ipairs(asked) do stale = stale or k == "cancel_session" end
+    if stale or not kind then return end
+    now.busy = #asked > 0
+    if m.type == "auth_message" then
+      local type, text = m.auth_message_type, m.auth_message or ""
+      if type == "info" or type == "error" then
+        now[type] = text
+        return ask("answer", '{"type":"post_auth_message_response"}')
+      end
+      set { stage = "asking", prompt = text, secret = type == "secret" }
+    elseif m.type == "success" then
+      if kind == "start_session" then
+        set { stage = "started" }
+        return quit()
+      end
+      set { stage = "ready", prompt = "", secret = false }
+    else
+      drop()
+      now.error = m.error_type == "auth_error" and "Wrong user or password" or m.description or "greetd did not answer"
+    end
+  end
+  local function connect()
+    if link then return true end
+    if not greetd.available then
+      now.error = "greetd is not running this"
+      return false
+    end
+    link = socket { path = env.GREETD_SOCK, framed = true, on_line = heard, on_close = function()
+      link, asked = nil, {}
+      set { stage = "idle", prompt = "", secret = false, busy = false, error = "greetd closed the connection" }
+    end }
+    return true
+  end
+  greetd = setmetatable({}, { __index = function(_, k)
+    if k == "available" then return env.GREETD_SOCK ~= nil end
+    return now[k]
+  end })
+  function greetd.login(user)
+    if not connect() then return end
+    if now.stage ~= "idle" or #asked > 0 then drop() end
+    set { user = user, info = "", error = "" }
+    ask("create_session", json.encode { type = "create_session", username = user })
+  end
+  function greetd.respond(text)
+    if now.stage ~= "asking" or now.busy then return end
+    set { info = "", error = "" }
+    ask("answer", json.encode { type = "post_auth_message_response", response = text })
+  end
+  function greetd.cancel() if link and (now.stage ~= "idle" or now.busy) then drop() end end
+  function greetd.launch(cmd, vars)
+    if now.stage ~= "ready" or now.busy then return end
+    local list = {}
+    for k, v in pairs(vars or {}) do list[#list + 1] = k .. "=" .. v end
+    if type(cmd) == "string" then cmd = { "/bin/sh", "-c", cmd } end
+    ask("start_session", ('{"type":"start_session","cmd":%s,"env":%s}'):format(json.encode(cmd), #list > 0 and json.encode(list) or "[]"))
+  end
+end
+
+-- idle { after = 300, run = f(idle) }: `run` hears when nobody has touched anything for that many seconds, and
+-- when somebody comes back. It returns `self.idle`, which a view can read, and `self:stop()`.
+function idle(spec)
+  local now = state { idle = false }
+  local id = outside(function(on)
+    now.idle = on
+    if spec.run then spec.run(on) end
+  end)
+  effect { op = "idle", id = id, after = spec.after, own = spec.ignore_inhibitors and true or false }
+  local function stop()
+    if not id then return end
+    effect { op = "idle_stop", id = id }
+    release(id)
+    id, now.idle = nil, false
+  end
+  return setmetatable({}, { __index = function(_, k) if k == "idle" then return now.idle elseif k == "stop" then return stop end end })
+end
+
+-- shortcut { name, description, on_press, on_release }: a key that works from anywhere. It is Hyprland that says
+-- which one, with the `global` dispatcher and "bloodshell:name".
+function shortcut(spec)
+  effect { op = "shortcut", name = spec.name, description = spec.description or spec.name, id = outside(function(down)
+    local f = down and spec.on_press or not down and spec.on_release
+    if f then f() end
+  end) }
 end
 
 -- capture("eDP-1", "/path.ppm", f(ok)): saves what is shown on that monitor.
@@ -888,12 +1175,10 @@ end
 function time.now() return __time() end
 function time.epoch(year, month, day, hour, min) return __epoch(year, month, day or 1, hour or 0, min or 0) end
 
-hypr = service("hypr", { "dispatch", "query" }, { available = false, monitors = {}, workspaces = {}, window = {}, urgent = {}, focused_monitor = "", active_workspace = 0 })
+-- What Hyprland, Sway, niri and the ones with ext-workspace-v1 have in common.
+wm = service("wm", { "focus_workspace", "command" }, { kind = "", workspaces = {}, monitors = {}, window = { title = "", app = "" } })
 
--- What Hyprland, Sway and niri have in common.
-wm = service("wm", { "focus_workspace" }, { kind = "", workspaces = {}, monitors = {}, window = { title = "", app = "" } })
-
-json = { decode = function(text) return __json(text) end }
+json = { decode = function(text) return __json(text) end, encode = function(value) return __json_text(value) end }
 
 -- Several services under one name: each field starts only the part that measures it.
 -- `parts` says which fields each one has, with its initial value; Blood knows it as "name.part".
@@ -913,6 +1198,10 @@ local function group(name, parts, methods, defaults)
   })
 end
 
+-- All the windows are a separate part: Hyprland is asked for them only if someone reads them.
+hypr = group("hypr", { windows = { windows = {} } }, { "dispatch", "query" },
+  { available = false, lua = false, monitors = {}, workspaces = {}, window = {}, urgent = {}, focused_monitor = "", active_workspace = 0 })
+
 system = group("system", {
   cpu = { cpu = 0, cores = {}, cpu_history = {} },
   load = { load = { 0, 0, 0 } },
@@ -926,8 +1215,21 @@ system = group("system", {
 
 brightness = service("brightness", { "set" }, { available = false, percent = 0, error = "" })
 
-audio = service("audio", { "set_volume", "set_muted", "set_mic_volume", "set_mic_muted", "set_node_volume", "set_node_muted", "set_default" },
+audio = service("audio", { "set_volume", "set_muted", "set_mic_volume", "set_mic_muted", "set_node_volume", "set_node_muted", "set_default", "set_channels" },
   { available = false, volume = 0, muted = false, mic_volume = 0, mic_muted = false, nodes = {}, error = "" })
+-- listen(id, f({ left, right })): how loud it sounds, about 30 times per second, until it is stopped.
+function methods_of.audio.listen(id, f)
+  methods_of.audio.keep()
+  local handler
+  handler = outside(function(peaks) if not peaks then release(handler); handler = nil end; f(peaks) end)
+  effect { op = "call", service = "audio", method = "listen", args = { id, handler } }
+  return { stop = function()
+    if not handler then return end
+    effect { op = "call", service = "audio", method = "deafen", args = { handler } }
+    release(handler)
+    handler = nil
+  end }
+end
 
 do
   local service = service("apps", { "launch" }, { list = {} })
@@ -980,10 +1282,11 @@ end
 ---------------------------------------------------------------- D-Bus services
 
 battery = service("battery", nil, { available = false, percent = 0, state = "unknown", charging = false, plugged = false, full = false,
-  to_full = 0, to_empty = 0, health = -1, rate = 0, energy = 0, capacity = 0, on_battery = false, devices = {} })
-power = service("power", { "set_profile" }, { available = false, profile = "", profiles = {} })
+  to_full = 0, to_empty = 0, health = -1, rate = 0, energy = 0, capacity = 0, on_battery = false, devices = {}, batteries = {} })
+power = service("power", { "set_profile" }, { available = false, profile = "", profiles = {}, degraded = "", holds = {} })
 
-media = service("media", { "play_pause", "next", "previous", "stop", "seek", "set_shuffle", "set_loop" }, { players = {} })
+media = service("media", { "play_pause", "next", "previous", "stop", "seek", "set_shuffle", "set_loop", "set_volume", "set_rate",
+  "set_fullscreen", "raise", "quit", "open", "metadata" }, { players = {} })
 -- Where a player is, in seconds. In a view it advances by itself while playing.
 function methods_of.media.position(p)
   local at = p.position
@@ -994,9 +1297,10 @@ function methods_of.media.position(p)
   return p.length > 0 and math.min(at, p.length) or at
 end
 
-notifications = service("notifications", { "dismiss", "expire", "invoke" }, { available = false, list = {} })
-bluetooth = service("bluetooth", { "set_enabled", "scan", "connect", "disconnect", "pair", "forget" },
-  { available = false, enabled = false, discovering = false, devices = {} })
+notifications = service("notifications", { "dismiss", "expire", "invoke", "reply", "support" }, { available = false, list = {} })
+bluetooth = service("bluetooth", { "set_enabled", "scan", "connect", "disconnect", "pair", "forget", "cancel_pair",
+  "set_trusted", "set_blocked", "rename", "set_discoverable", "set_pairable" },
+  { available = false, enabled = false, discovering = false, discoverable = false, pairable = false, name = "", devices = {} })
 tray = service("tray", { "activate", "secondary", "context_menu", "scroll", "open_menu", "open_submenu", "menu_click", "close_menu" },
   { items = {}, menus = {} })
 
@@ -1008,13 +1312,13 @@ services.polkit.optional = "request"
 network = group("network", { traffic = { down = 0, up = 0, down_history = {}, up_history = {}, gateway = "" } },
   { "set_enabled", "scan", "connect", "disconnect", "forget" },
   { available = false, enabled = false, wifi_connected = false, wired_connected = false, ssid = "", strength = 0, interface = "",
-    address = "", networks = {}, busy = false, scanning = false, state = "" })
+    address = "", networks = {}, busy = false, scanning = false, state = "", connectivity = "unknown" })
 clipboard = service("clipboard", { "copy", "read" }, { text = "" })
 -- What text fields use.
 function __paste() clipboard.read(function(text) if text ~= "" then effect { op = "insert", text = text } end end) end
 function __copy(text) clipboard.copy(text) end
 
-windows = service("windows", { "focus", "close" }, { available = false, list = {} })
+windows = service("windows", { "focus", "close", "set_maximized", "set_minimized", "set_fullscreen" }, { available = false, list = {} })
 
 ---------------------------------------------------------------- screen lock
 

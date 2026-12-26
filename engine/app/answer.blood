@@ -8,9 +8,19 @@ pub fn App.answer(mut a: App, r: bs.ipc.Request) needs { bs.native.Wl, bs.native
         "stats" => a.stats(),
         "inspect" => a.inspect(),
         "reload" => {
-            a.reload_at = .Some(0)
+            a.reload_soon()
             ""
         },
+        "quit" => {
+            a.leave_now()
+            ok = a.quit
+            if ok { "" } else { "the session is locked" }
+        },
+        "list" => bs.convert.text(a.call("__ipc_list", [])),
+        "wait" | "listen" => if r.args.len() < 3 {
+            ok = false
+            "missing the group and the event"
+        } else { return a.ipc.follow(r.client, "${r.args[1]} ${r.args[2]}", verb == "wait") },
         "call" => {
             let args: Vec<lua.Value> = []
             for i in 1..r.args.len() { args.push(bs.value.s(r.args[i])) }

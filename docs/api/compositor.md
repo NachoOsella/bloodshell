@@ -5,7 +5,7 @@ How to use all of them: [services](services.md).
 
 ## `wm`
 
-Workspaces and the active window in Hyprland, Sway and niri.
+Workspaces and the active window in Hyprland, Sway, niri, and any compositor with `ext-workspace-v1`, such as labwc.
 
 ```lua
 window {
@@ -24,11 +24,15 @@ window {
 
 | | |
 | --- | --- |
-| `kind` | `"hyprland"`, `"sway"`, `"niri"`, or `""` if it is none of them. |
+| `kind` | `"hyprland"`, `"sway"`, `"niri"`, `"wayland"` if it is another one with the generic protocol, or `""`. |
 | `workspaces` | `{ id, name, monitor, focused, visible, urgent, windows }`. `visible` is the one shown on its monitor, even if focus is on another, and `windows` is how many windows it has. In niri, workspaces without a name use their position. |
 | `monitors` | `{ name, workspace, focused }`. `workspace` is the `id` of the one being shown. |
 | `window` | `{ title, app }` of the active window; empty if there is none. |
 | `focus_workspace(id)` | Switches to that workspace. With a text argument it goes by name (in niri, `"2"` is the position) and, in Hyprland and Sway, creates it if it does not exist. |
+| `command(text)` | A command in the language of the compositor: what `hyprctl dispatch` or `swaymsg` take, and in niri an action in JSON. With `"wayland"` there is none. |
+
+With the generic protocol there are things nobody says: `windows` is always 0, `focused` is the same as `visible`, and
+if the monitors share the workspaces, each workspace appears once per monitor.
 
 If one compositor runs inside another, the one that `XDG_CURRENT_DESKTOP` names wins.
 
@@ -53,8 +57,9 @@ window {
 | | |
 | --- | --- |
 | `available` | `false` if the compositor does not offer it. |
-| `list` | `{ id, title, app, active, monitors }`, in the order they were opened. `app` is the class, and `monitors` a list of names. Sway 1.12 leaves it empty while the window is on a workspace that is not shown. |
+| `list` | `{ id, title, app, active, monitors, maximized, minimized, fullscreen, parent }`, in the order they were opened. `app` is the class, `monitors` a list of names, and `parent` the `id` of the window a dialog belongs to. Sway 1.12 leaves it empty while the window is on a workspace that is not shown. |
 | `focus(id)`, `close(id)` | Gives it focus, or asks it to close. |
+| `set_maximized(id, on)`, `set_minimized(id, on)`, `set_fullscreen(id, on)` | Asks the compositor, which may not listen: Sway, for example, only does full screen. |
 
 ## `hypr`
 
@@ -69,10 +74,12 @@ button { text = hypr.window.title, on_click = function() hypr.dispatch("togglefl
 | `available` | It is running and answered. |
 | `monitors` | `{ name, x, y, width, height, scale, workspace, focused, fullscreen }`. `workspace` is the `id` of the one being shown, and `fullscreen` says there is a fullscreen window there. |
 | `workspaces` | `{ id, name, monitor, windows, fullscreen }`, by `id`. |
+| `windows` | All of them: `{ address, title, class, pid, workspace, workspace_name, monitor, x, y, width, height, floating, pinned, fullscreen, xwayland, focused }`. Hyprland does not report when one is moved or resized: the measurements are from the last event. |
 | `window` | `{ title, class, address }` of the active one. |
 | `active_workspace`, `focused_monitor` | The `id` of the workspace and the name of the focused monitor. |
 | `urgent` | The `id`s of workspaces with a window that asks for attention. |
 | `submap` | The key map in use, or `nil` if it has not changed yet. |
-| `dispatch(command)` | Like `hyprctl dispatch`. |
+| `lua` | Its config is in Lua, and then its commands are too. |
+| `dispatch(command)` | Like `hyprctl dispatch`: `"togglefloating"`, or with the config in Lua `"hl.dsp.focus({workspace = 3})"`. |
 | `query(request, f)` | Sends the request as is to the socket (`"j/clients"`) and calls `f(text)`. |
 | `on(event, f)` | Any event from [socket 2](https://wiki.hypr.land/IPC/), by its name: `f(data)`. |

@@ -23,6 +23,7 @@ pub fn o(v: str) -> Val { .Text { code: 'o', text: v.clone() } }
 pub fn b(v: bool) -> Val { .Num { code: 'b', bits: if v { 1 } else { 0 } } }
 pub fn u(v: u32) -> Val { .Num { code: 'u', bits: v.to_u64() } }
 pub fn i(v: i32) -> Val { .Num { code: 'i', bits: signed(v.to_i64()) } }
+pub fn d(v: f64) -> Val { .Num { code: 'd', bits: v.to_bits() } }
 pub fn x(v: i64) -> Val { .Num { code: 'x', bits: signed(v) } }
 pub fn variant(move v: Val) -> Val {
     let inner: Vec<Val> = []
@@ -86,6 +87,25 @@ pub fn Val.items(v: Val) -> Vec<Val> {
     match v.open() { .Array { items, .. } | .Struct(items) | .Entry(items) => items.clone(), _ => [] }
 }
 pub fn Val.bytes(v: Val) -> [u8] { if v.open() is .Bytes(data) { data } else { [] } }
+
+/// The same value for Lua. Raw bytes are left out.
+pub fn Val.lua(v: Val) -> lua.Value {
+    match v.open() {
+        .Num { code, .. } => if code == 'b' { .Bool(v.yes()) } else { .Num(v.num()) },
+        .Text { text, .. } => bs.value.s(text),
+        .Array { sig, .. } if sig.starts_with("{") => {
+            let out: Vec<(str, lua.Value)> = []
+            for f in v.fields() { out.push((f.0.clone(), f.1.lua())) }
+            bs.value.obj(out)
+        },
+        .Array { items, .. } | .Struct(items) => {
+            let out: Vec<lua.Value> = []
+            for x in items { out.push(x.lua()) }
+            bs.value.list(out)
+        },
+        _ => .Nil,
+    }
+}
 
 /// A dictionary with text keys, as pairs.
 pub fn Val.fields(v: Val) -> Vec<(str, Val)> {

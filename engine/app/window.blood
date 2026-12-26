@@ -25,6 +25,10 @@ pub struct Window {
     /// 0 while it does not exist for the compositor. It is created only once its size is known.
     pub surface: u32 = 0
     pub popup: bool = false
+    /// A normal window, like the ones of any program.
+    pub app: bool = false
+    /// Of a normal window: 1 focused, 2 maximized, 4 full screen.
+    pub state: i32 = 0
     /// Sizes the config asked for, or `bs.tree.AUTO` if they come from the content.
     pub want_w: f32 = bs.tree.AUTO
     pub want_h: f32 = bs.tree.AUTO
@@ -43,6 +47,10 @@ pub struct Window {
     items: Vec<bs.scene.Item> = []
     /// What the compositor was asked to blur behind it.
     blur: Vec<i32> = []
+    /// The live pictures it shows.
+    pub shots: Vec<bs.app.Shot> = []
+    /// With `click_through = "background"`, the boxes that take clicks.
+    solid: Vec<i32> = []
     canvas: Option<bs.paint.Canvas> = .None
     buffers: Vec<Buffer> = []
     /// The tree changed: it has to be converted again.
@@ -83,14 +91,14 @@ priv fn size(spec: lua.Value, name: str) -> f32 {
 
 pub fn Window.new(id: str, spec: lua.Value) -> Window {
     Window {
-        id: id.clone(), spec: spec.clone(), monitor: bs.convert.field_text(spec, "monitor"), popup: bs.convert.field_text(spec, "kind") == "popup",
+        id: id.clone(), spec: spec.clone(), monitor: bs.convert.field_text(spec, "monitor"), popup: bs.convert.field_text(spec, "kind") == "popup", app: bs.convert.field_text(spec, "kind") == "app",
         want_w: size(spec, "width"), want_h: size(spec, "height"), dirty: true,
     }
 }
 /// Readable name: "bar@eDP-1".
 pub fn Window.label(w: Window) -> str {
     let name = bs.convert.field_text(w.spec, "name")
-    if name.len() > 0 { "$name@${w.monitor}" } else { w.id.clone() }
+    if name.len() == 0 { w.id.clone() } else if w.app { name } else { "$name@${w.monitor}" }
 }
 pub fn Window.factor(w: Window) -> f32 { w.scale.to_f32() / 120.0 }
 
@@ -133,6 +141,8 @@ pub fn Window.release(mut w: Window) needs { bs.native.Wl } {
 pub fn Window.detach(mut w: Window) needs { bs.native.Wl } {
     w.release()
     w.blur = []
+    w.solid = []
+    w.shots = []
     w.surface = 0
     w.w = 0
     w.h = 0
@@ -140,6 +150,9 @@ pub fn Window.detach(mut w: Window) needs { bs.native.Wl } {
     w.resizing = false
     w.dirty = true
 }
+
+/// Clicks land only on what is drawn; between one thing and the next they pass through.
+pub fn Window.sieve(w: Window) -> bool { bs.convert.field_text(w.spec, "click_through") == "background" }
 
 /// Adds the images this window has on screen.
 pub fn Window.uses(w: Window, mut out: Vec<u64>) { for it in w.items { if it.image != 0 { out.push(it.image) } } }
@@ -195,7 +208,8 @@ pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text
         w.sent_h = w.ask_h
         return .Open
     }
-    if w.resizing || w.w == 0 { return .Nothing }
+    // The size of a normal window belongs to the compositor and to whoever drags its edges.
+    if w.resizing || w.w == 0 || w.app { return .Nothing }
     // If the compositor already answered another size to this same request, it is not pushed again.
     if (w.ask_w != w.sent_w || w.ask_h != w.sent_h) && (w.want_h < 0.0 && !w.spans(3) && w.ask_h != w.h || w.want_w < 0.0 && !w.spans(12) && w.ask_w != w.w) {
         w.sent_w = w.ask_w
@@ -230,11 +244,18 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     if w.look.follow(mut w.tree, now_ms) { moving = true }
     w.settled = true
     let whole = bs.paint.Rect { w: cw, h: ch }
+    w.shots.clear()
     for n in mut w.tree.nodes {
         // What is outside the view is not decoded.
         if n.src.len() == 0 || n.y + n.rh < 0.0 || n.y > w.h.to_f32() { continue }
         let r = bs.scene.to_device(n.x, n.y, n.rw, n.rh, scale)
-        n.image = pictures.ensure(n.src, r.w, r.h, n.cover, (n.radius * scale + 0.5).to_i32())
+        let radius = (n.radius * scale + 0.5).to_i32()
+        if n.src.starts_with("live:") {
+            // Without a size yet, a dot is enough to learn the original's.
+            let s = bs.app.Shot { src: n.src.clone(), w: std.num.max(r.w, 1), h: std.num.max(r.h, 1), cover: n.cover, radius }
+            n.image = pictures.live(s.key())
+            if !w.shots.contains(s) { w.shots.push(s) }
+        } else { n.image = pictures.ensure(n.src, r.w, r.h, n.cover, radius) }
     }
     let items = bs.scene.build(w.tree, mut fonts, scale, whole)
     let first = w.canvas.is_none()
@@ -246,6 +267,14 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     if other {
         bs.native.Wl.surf_blur(w.surface, blur)
         w.blur = blur
+    }
+    if w.sieve() {
+        let solid = bs.scene.solid(w.tree)
+        if first || !solid.view_of().eq(w.solid.view_of()) {
+            bs.native.Wl.surf_input(w.surface, solid)
+            w.solid = solid
+            other = true
+        }
     }
     if damage.len() == 0 && !other {
         w.stats.empty += 1

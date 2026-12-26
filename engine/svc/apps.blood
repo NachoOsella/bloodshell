@@ -83,10 +83,14 @@ pub fn Apps.publish(mut a: Apps, mut news: bs.value.News) needs { bs.native.Sys,
         if !x.shown || x.exec.len() == 0 || x.try_exec.len() > 0 && !installed(x.try_exec) { continue }
         let words: Vec<lua.Value> = []
         for k in x.keywords { words.push(bs.value.s(k)) }
+        let categories: Vec<lua.Value> = []
+        for k in x.categories { categories.push(bs.value.s(k)) }
+        let actions: Vec<lua.Value> = []
+        for k in x.actions { actions.push(bs.value.obj([("id", bs.value.s(k.id)), ("name", bs.value.s(k.name)), ("icon", bs.value.s(k.icon))])) }
         apps.push((x.name.lower(), bs.value.obj([
             ("id", bs.value.s(x.id)), ("name", bs.value.s(x.name)), ("generic", bs.value.s(x.generic)), ("comment", bs.value.s(x.comment)),
             ("icon", bs.value.s(x.icon)), ("exec", bs.value.s(x.exec)), ("terminal", .Bool(x.terminal)), ("keywords", bs.value.list(words)),
-            ("class", bs.value.s(x.class)),
+            ("class", bs.value.s(x.class)), ("categories", bs.value.list(categories)), ("actions", bs.value.list(actions)),
         ])))
     }
     apps.sort_by_key { x => x.0.clone() }
@@ -138,13 +142,18 @@ pub fn Apps.ready(mut a: Apps, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: b
 /// Terminals that accept `-e program arguments`, if none is chosen in TERMINAL.
 priv const TERMINALS: [str; 7] = ["xdg-terminal-exec", "foot", "kitty", "alacritty", "ghostty", "konsole", "xterm"]
 
-/// Opens a program by its id, whether or not it is in the list.
-pub fn Apps.launch(mut a: Apps, mut l: bs.poll.Loop, id: str, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs, std.sys.Env } {
+/// Opens a program by its id, whether or not it is in the list. `action` is one of its own, or empty.
+pub fn Apps.launch(mut a: Apps, mut l: bs.poll.Loop, id: str, action: str, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs, std.sys.Env } {
     for f in files().apps {
         if f.0 != id { continue }
         let .Some(app) = read(id, f.1, bs.desktop.languages(locale()), []) else { break }
+        let exec = app.exec.clone()
+        if action.len() > 0 {
+            exec = ""
+            for x in app.actions { if x.id == action { exec = x.exec.clone() } }
+        }
         let line = ""
-        for x in bs.desktop.argv(app, f.1) { line = "$line$x\0" }
+        for x in bs.desktop.argv(app, exec, f.1) { line = "$line$x\0" }
         if line.len() == 0 { break }
         if app.dir.len() > 0 { line = "env\0-C\0${app.dir}\0$line" }
         if !app.terminal {

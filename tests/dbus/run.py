@@ -85,7 +85,9 @@ def test_battery():
     field("battery present", "battery", "available", True)
     field("rounded percentage", "battery", "percent", 57)
     field("internal battery health", "battery", "health", 92)
-    field("peripherals without the charger or the battery", "battery", "devices", [{"name": "MX Master", "percent": 80, "kind": "mouse"}])
+    field("peripherals without the charger or the battery", "battery", "devices", [{"name": "MX Master", "percent": 80, "kind": "mouse", "state": "unknown"}])
+    want = dict(name="BAT0", model="BAT", percent=57, state="discharging", health=92, rate=8.5, energy=30, capacity=52, to_full=0, to_empty=7200)
+    field("each battery", "battery", "batteries", [want])
     fake("display.put(UP + '.Device', 'State', dbus.UInt32(1)); upower.put(UP, 'OnBattery', False)")
     field("charging", "battery", "charging", True)
     field("plugged in", "battery", "plugged", True)
@@ -98,6 +100,8 @@ def test_battery():
 def test_power():
     fake("start_ppd('net.hadess.PowerProfiles')")
     field("profiles under the old name", "power", "profiles", ["power-saver", "balanced", "performance"])
+    field("why it does not give its best", "power", "degraded", "lap-detected")
+    field("who asked for a profile", "power", "holds", [{"app": "game", "profile": "performance", "reason": "Playing"}])
     ipc("call", "power", "set_profile", "performance")
     field("changes the profile", "power", "profile", "performance")
     fake("ppd.put('net.hadess.PowerProfiles', 'ActiveProfile', 'power-saver')")
@@ -119,6 +123,17 @@ def test_media():
     check("notifies the seek", lambda: one("position"), 7)
     ipc("call", "media", "set_loop", "one", "Track")
     check("repeats", lambda: one("loop"), "Track")
+    ipc("call", "media", "set_volume", "one", "#0.75")
+    check("its volume", lambda: (one("volume"), one("can_volume")), (0.75, True))
+    ipc("call", "media", "set_rate", "one", "#1.5")
+    check("its speed", lambda: (one("rate"), one("min_rate"), one("max_rate")), (1.5, 0.5, 2))
+    ipc("call", "media", "set_fullscreen", "one", "?true")
+    check("full screen", lambda: (one("fullscreen"), one("can_fullscreen"), one("can_quit")), (True, True, False))
+    ipc("call", "media", "open", "one", "file:///song.ogg")
+    ipc("call", "media", "raise", "one")
+    check("opens an address and shows its window", lambda: fake("calls[-2:]", "session"), "[('OpenUri', 'file:///song.ogg'), 'Raise']")
+    ipc("metadata", "one")
+    check("everything it says", lambda: (lambda m: (m["xesam:artist"], m["mpris:length"]))(json.loads(ipc("answer"))), (["Ann", "Bob"], 200_000_000))
     fake("p.bus.close(); q.bus.close()", "session")
     field("they close", "media", "players", [])
 
@@ -156,6 +171,17 @@ def test_notifications():
     signals = lambda: [l.split("Notifications.", 1)[1] for l in open(log.name) if "Notifications.N" in l or "Notifications.A" in l]
     check("notifies the program", signals, ["ActionInvoked (uint32 2, 'default')\n", "NotificationClosed (uint32 2, uint32 2)\n", "NotificationClosed (uint32 1, uint32 1)\n", "NotificationClosed (uint32 3, uint32 3)\n"])
     field("empty list", "notifications", "list", [])
+    heard = ipc("events")
+    check("and the config, with the reason", lambda: [heard.count(f"\"{why}\"") for why in ("dismissed", "expired", "closed")], [1, 1, 4])
+    check("announces what the config supports", lambda: "inline-reply" in notes("GetCapabilities"), True)
+    notes("Notify", "chat", "0", "", "Ann", "Hi", "['inline-reply', 'Reply', 'ok', 'OK']", "{'x-kde-reply-placeholder-text': <'Write...'>, 'action-icons': <true>, 'sound-name': <'message'>}", "0")
+    note = get("notifications", "list")[0]
+    want = dict(can_reply=True, placeholder="Write...", action_icons=True, hints={"sound-name": "message"}, actions=[{"id": "ok", "label": "OK"}])
+    check("one that accepts an answer", lambda: {k: note[k] for k in want}, want)
+    ipc("events")
+    ipc("call", "notifications", "reply", f"#{note['id']}", "Hello ß")
+    check("the answer arrives", lambda: signals()[-2:], ["NotificationReplied (uint32 4, 'Hello ß')\n", "NotificationClosed (uint32 4, uint32 2)\n"])
+    check("and it closes", lambda: ipc("events"), '[["notifications","closed",4,"dismissed"]]')
     check("rejects what does not exist", lambda: "UnknownMethod" in subprocess.run(["gdbus", "call", "--session", *NOTIFY[:-1], NOTIFY[-1] + "Nothing"], capture_output=True, text=True).stderr, True)
     r = subprocess.run(["busctl", "--address", os.environ["DBUS_SESSION_BUS_ADDRESS"], "call", "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify", "s", "x"], capture_output=True, text=True)
     check("rejects arguments of another type", lambda: r.returncode != 0 and "susssasa{sv}i" in r.stderr, True)
@@ -170,6 +196,18 @@ def test_bluetooth():
     ipc("call", "bluetooth", "pair", ear)
     check("pairing", lambda: devices()["Auris"]["pairing"], True)
     check("paired", lambda: (devices()["Auris"]["pairing"], devices()["Auris"]["paired"]), (False, True))
+    ipc("call", "bluetooth", "pair", dull)
+    ipc("call", "bluetooth", "cancel_pair", dull)
+    check("canceled", lambda: (devices()["11:22"]["pairing"], devices()["11:22"]["paired"]), (False, False))
+    ipc("call", "bluetooth", "set_trusted", ear, "?true")
+    ipc("call", "bluetooth", "set_blocked", ear, "?true")
+    check("trusted and blocked", lambda: (devices()["Auris"]["trusted"], devices()["Auris"]["blocked"]), (True, True))
+    ipc("call", "bluetooth", "rename", ear, "Ears")
+    check("renamed", lambda: "Ears" in devices(), True)
+    ipc("call", "bluetooth", "rename", ear, "Auris")
+    ipc("call", "bluetooth", "set_discoverable", "?true")
+    ipc("call", "bluetooth", "set_pairable", "?false")
+    check("the adapter", lambda: [get("bluetooth", k) for k in ("name", "discoverable", "pairable")], ["laptop", True, False])
     ipc("call", "bluetooth", "connect", ear)
     check("connected, with battery", lambda: (devices()["Auris"]["connected"], devices()["Auris"].get("battery")), (True, 70))
     ipc("events")
@@ -213,6 +251,48 @@ def test_network():
     field("off", "network", "enabled", False)
     if get("network", "gateway"):
         field("measures traffic", "network", "down_history", lambda v: len(v) > 0, seconds=6)
+
+
+def test_nm():
+    """NetworkManager, with iwd running underneath, as when it uses it."""
+    field("without it, nothing is known", "network", "connectivity", "unknown")
+    fake("start_nm()")
+    nets = lambda: {n["name"]: n for n in get("network", "networks")}
+    field("it takes over: one per name, by signal", "network", "networks", lambda v: [(n["name"], n["type"], round(n["strength"], 2)) for n in v] == [("house", "psk", 0.9), ("Café ß", "open", 0.4), ("work", "8021x", 0.3)])
+    field("what is on the other side", "network", "connectivity", "full")
+    house = nets()["house"]["path"]
+    ipc("events")
+    ipc("call", "network", "connect", house, "bad password")
+    field("connecting", "network", "state", "connecting")
+    check("says that the password is wrong", lambda: [e[2] for e in json.loads(ipc("events"))], ["Wrong password"])
+    check("and does not keep it", lambda: (fake("calls[-1]"), nets()["house"]["known"]), ("'Delete'", False))
+    ipc("call", "network", "connect", house, "right password")
+    field("connected", "network", "ssid", "house")
+    field("finishes the request", "network", "busy", False)
+    check("saved", lambda: (nets()["house"]["known"], nets()["house"]["connected"]), (True, True))
+    ipc("call", "network", "disconnect")
+    field("disconnected", "network", "wifi_connected", False)
+    field("no requests", "network", "busy", False)
+    ipc("call", "network", "connect", house)
+    field("the saved one does not need a password", "network", "ssid", "house")
+    field("no requests", "network", "busy", False)
+    ipc("call", "network", "connect", house, "another one")
+    check("a saved one with a new password", lambda: fake("calls[-1]"), "('psk', 'another one')")
+    check("it fails, but what was saved stays", lambda: (get("network", "busy"), nets()["house"]["known"], [e[2] for e in json.loads(ipc("events"))]), lambda v: v[:2] == (False, True))
+    ipc("call", "network", "connect", nets()["Café ß"]["path"])
+    field("an open one", "network", "ssid", "Café ß")
+    field("no requests", "network", "busy", False)
+    ipc("call", "network", "scan")
+    field("scanning", "network", "scanning", True)
+    field("finishes scanning", "network", "scanning", False)
+    ipc("call", "network", "forget", house)
+    check("forgets", lambda: nets()["house"]["known"], False)
+    field("no requests", "network", "busy", False)
+    ipc("call", "network", "set_enabled", "?false")
+    field("off", "network", "enabled", False)
+    fake("nm_bus.release_name(NM)")
+    field("if it leaves, iwd is back", "network", "networks", lambda v: [n["name"] for n in v] != ["house", "Café ß", "work"])
+    field("and nothing is known again", "network", "connectivity", "unknown")
 
 
 def test_tray():
@@ -425,7 +505,7 @@ def start_fakes():
     fakes.stdout.readline()
 
 
-TESTS = [test_queue, test_battery, test_power, test_media, test_notifications, test_bluetooth, test_network, test_tray, test_weird, test_polkit, test_restart]
+TESTS = [test_queue, test_battery, test_power, test_media, test_notifications, test_bluetooth, test_network, test_nm, test_tray, test_weird, test_polkit, test_restart]
 
 try:
     os.environ["DBUS_SYSTEM_BUS_ADDRESS"], system_daemon = bus("system")
