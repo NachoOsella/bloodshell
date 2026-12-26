@@ -34,6 +34,8 @@ pub struct State {
     priv round: u64
     /// An animation changed a width: the tree has to be laid out again. Whoever does it turns this off.
     pub reshaped: bool
+    /// Stays set across measurement and drawing until the window builds a new draw list.
+    pub rebuild_scene: bool = true
     /// Nodes under the pointer, from the deepest to the root.
     pub hover: Vec<u64>
     /// Node pressed, or 0.
@@ -94,6 +96,7 @@ priv fn lerp(a: f32, b: f32, k: f64) -> f32 { a + (b - a) * k.to_f32() }
 
 /// A transparent color takes the tone of the other, so that appearing does not pass through black.
 priv fn blend(a: u32, b: u32, k: f64) -> u32 {
+    if a == b { return a }
     let x = if a >> 24 == 0 { b & 0x00ff_ffff } else { a }
     let y = if b >> 24 == 0 { a & 0x00ff_ffff } else { b }
     if k >= 1.0 { b } else { bs.paint.mix(x, y, std.num.max(k, 0.0)) }
@@ -104,16 +107,19 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
     s.round += 1
     let moving = false
     // A text inside a button is highlighted with the button: what counts is the box that takes clicks.
-    let hot: Vec<bool> = Vec.with_capacity(t.nodes.len())
-    for i in 0..t.nodes.len() {
+    let hot: Vec<bool> = []
+    let count = if s.hover.len() == 0 { 0u64 } else { t.nodes.len() }
+    hot.reserve(count)
+    for i in 0..count {
         let mine = s.hover.contains(t.nodes[i].id)
         let up = t.nodes[i].parent
         let passive = up != bs.tree.NONE && !t.nodes[i].on.any_pointer() && t.nodes[i].hover_bg == 0
         hot.push(mine || passive && hot[up.to_u64()])
     }
+    let fills: Vec<u64> = []
     let at: u64 = 0
     for n in mut t.nodes {
-        let over = hot[at]
+        let over = count > 0 && hot[at]
         at += 1
         let bg = n.bg
         if n.hover_bg != 0 && over { bg = n.hover_bg }
@@ -167,15 +173,27 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
             v.frac = std.num.max(left, 0.0).to_f32() * (if n.w_frac >= 0.0 { n.w_frac } else { 1.0 })
             s.counts.insert(n.id, c)
         }
-        if n.now_w != v.w || n.now_frac != v.frac { s.reshaped = true }
+        let opacity = if n.show is .Hover && !over || n.show is .Idle && over { 0.0 } else { v.opacity }
+        // Background color can be patched in place unless its fill appears or disappears.
+        // A slide also changes position after layout, in follow().
+        if n.now_fg != v.fg || n.now_border != v.border || n.now_opacity != opacity ||
+            n.now_dx != v.dx || n.now_dy != v.dy || n.slide > 0.0 || (n.now_bg >> 24 == 0) != (v.bg >> 24 == 0) {
+            s.rebuild_scene = true
+        }
+        if n.now_w != v.w { s.reshaped = true }
+        if n.now_frac != v.frac { fills.push(at - 1) }
         n.now_w = v.w
         n.now_frac = v.frac
         n.now_bg = v.bg
         n.now_fg = v.fg
         n.now_border = v.border
-        n.now_opacity = if n.show is .Hover && !over || n.show is .Idle && over { 0.0 } else { v.opacity }
+        n.now_opacity = opacity
         n.now_dx = v.dx
         n.now_dy = v.dy
+    }
+    for i in fills {
+        s.rebuild_scene = true
+        if !t.refill(i) { s.reshaped = true }
     }
     // What is no longer in the tree is forgotten: if it comes back, it enters again.
     let round = s.round
@@ -214,13 +232,32 @@ test "a color change animates and ends at the requested value" {
     let _ = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { bg: 0xff000000, animate: 100.0 })
     let s = State.new()
     assert !s.resolve(mut t, 0.0)
+    s.rebuild_scene = false
     t.nodes[0].bg = 0xffffffff
     assert s.resolve(mut t, 10.0)
     assert t.nodes[0].now_bg == 0xff000000
     assert s.resolve(mut t, 60.0)
     assert t.nodes[0].now_bg != 0xff000000 && t.nodes[0].now_bg != 0xffffffff && !s.reshaped
     assert !s.resolve(mut t, 110.0)
-    assert t.nodes[0].now_bg == 0xffffffff
+    assert t.nodes[0].now_bg == 0xffffffff && !s.rebuild_scene
+    t.nodes[0].bg = 0
+    assert s.resolve(mut t, 120.0)
+    assert !s.resolve(mut t, 220.0) && s.rebuild_scene
+}
+
+test "the progress of a leaf in a stack leaves the rest of the layout alone" {
+    let t = bs.tree.Tree.new()
+    let root = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { kind: .Stack, x: 10.0, rw: 120.0, pad_l: 5.0, pad_r: 15.0 })
+    let _ = t.add(root, bs.tree.NONE, bs.tree.Node { w_frac: 0.25, self_align: .Some(.End) })
+    let s = State.new()
+    let _ = s.resolve(mut t, 0.0)
+    s.reshaped = false
+    t.nodes[1].w_frac = 0.75
+    let _ = s.resolve(mut t, 1.0)
+    assert !s.reshaped && t.nodes[1].x == 40.0 && t.nodes[1].rw == 75.0
+    t.nodes[1].w_frac = -1.0
+    let _ = s.resolve(mut t, 2.0)
+    assert s.reshaped
 }
 
 test "a countdown stops under the pointer and reports only once" {

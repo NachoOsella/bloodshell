@@ -95,7 +95,7 @@ priv fn App.set_hover(mut a: App, i: u64, path: [u64]) needs { bs.native.Wl, std
         if n.on.hover != 0 { calls.push((n.on.hover, now)) }
         styled = true
     }
-    if styled && a.windows[i].tree.hovers { a.windows[i].touch() }
+    if styled && a.windows[i].tree.hovers { a.windows[i].dirty = true }
     for c in calls { a.dispatch(c.0, [.Bool(c.1)]) }
 }
 

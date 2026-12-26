@@ -169,9 +169,9 @@ priv fn App.deliver(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Std
     for i in move news.images {
         if move i.1 is .Some(px) { a.pictures.put(i.0, px.w, px.h, move px.rgba) } else { a.pictures.drop_raw(i.0) }
     }
-    for v in news.values { let _ = a.call("__set_service", [bs.value.s(v.0), bs.value.obj(v.1.clone())]) }
+    for v in move news.values { let _ = a.call("__set_service", [bs.value.s(v.0), bs.value.obj(move v.1)]) }
     for e in news.events { let _ = a.call("__event", e.1) }
-    for c in news.calls { a.dispatch(c.0, c.1.clone()) }
+    for c in move news.calls { a.dispatch(c.0, move c.1) }
 }
 
 priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
