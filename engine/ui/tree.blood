@@ -56,10 +56,19 @@ pub fn Handlers.any_pointer(h: Handlers) -> bool {
 pub enum Ease { Out, In, Linear }
 
 /// A loose shape of a `canvas`. `p` holds its measures: x, y, width and height of a rectangle; the
-/// two ends of a line; or center, radius, starting and ending angle of an arc, in turns.
+/// two ends of a line; center, radius, starting and ending angle of an arc, in turns; the steps of a
+/// path (see `bs.effects`); or where a text goes, which is in `label`.
 @derive(Copy, Eq)
-pub enum Form { Rect, Line, Arc }
-pub struct Shape { pub form: Form, pub p: Vec<f32>, pub color: u32, pub thick: f32 }
+pub enum Form { Rect, Line, Arc, Path, Label }
+pub struct Shape {
+    pub form: Form
+    pub p: Vec<f32>
+    pub color: u32
+    pub thick: f32 = 0.0
+    pub effects: Vec<bs.effects.Effect> = []
+    /// One `Text` node, or none.
+    pub label: Vec<Node> = []
+}
 
 pub struct Node {
     pub kind: Kind = .Col
@@ -206,6 +215,12 @@ pub struct Node {
     pub reveal_h: f32 = 0.0
     pub reveal: bool = false
     pub shapes: Vec<Shape> = []
+    /// Gradients and shadow.
+    pub effects: Vec<bs.effects.Effect> = []
+    /// Degrees a text is turned, clockwise.
+    pub turn: f32 = 0.0
+    /// The compositor blurs what is behind its box.
+    pub blur: bool = false
     /// Lines already split and cut.
     pub shown: Vec<str> = []
 }
@@ -214,6 +229,8 @@ pub struct Tree {
     pub nodes: Vec<Node>
     /// Some node changes its look under the pointer.
     pub hovers: bool = false
+    /// Some node has `blur`.
+    pub blurs: bool = false
 }
 
 pub fn Tree.new() -> Tree { Tree { nodes: [] } }
@@ -223,6 +240,7 @@ pub fn Tree.add(mut t: Tree, parent: u32, last: u32, move n: Node) -> u32 {
     let at = t.nodes.len().to_u32()
     n.parent = parent
     if n.hover_bg != 0 || n.hover_fg != 0 || n.hover_border != 0 || !(n.show is .Always) || n.countdown > 0.0 { t.hovers = true }
+    if n.blur { t.blurs = true }
     let base: u64 = if parent == NONE { 17 } else { t.nodes[parent.to_u64()].id }
     if n.key.len() > 0 {
         n.id = bs.text.hash(base, n.key)
@@ -396,9 +414,16 @@ priv fn Tree.measure(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, av
     let h: f32 = 0.0
     match kind {
         .Text | .Input => {
-            let (tw, th) = t.measure_text(mut fonts, ctx, at, inner)
+            let turn = t.nodes[at].turn
+            // A turned text does not get cut to the width of its parent, which no longer runs along it.
+            let (tw, th) = t.measure_text(mut fonts, ctx, at, if turn == 0.0 { inner } else { 100000.0 })
             w = tw
             h = th
+            if turn != 0.0 {
+                let (sin, cos) = bs.effects.turn_of(turn)
+                w = (tw * cos.abs() + th * sin.abs() - 0.01).ceil()
+                h = (tw * sin.abs() + th * cos.abs() - 0.01).ceil()
+            }
         },
         .Row => if t.nodes[at].wrap {
             let c = t.nodes[at].first

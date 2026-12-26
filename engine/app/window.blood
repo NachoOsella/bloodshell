@@ -41,6 +41,8 @@ pub struct Window {
     pub look: bs.look.State = bs.look.State.new()
     pub edit: bs.edit.Edit = bs.edit.Edit {}
     items: Vec<bs.scene.Item> = []
+    /// What the compositor was asked to blur behind it.
+    blur: Vec<i32> = []
     canvas: Option<bs.paint.Canvas> = .None
     buffers: Vec<Buffer> = []
     /// The tree changed: it has to be converted again.
@@ -130,6 +132,7 @@ pub fn Window.release(mut w: Window) needs { bs.native.Wl } {
 /// Drops the surface it had: the next one starts from scratch.
 pub fn Window.detach(mut w: Window) needs { bs.native.Wl } {
     w.release()
+    w.blur = []
     w.surface = 0
     w.w = 0
     w.h = 0
@@ -238,7 +241,13 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     if first { w.canvas = .Some(bs.paint.Canvas.new(cw, ch)) }
     let damage: Vec<bs.paint.Rect> = if first { [whole] } else { bs.scene.changes(w.items, items) }
     w.items = items
-    if damage.len() == 0 {
+    let blur = bs.scene.blurred(w.tree)
+    let other = !blur.view_of().eq(w.blur.view_of())
+    if other {
+        bs.native.Wl.surf_blur(w.surface, blur)
+        w.blur = blur
+    }
+    if damage.len() == 0 && !other {
         w.stats.empty += 1
         if !moving { return }
         w.still += 1

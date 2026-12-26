@@ -48,6 +48,62 @@ test "repainting in parts gives the same as drawing everything" {
     }
 }
 
+/// One of each effect, with something that changes on top.
+priv fn dressed(round: u64) -> bs.tree.Tree {
+    let warm = bs.effects.Gradient { colors: [0xffff4000, 0x00ffcc00], angle: 60.0 }
+    let soft = bs.effects.Shadow { dx: 3.0, dy: 4.0, blur: 9.0, spread: 1.0, color: 0xa0000000 }
+    let t = bs.tree.Tree.new()
+    let root = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { kind: .Row, gap: 14.0, pad_l: 12.0, bg: 0xff1d2021 })
+    let box = t.add(root, bs.tree.NONE, bs.tree.Node { kind: .Row, w: 60.0, h: 30.0, radius: 8.0, bg: if round % 2 == 0 { 0x80282828 } else { 0 }, effects: [.Bg(warm.clone()), .Shadow(soft)] })
+    let label = t.add(root, box, bs.tree.Node { kind: .Text, text: "gj$round", family: "monospace", turn: if round % 3 == 0 { 90.0 } else { 25.0 }, effects: [.Color(warm.clone()), .Shadow(soft)] })
+    let shapes: Vec<bs.tree.Shape> = [
+        bs.tree.Shape { form: .Path, p: bs.effects.parse_path("M 4 40 C 10 0 40 0 50 30 L 20 44 Z"), color: 0xff83a598, effects: [.Shadow(soft)] },
+        bs.tree.Shape { form: .Path, p: bs.effects.parse_path("M 4 4 Q 30 40 60 8"), color: 0xc0fb4934, thick: 3.0, effects: [.Color(warm)] },
+        bs.tree.Shape { form: .Arc, p: [30.0, 24.0, 14.0, -0.1, 0.1 * round.to_f32()], color: 0xffb8bb26, thick: 4.0, effects: [.Shadow(soft)] },
+    ]
+    let _ = t.add(root, label, bs.tree.Node { kind: .Canvas, w: 70.0, h: 50.0, shapes })
+    t
+}
+
+test "with gradients, shadows and turned text, repainting in parts also equals drawing everything" {
+    provide { bs.native.Type } {
+        for scale in [1.0f32, 1.25f32] {
+            let fonts = bs.text.Cache.new()
+            let pictures = bs.pictures.Pictures.new()
+            let size = bs.paint.Rect { w: (260.0 * scale).to_i32(), h: (60.0 * scale).to_i32() }
+            let live = bs.paint.Canvas.new(size.w, size.h)
+            let before: Vec<bs.scene.Item> = []
+            for round in 0..5 {
+                let t = dressed(round)
+                let look = bs.look.State.new()
+                let _ = look.resolve(mut t, 0.0)
+                t.layout(mut fonts, bs.tree.Ctx { scale }, 260.0, 60.0)
+                let items = bs.scene.build(t, mut fonts, scale, size)
+                let damage: Vec<bs.paint.Rect> = [size]
+                if round > 0 { damage = bs.scene.changes(before, items) }
+                for r in damage { bs.scene.draw(items, mut fonts, pictures, mut live, r) }
+                let whole = bs.paint.Canvas.new(size.w, size.h)
+                bs.scene.draw(items, mut fonts, pictures, mut whole, size)
+                assert live.px.view_of().eq(whole.px.view_of())
+                // And in tiny pieces, whatever is being repainted.
+                let tiles = bs.paint.Canvas.new(size.w, size.h)
+                for y in 0..(size.h + 12) / 13 {
+                    for x in 0..(size.w + 16) / 17 { bs.scene.draw(items, mut fonts, pictures, mut tiles, bs.paint.Rect { x: x * 17, y: y * 13, w: 17, h: 13 }) }
+                }
+                assert tiles.px.view_of().eq(whole.px.view_of())
+                before = items
+            }
+        }
+    }
+}
+
+test "the blur follows the rounded corners of the box and where it is" {
+    let t = bs.tree.Tree.new()
+    let root = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { kind: .Row, now_dx: 5.0 })
+    let _ = t.add(root, bs.tree.NONE, bs.tree.Node { blur: true, radius: 2.0, x: 10.0, y: 20.0, rw: 30.0, rh: 12.0 })
+    assert bs.scene.blurred(t).view_of().eq([16, 20, 28, 1, 16, 31, 28, 1, 16, 21, 28, 1, 16, 30, 28, 1, 15, 22, 30, 8])
+}
+
 test "the center of the bar does not overlap the sides" {
     provide { bs.native.Type } {
         let fonts = bs.text.Cache.new()
