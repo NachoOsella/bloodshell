@@ -24,6 +24,7 @@ for path in o.files:
 
 NAMES = {"bloodshell": "bloodshell", "piso-c": "Piso en C", "quickshell-gl": "Quickshell OpenGL", "quickshell-vk": "Quickshell Vulkan"}
 RIVALS = ["quickshell-gl", "quickshell-vk"]
+MENUS = {"control": "centro de control", "notifications": "avisos", "power": "apagar", "calculator": "calculadora", "clipboard": "portapapeles", "network": "red", "sound": "sonido", "energy": "energía", "system": "sistema", "media": "música", "calendar": "calendario"}
 SCENARIOS = {"idle": "Reposo", "hz10": "10 cambios por segundo", "hz60": "60 cambios por segundo", "music": "Música", "notifications": "20 avisos seguidos"}
 CONTENT = {"minima": "Barra mínima", "completa": "Config completa"}
 scales = [s for s in ("1.25", "1") if any(r["scale"] == s for r in rows)]
@@ -120,7 +121,7 @@ def menus():
     for scale in scales:
         for m in order + [None]:
             for how in ("clic", "atajo"):
-                line = [scale, m or "**todos**", how]
+                line = [scale, MENUS.get(m, m) or "**todos**", how]
                 for n in ["bloodshell", *RIVALS]:
                     v = opens(scale, n, how, m)
                     lost = sum(x is None for x in v)
@@ -154,40 +155,72 @@ def long():
 
 # ---------------------------------------------------------------- gráficos
 
-STYLE = """<style>
-text { font: 13px system-ui, sans-serif; fill: #191919 } .t { font-size: 15px; font-weight: 600 } .s { fill: #666666; font-size: 12px }
-.bg { fill: #ffffff } .grid { stroke: #e6e6e6 } .ref { stroke: #666666; stroke-width: 1.5; stroke-dasharray: 6 4 }
-.bloodshell { fill: #257de0; stroke: #257de0 } .quickshell-gl { fill: #f47230; stroke: #f47230 } .quickshell-vk { fill: #00b894; stroke: #00b894 } .piso-c { fill: #9c9c9c; stroke: #9c9c9c }
-.dot { stroke: #ffffff; stroke-width: 2 } .line { fill: none; stroke-width: 2; stroke-linejoin: round } rect { stroke: none }
-@media (prefers-color-scheme: dark) { text { fill: #efefef } .s { fill: #9c9c9c } .bg { fill: #191919 } .grid { stroke: #383838 } .ref { stroke: #9c9c9c }
-.bloodshell { fill: #338ced; stroke: #338ced } .quickshell-gl { fill: #e76624; stroke: #e76624 } .quickshell-vk { fill: #00a888; stroke: #00a888 } .dot { stroke: #191919 } .line { fill: none } }
-</style>"""
+INKS = {"bloodshell": "#dc1f3a", "quickshell-gl": "#d8d8d8", "quickshell-vk": "#8a8a8a"}
+# Lo que compara cada renglón: qué, escenario, campo, divisor y unidad.
+MEASURES = [("memoria", "idle", "pss_kb", 1024, "MB"), ("arranque", "startup", "ms", 1, "ms"), ("CPU, 10 cambios/s", "hz10", "cpu_pct", 1, "%"),
+            ("CPU, 60 cambios/s", "hz60", "cpu_pct", 1, "%"), ("CPU, música", "music", "cpu_pct", 1, "%"), ("CPU, 20 avisos", "notifications", "cpu_pct", 1, "%")]
 
 
-def svg(w, h, body, title):
-    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="{title}">{STYLE}<rect class="bg" width="{w}" height="{h}"/>{body}</svg>\n'
+def compared(content, scale):
+    """Mediana de bloodshell contra la del Quickshell que mejor salió en cada medida."""
+    out = []
+    for label, scenario, field, div, unit in MEASURES:
+        ours = pick(content, scale, scenario, "bloodshell", field)
+        best = [statistics.median(v) for n in RIVALS if (v := pick(content, scale, scenario, n, field))]
+        if ours and best:
+            out.append((label, statistics.median(ours) / div, min(best) / div, unit))
+    ours = [v for v in opens(scale, "bloodshell", "clic") if v] if content == "completa" else []
+    best = [p95(v) for n in RIVALS if (v := [x for x in opens(scale, n, "clic") if x])]
+    if ours and best:
+        out.append(("abrir un menú, p95", p95(ours), min(best), "ms"))
+    return out
 
 
-def bar(x, y, w, h, cls):
-    r = min(4, w / 2)
-    return f'<path class="{cls}" stroke="none" style="stroke:none" d="M{x} {y}h{w - r:.1f}q{r} 0 {r} {r}v{h - 2 * r}q0 {r} -{r} {r}h-{w - r:.1f}z"/>'
+def times(a, b):
+    return f"{num(b / a, 0 if b / a >= 10 else 1)}× menos"
+
+
+def rows_at(s, y, data, x=32):
+    s.text(x, y, "medida", 12.5, ink.DIM)
+    s.text(x + 196, y, "bloodshell", 12.5, ink.RED)
+    s.text(x + 520, y, "Quickshell (100 %)", 12.5, ink.DIM, end=True)
+    s.text(x + 750, y, "bloodshell", 12.5, ink.DIM, end=True)
+    s.text(x + 856, y, "Quickshell", 12.5, ink.DIM, end=True)
+    for i, (label, a, b, unit) in enumerate(data):
+        t = y + 32 + i * 34
+        s.text(x, t, label)
+        s.bar(x + 196, t - 11, 324, a / b)
+        s.text(x + 650, t, times(a, b), 14, ink.RED, end=True)
+        s.text(x + 750, t, f"{num(a)} {unit}", end=True)
+        s.text(x + 856, t, f"{num(b)} {unit}", 14, ink.SOFT, end=True)
+    return y + 32 + len(data) * 34
 
 
 def summary(content, scale):
-    """Tres medidas, cada una con su escala: menos es mejor."""
-    out, x, names = [], 16, ["bloodshell", *RIVALS]
-    for label, scenario, field, div, unit in (("Memoria en reposo (PSS)", "idle", "pss_kb", 1024, "MB"), ("Arranque", "startup", "ms", 1, "ms"), ("CPU con 10 cambios por segundo", "hz10", "cpu_pct", 1, "%")):
-        vals = [(n, statistics.median(v) / div) for n in names if (v := pick(content, scale, scenario, n, field))]
-        if not vals:
-            return None
-        top = max(v for _, v in vals)
-        out.append(f'<text class="t" x="{x}" y="28">{label}</text>')
-        for i, (n, v) in enumerate(vals):
-            y = 48 + i * 46
-            w = max(3, 165 * v / top)
-            out.append(f'<text class="s" x="{x}" y="{y + 8}">{NAMES[n]}</text>{bar(x, y + 14, w, 18, n)}<text x="{x + w + 7:.1f}" y="{y + 28}">{num(v)} {unit}</text>')
-        x += 266
-    return svg(800, 192, "".join(out), f"{CONTENT[content]} a escala {scale}: memoria, arranque y CPU")
+    data = compared(content, scale)
+    if not data:
+        return None
+    s = ink.Sheet(920, 100 + len(data) * 34, f"{CONTENT[content]} a escala {scale}: bloodshell contra Quickshell")
+    s.tab(32, 36, f"{CONTENT[content]}, escala {num(float(scale), 2 if '.' in scale else 0)}")
+    rows_at(s, 74, data)
+    return s.svg()
+
+
+def cover(scale):
+    """El gráfico del README: la config completa y la barra mínima juntas."""
+    full, small = compared("completa", scale), compared("minima", scale)
+    if not full:
+        return None
+    s = ink.Sheet(920, 176 + len(full) * 34 + (92 + len(small) * 34 if small else 0), "Rendimiento de bloodshell contra Quickshell")
+    s.heading(32, 46, "Rendimiento")
+    memory, start = full[0], full[1]
+    s.line(32, 80, [[times(memory[1], memory[2]).split()[0]], (" menos memoria y arranque ", ink.SOFT), [times(start[1], start[2]).split()[0]], (" más corto que Quickshell, con la misma configuración.", ink.SOFT)])
+    s.tab(32, 122, "Configuración completa")
+    y = rows_at(s, 160, full)
+    if small:
+        s.tab(32, y + 28, "Barra mínima")
+        rows_at(s, y + 66, small)
+    return s.svg()
 
 
 def menu_chart(scale):
@@ -195,27 +228,31 @@ def menu_chart(scale):
     data = {(m, n): v for m in order for n in ["bloodshell", *RIVALS] if (v := [x for x in opens(scale, n, "atajo", m) if x])}
     if not data:
         return None
-    top = max(p95(v) for v in data.values())
+    top = max(statistics.median(v) for v in data.values())
     step = 20 if top <= 120 else 50
     top = -(-top // step) * step
-    X, W, y0 = 130, 630, 90
+    X, W, y0 = 196, 676, 112
     pos = lambda v: X + W * v / top
-    h = y0 + len(order) * 26 + 34
-    out = ['<text class="t" x="16" y="26">Del atajo al menú en pantalla, mediana</text>']
-    x = 16
+    s = ink.Sheet(920, int(y0 + len(order) * 27 + 44), f"Tiempo para abrir cada menú a escala {scale}")
+    s.tab(32, 36, "Del atajo al menú en pantalla, mediana")
+    x = 32
     for n in ["bloodshell", *RIVALS]:
-        out.append(f'<circle class="{n}" cx="{x + 5}" cy="48" r="5"/><text class="s" x="{x + 16}" y="52">{NAMES[n]}</text>')
-        x += 40 + 7 * len(NAMES[n])
+        s.add(f'<circle cx="{x + 5}" cy="66" r="5" fill="{INKS[n]}"/>')
+        x += 28 + s.text(x + 16, 70.5, NAMES[n], 12.5, ink.SOFT) + 16
+    end = y0 + len(order) * 27
     for v in range(0, int(top) + 1, step):
-        out.append(f'<line class="grid" x1="{pos(v):.1f}" x2="{pos(v):.1f}" y1="{y0 - 8}" y2="{h - 34}"/><text class="s" text-anchor="middle" x="{pos(v):.1f}" y="{h - 14}">{v}{" ms" if v == 0 else ""}</text>')
-    out.append(f'<line class="ref" x1="{pos(30):.1f}" x2="{pos(30):.1f}" y1="{y0 - 8}" y2="{h - 34}"/><text class="s" x="{pos(30) + 6:.1f}" y="{y0 - 10}">Meta: 30 ms</text>')
+        s.add(f'<path d="M{pos(v):.1f} {y0 - 8}V{end}" stroke="#1d1d1d"/>')
+        tick = str(v) + (" ms" if v == 0 else "")
+        s.text(pos(v) - (0 if v == 0 else ink.width(tick, 12.5) / 2), end + 22, tick, 12.5, ink.DIM)
+    s.add(f'<path d="M{pos(30):.1f} {y0 - 8}V{end}" stroke="{ink.SOFT}" stroke-width="1.5" stroke-dasharray="6 4"/>')
+    s.text(pos(30) + 8, y0 - 12, "meta: 30 ms", 12.5, ink.SOFT)
     for i, m in enumerate(order):
-        y = y0 + 13 + i * 26
-        out.append(f'<text x="16" y="{y + 4}">{m}</text>')
+        y = y0 + 14 + i * 27
+        s.text(32, y + 4.5, MENUS.get(m, m))
         for n in [*reversed(RIVALS), "bloodshell"]:
             if v := data.get((m, n)):
-                out.append(f'<circle class="{n} dot" style="stroke-width:2" cx="{pos(statistics.median(v)):.1f}" cy="{y}" r="6"/>')
-    return svg(800, h, "".join(out), f"Tiempo para abrir cada menú a escala {scale}")
+                s.add(f'<circle cx="{pos(statistics.median(v)):.1f}" cy="{y}" r="6" fill="{INKS[n]}" stroke="{ink.GROUND}" stroke-width="2"/>')
+    return s.svg()
 
 
 def long_chart():
@@ -226,17 +263,20 @@ def long_chart():
     top = max(v for s in series.values() for _, v in s)
     step = 50 if top <= 300 else 100
     top, end = -(-top // step) * step, max(s[-1][0] for s in series.values())
-    X, Y, W, H = 48, 44, 560, 200
+    X, Y, W, H = 72, 70, 580, 210
     px, py = lambda m: X + W * m / end, lambda v: Y + H - H * v / top
-    out = ['<text class="t" x="16" y="26">Memoria durante el uso largo (PSS, MB)</text>']
+    s = ink.Sheet(920, Y + H + 44, "Memoria durante el uso largo")
+    s.tab(32, 36, "Memoria durante el uso largo, PSS en MB")
     for v in range(0, int(top) + 1, step):
-        out.append(f'<line class="grid" x1="{X}" x2="{X + W}" y1="{py(v):.1f}" y2="{py(v):.1f}"/><text class="s" text-anchor="end" x="{X - 8}" y="{py(v) + 4:.1f}">{v}</text>')
+        s.add(f'<path d="M{X} {py(v):.1f}h{W}" stroke="#1d1d1d"/>')
+        s.text(X - 10, py(v) + 4.5, str(v), 12.5, ink.DIM, end=True)
     for m in range(0, end + 1, 5 if end > 5 else 1):
-        out.append(f'<text class="s" text-anchor="middle" x="{px(m):.1f}" y="{Y + H + 20}">{m}{" min" if m == 0 else ""}</text>')
-    for n, s in series.items():
-        out.append(f'<polyline class="{n} line" style="fill:none" points="{" ".join(f"{px(a):.1f},{py(b):.1f}" for a, b in s)}"/>')
-        out.append(f'<circle class="{n} dot" cx="{px(s[-1][0]):.1f}" cy="{py(s[-1][1]):.1f}" r="5"/><text x="{px(s[-1][0]) + 12:.1f}" y="{py(s[-1][1]) + 4:.1f}">{NAMES[n]}: {num(s[-1][1], 0)} MB</text>')
-    return svg(800, Y + H + 34, "".join(out), "Memoria minuto a minuto")
+        s.text(px(m) - (0 if m == 0 else ink.width(str(m), 12.5) / 2), Y + H + 24, f"{m}" + (" min" if m == 0 else ""), 12.5, ink.DIM)
+    for n, v in series.items():
+        s.add(f'<polyline fill="none" stroke="{INKS[n]}" stroke-width="2" stroke-linejoin="round" points="{" ".join(f"{px(a):.1f},{py(b):.1f}" for a, b in v)}"/>')
+        s.add(f'<circle cx="{px(v[-1][0]):.1f}" cy="{py(v[-1][1]):.1f}" r="5" fill="{INKS[n]}" stroke="{ink.GROUND}" stroke-width="2"/>')
+        s.text(px(v[-1][0]) + 14, py(v[-1][1]) + 4.5, f"{NAMES[n]}, {num(v[-1][1], 0)} MB")
+    return s.svg()
 
 
 def machine():
@@ -247,9 +287,12 @@ def machine():
     return table(["Qué", "Con qué se midió"], [list(i) for i in items])
 
 
-charts = {f"{c}-{s}.svg": summary(c, s) for c in CONTENT for s in scales}
-charts |= {f"menus-{s}.svg": menu_chart(s) for s in scales}
-charts["largo.svg"] = long_chart()
+charts = {}
+if o.docs:
+    import ink
+    charts = {f"{c}-{s}.svg": summary(c, s) for c in CONTENT for s in scales}
+    charts |= {f"menus-{s}.svg": menu_chart(s) for s in scales}
+    charts |= {"largo.svg": long_chart(), "portada.svg": cover(scales[0])}
 charts = {k: v for k, v in charts.items() if v}
 
 
