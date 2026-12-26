@@ -1,4 +1,4 @@
-"""Bloqueo de pantalla de punta a punta. Se corre con tests/lock/run.sh."""
+"""Screen lock end to end. Run it with tests/lock/run.sh."""
 import os
 import re
 import shutil
@@ -11,23 +11,23 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "../..")
 BIN = os.path.join(ROOT, "build/bloodshell")
 tmp = os.environ["XDG_RUNTIME_DIR"]
-seen, typed = f"{tmp}/verificador", f"{tmp}/escrito"
+seen, typed = f"{tmp}/seen", f"{tmp}/typed"
 failures = 0
 
 VERIFIER = f"""#!/bin/bash
-# Lo llama pam_exec con la contraseña por la entrada. Anota cómo se ve cada proceso desde afuera.
+# pam_exec calls it with the password on stdin. Logs how each process looks from outside.
 word=$(tr -d '\\0')
 for p in /proc/[0-9]*; do tr '\\0' ' ' < "$p/cmdline"; tr '\\0' ' ' < "$p/environ"; done >> {seen} 2>/dev/null
 printf 'x\\nSUCCESS\\n'
-[[ $word == lenta* ]] && sleep 1
-[[ $word == lentabuena ]]
+[[ $word == slow* ]] && sleep 1
+[[ $word == slowgood ]]
 """
 
 
 def sh(*args, ok=True):
     r = subprocess.run(args, capture_output=True, text=True, timeout=20)
     if ok and r.returncode:
-        raise SystemExit(f"falló {args}: {r.stdout}{r.stderr}")
+        raise SystemExit(f"failed {args}: {r.stdout}{r.stderr}")
     return r.stdout.strip()
 
 
@@ -46,10 +46,10 @@ def policy(*lines):
 
 
 def start(config=f"{tmp}/bs"):
-    p = subprocess.Popen([BIN, "run", config], stderr=open(f"{tmp}/registro", "a"))
+    p = subprocess.Popen([BIN, "run", config], stderr=open(f"{tmp}/log", "a"))
     end = time.time() + 5
     while subprocess.run([BIN, "ipc", "call", "t", "state"], capture_output=True).returncode:
-        assert time.time() < end, "no arrancó"
+        assert time.time() < end, "did not start"
         time.sleep(0.02)
     return p
 
@@ -62,7 +62,7 @@ def keys(*lines):
 
 
 def shut():
-    """Si el teclado NO le llega a la terminal que está abajo: lo que de verdad importa."""
+    """If the keyboard does NOT reach the terminal below: that is what really matters."""
     before = os.path.getsize(typed)
     keys("type zz", "key Return")
     time.sleep(0.25)
@@ -73,7 +73,7 @@ def shut():
 
 
 def memory(pid):
-    """Todo lo que se puede leer de un proceso."""
+    """Everything that can be read from a process."""
     with open(f"/proc/{pid}/maps") as maps, open(f"/proc/{pid}/mem", "rb", 0) as mem:
         for line in maps:
             where, how = line.split()[:2]
@@ -105,16 +105,16 @@ state = lambda: sh(BIN, "ipc", "call", "t", "state")
 error = lambda: state().split("|")[1]
 locked = lambda: state().split("|")[0]
 tree = lambda: sh(BIN, "inspect")
-views = lambda: sorted(re.findall(r'"vista (.*?)"', tree()))
-status = lambda: (re.findall(r'"estado (.*?)"', tree()) or [None])[0]
+views = lambda: sorted(re.findall(r'"view (.*?)"', tree()))
+status = lambda: (re.findall(r'"state (.*?)"', tree()) or [None])[0]
 plain = lambda: tree().count("Session locked")
 
-sh("mount", "-t", "tmpfs", "prueba", "/etc/pam.d")
-with open(f"{tmp}/verificar", "w") as f:
+sh("mount", "-t", "tmpfs", "test", "/etc/pam.d")
+with open(f"{tmp}/verifier", "w") as f:
     f.write(VERIFIER)
 os.chmod(f.name, 0o755)
-# Como la política común de Debian, con el verificador en lugar de pam_unix.
-REAL = f"auth [success=1 default=ignore] pam_exec.so expose_authtok stdout quiet {tmp}/verificar\nauth requisite pam_deny.so\nauth required pam_permit.so"
+# Like Debian's common policy, with the verifier in place of pam_unix.
+REAL = f"auth [success=1 default=ignore] pam_exec.so expose_authtok stdout quiet {tmp}/verifier\nauth requisite pam_deny.so\nauth required pam_permit.so"
 shutil.copytree(f"{HERE}/config", f"{tmp}/bs")
 GOOD = open(f"{tmp}/bs/init.lua").read()
 open(typed, "w").close()
@@ -123,86 +123,86 @@ term = subprocess.Popen(["foot", "sh", "-c", f"cat > {typed}"], stderr=subproces
 time.sleep(0.7)
 shell = start()
 try:
-    check("abierta, el teclado llega a la terminal", shut, False)
+    check("open, the keyboard reaches the terminal", shut, False)
     sh(BIN, "ipc", "call", "t", "lock")
-    check("sin servicio login en PAM no bloquea", error, "PAM has no login service")
-    check("y sigue abierta", shut, False)
+    check("without a login service in PAM it does not lock", error, "PAM has no login service")
+    check("and still open", shut, False)
 
     policy(REAL)
     sh(BIN, "ipc", "call", "t", "lock")
-    check("bloquea", locked, "true")
-    check("con la vista de la config", views, ["HEADLESS-1"])
-    check("la terminal no recibe nada", shut, True)
-    check("con una mala, avisa", status, "Wrong password", 6)
+    check("locks", locked, "true")
+    check("with the config's view", views, ["HEADLESS-1"])
+    check("the terminal gets nothing", shut, True)
+    check("with a bad one, it warns", status, "Wrong password", 6)
     sh(BIN, "ipc", "call", "t", "attack")
     time.sleep(0.3)
-    check("la config no puede abrirla", lambda: (locked(), shut()), ("false", True))
+    check("the config cannot open it", lambda: (locked(), shut()), ("false", True))
     write_config(GOOD + "\n")
     forge()
-    check("ni otro programa escribiendo el resultado en la tubería", lambda: (locked(), shut()), ("true", True))
-    check("al recargar sigue bloqueada, con la vista nueva", lambda: (locked(), views()), ("true", ["HEADLESS-1"]))
+    check("nor another program writing the result into the pipe", lambda: (locked(), shut()), ("true", True))
+    check("after reloading it stays locked, with the new view", lambda: (locked(), views()), ("true", ["HEADLESS-1"]))
 
-    write_config("esto no es lua")
-    check("una config rota no abre", lambda: (shut(), len(views())), (True, 1))
+    write_config("this is not lua")
+    check("a broken config does not open it", lambda: (shut(), len(views())), (True, 1))
     write_config('ipc.on("t", "state", function() return lock.locked end)')
-    check("una sin lock_screen muestra la vista del motor", lambda: (locked(), plain(), shut()), ("true", 1, True))
+    check("one without lock_screen shows the engine's view", lambda: (locked(), plain(), shut()), ("true", 1, True))
     write_config(GOOD.replace('local status', 'if lock.checking then local x; x.y = 1 end; local status'))
-    keys("type lentamala", "key Return")
+    keys("type slowbad", "key Return")
     time.sleep(0.4)
-    check("un error de Lua mientras comprueba no abre", lambda: (locked(), len(views())), ("true", 1))
+    check("a Lua error while checking does not open it", lambda: (locked(), len(views())), ("true", 1))
     write_config(GOOD)
 
     sh("swaymsg", "create_output")
-    check("un monitor nuevo se tapa solo", views, ["HEADLESS-1", "HEADLESS-2"])
+    check("a new monitor gets covered by itself", views, ["HEADLESS-1", "HEADLESS-2"])
     sh("swaymsg", "output HEADLESS-2 scale 1.5")
-    check("cambiar la escala no corta la conexión", lambda: "a 1.5" in tree(), True)
+    check("changing the scale does not cut the connection", lambda: "a 1.5" in tree(), True)
     sh("swaymsg", "output HEADLESS-1 resolution 1280x800")
-    check("ni la resolución", lambda: "1280x800" in tree(), True)
+    check("nor the resolution", lambda: "1280x800" in tree(), True)
     sh("swaymsg", "output HEADLESS-2 unplug")
-    check("al sacarlo queda el otro", views, ["HEADLESS-1"])
+    check("when unplugged, the other one stays", views, ["HEADLESS-1"])
     sh("swaymsg", "output HEADLESS-1 disable; output HEADLESS-1 enable")
-    check("si se va y vuelve enseguida, también", lambda: (views(), "1280x800" in tree()), (["HEADLESS-1"], True))
-    check("bloqueada", shut, True)
+    check("if it goes away and comes back right away, too", lambda: (views(), "1280x800" in tree()), (["HEADLESS-1"], True))
+    check("locked", shut, True)
 
     policy("auth requisite pam_deny.so")
-    keys("key Escape", "type otra", "key Return")
-    check("sin que PAM pregunte, avisa y no da vueltas", lambda: (error() != "", shut()), (True, True), 8)
+    keys("key Escape", "type other", "key Return")
+    check("without PAM asking, it warns and does not loop", lambda: (error() != "", shut()), (True, True), 8)
     policy(REAL)
 
-    keys("key Escape", "type lentabuenax", "key BackSpace")
-    check("no aparece en inspect ni stats", lambda: "lenta" in tree() + sh(BIN, "stats"), False)
+    keys("key Escape", "type slowgoodx", "key BackSpace")
+    check("does not appear in inspect or stats", lambda: "slow" in tree() + sh(BIN, "stats"), False)
     keys("key Return")
-    check("mientras comprueba, avisa", status, "checking")
-    check("y sigue bloqueada", locked, "true", 0)
-    check("la buena abre", locked, "false")
-    check("la terminal vuelve a recibir", shut, False)
-    check("sin ventanas de más", lambda: tree().count("lock@"), 0)
-    check("Lua no la vio", lambda: state().split("|")[2], "nil")
-    check("ni quedó en la memoria", lambda: [w in b"".join(memory(shell.pid)) for w in (b"HEADLESS-1", b"lentabuena")], [True, False])
+    check("while checking, it warns", status, "checking")
+    check("and still locked", locked, "true", 0)
+    check("the good one opens", locked, "false")
+    check("the terminal receives input again", shut, False)
+    check("no extra windows", lambda: tree().count("lock@"), 0)
+    check("Lua did not see it", lambda: state().split("|")[2], "nil")
+    check("nor was it left in memory", lambda: [w in b"".join(memory(shell.pid)) for w in (b"HEADLESS-1", b"slowgood")], [True, False])
 
     sh(BIN, "ipc", "call", "t", "lock")
-    check("bloquea otra vez", locked, "true")
+    check("locks again", locked, "true")
     shell.send_signal(signal.SIGKILL)
     shell.wait()
     time.sleep(0.2)
-    check("si bloodshell se muere, sigue bloqueada", shut, True)
+    check("if bloodshell dies, it stays locked", shut, True)
     shell = start()
-    check("y también con uno nuevo", shut, True)
+    check("and also with a new one", shut, True)
     sh(BIN, "ipc", "call", "t", "lock")
-    check("que puede tomar el bloqueo", locked, "true")
-    keys("key Escape", "type lentabuena", "key Return")
-    check("y abrirlo", locked, "false")
-    check("abierta", shut, False)
-    check("sin procesos sueltos", lambda: sh("pgrep", "-P", str(shell.pid), ok=False), "")
+    check("that can take the lock", locked, "true")
+    keys("key Escape", "type slowgood", "key Return")
+    check("and open it", locked, "false")
+    check("open", shut, False)
+    check("no stray processes", lambda: sh("pgrep", "-P", str(shell.pid), ok=False), "")
     with open(seen) as f:
         text = f.read()
-    check("el verificador falso corrió", lambda: "verify-password" in text, True)
-    check("nunca en argumentos ni en el entorno", lambda: [w for w in ("lentabuena", "lentamala") if w in text], [])
-    log = open(f"{tmp}/registro").read()
-    check("ni en el registro", lambda: [w for w in ("lentabuena", "lentamala", "zz") if w in log], [])
+    check("the fake verifier ran", lambda: "verify-password" in text, True)
+    check("never in arguments or the environment", lambda: [w for w in ("slowgood", "slowbad") if w in text], [])
+    log = open(f"{tmp}/log").read()
+    check("nor in the log", lambda: [w for w in ("slowgood", "slowbad", "zz") if w in log], [])
 finally:
     if failures:
-        print(open(f"{tmp}/registro").read())
+        print(open(f"{tmp}/log").read())
     for p in shell, term, hands:
         p.kill()
 print("all ok" if not failures else f"{failures} FAIL")
