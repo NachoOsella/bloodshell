@@ -84,10 +84,10 @@ pub fn Runtime.flush(mut r: Runtime) -> Turn needs { std.sys.Clock, std.sys.Fs }
     for e in move entries {
         let name = bs.convert.text(e.key)
         let .Table(items) = e.value else { continue }
-        for it in items {
+        for it in move items {
             match name {
-                "trees" => turn.trees.push((bs.convert.text(it.key), it.value.clone())),
-                "parts" => r.ctx.parts.insert(bs.convert.num(it.key).to_u32(), it.value.clone()),
+                "trees" => turn.trees.push((bs.convert.text(it.key), move it.value)),
+                "parts" => r.ctx.parts.insert(bs.convert.num(it.key).to_u32(), move it.value),
                 "touched" => turn.touched.push(bs.convert.text(it.key)),
                 "dead" => {
                     let _ = r.ctx.parts.remove(bs.convert.num(it.value).to_u32())
@@ -98,7 +98,7 @@ pub fn Runtime.flush(mut r: Runtime) -> Turn needs { std.sys.Clock, std.sys.Fs }
                     "color" => r.ctx.color = bs.convert.color(it.value),
                     _ => {},
                 },
-                _ => turn.effects.push(it.value.clone()),
+                _ => turn.effects.push(move it.value),
             }
         }
     }

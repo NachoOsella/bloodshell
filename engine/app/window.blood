@@ -193,6 +193,7 @@ priv fn Window.free_buffer(mut w: Window, cw: i32, ch: i32) -> Option<u64> needs
 pub fn Window.settle(mut w: Window, mut fonts: bs.text.Cache, now_ms: f64) needs { bs.native.Type } {
     if !w.dirty || w.w == 0 { return }
     let _ = w.look.resolve(mut w.tree, now_ms)
+    w.look.rebuild_scene = true
     w.tree.layout(mut fonts, bs.tree.Ctx { scale: w.factor() }, w.w.to_f32(), w.h.to_f32())
 }
 
@@ -212,13 +213,20 @@ pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text
         }
         if w.closing { w.tree.leave() }
     }
-    if w.want_w < 0.0 || w.want_h < 0.0 {
+    // A layer stretched across the output already has its width (or height) from the compositor.
+    // Measuring its content here would repeat the layout in draw() on every change to the bar.
+    let stretched = !w.app && (w.want_w < 0.0 && w.want_h > 0.0 && w.spans(12) ||
+        w.want_h < 0.0 && w.want_w > 0.0 && w.spans(3) && !w.spans(12))
+    if (w.want_w < 0.0 || w.want_h < 0.0) && !stretched {
         let _ = w.look.resolve(mut w.tree, now_ms)
         if !w.laid || w.look.reshaped {
             let (mw, mh) = w.tree.want(mut fonts, bs.tree.Ctx { scale: w.factor() }, w.want_w)
             w.ask_w = std.num.max(mw.ceil(), 1.0).to_i32()
             w.ask_h = std.num.max((if w.want_h < 0.0 { mh } else { w.want_h }).ceil(), 1.0).to_i32()
         }
+    } else if stretched {
+        w.ask_w = std.num.max(w.want_w.ceil().to_i32(), 0)
+        w.ask_h = std.num.max(w.want_h.ceil().to_i32(), 0)
     } else {
         w.ask_w = w.want_w.to_i32()
         w.ask_h = w.want_h.to_i32()
@@ -258,6 +266,7 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     w.resume_at = 0.0
     let moving = w.look.resolve(mut w.tree, now_ms)
     if !w.laid || w.look.reshaped {
+        w.look.rebuild_scene = true
         w.stats.layouts += 1
         if w.typed is .Some(n) { w.tree.mask(n) } else { w.edit.show(mut w.tree, mut fonts, scale) }
         w.tree.layout(mut fonts, bs.tree.Ctx { scale }, w.w.to_f32(), w.h.to_f32())
@@ -267,24 +276,30 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     if w.look.follow(mut w.tree, now_ms) { moving = true }
     w.settled = true
     let whole = bs.paint.Rect { w: cw, h: ch }
-    w.shots.clear()
-    for n in mut w.tree.nodes {
-        // What is outside the view is not decoded.
-        if n.src.len() == 0 || n.y + n.rh < 0.0 || n.y > w.h.to_f32() { continue }
-        let r = bs.scene.to_device(n.x, n.y, n.rw, n.rh, scale)
-        let radius = (n.radius * scale + 0.5).to_i32()
-        if n.src.starts_with("live:") {
-            // Without a size yet, a dot is enough to learn the original's.
-            let s = bs.app.Shot { src: n.src.clone(), w: std.num.max(r.w, 1), h: std.num.max(r.h, 1), cover: n.cover, radius }
-            n.image = pictures.live(s.key())
-            if !w.shots.contains(s) { w.shots.push(s) }
-        } else { n.image = pictures.ensure(n.src, r.w, r.h, n.cover, radius) }
-    }
-    let items = bs.scene.build(w.tree, mut fonts, scale, whole)
     let first = if painter.on { !w.carded } else { w.canvas.is_none() }
     if first && !painter.on { w.canvas = .Some(bs.paint.Canvas.new(cw, ch)) }
-    let damage: Vec<bs.paint.Rect> = if first { [whole] } else { bs.scene.changes(w.items, items) }
-    w.items = items
+    let damage: Vec<bs.paint.Rect> = if !first && !w.look.rebuild_scene {
+        bs.scene.recolor(mut w.items, w.tree)
+    } else {
+        w.shots.clear()
+        for n in mut w.tree.nodes {
+            // What is outside the view is not decoded.
+            if n.src.len() == 0 || n.y + n.rh < 0.0 || n.y > w.h.to_f32() { continue }
+            let r = bs.scene.to_device(n.x, n.y, n.rw, n.rh, scale)
+            let radius = (n.radius * scale + 0.5).to_i32()
+            if n.src.starts_with("live:") {
+                // Without a size yet, a dot is enough to learn the original's.
+                let s = bs.app.Shot { src: n.src.clone(), w: std.num.max(r.w, 1), h: std.num.max(r.h, 1), cover: n.cover, radius }
+                n.image = pictures.live(s.key())
+                if !w.shots.contains(s) { w.shots.push(s) }
+            } else { n.image = pictures.ensure(n.src, r.w, r.h, n.cover, radius) }
+        }
+        let items = bs.scene.build(w.tree, mut fonts, scale, whole)
+        let changed: Vec<bs.paint.Rect> = if first { [whole] } else { bs.scene.changes(w.items, items) }
+        w.items = items
+        w.look.rebuild_scene = false
+        changed
+    }
     let blur = bs.scene.blurred(w.tree)
     let other = !blur.view_of().eq(w.blur.view_of())
     if other {

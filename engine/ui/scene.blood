@@ -35,6 +35,9 @@ pub struct Item {
     /// The box that a `BoxShadow` leaves uncovered, and its radius.
     pub hole: bs.paint.Rect = bs.paint.Rect {}
     pub hole_radius: f32 = 0.0
+    /// Only for a node's own solid background. Its ancestors may reduce the opacity.
+    pub background: u32 = bs.tree.NONE
+    pub opacity: f32 = 1.0
     pub hash: u64 = 0
 }
 
@@ -145,7 +148,7 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
         push(mut out, Item { what: .Fill, rect, clip, color: fade(0xffffffff, opacity), radius, gradient: .Some(g), span: rect })
     }
     if n.now_bg >> 24 != 0 {
-        push(mut out, Item { what: .Fill, rect, clip, color: fade(n.now_bg, opacity), radius })
+        push(mut out, Item { what: .Fill, rect, clip, color: fade(n.now_bg, opacity), radius, background: i, opacity })
     }
     if n.border_w > 0.0 && n.now_border >> 24 != 0 {
         let b = std.num.max((n.border_w * scale + 0.25).floor(), 1.0)
@@ -397,6 +400,20 @@ priv fn emit_input(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner:
     }
 }
 
+/// When only backgrounds fade, the layout, stacking order and all other items stay in place.
+pub fn recolor(mut items: Vec<Item>, t: bs.tree.Tree) -> Vec<bs.paint.Rect> {
+    let out: Vec<bs.paint.Rect> = []
+    for it in mut items {
+        if it.background == bs.tree.NONE { continue }
+        let color = fade(t.nodes[it.background.to_u64()].now_bg, it.opacity)
+        if color == it.color { continue }
+        it.color = color
+        seal(mut it)
+        mark(mut out, it)
+    }
+    out
+}
+
 /// Rectangles that must be repainted to go from `old` to `new`.
 pub fn changes(old: [Item], new: [Item]) -> Vec<bs.paint.Rect> {
     let out: Vec<bs.paint.Rect> = []
@@ -419,19 +436,17 @@ pub fn changes(old: [Item], new: [Item]) -> Vec<bs.paint.Rect> {
         k -= 1
         place.insert(new[k].hash, k)
     }
-    let gone: Vec<Item> = []
+    let start = a
     while a < a_end {
         let hit = place.get_cloned(old[a].hash) ?? 0
         if hit >= b && hit < b_end && new[hit].hash == old[a].hash {
-            replace(mut out, gone, new[b..hit])
-            gone.clear()
+            replace(mut out, old[start..a], new[b..hit])
+            start = a + 1
             b = hit + 1
-        } else {
-            gone.push(old[a].clone())
         }
         a += 1
     }
-    replace(mut out, gone, new[b..b_end])
+    replace(mut out, old[start..a_end], new[b..b_end])
     out
 }
 
@@ -442,6 +457,10 @@ priv fn replace(mut out: Vec<bs.paint.Rect>, old: [Item], new: [Item]) {
         let a = old[i]
         let b = new[i]
         if a.what is .Area | .Line && graph_change(a, b) is .Some(r) {
+            add(mut out, r)
+            continue
+        }
+        if a.what is .Fill && fill_edge(a, b) is .Some(r) {
             add(mut out, r)
             continue
         }
@@ -456,6 +475,24 @@ priv fn replace(mut out: Vec<bs.paint.Rect>, old: [Item], new: [Item]) {
     }
     for i in both..old.len() { mark(mut out, old[i]) }
     for i in both..new.len() { mark(mut out, new[i]) }
+}
+
+/// A progress fill often moves by a single pixel. Keep the stationary rounded end and the
+/// flat middle. When the fill is narrow its radius depends on its width, so both ends change.
+priv fn fill_edge(a: Item, b: Item) -> Option<bs.paint.Rect> {
+    if !(b.what is .Fill) || a.color != b.color || a.radius != b.radius || a.clip != b.clip ||
+        a.layered() || b.layered() || a.rect.y != b.rect.y || a.rect.h != b.rect.h { return .None }
+    let edge = std.num.max(a.radius.ceil().to_i32(), 0)
+    if std.num.min(a.rect.w, b.rect.w) / 2 < edge { return .None }
+    let r = a.rect.join(b.rect)
+    if a.rect.x == b.rect.x {
+        let start = std.num.min(a.rect.right(), b.rect.right()) - edge
+        r.w = r.right() - start
+        r.x = start
+    } else if a.rect.right() == b.rect.right() {
+        r.w = std.num.max(a.rect.x, b.rect.x) - r.x + edge
+    } else { return .None }
+    .Some(r.intersect(a.clip))
 }
 
 /// Only the segments on either side of a changed sample can look different. Include a column
@@ -622,6 +659,39 @@ test "changing a color marks only that place" {
     let b = [box(0, 0xff111111), box(20, 0xff999999), box(60, 0xff333333)]
     let c = changes(a, b)
     assert c.len() == 1 && c[0] == (bs.paint.Rect { x: 20, y: 0, w: 10, h: 10 })
+}
+
+test "a fading background keeps its inherited opacity and only damages its own box" {
+    let t = bs.tree.Tree.new()
+    let _ = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { now_bg: 0xff445566 })
+    let items: Vec<Item> = [box(0, 0xff112233), box(20, 0x80112233)]
+    items[1].background = 0
+    items[1].opacity = 0.5
+    let damage = recolor(mut items, t)
+    assert damage.len() == 1 && damage[0] == items[1].rect
+    assert items[0].color == 0xff112233 && items[1].color == 0x80445566
+    assert items[1].hash == box(20, 0x80445566).hash
+    assert recolor(mut items, t).len() == 0
+}
+
+test "progress repaints the moving cap, including when right aligned or changing radius" {
+    let whole = bs.paint.Rect { w: 200, h: 30 }
+    for right in [true, false] {
+        let old: Vec<Item> = []
+        let seen = bs.paint.Canvas.new(200, 30)
+        for width in [1i32, 8, 16, 120, 121, 120, 7, 1] {
+            let new: Vec<Item> = []
+            let r = bs.paint.Rect { x: if right { 200 - width } else { 0 }, w: width, h: 30 }
+            push(mut new, Item { what: .Fill, rect: r, radius: 7.5, color: 0x8022aaff, clip: whole })
+            let damage = changes(old, new)
+            if width == 121 { assert damage.len() == 1 && damage[0].w == 9 }
+            for area in damage { boxes(new, mut seen, area) }
+            let want = bs.paint.Canvas.new(200, 30)
+            boxes(new, mut want, whole)
+            assert seen.px.view_of().eq(want.px.view_of())
+            old = move new
+        }
+    }
 }
 
 test "a change smaller than 1/16 in a graph repaints only the neighboring segments" {

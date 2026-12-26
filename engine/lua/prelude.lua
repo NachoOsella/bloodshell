@@ -160,13 +160,17 @@ end
 
 ---------------------------------------------------------------- state and services
 
-function same(a, b)
-  if a == b then return true end
+local function same_table(a, b)
   if type(a) ~= "table" or type(b) ~= "table" then return false end
-  for k, v in pairs(a) do if not same(v, b[k]) then return false end end
+  for k, v in pairs(a) do
+    local other = b[k]
+    if v ~= other and not same_table(v, other) then return false end
+  end
   for k in pairs(b) do if a[k] == nil then return false end end
   return true
 end
+
+function same(a, b) return a == b or same_table(a, b) end
 
 local function store(service)
   local values, cells = {}, {}
@@ -286,7 +290,7 @@ local function node(kind)
     if type(n) ~= "table" then return { t = kind, n } end
     n.t = kind
     for k, v in pairs(n) do
-      if type(v) == "function" and EVENTS[k] then n[k] = handler(v) end
+      if EVENTS[k] and type(v) == "function" then n[k] = handler(v) end
     end
     return n
   end
@@ -696,6 +700,9 @@ local trees, pending = {}, {}
 
 -- Runs what is dirty and hands Blood the new trees and the requests.
 function __flush()
+  -- A service tick or a pointer callback often leaves nothing for Blood.
+  if dirty_count == 0 and #effects == 0 and #dead_parts == 0 and not base
+      and not next(moved) and not next(changed_parts) and not next(trees) then return end
   local rounds = 0
   while dirty_count > 0 do
     rounds = rounds + 1

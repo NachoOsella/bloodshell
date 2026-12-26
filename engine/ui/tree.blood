@@ -600,6 +600,23 @@ priv fn Tree.share(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, at: u64, inn
     }
 }
 
+priv fn fraction(n: Node, parent: Node, room: f32) -> (f32, f32) {
+    let width = room * limit(n.now_frac, 0.0, 1.0)
+    (if (n.self_align ?? parent.align) is .End { room - width } else { 0.0 }, width)
+}
+
+/// A stack arranges each child independently. A leaf fill has nothing inside to rearrange.
+pub fn Tree.refill(mut t: Tree, i: u64) -> bool {
+    if t.nodes[i].first != NONE || t.nodes[i].parent == NONE || t.nodes[i].now_frac < 0.0 { return false }
+    let p = t.nodes[i].parent.to_u64()
+    if !(t.nodes[p].kind is .Stack) { return false }
+    let room = std.num.max(t.nodes[p].rw - t.nodes[p].pad_l - t.nodes[p].pad_r, 0.0)
+    let (x, width) = fraction(t.nodes[i], t.nodes[p], room)
+    t.nodes[i].x = t.nodes[p].x + t.nodes[p].pad_l + x
+    t.nodes[i].rw = width
+    true
+}
+
 /// Places the node in its final rectangle and shares out room among its children.
 priv fn Tree.arrange(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, x: f32, y: f32, w: f32, h: f32) needs { bs.native.Type } {
     let at = i.to_u64()
@@ -705,8 +722,9 @@ priv fn Tree.arrange(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, x:
                 let (cx, cw) = cross(t.nodes[k].self_align ?? t.nodes[at].align, t.nodes[k].mw, t.nodes[k].now_w, iw, false)
                 let (cy, ch) = cross(t.nodes[k].v_align ?? t.nodes[at].align, t.nodes[k].mh, t.nodes[k].h, ih, true)
                 if t.nodes[k].now_frac >= 0.0 {
-                    cw = iw * limit(t.nodes[k].now_frac, 0.0, 1.0)
-                    cx = if (t.nodes[k].self_align ?? t.nodes[at].align) is .End { iw - cw } else { 0.0 }
+                    let (offset, width) = fraction(t.nodes[k], t.nodes[at], iw)
+                    cx = offset
+                    cw = width
                 }
                 if t.nodes[k].h_frac >= 0.0 {
                     ch = ih * limit(t.nodes[k].h_frac, 0.0, 1.0)

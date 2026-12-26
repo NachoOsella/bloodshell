@@ -113,22 +113,25 @@ priv fn kind(name: str) -> Option<bs.tree.Kind> {
 /// Builds the whole tree of a window, replacing each component with what it last returned.
 pub fn tree(mut ctx: Ctx, root: lua.Value) -> bs.tree.Tree {
     let t = bs.tree.Tree.new()
-    let _ = add(mut ctx, mut t, bs.tree.NONE, bs.tree.NONE, root, "", 0)
+    // Keep the lookup read-only while add() collects diagnostics. Borrow each subtree in place.
+    let parts = std.mem.replace(mut ctx.parts, Map.new())
+    let _ = add(mut ctx, parts, mut t, bs.tree.NONE, bs.tree.NONE, root, "", 0)
+    ctx.parts = parts
     t
 }
 
 /// Adds a value as a child of `parent` and returns the last child added. A loose list adds
 /// each element; `false` and `nil` are skipped.
-priv fn add(mut ctx: Ctx, mut t: bs.tree.Tree, parent: u32, last: u32, v: lua.Value, outer_key: str, depth: u32) -> u32 {
+priv fn add(mut ctx: Ctx, parts: Map<u32, lua.Value>, mut t: bs.tree.Tree, parent: u32, last: u32, v: lua.Value, outer_key: str, depth: u32) -> u32 {
     if depth > 200 { return last }
     match v {
         .Table(entries) => {
             let name = field_text(v, "t")
-            if name.len() == 0 { return children(mut ctx, mut t, parent, last, entries, depth) }
+            if name.len() == 0 { return children(mut ctx, parts, mut t, parent, last, entries, depth) }
             if name == "part" {
-                let part = ctx.parts.get_cloned(field_num(v, "id", 0.0).to_u32()) ?? lua.Value.Nil
+                let .Some(part) = parts.get_view(field_num(v, "id", 0.0).to_u32()) else { return last }
                 let key = field_text(v, "key")
-                return add(mut ctx, mut t, parent, last, part, if key.len() > 0 { key } else { outer_key.clone() }, depth + 1)
+                return add(mut ctx, parts, mut t, parent, last, part, if key.len() > 0 { key } else { outer_key.clone() }, depth + 1)
             }
             let .Some(k) = kind(name) else {
                 ctx.problem("unknown node '$name'")
@@ -151,7 +154,7 @@ priv fn add(mut ctx: Ctx, mut t: bs.tree.Tree, parent: u32, last: u32, v: lua.Va
             if n.key.len() == 0 && outer_key.len() > 0 { n.key = outer_key.clone() }
             if n.turn != 0.0 { n.shrink = 0.0 }
             let at = t.add(parent, last, move n)
-            if !(k is .Text | .Image) { let _ = children(mut ctx, mut t, at, bs.tree.NONE, entries, depth) }
+            if !(k is .Text | .Image) { let _ = children(mut ctx, parts, mut t, at, bs.tree.NONE, entries, depth) }
             at
         },
         .Str(_) | .Num(_) => t.add(parent, last, bs.tree.Node { kind: .Text, family: ctx.family.clone(), size: ctx.size, fg: ctx.color, text: text(v), shrink: 1.0 }),
@@ -164,7 +167,7 @@ priv fn Ctx.problem(mut ctx: Ctx, move msg: str) {
 }
 
 /// The numbered elements of a table, in order. Lua does not guarantee it if there were gaps.
-priv fn children(mut ctx: Ctx, mut t: bs.tree.Tree, parent: u32, last: u32, entries: [lua.Entry], depth: u32) -> u32 {
+priv fn children(mut ctx: Ctx, parts: Map<u32, lua.Value>, mut t: bs.tree.Tree, parent: u32, last: u32, entries: [lua.Entry], depth: u32) -> u32 {
     let prev = last
     let order: Vec<(f64, u64)> = []
     let sorted = true
@@ -175,7 +178,7 @@ priv fn children(mut ctx: Ctx, mut t: bs.tree.Tree, parent: u32, last: u32, entr
         }
     }
     if !sorted { order.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } } }
-    for o in order { prev = add(mut ctx, mut t, parent, prev, entries[o.1].value, "", depth + 1) }
+    for o in order { prev = add(mut ctx, parts, mut t, parent, prev, entries[o.1].value, "", depth + 1) }
     prev
 }
 

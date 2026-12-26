@@ -236,11 +236,14 @@ priv fn Hypr.visit(mut h: Hypr, name: str, id: lua.Value, mut news: bs.value.New
     let focused = name.clone()
     for f in h.fields {
         if f.0 != "workspaces" { continue }
-        for w in bs.value.items(f.1) { if get(w, "id") == id { full = bs.convert.field_true(w, "fullscreen") } }
+        let .Table(entries) = f.1 else { continue }
+        for e in entries { if get(e.value, "id") == id { full = bs.convert.field_true(e.value, "fullscreen") } }
     }
     for f in h.fields {
         if f.0 != "monitors" { continue }
-        for m in bs.value.items(f.1) {
+        let .Table(entries) = f.1 else { continue }
+        for e in entries {
+            let m = e.value
             let here = if name.len() == 0 { bs.convert.field_true(m, "focused") } else { bs.convert.field_text(m, "name") == name }
             if here { focused = bs.convert.field_text(m, "name") }
             let fields: Vec<(str, lua.Value)> = []
@@ -315,18 +318,20 @@ priv fn get(v: lua.Value, name: str) -> lua.Value {
 
 /// Builds what the config sees from monitors, workspaces and activewindow.
 pub fn state_of(text: str) -> Vec<(str, lua.Value)> {
-    let docs: Vec<lua.Value> = []
-    for d in documents(text) {
-        docs.push(bs.value.parse(d))
-    }
+    let docs = documents(text)
     if docs.len() < 3 { return [] }
+    // The optional fourth document (clients) belongs to windows_of and calling.
+    let .Table(outputs) = bs.value.parse(docs[0]) else { return [] }
+    let .Table(desktops) = bs.value.parse(docs[1]) else { return [] }
+    let win = bs.value.parse(docs[2])
     // The desktops with a window in full screen.
     let filled: Vec<lua.Value> = []
-    for w in bs.value.items(docs[1]) { if bs.convert.field_true(w, "hasfullscreen") { filled.push(get(w, "id")) } }
+    for e in desktops { if bs.convert.field_true(e.value, "hasfullscreen") { filled.push(get(e.value, "id")) } }
     let monitors: Vec<lua.Value> = []
     let focused = ""
     let active = lua.Value.Nil
-    for m in bs.value.items(docs[0]) {
+    for e in outputs {
+        let m = e.value
         let ws = get(get(m, "activeWorkspace"), "id")
         if bs.convert.field_true(m, "focused") {
             focused = bs.convert.field_text(m, "name")
@@ -338,15 +343,15 @@ pub fn state_of(text: str) -> Vec<(str, lua.Value)> {
         ]))
     }
     let spaces: Vec<(f64, lua.Value)> = []
-    for w in bs.value.items(docs[1]) {
+    for e in desktops {
+        let w = e.value
         spaces.push((bs.convert.field_num(w, "id", 0.0).to_f64(), bs.value.obj([
             ("id", get(w, "id")), ("name", get(w, "name")), ("monitor", get(w, "monitor")), ("windows", get(w, "windows")), ("fullscreen", get(w, "hasfullscreen")),
         ])))
     }
     spaces.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
     let sorted: Vec<lua.Value> = []
-    for w in spaces { sorted.push(w.1.clone()) }
-    let win = docs[2].clone()
+    for w in move spaces { sorted.push(move w.1) }
     [
         ("available", .Bool(true)), ("monitors", bs.value.list(monitors)), ("workspaces", bs.value.list(sorted)),
         ("focused_monitor", bs.value.s(focused)), ("active_workspace", active),
