@@ -29,7 +29,7 @@ def cap():
     ipc("shell", "toggleScreenshotMenu"); check("captura abre", lambda: opens("screenshot"), 3); do("move 300 300"); do("down"); do("move 500 400"); do("move 700 600"); time.sleep(.1); shot("region"); do("up"); time.sleep(.3)
     check("región", lambda: f"{W} {H} 300 300 400 300" in cmds()); check("cierra", lambda: not opens("screenshot"))
     ipc("shell", "toggleScreenshotMenu"); check("abre", lambda: opens("screenshot"), 3); time.sleep(.3); key("w"); do("move 200 500"); time.sleep(.2); shot("window"); do("click"); check("ventana", lambda: cmds().count("--frozen") == 2)
-    ipc("shell", "toggleScreenshotMenu"); check("abre", lambda: opens("screenshot"), 3); key("Escape"); check("Escape", lambda: not opens("screenshot"))
+    ipc("shell", "toggleScreenshotMenu"); check("abre", lambda: opens("screenshot"), 3); time.sleep(.15); key("Escape"); check("Escape", lambda: not opens("screenshot"))
     ipc("shell", "toggleRecording"); check("grabar abre", lambda: "Record" in texts("screenshot"), 3); key("s"); shot("rec"); key("Return"); check("graba", lambda: "screen-record.sh 1 0 monitor HEADLESS-1" in cmds()); check("indicador", lambda: "0:01" in texts("bar"), 3); ipc("shell", "toggleRecording"); check("corta", lambda: "0:0" not in " ".join(texts("bar")), 3)
 def night():
     ipc("session", "toggleNightLight"); check("luz nocturna", lambda: "hyprsunset -t 4500" in cmds()); ipc("session", "toggleNightLight"); ipc("session", "toggleIdleInhibit"); check("no dormirse", lambda: "󰅶" in " ".join(texts("bar")))

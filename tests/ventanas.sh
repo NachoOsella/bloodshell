@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Abre y cierra 500 veces cada tipo de ventana, y saca y pone un monitor 20 veces. Cada caso corre en
+# Abre y cierra 500 veces cada tipo de ventana, y saca y pone un monitor 60 veces. Cada caso corre en
 # su propio Sway, todos a la vez. Falla si la segunda mitad termina con más memoria privada que la
 # primera, con más descriptores o con una ventana de más. Uso: tests/ventanas.sh [VECES]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 times=${1:-500}
-if [[ -z ${BENCH_SWAY_PID:-} ]]; then
+if [[ -z ${BENCH_COMP_PID:-} ]]; then
   pids=()
   for kind in popup overlay toast monitor; do
     bench/lib/session.sh 1.25 "$PWD/tests/ventanas.sh" "$times" "$kind" 2> >(grep -v dbus-daemon >&2) & pids+=($!)
@@ -34,7 +34,8 @@ once() {
       $bs ipc call t close; sleep 0.03 ;;
   esac
 }
-[[ $kind == monitor ]] && times=$((times < 20 ? times : 20))
+# La primera mitad llena las cachés: con menos vueltas, lo que crece no dice nada.
+[[ $kind == monitor ]] && times=$((times < 60 ? times : 60))
 half=$((times / 2))
 for ((i = 0; i < half; i++)); do once; done
 sleep 1.5; before=$(memory) fd=$(fds)

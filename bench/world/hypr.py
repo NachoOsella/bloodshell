@@ -12,7 +12,17 @@ import subprocess
 run = os.environ["XDG_RUNTIME_DIR"]
 folder = f"{run}/hypr/{os.environ['HYPRLAND_INSTANCE_SIGNATURE']}"
 os.makedirs(folder, exist_ok=True)
-outputs = json.loads(subprocess.check_output(["swaymsg", "-t", "get_outputs", "-r"]))
+
+
+def real_outputs():
+    """Los monitores del compositor de verdad, con los nombres de Sway."""
+    if sig := os.environ.get("BENCH_HYPR"):
+        found = json.loads(subprocess.check_output(["hyprctl", "-i", sig, "-j", "monitors"]))
+        return [{"name": m["name"], "scale": m["scale"], "current_mode": m, "rect": m} for m in found]
+    return json.loads(subprocess.check_output(["swaymsg", "-t", "get_outputs", "-r"]))
+
+
+outputs = real_outputs()
 listeners, log = [], open(f"{run}/hypr.log", "a", buffering=1)
 active = 2
 clients = [
@@ -90,12 +100,14 @@ async def request(reader, writer):
     writer.close()
 
 
-async def events(_, writer):
+async def events(reader, writer):
     listeners.append(writer)
+    await reader.read()  # vuelve cuando el otro lado cierra
+    listeners.remove(writer)
 
 
 def emit(line):
-    for w in listeners:
+    for w in list(listeners):
         w.write((line + "\n").encode())
 
 
@@ -108,7 +120,7 @@ def control(line):
         emit(f"workspacev2>>{active},{active}")
         emit(f"focusedmon>>{outputs[0]['name']},{active}")
     elif word == "outputs":
-        outputs = json.loads(subprocess.check_output(["swaymsg", "-t", "get_outputs", "-r"]))
+        outputs = real_outputs()
         emit(f"monitoraddedv2>>{len(outputs) - 1},{outputs[-1]['name']},x")
     elif word == "raw":
         emit(rest)

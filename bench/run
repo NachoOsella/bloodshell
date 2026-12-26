@@ -1,89 +1,175 @@
 #!/usr/bin/env python3
-"""Compara bloodshell con Quickshell en un Sway sin pantalla y deja los datos crudos en bench/results/.
+"""Compara bloodshell con Quickshell y deja los datos crudos en bench/results/.
 
-bench/run                 todo, con las repeticiones que pide el proyecto
-bench/run --quick         pocas repeticiones, para orientarse
-bench/run --only startup  un solo escenario: startup, idle, hz10, hz60
+  bench/run --dots ~/DotFiles-V4            todo: barra mínima y config completa, a escala 1.25 y 1
+  bench/run --dots ~/DotFiles-V4 --quick    pocas repeticiones, para orientarse
+  bench/run --only minima                   solo la barra mínima (no hace falta --dots)
+  bench/run --out ARCHIVO                   si el archivo existe, sigue donde quedó
+  bench/run --gpu                           dibuja con la placa de video en vez de por software
+  bench/run --hyprland                      Hyprland anidado en vez de Sway (sin probar todavía)
+
+No toca la sesión abierta: cada corrida tiene su compositor, sus buses y sus datos de mentira.
+Mientras corre conviene no usar la máquina. Después, `bench/report.py ARCHIVO...` arma las tablas.
 """
-import argparse, collections, json, os, platform, statistics, subprocess, sys, time
+import argparse, json, os, platform, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
+PARTS = ["minima", "completa", "largo"]
 p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+p.add_argument("--dots", help="carpeta de los dotfiles, con quickshell/ y bloodshell/")
 p.add_argument("--quick", action="store_true")
-p.add_argument("--only", action="append", choices=["startup", "idle", "hz10", "hz60"])
+p.add_argument("--only", action="append", choices=PARTS)
 p.add_argument("--scale", action="append", choices=["1", "1.25"])
-p.add_argument("--idle", type=int, help="segundos de reposo por corrida")
-p.add_argument("--busy", type=int, help="segundos con cambios por corrida")
+p.add_argument("--minutes", type=float, help="minutos del uso largo (30)")
+p.add_argument("--gpu", action="store_true")
+p.add_argument("--hyprland", action="store_true")
 p.add_argument("--out")
 o = p.parse_args()
 
-programs = {
+parts = o.only or PARTS
+if not o.dots and (o.only is None or parts != ["minima"]):
+    p.error("para la config completa hace falta --dots")
+dots = o.dots and os.path.realpath(o.dots)
+if dots:
+    for d in ("quickshell/.config/quickshell/shell.qml", "bloodshell/.config/bloodshell/init.lua"):
+        if not os.path.exists(f"{dots}/{d}"):
+            p.error(f"falta {dots}/{d}")
+starts, runs, idle_s, busy_s = (5, 1, 10, 6) if o.quick else (20, 5, 60, 15)
+minutes = o.minutes or (3 if o.quick else 30)
+scales = o.scale or ["1.25", "1"]
+if o.gpu:
+    os.environ["BENCH_GPU"] = "1"
+if o.hyprland:
+    os.environ["BENCH_COMPOSITOR"] = "hyprland"
+
+QS = ["bench/lib/quickshell.sh", "-p", "bench/min/quickshell/shell.qml"]
+MIN = {
     "bloodshell": ({}, ["build/bloodshell", "run", "bench/min/bloodshell"]),
     "piso-c": ({}, ["build/bench/floor"]),
-    "quickshell-gl": ({"QSG_RHI_BACKEND": "opengl"}, ["bench/lib/quickshell.sh", "-p", "bench/min/quickshell/shell.qml"]),
-    "quickshell-vk": ({"QSG_RHI_BACKEND": "vulkan"}, ["bench/lib/quickshell.sh", "-p", "bench/min/quickshell/shell.qml"]),
+    "quickshell-gl": ({"QSG_RHI_BACKEND": "opengl"}, QS),
+    "quickshell-vk": ({"QSG_RHI_BACKEND": "vulkan"}, QS),
 }
-starts, runs = (5, 2) if o.quick else (20, 5)
-idle_s, busy_s = (8, 6) if o.quick else (60, 15)
-idle_s, busy_s = o.idle or idle_s, o.busy or busy_s
-scenarios = [s for s in ["startup", "idle", "hz10", "hz60"] if not o.only or s in o.only]
-stamp = time.strftime("%Y%m%d-%H%M%S")
-out_path = o.out or f"bench/results/{stamp}.jsonl"
-os.makedirs(os.path.dirname(out_path), exist_ok=True)
-
-subprocess.run(["bench/lib/build.sh"], check=True)
+FULL = ["bloodshell", "quickshell-gl", "quickshell-vk"]
 
 
-def version(cmd):
+def version(*cmd):
     try:
         return subprocess.run(cmd, capture_output=True, text=True).stdout.strip().splitlines()[0]
     except (OSError, IndexError):
         return "?"
 
 
-cpu = next((l.split(":")[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), "?")
-meta = {"date": stamp, "cpu": cpu, "cores": os.cpu_count(), "kernel": platform.release(), "sway": version(["sway", "--version"]),
-        "quickshell": version([os.environ.get("QS_BIN", "qs"), "--version"]), "commit": version(["git", "rev-parse", "--short", "HEAD"])}
-rows = []
-with open(out_path, "w") as f:
-    f.write(json.dumps({"meta": meta}) + "\n")
-    for scale in o.scale or ["1.25", "1"]:
-        for s in scenarios:
-            args = {"startup": ["startup"], "idle": ["steady", "--seconds", str(idle_s)],
-                    "hz10": ["steady", "--hz", "10", "--seconds", str(busy_s)], "hz60": ["steady", "--hz", "60", "--seconds", str(busy_s)]}[s]
-            for i in range(starts if s == "startup" else runs):
-                order = list(programs)
-                order = order[i % len(order):] + order[:i % len(order)]  # nadie corre siempre primero
-                for name in order:
-                    env, cmd = programs[name]
-                    r = subprocess.run(["bench/lib/session.sh", scale, "python3", "bench/lib/measure.py", args[0], name, *args[1:], "--", *cmd],
-                                       env={**os.environ, **env}, capture_output=True, text=True)
-                    line = next((l for l in r.stdout.splitlines() if l.startswith("{")), None)
-                    row = json.loads(line) if line else {"name": name, "error": (r.stderr.strip().splitlines() or ["?"])[-1]}
-                    row.update(scenario=s, scale=scale, run=i)
-                    rows.append(row)
-                    f.write(json.dumps(row) + "\n")
-                    f.flush()
-                    if "error" in row:
-                        print(f"  falló {name} {s}: {row['error']}", file=sys.stderr)
-
-groups = collections.defaultdict(list)
-for r in rows:
-    if "error" not in r:
-        groups[(r["scale"], r["scenario"], r["name"])].append(r)
+def meta():
+    cpu = next((l.split(":")[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), "?")
+    gpu = [l for l in subprocess.run("lspci 2>/dev/null | grep -Ei 'vga|3d|display'", shell=True, capture_output=True, text=True).stdout.splitlines()]
+    distro = next((l.split("=")[1].strip().strip('"') for l in open("/etc/os-release") if l.startswith("PRETTY_NAME")), "?")
+    return {"date": time.strftime("%Y-%m-%d %H:%M"), "cpu": cpu, "cores": os.cpu_count(), "gpu": gpu, "render": "placa de video" if o.gpu else "software",
+            "distro": distro, "kernel": platform.release(),
+            "compositor": version("Hyprland", "--version") if o.hyprland else version(os.environ.get("SWAY_BIN", "sway"), "--version"),
+            "quickshell": version("bench/lib/quickshell.sh", "--version"), "bloodshell": version("git", "rev-parse", "--short", "HEAD"),
+            "changes": bool(subprocess.run(["git", "status", "--porcelain", "engine", "bench/min"], capture_output=True).stdout),
+            "dots": dots and version("git", "-C", dots, "rev-parse", "--short", "HEAD"), "idle_s": idle_s, "busy_s": busy_s}
 
 
-def show(v):
-    p95 = sorted(v)[max(0, -(-95 * len(v) // 100) - 1)]
-    return f"{statistics.median(v):.2f} ({p95:.2f})"
+out_path = o.out or f"bench/results/{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+done = set()
+if os.path.exists(out_path):
+    done = {tuple(r["key"]) for r in map(json.loads, open(out_path)) if "key" in r}
+subprocess.run(["bench/lib/build.sh"], check=True)
+f = open(out_path, "a")
 
 
-print(f"\nMediana (p95). {meta}\n")
-print("| Escala | Escenario | Programa | Arranque ms | CPU % | Compositor % | Despertares/s | PSS MB | Privada MB |")
-print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
-for (scale, s, name), rs in groups.items():
-    def cell(k, div=1):
-        return show([r[k] / div for r in rs]) if k in rs[0] else ""
-    print(f"| {scale} | {s} | {name} | {cell('ms')} | {cell('cpu_pct')} | {cell('compositor_pct')} | {cell('wakeups_s')} | {cell('pss_kb', 1024)} | {cell('private_kb', 1024)} |")
-print(f"\nDatos crudos: {out_path}")
+def write(row):
+    f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    f.flush()
+
+
+write({"meta": meta()})
+failed = 0
+
+
+def session(scale, args, env={}, limit=900):
+    return subprocess.Popen(["timeout", str(limit), "bench/lib/session.sh", scale, *args], env={**os.environ, **env}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def collect(proc, key, **tags):
+    """Guarda lo que midió una sesión. Lo que falló queda anotado y se repite al volver a correr."""
+    global failed
+    out, err = proc.communicate()
+    rows = [json.loads(l) for l in out.splitlines() if l.startswith("{")]
+    for r in rows:
+        write({**r, **tags})
+    if proc.returncode == 0 and rows:
+        write({"key": key})
+    else:
+        failed += 1
+        why = [l for l in err.splitlines() if "dbus-daemon" not in l]
+        write({**tags, "error": why[-1] if why else f"salió con {proc.returncode}"})
+        print(f"  falló {' '.join(map(str, key))}: {why[-3:]}", file=sys.stderr)
+
+
+def turns(names, i):
+    k = i % len(names)
+    return names[k:] + names[:k]  # nadie corre siempre primero
+
+
+def todo(*key):
+    if key in done:
+        return False
+    print(time.strftime("%H:%M:%S"), *key, flush=True)
+    return True
+
+
+def minimal(scale):
+    for scenario, count, args in (
+        ("startup", starts, ["startup"]),
+        ("idle", runs, ["steady", "--seconds", str(idle_s)]),
+        ("hz10", runs, ["steady", "--hz", "10", "--seconds", str(busy_s)]),
+        ("hz60", runs, ["steady", "--hz", "60", "--seconds", str(busy_s)]),
+    ):
+        for i in range(count):
+            for name in turns(list(MIN), i):
+                key = ("minima", scale, scenario, name, i)
+                if todo(*key):
+                    env, cmd = MIN[name]
+                    collect(session(scale, ["python3", "bench/lib/measure.py", args[0], name, *args[1:], "--", *cmd], env), key, content="minima", scale=scale, scenario=scenario, run=i)
+
+
+def world(*args):
+    return ["bench/world/run.sh", "python3", "bench/lib/full.py", args[0], dots, *map(str, args[1:])]
+
+
+def full(scale, chips):
+    env = {"BENCH_CHIPS": f"{chips}/{scale}.json"}
+    key = ("completa", scale, "startup")
+    if todo(*key):
+        collect(session(scale, world("startup", starts, *FULL)), key, content="completa", scale=scale)
+    for name in FULL:
+        key = ("completa", scale, "pixels", name)
+        if todo(*key):
+            collect(session(scale, world("pixels", name, min(busy_s, 10))), key, content="completa", scale=scale, name=name)
+    for i in range(runs):
+        for name in turns(FULL, i):
+            key = ("completa", scale, "vida", name, i)
+            if todo(*key):
+                collect(session(scale, world("life", name, idle_s, busy_s), env), key, content="completa", scale=scale, name=name, run=i)
+
+
+for scale in scales:
+    if "minima" in parts:
+        minimal(scale)
+    if "completa" in parts:
+        with tempfile.TemporaryDirectory() as chips:
+            full(scale, chips)
+if "largo" in parts:
+    # Acá se mira cómo crece la memoria, no la CPU: los dos corren a la vez.
+    names = [n for n in ("bloodshell", "quickshell-gl") if todo("largo", scales[0], n)]
+    running = [session(scales[0], world("long", n, minutes), limit=int(minutes * 60 + 300)) for n in names]
+    for n, proc in zip(names, running):
+        collect(proc, ("largo", scales[0], n), content="completa", scale=scales[0], name=n)
+f.close()
+print(f"\nDatos crudos: {out_path}. {failed} fallas." if failed else f"\nDatos crudos: {out_path}")
+subprocess.run([sys.executable, "bench/report.py", out_path])
+sys.exit(failed > 0)

@@ -148,16 +148,50 @@ priv fn Hypr.event(mut h: Hypr, line: str, mut news: bs.value.News) -> bool {
     news.emit("hypr", name, [bs.value.s(data)])
     // La barra cambia de escritorio sin esperar la consulta.
     match name {
-        "workspacev2" => news.set("hypr", [("active_workspace", number(part(data, 0, 2)))]),
-        "focusedmonv2" => {
-            news.set("hypr", [("focused_monitor", bs.value.s(part(data, 0, 2))), ("active_workspace", number(part(data, 1, 2)))])
-        },
+        "workspacev2" => h.visit("", number(part(data, 0, 2)), mut news),
+        "focusedmonv2" => h.visit(part(data, 0, 2), number(part(data, 1, 2)), mut news),
         "urgent" => h.urgent.push(data),
         "activewindowv2" | "closewindow" => h.urgent.retain { a => a != data },
         "submap" => news.set("hypr", [("submap", bs.value.s(data))]),
         _ => {},
     }
     !quiet(name)
+}
+
+/// El monitor `name`, o el enfocado si viene vacío, pasa a mostrar el escritorio `id`. Deja lo publicado
+/// igual a lo que va a contestar la consulta, para que la barra no se rehaga dos veces.
+priv fn Hypr.visit(mut h: Hypr, name: str, id: lua.Value, mut news: bs.value.News) {
+    let monitors: Vec<lua.Value> = []
+    let full = false
+    let focused = name.clone()
+    for f in h.fields {
+        if f.0 != "workspaces" { continue }
+        for w in bs.value.items(f.1) { if get(w, "id") == id { full = bs.convert.field_true(w, "fullscreen") } }
+    }
+    for f in h.fields {
+        if f.0 != "monitors" { continue }
+        for m in bs.value.items(f.1) {
+            let here = if name.len() == 0 { bs.convert.field_true(m, "focused") } else { bs.convert.field_text(m, "name") == name }
+            if here { focused = bs.convert.field_text(m, "name") }
+            let fields: Vec<(str, lua.Value)> = []
+            for k in ["name", "x", "y", "width", "height", "scale", "workspace", "focused", "fullscreen"] {
+                fields.push((k.clone(), match k {
+                    "focused" => .Bool(here),
+                    "workspace" if here => id.clone(),
+                    "fullscreen" if here => .Bool(full),
+                    _ => get(m, k),
+                }))
+            }
+            monitors.push(bs.value.obj(fields))
+        }
+    }
+    let new: Vec<(str, lua.Value)> = [("active_workspace", id.clone())]
+    if monitors.len() > 0 { new.push(("monitors", bs.value.list(monitors))) }
+    if focused.len() > 0 { new.push(("focused_monitor", bs.value.s(focused))) }
+    for n in new {
+        for f in mut h.fields { if f.0 == n.0 { f.1 = n.1.clone() } }
+    }
+    news.set("hypr", new)
 }
 
 priv fn number(s: str) -> lua.Value { .Num((std.num.parse_i64(s) ?? 0).to_f64()) }
@@ -268,6 +302,19 @@ test "los eventos de Hyprland se parten bien aunque el título tenga comas" {
     assert !h.event("sin separador", mut news)
     assert news.values.len() == 1 && bs.convert.num(news.values[0].1[0].1) == 4.0
     assert news.events.len() == 2
+}
+
+test "cambiar de escritorio publica lo mismo que después contesta la consulta" {
+    let reply = "[{\"name\":\"a\",\"focused\":true,\"activeWorkspace\":{\"id\":2}},{\"name\":\"b\",\"focused\":false,\"activeWorkspace\":{\"id\":6}}]\n\n\n[{\"id\":3,\"hasfullscreen\":true},{\"id\":2}]\n\n\n{}"
+    let h = Hypr.new()
+    h.fields = state_of(reply)
+    let news = bs.value.News.new()
+    let _ = h.event("workspacev2>>3,3", mut news)
+    let after = state_of(reply.replace("{\"id\":2}},", "{\"id\":3}},"))
+    assert bs.value.obj(h.fields.clone()) == bs.value.obj(after)
+    let _ = h.event("focusedmonv2>>b,6", mut news)
+    assert bs.convert.field_text(bs.value.obj(h.fields.clone()), "focused_monitor") == "b"
+    assert bs.convert.field_num(bs.value.obj(h.fields.clone()), "active_workspace", 0.0) == 6.0
 }
 
 test "una respuesta por lotes se separa en documentos y arma el estado" {

@@ -4,6 +4,10 @@ namespace bs.runtime
 pub struct Runtime {
     priv vm: lua.Vm
     priv calls: u64
+    /// Memoria que quedó en uso la última vez que se juntó la basura.
+    priv live: u64
+    /// Algo corrió desde la última vuelta. Si no, no hay nada que volver a ejecutar.
+    priv stirred: bool
     pub ctx: bs.convert.Ctx
 }
 
@@ -22,7 +26,7 @@ pub fn Runtime.new(family: str) -> Runtime needs { std.sys.Clock, std.sys.Fs } f
     let vm = lua.Vm.with_limits(lua.Limits { max_steps: 20_000_000, max_mem_bytes: 134_217_728 })?
     for name in bs.host.NAMES { vm.register_fn(name)? }
     provide { bs.host.Natives } { let _ = vm.eval_with_host(bs.lua.PRELUDE)? }
-    Runtime { vm, calls: 0, ctx: bs.convert.Ctx { parts: Map.new(), family: family.clone(), size: 14.0, color: 0xffffffff, problems: [] } }
+    Runtime { vm, calls: 0, live: 0, stirred: true, ctx: bs.convert.Ctx { parts: Map.new(), family: family.clone(), size: 14.0, color: 0xffffffff, problems: [] } }
 }
 
 pub fn Runtime.set_env(mut r: Runtime, vars: Vec<(str, str)>) fails { lua.Error } {
@@ -44,6 +48,7 @@ pub fn Runtime.load(mut r: Runtime, modules: [Module], main: str) needs { std.sy
 
 pub fn Runtime.call(mut r: Runtime, name: str, args: [lua.Value]) -> lua.Value needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
     r.calls += 1
+    r.stirred = true
     provide { bs.host.Natives } { r.vm.call_with_host(name, args)? }
 }
 
@@ -53,22 +58,22 @@ pub fn Runtime.bytes(r: Runtime) -> u64 { r.vm.memory() }
 /// Lo que la config escribió con `print`.
 pub fn Runtime.printed(mut r: Runtime) -> Vec<str> { r.vm.take_output() }
 
-/// Basura que se junta entre vueltas. Cada tantas llamadas alcanza: la memoria tiene tope.
+/// Junta la basura entre vueltas: cada tantas llamadas, o antes si ya ocupa la mitad de lo que hay en uso.
 pub fn Runtime.tidy(mut r: Runtime) {
-    if r.calls >= 256 {
-        r.calls = 0
-        r.vm.collect()
-    }
+    if r.calls >= 256 || r.vm.memory() > r.live + r.live / 2 + 262_144 { r.collect() }
 }
 pub fn Runtime.collect(mut r: Runtime) {
     r.calls = 0
     r.vm.collect()
+    r.live = r.vm.memory()
 }
 
 /// Vuelve a ejecutar lo que quedó sucio.
 pub fn Runtime.flush(mut r: Runtime) -> Turn needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
+    if !r.stirred { return Turn { trees: [], effects: [], touched: [] } }
     // Lo único que corta una vuelta a la mitad es un bucle infinito. Se saltea esa vista y sigue el resto.
     let out: lua.Value = r.call("__flush", []) catch { e => r.call("__recover", [bs.value.s(e.message)])? }
+    r.stirred = false
     let turn = Turn { trees: [], effects: [], touched: [] }
     let .Table(entries) = out else { return turn }
     for e in move entries {

@@ -6,7 +6,7 @@
 # más viejo Quickshell cierra sus propios menús. Pide grim, notify-send y Python con Pillow.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-if [[ -z ${BENCH_SWAY_PID:-} ]]; then
+if [[ -z ${BENCH_COMP_PID:-} ]]; then
   dots=$(realpath "$1") out=$(realpath -m "$2"); shift 2
   raw=$(mktemp -d); trap 'rm -rf "$raw"' EXIT
   # Todas las escalas a la vez: acá no se mide nada.

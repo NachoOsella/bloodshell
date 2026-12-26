@@ -34,8 +34,22 @@ def cpu_ns(pids):
     return total
 
 
+def reaped_ns(pids):
+    """CPU de los hijos que ya terminaron (cutime y cstime, en tics de 10 ms)."""
+    total = 0
+    for p in pids:
+        try:
+            stat = open(f"/proc/{p}/stat").read()
+            f = stat[stat.rindex(")") + 2:].split()
+            total += (int(f[13]) + int(f[14])) * 10**9 // os.sysconf("SC_CLK_TCK")
+        except OSError:
+            pass
+    return total
+
+
 def memory(pids):
     out = {"pss_kb": 0, "private_kb": 0}
+    gpu = {}
     for p in pids:
         try:
             for line in open(f"/proc/{p}/smaps_rollup"):
@@ -46,6 +60,16 @@ def memory(pids):
                     out["private_kb"] += int(v.split()[0])
         except OSError:
             pass
+        # Memoria de GPU: el kernel la informa por cliente, y un cliente puede tener varios descriptores.
+        try:
+            for fd in os.listdir(f"/proc/{p}/fdinfo"):
+                info = dict(l.split(":", 1) for l in open(f"/proc/{p}/fdinfo/{fd}") if l.startswith("drm-") and ":" in l)
+                if "drm-client-id" in info:
+                    gpu[info["drm-client-id"]] = sum(int(v.split()[0]) for k, v in info.items() if k.startswith("drm-resident-"))
+        except (OSError, ValueError):
+            pass
+    if gpu:
+        out["gpu_kb"] = sum(gpu.values())
     return out
 
 
@@ -84,8 +108,8 @@ def shot():
     return subprocess.run(["grim", "-g", os.environ.get("BENCH_STRIP", "0,0 1500x30"), "-t", "ppm", "-"], capture_output=True, check=True).stdout
 
 
-def startup(cmd, pixel, color):
-    w = subprocess.Popen([PIXELWAIT, *pixel, color, "10000"], stdout=subprocess.PIPE, text=True)
+def startup(cmd, pixel, color, other=False):
+    w = subprocess.Popen([PIXELWAIT, *pixel, color, "10000", *(["distinto"] if other else [])], stdout=subprocess.PIPE, text=True)
     first = w.stdout.readline().strip()
     if first != "listo":
         sys.exit(f"el píxel de control no sirve: {first}")
@@ -105,7 +129,7 @@ def steady(cmd, hz, seconds, settle):
     if proc.poll() is not None:
         sys.exit("el programa se cerró solo")
     before = shot()
-    pids, comp = tree(proc.pid), [int(os.environ["BENCH_SWAY_PID"])]
+    pids, comp = tree(proc.pid), [int(os.environ["BENCH_COMP_PID"])]
     c0, s0, w0, t0 = cpu_ns(pids), cpu_ns(comp), wakeups(pids), time.monotonic_ns()
     time.sleep(seconds)
     dt = time.monotonic_ns() - t0

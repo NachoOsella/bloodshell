@@ -4,8 +4,27 @@
 | --- | --- |
 | 0. Base y prueba de rendimiento | cerrada, a escala 1 y 1.25 |
 | 1. Runtime | cerrada |
-| 2 a 5 | en curso |
-| 6 a 8 | pendientes |
+| 2. Widgets y animaciones | cerrada |
+| 3. Ventanas | cerrada |
+| 4. Servicios sin D-Bus | cerrada |
+| 5. D-Bus | cerrada |
+| 6. Completar | cerrada; niri y la pantalla de bloqueo son experimentales |
+| 7. Port de la config | hecho y probado con datos de mentira; el [corte](paridad.md) espera la decisión de Nacho |
+| 8. Benchmarks | hechos [por software](benchmarks.md); faltan en la Intel Arc con Hyprland |
+
+## Lo que falta probar en la máquina de verdad
+
+Todo se probó en un contenedor sin placa de video, con Sway sin pantalla y programas de D-Bus de mentira. No se vio todavía:
+
+- **Hyprland de verdad:** el foco con `hyprland-focus-grab-v1`, el desenfoque de `rules.lua` y sacar y poner el monitor HDMI.
+- **Equipos de verdad:** la tapa y la batería, un auricular Bluetooth, el Wi-Fi con iwd, el brillo del panel y Spotify.
+- **Permisos y bloqueo:** el agente de polkit y la pantalla de bloqueo con el PAM de Arch. El bloqueo viene apagado, y la config sigue usando hyprlock.
+- **Suspender y volver**, y un día entero de uso.
+
+## Límites conocidos
+
+- Un SVG con texto adentro (`<text>`) se dibuja sin ese texto.
+- En niri y Sway el servicio `wm` cubre lo básico: escritorios, ventana activa y monitores.
 
 ## Fase 0: barra mínima
 
