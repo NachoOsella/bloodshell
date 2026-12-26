@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compila las herramientas del banco en build/bench.
+# Builds the bench tools into build/bench.
 set -euo pipefail
 cd "$(dirname "$0")"
 out=../../build/bench

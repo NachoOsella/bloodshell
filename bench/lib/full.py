@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Mide la config completa dentro de bench/world. Lo llama bench/run; una línea JSON por escenario.
+"""Measures the full config inside bench/world. bench/run calls it; one JSON line per scenario.
 
-  full.py startup DOTFILES RONDAS PROGRAMA...     arranques alternados en el mismo escritorio
-  full.py life DOTFILES PROGRAMA IDLE BUSY        una vida: reposo, cambios, música, avisos y menús
-  full.py pixels DOTFILES PROGRAMA SEGUNDOS       qué manda cada uno al compositor
-  full.py long DOTFILES PROGRAMA MINUTOS          uso mezclado, con la memoria una vez por minuto
+  full.py startup DOTFILES ROUNDS PROGRAM...      startups alternated on the same desktop
+  full.py life DOTFILES PROGRAM IDLE BUSY         one life: idle, changes, music, notifications and menus
+  full.py pixels DOTFILES PROGRAM SECONDS         what each one sends to the compositor
+  full.py long DOTFILES PROGRAM MINUTES           mixed use, with the memory once per minute
 """
 import io, json, os, re, subprocess as sp, sys, threading, time
 import measure as m
@@ -28,7 +28,7 @@ class Shell:
             os.environ["QSG_RHI_BACKEND"] = {"quickshell-gl": "opengl", "quickshell-vk": "vulkan"}[name]
 
     def call(self, *args):
-        """El mismo comando que corre un atajo de teclado."""
+        """The same command a keyboard shortcut runs."""
         return [BS, "ipc", "call", *args] if self.ours else [*self.qs, "ipc", "-p", self.conf, "call", *args]
 
     def ipc(self, *args):
@@ -41,12 +41,12 @@ class Shell:
                 break
             time.sleep(0.05)
         else:
-            sys.exit(f"{self.name} no contesta")
-        time.sleep(4)  # que terminen de llegar los datos de todos los servicios
+            sys.exit(f"{self.name} does not answer")
+        time.sleep(4)  # so the data from all the services can arrive
 
     def alive(self):
         if self.proc.poll() is not None:
-            sys.exit(f"{self.name} se cerró solo")
+            sys.exit(f"{self.name} closed by itself")
 
     def close(self):
         self.ipc("shell", "closePopups")
@@ -71,7 +71,7 @@ def bar():
 
 
 class Changes:
-    """Cambia de escritorio `hz` veces por segundo: un dato que las dos barras muestran."""
+    """Changes the workspace `hz` times per second: data that both bars show."""
 
     def __init__(self, hz):
         self.hz, self.on, self.n = hz, True, 0
@@ -97,7 +97,7 @@ class Changes:
 
 
 def window(shell, seconds, do=lambda: None):
-    """Lo que gastó el programa con sus hijos mientras pasaban `seconds`."""
+    """What the program and its children used while `seconds` went by."""
     pids, comp = m.tree(shell.proc.pid), [int(os.environ["BENCH_COMP_PID"])]
     c0, s0, w0, t0 = m.cpu_ns(pids), m.cpu_ns(comp), m.wakeups(pids), time.monotonic_ns()
     done0 = m.reaped_ns(pids)
@@ -106,7 +106,7 @@ def window(shell, seconds, do=lambda: None):
     time.sleep(max(0, left))
     dt = time.monotonic_ns() - t0
     now = m.tree(shell.proc.pid)
-    # Los hijos que nacieron y murieron en el medio los acumula el padre.
+    # The parent accumulates the children that were born and died in between.
     cpu = m.cpu_ns(now) - c0 + m.reaped_ns(now) - done0
     out = {"cpu_pct": 100 * cpu / dt, "cpu_ms": cpu / 1e6, "compositor_pct": 100 * (m.cpu_ns(comp) - s0) / dt, "wakeups_s": (m.wakeups(now) - w0) * 1e9 / dt, "children": len(now) - 1}
     out.update(m.memory(now))
@@ -120,7 +120,7 @@ def emit(scenario, **row):
 
 def startup(dots, rounds, names):
     shells = [Shell(n, dots) for n in names]
-    for i in range(-1, rounds):  # la primera ronda llena las cachés de los dos y no se cuenta
+    for i in range(-1, rounds):  # the first round fills the caches of both and is not counted
         k = i % len(shells)
         for s in shells[k:] + shells[:k]:
             if not s.ours:
@@ -132,7 +132,7 @@ def startup(dots, rounds, names):
 
 
 def bounds(a, b):
-    """El rectángulo donde difieren dos capturas."""
+    """The rectangle where two captures differ."""
     from PIL import Image, ImageChops
     x, y = (Image.open(io.BytesIO(v)).convert("RGB") for v in (a, b))
     return ImageChops.difference(x, y).getbbox()
@@ -150,7 +150,7 @@ class Pointer:
 
 
 def chips(dots):
-    """Dónde está cada botón, según el árbol de bloodshell. En Quickshell caen en el mismo lugar."""
+    """Where each button is, according to the bloodshell tree. In Quickshell they fall in the same place."""
     path = os.environ["BENCH_CHIPS"]
     if os.path.exists(path):
         return json.load(open(path))
@@ -168,12 +168,12 @@ def chips(dots):
 
 
 def opening(shell, mouse, menu, chip, point):
-    """Del clic (o del atajo) al primer píxel distinto en pantalla."""
+    """From the click (or the shortcut) to the first pixel that differs on screen."""
     if chip:
         mouse.do(f"move {chip[0]} {chip[1]}")
         time.sleep(0.15)
-    w = sp.Popen([m.PIXELWAIT, str(point[0]), str(point[1]), WALL, "3000", "distinto"], stdout=sp.PIPE, text=True)
-    if w.stdout.readline().strip() != "listo":
+    w = sp.Popen([m.PIXELWAIT, str(point[0]), str(point[1]), WALL, "3000", "different"], stdout=sp.PIPE, text=True)
+    if w.stdout.readline().strip() != "ready":
         w.wait()
         return None
     t0 = time.monotonic_ns()
@@ -215,7 +215,7 @@ def menus(shell, mouse, where, times=2):
 
 
 def notify(i):
-    sp.run(["notify-send", "-a", "Correo", f"Mensaje {i}", f"Resumen número {i} con los pendientes de la semana y las fechas de entrega."], check=True)
+    sp.run(["notify-send", "-a", "Mail", f"Message {i}", f"Summary number {i} with the open items of the week and the delivery dates."], check=True)
 
 
 def life(dots, name, idle, busy):
@@ -242,7 +242,7 @@ def life(dots, name, idle, busy):
     emit("music", **row)
     fake("player.put(MP + '.Player', 'PlaybackStatus', 'Paused')")
     time.sleep(1)
-    # Antes de los avisos: después el contador de la campana corre las pastillas de lugar.
+    # Before the notifications: afterwards the bell's counter shifts the pills around.
     mouse = Pointer()
     emit("menus", opens=menus(s, mouse, where), **m.memory(m.tree(s.proc.pid)))
     corner = f"{W - 420},30 420x400"
@@ -263,12 +263,12 @@ def life(dots, name, idle, busy):
 
 
 def damage(text):
-    """Commits con dibujo y píxeles declarados, leyendo lo que imprime WAYLAND_DEBUG."""
+    """Commits with drawing and declared pixels, reading what WAYLAND_DEBUG prints."""
     size, held, dirty, commits, pixels = {}, {}, {}, 0, 0
     for l in text.splitlines():
         if g := re.search(r"new id wl_buffer[@#](\d+), (.*)\)", l):
             n = [int(v) for v in re.findall(r"-?\d+", g[2])]
-            # wl_shm_pool lleva el desplazamiento primero; linux-dmabuf empieza por la medida.
+            # wl_shm_pool has the offset first; linux-dmabuf starts with the size.
             size[g[1]] = (n[1], n[2]) if "create_buffer" in l else (n[0], n[1])
         elif g := re.search(r"wl_surface[@#](\d+)\.(attach|damage_buffer|damage|commit)\((.*)\)", l):
             s, what, args = g[1], g[2], g[3]

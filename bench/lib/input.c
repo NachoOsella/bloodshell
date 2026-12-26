@@ -1,8 +1,8 @@
-// Puntero y teclado virtuales para probar sin manos. Lee órdenes de la entrada, una por línea:
-//   size ANCHO ALTO     medidas lógicas de la pantalla (por defecto 1536 960)
-//   move X Y            down|up|click [left|right|middle]     wheel PASOS
-//   key [ctrl+|shift+|alt+]NOMBRE     type TEXTO     sleep MS
-// Contesta "ok" después de cada una, cuando el compositor ya la recibió.
+// Virtual pointer and keyboard to test without hands. Reads commands from the input, one per line:
+//   size WIDTH HEIGHT   logical size of the screen (default 1536 960)
+//   move X Y            down|up|click [left|right|middle]     wheel STEPS
+//   key [ctrl+|shift+|alt+]NAME        type TEXT      sleep MS
+// Answers "ok" after each one, once the compositor has received it.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -41,7 +41,7 @@ static void press(xkb_keysym_t sym, uint32_t mods) {
         for (xkb_level_index_t level = 0; level < xkb_keymap_num_levels_for_key(map, k, 0); level++) {
             const xkb_keysym_t *syms;
             if (xkb_keymap_key_get_syms_by_level(map, k, 0, level, &syms) != 1 || syms[0] != sym || level > 1) continue;
-            uint32_t m = mods | (level == 1 ? 1u : 0u);  // mapa us: 1 shift, 4 control, 8 alt
+            uint32_t m = mods | (level == 1 ? 1u : 0u);  // us keymap: 1 shift, 4 control, 8 alt
             zwp_virtual_keyboard_v1_modifiers(kbd, m, 0, 0, 0);
             zwp_virtual_keyboard_v1_key(kbd, now(), k - 8, 1);
             zwp_virtual_keyboard_v1_key(kbd, now(), k - 8, 0);
@@ -49,7 +49,7 @@ static void press(xkb_keysym_t sym, uint32_t mods) {
             return;
         }
     }
-    fprintf(stderr, "input: no hay tecla para %#x\n", sym);
+    fprintf(stderr, "input: there is no key for %#x\n", sym);
 }
 
 static void button(const char *name, int down) {
@@ -63,7 +63,7 @@ int main(void) {
     if (!dpy) return 1;
     wl_registry_add_listener(wl_display_get_registry(dpy), &listener, NULL);
     wl_display_roundtrip(dpy);
-    if (!seat || !pm || !km) { fprintf(stderr, "input: el compositor no acepta entrada virtual\n"); return 1; }
+    if (!seat || !pm || !km) { fprintf(stderr, "input: the compositor does not accept virtual input\n"); return 1; }
     ptr = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(pm, seat);
     kbd = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(km, seat);
     const char *layout = getenv("INPUT_LAYOUT");

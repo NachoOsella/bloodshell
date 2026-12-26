@@ -1,4 +1,4 @@
--- La misma barra mínima que bench/min/quickshell/shell.qml: 25 elementos y un contador.
+-- The same minimal bar as bench/min/quickshell/shell.qml: 25 elements and a counter.
 defaults { font = "JetBrainsMono Nerd Font", size = 14 }
 local s = state { n = 0 }
 local hz = tonumber(env.BENCH_HZ or "0") or 0

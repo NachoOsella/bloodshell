@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Levanta un compositor sin pantalla, aislado de la sesión real, y corre un comando adentro.
-# Uso: session.sh ESCALA COMANDO [ARGS...]
-#   BENCH_MODE=1920x1200           la resolución
-#   BENCH_GPU=1                    dibuja con la placa de video en vez de por software
-#   BENCH_COMPOSITOR=hyprland      Hyprland anidado en una ventana de la sesión, en vez de Sway. No se
-#                                  pudo probar todavía: si el monitor no queda como se pidió, corta.
+# Starts a compositor without a screen, isolated from the real session, and runs a command inside it.
+# Usage: session.sh SCALE COMMAND [ARGS...]
+#   BENCH_MODE=1920x1200           the resolution
+#   BENCH_GPU=1                    draws with the graphics card instead of in software
+#   BENCH_COMPOSITOR=hyprland      nested Hyprland in a window of the session, instead of Sway. It has not
+#                                  been tested yet: if the monitor is not as requested, it stops.
 set -euo pipefail
 scale=$1; shift
 mode=${BENCH_MODE:-1920x1200}
 dir=$(mktemp -d "${TMPDIR:-/tmp}/bloodshell-sway.XXXXXX")
 chmod 700 "$dir"
-host=${XDG_RUNTIME_DIR:-/nada}/${WAYLAND_DISPLAY:-nada}
+host=${XDG_RUNTIME_DIR:-/none}/${WAYLAND_DISPLAY:-none}
 export XDG_RUNTIME_DIR=$dir
 unset WAYLAND_DISPLAY DISPLAY SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE
 cleanup() { kill "$comp" 2>/dev/null || true; wait "$comp" 2>/dev/null || true; rm -rf "$dir"; }
@@ -45,7 +45,7 @@ if [[ ${BENCH_COMPOSITOR:-sway} == hyprland ]]; then
   sig=$(basename "$(dirname "$ipc")"); export BENCH_HYPR=$sig
   hyprctl -i "$sig" output create headless BENCH > /dev/null; sleep 0.5
   got=$(hyprctl -i "$sig" -j monitors | python3 -c 'import json,sys; print(*(f"{m["name"]} {m["width"]}x{m["height"]} {m["scale"]:g}" for m in json.load(sys.stdin)))')
-  [[ $got == "BENCH $mode $scale" ]] || { echo "Hyprland quedó con «$got» y no con «BENCH $mode $scale»" >&2; exit 1; }
+  [[ $got == "BENCH $mode $scale" ]] || { echo "Hyprland ended with «$got» and not with «BENCH $mode $scale»" >&2; exit 1; }
 else
   export SWAYSOCK=$ipc
 fi

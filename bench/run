@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Compara bloodshell con Quickshell y deja los datos crudos en bench/results/.
+"""Compares bloodshell with Quickshell and leaves the raw data in bench/results/.
 
-  bench/run --dots ~/DotFiles-V4            todo: barra mínima y config completa, a escala 1.25 y 1
-  bench/run --dots ~/DotFiles-V4 --quick    pocas repeticiones, para orientarse
-  bench/run --only minimal                   solo la barra mínima (no hace falta --dots)
-  bench/run --out ARCHIVO                   si el archivo existe, sigue donde quedó
-  bench/run --gpu                           dibuja con la placa de video en vez de por software
-  bench/run --hyprland                      Hyprland anidado en vez de Sway (sin probar todavía)
+  bench/run --dots ~/DotFiles-V4            everything: minimal bar and full config, at scale 1.25 and 1
+  bench/run --dots ~/DotFiles-V4 --quick    few repetitions, to get oriented
+  bench/run --only minimal                   only the minimal bar (no need for --dots)
+  bench/run --out FILE                      if the file exists, continues where it stopped
+  bench/run --gpu                           draws with the graphics card instead of in software
+  bench/run --hyprland                      nested Hyprland instead of Sway (not tested yet)
 
-No toca la sesión abierta: cada corrida tiene su compositor, sus buses y sus datos de mentira.
-Mientras corre conviene no usar la máquina. Después, `bench/report.py ARCHIVO...` arma las tablas.
+It does not touch the open session: each run has its own compositor, buses and fake data.
+While it runs, it is better not to use the machine. Afterwards, `bench/report.py FILE...` builds the tables.
 """
 import argparse, json, os, platform, subprocess, sys, tempfile, time
 
@@ -17,11 +17,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
 PARTS = ["minimal", "full", "long"]
 p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-p.add_argument("--dots", help="carpeta de los dotfiles, con quickshell/ y bloodshell/")
+p.add_argument("--dots", help="dotfiles folder, with quickshell/ and bloodshell/")
 p.add_argument("--quick", action="store_true")
 p.add_argument("--only", action="append", choices=PARTS)
 p.add_argument("--scale", action="append", choices=["1", "1.25"])
-p.add_argument("--minutes", type=float, help="minutos del uso largo (30)")
+p.add_argument("--minutes", type=float, help="minutes of the long use run (30)")
 p.add_argument("--gpu", action="store_true")
 p.add_argument("--hyprland", action="store_true")
 p.add_argument("--out")
@@ -29,12 +29,12 @@ o = p.parse_args()
 
 parts = o.only or PARTS
 if not o.dots and (o.only is None or parts != ["minimal"]):
-    p.error("para la config completa hace falta --dots")
+    p.error("the full config needs --dots")
 dots = o.dots and os.path.realpath(o.dots)
 if dots:
     for d in ("quickshell/.config/quickshell/shell.qml", "bloodshell/.config/bloodshell/init.lua"):
         if not os.path.exists(f"{dots}/{d}"):
-            p.error(f"falta {dots}/{d}")
+            p.error(f"{dots}/{d} is missing")
 starts, runs, idle_s, busy_s = (5, 1, 10, 6) if o.quick else (20, 5, 60, 15)
 minutes = o.minutes or (3 if o.quick else 30)
 scales = o.scale or ["1.25", "1"]
@@ -64,7 +64,7 @@ def meta():
     cpu = next((l.split(":")[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), "?")
     gpu = [l for l in subprocess.run("lspci 2>/dev/null | grep -Ei 'vga|3d|display'", shell=True, capture_output=True, text=True).stdout.splitlines()]
     distro = next((l.split("=")[1].strip().strip('"') for l in open("/etc/os-release") if l.startswith("PRETTY_NAME")), "?")
-    return {"date": time.strftime("%Y-%m-%d %H:%M"), "cpu": cpu, "cores": os.cpu_count(), "gpu": gpu, "render": "placa de video" if o.gpu else "software",
+    return {"date": time.strftime("%Y-%m-%d %H:%M"), "cpu": cpu, "cores": os.cpu_count(), "gpu": gpu, "render": "graphics card" if o.gpu else "software",
             "distro": distro, "kernel": platform.release(),
             "compositor": version("Hyprland", "--version") if o.hyprland else version(os.environ.get("SWAY_BIN", "sway"), "--version"),
             "quickshell": version("bench/lib/quickshell.sh", "--version"), "bloodshell": version("git", "rev-parse", "--short", "HEAD"),
@@ -95,7 +95,7 @@ def session(scale, args, env={}, limit=900):
 
 
 def collect(proc, key, **tags):
-    """Guarda lo que midió una sesión. Lo que falló queda anotado y se repite al volver a correr."""
+    """Saves what a session measured. What failed is noted and repeated when running again."""
     global failed
     out, err = proc.communicate()
     rows = [json.loads(l) for l in out.splitlines() if l.startswith("{")]
@@ -106,16 +106,16 @@ def collect(proc, key, **tags):
     else:
         failed += 1
         why = [l for l in err.splitlines() if "dbus-daemon" not in l]
-        write({**tags, "error": why[-1] if why else f"salió con {proc.returncode}"})
-        print(f"  falló {' '.join(map(str, key))}: {why[-3:]}", file=sys.stderr)
+        write({**tags, "error": why[-1] if why else f"exited with {proc.returncode}"})
+        print(f"  failed {' '.join(map(str, key))}: {why[-3:]}", file=sys.stderr)
 
 
 def turns(names, i):
     k = i % len(names)
-    return names[k:] + names[:k]  # nadie corre siempre primero
+    return names[k:] + names[:k]  # nobody always runs first
 
 
-def todo(*key):
+def pending(*key):
     if key in done:
         return False
     print(time.strftime("%H:%M:%S"), *key, flush=True)
@@ -132,7 +132,7 @@ def minimal(scale):
         for i in range(count):
             for name in turns(list(MIN), i):
                 key = ("minimal", scale, scenario, name, i)
-                if todo(*key):
+                if pending(*key):
                     env, cmd = MIN[name]
                     collect(session(scale, ["python3", "bench/lib/measure.py", args[0], name, *args[1:], "--", *cmd], env), key, content="minimal", scale=scale, scenario=scenario, run=i)
 
@@ -144,16 +144,16 @@ def world(*args):
 def full(scale, chips):
     env = {"BENCH_CHIPS": f"{chips}/{scale}.json"}
     key = ("full", scale, "startup")
-    if todo(*key):
+    if pending(*key):
         collect(session(scale, world("startup", starts, *FULL)), key, content="full", scale=scale)
     for name in FULL:
         key = ("full", scale, "pixels", name)
-        if todo(*key):
+        if pending(*key):
             collect(session(scale, world("pixels", name, min(busy_s, 10))), key, content="full", scale=scale, name=name)
     for i in range(runs):
         for name in turns(FULL, i):
             key = ("full", scale, "life", name, i)
-            if todo(*key):
+            if pending(*key):
                 collect(session(scale, world("life", name, idle_s, busy_s), env), key, content="full", scale=scale, name=name, run=i)
 
 
@@ -164,12 +164,12 @@ for scale in scales:
         with tempfile.TemporaryDirectory() as chips:
             full(scale, chips)
 if "long" in parts:
-    # Acá se mira cómo crece la memoria, no la CPU: los dos corren a la vez.
-    names = [n for n in ("bloodshell", "quickshell-gl") if todo("long", scales[0], n)]
+    # Here we watch how memory grows, not the CPU: both run at the same time.
+    names = [n for n in ("bloodshell", "quickshell-gl") if pending("long", scales[0], n)]
     running = [session(scales[0], world("long", n, minutes), limit=int(minutes * 60 + 300)) for n in names]
     for n, proc in zip(names, running):
         collect(proc, ("long", scales[0], n), content="full", scale=scales[0], name=n)
 f.close()
-print(f"\nDatos crudos: {out_path}. {failed} fallas." if failed else f"\nDatos crudos: {out_path}")
+print(f"\nRaw data: {out_path}. {failed} failures." if failed else f"\nRaw data: {out_path}")
 subprocess.run([sys.executable, "bench/report.py", out_path])
 sys.exit(failed > 0)
