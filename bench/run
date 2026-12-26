@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Compara bloodshell con Quickshell en un Sway sin pantalla y deja los datos crudos en bench/results/.
+
+bench/run                 todo, con las repeticiones que pide el proyecto
+bench/run --quick         pocas repeticiones, para orientarse
+bench/run --only startup  un solo escenario: startup, idle, hz10, hz60
+"""
+import argparse, collections, json, os, platform, statistics, subprocess, sys, time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+os.chdir(ROOT)
+p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+p.add_argument("--quick", action="store_true")
+p.add_argument("--only", action="append", choices=["startup", "idle", "hz10", "hz60"])
+p.add_argument("--scale", action="append", choices=["1", "1.25"])
+p.add_argument("--idle", type=int, help="segundos de reposo por corrida")
+p.add_argument("--busy", type=int, help="segundos con cambios por corrida")
+p.add_argument("--out")
+o = p.parse_args()
+
+programs = {
+    "bloodshell": ({}, ["build/bloodshell", "bench/min/bloodshell"]),
+    "piso-c": ({}, ["build/bench/floor"]),
+    "quickshell-gl": ({"QSG_RHI_BACKEND": "opengl"}, ["bench/lib/quickshell.sh", "-p", "bench/min/quickshell/shell.qml"]),
+    "quickshell-vk": ({"QSG_RHI_BACKEND": "vulkan"}, ["bench/lib/quickshell.sh", "-p", "bench/min/quickshell/shell.qml"]),
+}
+starts, runs = (5, 2) if o.quick else (20, 5)
+idle_s, busy_s = (8, 6) if o.quick else (60, 15)
+idle_s, busy_s = o.idle or idle_s, o.busy or busy_s
+scenarios = [s for s in ["startup", "idle", "hz10", "hz60"] if not o.only or s in o.only]
+stamp = time.strftime("%Y%m%d-%H%M%S")
+out_path = o.out or f"bench/results/{stamp}.jsonl"
+os.makedirs(os.path.dirname(out_path), exist_ok=True)
+
+subprocess.run(["bench/lib/build.sh"], check=True)
+
+
+def version(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True).stdout.strip().splitlines()[0]
+    except (OSError, IndexError):
+        return "?"
+
+
+cpu = next((l.split(":")[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), "?")
+meta = {"date": stamp, "cpu": cpu, "cores": os.cpu_count(), "kernel": platform.release(), "sway": version(["sway", "--version"]),
+        "quickshell": version([os.environ.get("QS_BIN", "qs"), "--version"]), "commit": version(["git", "rev-parse", "--short", "HEAD"])}
+rows = []
+with open(out_path, "w") as f:
+    f.write(json.dumps({"meta": meta}) + "\n")
+    for scale in o.scale or ["1.25", "1"]:
+        for s in scenarios:
+            args = {"startup": ["startup"], "idle": ["steady", "--seconds", str(idle_s)],
+                    "hz10": ["steady", "--hz", "10", "--seconds", str(busy_s)], "hz60": ["steady", "--hz", "60", "--seconds", str(busy_s)]}[s]
+            for i in range(starts if s == "startup" else runs):
+                order = list(programs)
+                order = order[i % len(order):] + order[:i % len(order)]  # nadie corre siempre primero
+                for name in order:
+                    env, cmd = programs[name]
+                    r = subprocess.run(["bench/lib/session.sh", scale, "python3", "bench/lib/measure.py", args[0], name, *args[1:], "--", *cmd],
+                                       env={**os.environ, **env}, capture_output=True, text=True)
+                    line = next((l for l in r.stdout.splitlines() if l.startswith("{")), None)
+                    row = json.loads(line) if line else {"name": name, "error": (r.stderr.strip().splitlines() or ["?"])[-1]}
+                    row.update(scenario=s, scale=scale, run=i)
+                    rows.append(row)
+                    f.write(json.dumps(row) + "\n")
+                    f.flush()
+                    if "error" in row:
+                        print(f"  falló {name} {s}: {row['error']}", file=sys.stderr)
+
+groups = collections.defaultdict(list)
+for r in rows:
+    if "error" not in r:
+        groups[(r["scale"], r["scenario"], r["name"])].append(r)
+
+
+def show(v):
+    p95 = sorted(v)[max(0, -(-95 * len(v) // 100) - 1)]
+    return f"{statistics.median(v):.2f} ({p95:.2f})"
+
+
+print(f"\nMediana (p95). {meta}\n")
+print("| Escala | Escenario | Programa | Arranque ms | CPU % | Compositor % | Despertares/s | PSS MB | Privada MB |")
+print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+for (scale, s, name), rs in groups.items():
+    def cell(k, div=1):
+        return show([r[k] / div for r in rs]) if k in rs[0] else ""
+    print(f"| {scale} | {s} | {name} | {cell('ms')} | {cell('cpu_pct')} | {cell('compositor_pct')} | {cell('wakeups_s')} | {cell('pss_kb', 1024)} | {cell('private_kb', 1024)} |")
+print(f"\nDatos crudos: {out_path}")
