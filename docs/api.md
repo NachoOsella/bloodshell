@@ -94,7 +94,7 @@ Eventos: `on_click`, `on_right_click`, `on_middle_click`, `on_wheel(pasos)`, `on
 | `json.decode(texto)` | |
 | `time.format("%H:%M")`, `time.date()`, `time.now()`, `time.epoch(año, mes, día)` | En una vista se actualizan solas. |
 
-Batería, energía, medios y notificaciones: [servicios de D-Bus](api/servicios-dbus.md).
+Batería, energía, Bluetooth, medios y notificaciones: [servicios de D-Bus](api/servicios-dbus.md).
 
 ## Servicios
 

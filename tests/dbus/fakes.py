@@ -153,6 +153,52 @@ class Player(Obj):
         pass
 
 
+# ------------------------------------------------------------------ BlueZ
+BZ = "org.bluez"
+
+
+class Adapter(Obj):
+    @dbus.service.method(BZ + ".Adapter1")
+    def StartDiscovery(self):
+        self.put(BZ + ".Adapter1", "Discovering", True)
+
+    @dbus.service.method(BZ + ".Adapter1")
+    def StopDiscovery(self):
+        raise dbus.DBusException("No discovery started", name="org.bluez.Error.Failed")
+
+    @dbus.service.method(BZ + ".Adapter1", in_signature="o")
+    def RemoveDevice(self, path):
+        bluez.children[path].gone()
+
+
+class Gadget(Obj):
+    @dbus.service.method(BZ + ".Device1", async_callbacks=("ok", "bad"))
+    def Pair(self, ok, bad):
+        def later():
+            self.put(BZ + ".Device1", "Paired", True)
+            ok()
+        GLib.timeout_add(300, later)
+
+    @dbus.service.method(BZ + ".Device1")
+    def Connect(self):
+        if "11" in self.path:
+            raise dbus.DBusException("br-connection-page-timeout", name="org.bluez.Error.Failed")
+        self.put(BZ + ".Device1", "Connected", True)
+        self.faces[BZ + ".Battery1"] = {"Percentage": dbus.Byte(70)}
+        bluez.InterfacesAdded(self.path, {BZ + ".Battery1": sv(self.faces[BZ + ".Battery1"])})
+
+
+def start_bluez():
+    global bluez, adapter
+    bluez = Manager(system)
+    adapter = Adapter(system, "/org/bluez/hci0", {BZ + ".Adapter1": {"Powered": True, "Discovering": False}}, bluez)
+    for mac, name in (("AA_BB", "Auris"), ("11_22", "")):
+        address = mac.replace("_", ":")
+        props = {"Address": address, "Alias": name or address.replace(":", "-"), "Paired": False, "Connected": False, "Trusted": False, "Icon": "audio-headset", "Adapter": dbus.ObjectPath("/org/bluez/hci0")}
+        Gadget(system, "/org/bluez/hci0/dev_" + mac, {BZ + ".Device1": props}, bluez)
+    system.request_name(BZ)
+
+
 # ------------------------------------------------------------------ manejo desde la prueba
 class Fake(dbus.service.Object):
     @dbus.service.method("test.Fake", in_signature="s", out_signature="s")

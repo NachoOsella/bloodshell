@@ -10,16 +10,18 @@ pub struct Desk {
     priv power: bs.power.Power
     priv media: bs.media.Media
     priv notes: bs.notes.Notes
+    priv bluetooth: bs.bluetooth.Bluetooth
 }
 
 pub fn Desk.new() -> Desk {
     Desk {
         system: bs.dbus.Bus.new(.SystemBus), session: bs.dbus.Bus.new(.SessionBus), on: [],
         battery: bs.battery.Battery.new(), power: bs.power.Power.new(), media: bs.media.Media.new(), notes: bs.notes.Notes.new(),
+        bluetooth: bs.bluetooth.Bluetooth.new(),
     }
 }
 
-priv const SYSTEM: [str; 2] = ["battery", "power"]
+priv const SYSTEM: [str; 3] = ["battery", "power", "bluetooth"]
 priv const SESSION: [str; 2] = ["media", "notifications"]
 
 priv fn on_system(name: str) -> bool {
@@ -59,6 +61,7 @@ priv fn Desk.up(mut d: Desk, mut l: bs.poll.Loop, name: str) needs { bs.native.S
         "power" => d.power.up(mut d.system, mut l),
         "media" => d.media.up(mut d.session, mut l),
         "notifications" => d.notes.up(mut d.session, mut l),
+        "bluetooth" => d.bluetooth.up(mut d.system, mut l),
         _ => {},
     }
 }
@@ -69,6 +72,7 @@ priv fn Desk.down(mut d: Desk, mut l: bs.poll.Loop, name: str, mut news: bs.valu
         "power" => d.power.down(mut d.system, mut l),
         "media" => d.media.down(mut d.session, mut l),
         "notifications" => d.notes.down(mut d.session, mut l, mut news),
+        "bluetooth" => d.bluetooth.down(mut d.system, mut l),
         _ => {},
     }
 }
@@ -79,6 +83,7 @@ priv fn Desk.lost(mut d: Desk, name: str, mut news: bs.value.News) needs { bs.na
         "power" => d.power.reset(),
         "media" => d.media.reset(),
         "notifications" => d.notes.lost(),
+        "bluetooth" => d.bluetooth.reset(),
         _ => {},
     }
     d.publish(name, mut news)
@@ -89,6 +94,7 @@ priv fn Desk.publish(d: Desk, name: str, mut news: bs.value.News) needs { bs.nat
         "power" => d.power.publish(mut news),
         "media" => d.media.publish(mut news),
         "notifications" => d.notes.publish(mut news),
+        "bluetooth" => d.bluetooth.publish(mut news),
         _ => {},
     }
 }
@@ -115,6 +121,7 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
                 .Battery => d.battery.reply(mut d.system, mut l, ask, g.msg, mut news),
                 .Power => d.power.reply(mut d.system, mut l, ask, g.msg, mut news),
                 .Media => d.media.reply(mut d.session, mut l, ask, g.msg, mut news),
+                .Bluetooth => d.bluetooth.reply(ask, g.msg, mut news),
                 _ => {},
             }
             continue
@@ -130,6 +137,7 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
                 "power" => d.power.signal(mut d.system, mut l, g.msg, mut news),
                 "media" => d.media.signal(mut d.session, mut l, g.msg, mut news),
                 "notifications" => d.notes.signal(g.msg, mut news),
+                "bluetooth" => d.bluetooth.signal(mut d.system, mut l, g.msg, mut news),
                 _ => {},
             }
         }
@@ -150,6 +158,7 @@ pub fn Desk.call(mut d: Desk, mut l: bs.poll.Loop, service: str, method: str, ar
         "power" => if method == "set_profile" { d.power.choose(mut d.system, mut l, bs.convert.text_at(args, 0)) },
         "media" => d.media.call(mut d.session, mut l, method, args, mut news),
         "notifications" => d.notes.call(mut d.session, mut l, method, args, mut news),
+        "bluetooth" => d.bluetooth.call(mut d.system, mut l, method, args, mut news),
         _ => {},
     }
 }

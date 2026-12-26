@@ -21,6 +21,14 @@ pub fn Store.merge(mut t: Store, path: str, iface: str, props: Val, whole: bool)
     }
 }
 
+/// `a{oa{sa{sv}}}`, lo que devuelve GetManagedObjects.
+pub fn Store.load(mut t: Store, objects: Val) {
+    t.faces.clear()
+    for e in objects.items() {
+        let kv = e.items()
+        if kv.len() == 2 { t.added(kv[0].str(), kv[1]) }
+    }
+}
 /// `a{sa{sv}}`, lo que trae InterfacesAdded.
 pub fn Store.added(mut t: Store, path: str, faces: Val) {
     for e in faces.items() {
@@ -96,4 +104,6 @@ test "la copia local sigue las señales y tolera tipos equivocados" {
     // Un servicio que manda cualquier cosa no rompe nada.
     let odd = Msg { kind: SIGNAL, path: "/a", iface: PROPS, member: "PropertiesChanged", body: [u(3)] }
     let _ = t.signal(odd)
+    t.load(strings(["no", "son", "objetos"]))
+    assert t.paths("x").len() == 0 && t.get("/a", "x", "n").num() == 0.0
 }

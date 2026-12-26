@@ -26,6 +26,16 @@ mostrar: `power.on("error", function(mensaje) ... end)`.
 Campos `available`, `profile` y `profiles` (lista de nombres). `power.set_profile(nombre)`. Evento
 `"error"`. Usa el nombre nuevo del servicio y, si no está, `net.hadess.PowerProfiles`.
 
+## bluetooth (BlueZ)
+
+Campos `available`, `enabled`, `discovering` y `devices`: `id`, `name`, `address`, `icon`, `paired`,
+`connected`, `trusted`, `pairing`, `busy` y `battery` (`nil` si no la informa). `name` es `""` si el
+aparato no dijo cómo se llama.
+
+`set_enabled(b)`, `scan(b)`, y con el `id`: `connect`, `disconnect`, `pair`, `forget`. El evento
+`"error"` pasa también el `id`. No hay agente para escribir un PIN: se vinculan los aparatos que no lo
+piden, o los que resuelva otro agente que ya esté corriendo.
+
 ## media (MPRIS)
 
 `media.players` es una lista. Cada uno tiene:

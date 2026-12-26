@@ -161,6 +161,28 @@ def test_notifications():
     check("rechaza argumentos de otro tipo", lambda: r.returncode != 0 and "susssasa{sv}i" in r.stderr, True)
 
 
+def test_bluetooth():
+    fake("start_bluez()")
+    devices = lambda: {d["name"] or d["address"]: d for d in get("bluetooth", "devices")}
+    field("adaptador prendido", "bluetooth", "enabled", True)
+    check("aparatos", lambda: sorted(devices()), ["11:22", "Auris"])
+    ear, dull = devices()["Auris"]["id"], devices()["11:22"]["id"]
+    ipc("call", "bluetooth", "pair", ear)
+    check("vinculando", lambda: devices()["Auris"]["pairing"], True)
+    check("vinculado", lambda: (devices()["Auris"]["pairing"], devices()["Auris"]["paired"]), (False, True))
+    ipc("call", "bluetooth", "connect", ear)
+    check("conectado, con batería", lambda: (devices()["Auris"]["connected"], devices()["Auris"].get("battery")), (True, 70))
+    ipc("events")
+    ipc("call", "bluetooth", "connect", dull)
+    check("error al conectar", lambda: ipc("events"), '[["bluetooth","error","br-connection-page-timeout","' + dull + '"]]')
+    ipc("call", "bluetooth", "scan", "?true")
+    field("buscando", "bluetooth", "discovering", True)
+    ipc("call", "bluetooth", "forget", dull)
+    check("olvidado", lambda: sorted(devices()), ["Auris"])
+    ipc("call", "bluetooth", "set_enabled", "?false")
+    field("apagado", "bluetooth", "enabled", False)
+
+
 def rubbish(path):
     """Un bus falso que saluda bien y después manda basura, mensajes cortados o se calla."""
     if os.path.exists(path):
@@ -211,7 +233,7 @@ def start_fakes():
     fakes.stdout.readline()
 
 
-TESTS = [test_battery, test_power, test_media, test_notifications, test_restart]
+TESTS = [test_battery, test_power, test_media, test_notifications, test_bluetooth, test_restart]
 
 try:
     os.environ["DBUS_SYSTEM_BUS_ADDRESS"], system_daemon = bus("system")

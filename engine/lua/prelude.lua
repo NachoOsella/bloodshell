@@ -793,3 +793,5 @@ function methods_of.media.position(p)
 end
 
 notifications = service("notifications", { "dismiss", "expire", "invoke" }, { available = false, list = {} })
+bluetooth = service("bluetooth", { "set_enabled", "scan", "connect", "disconnect", "pair", "forget" },
+  { available = false, enabled = false, discovering = false, devices = {} })
