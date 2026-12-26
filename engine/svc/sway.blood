@@ -1,11 +1,11 @@
-/// El protocolo de Sway (el mismo que i3): mensajes con encabezado binario y contenido en JSON.
+/// Sway's protocol (the same as i3): messages with a binary header and JSON content.
 namespace bs.sway
 
 priv const MAGIC: str = "i3-ipc"
 pub const RUN: u32 = 0
 pub const SUBSCRIBE: u32 = 2
 pub const GET_TREE: u32 = 4
-/// Desde acá los tipos son eventos.
+/// From here on the types are events.
 pub const EVENTS: u32 = 0x8000_0000
 priv const WINDOW: u32 = 0x8000_0003
 
@@ -19,7 +19,7 @@ pub fn message(kind: u32, body: str) -> Vec<u8> {
 
 priv fn number(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24) }
 
-/// Saca los mensajes que llegaron enteros.
+/// Takes out the messages that arrived whole.
 pub fn messages(mut input: Vec<u8>) -> Vec<(u32, str)> {
     let out: Vec<(u32, str)> = []
     let at: u64 = 0
@@ -33,13 +33,13 @@ pub fn messages(mut input: Vec<u8>) -> Vec<(u32, str)> {
     out
 }
 
-/// Un nombre entre comillas para una orden. Sway no deshace los escapes: si tiene comillas dobles van
-/// simples.
+/// A name in quotes for a command. Sway does not undo the escapes: if it has double quotes, single ones
+/// are used.
 pub fn quoted(name: str) -> str { if name.contains("\"") { "'$name'" } else { "\"$name\"" } }
 
 pub enum Effect { Nothing, Title(str), Everything }
 
-/// Qué hay que hacer con un evento. Un título que cambia seguido no vale pedir todo el árbol.
+/// What to do with an event. A title that changes often is not worth asking for the whole tree.
 pub fn effect(kind: u32, event: lua.Value) -> Effect {
     if kind != WINDOW { return .Everything }
     let nil = lua.Value.Nil
@@ -62,7 +62,7 @@ pub fn read_tree(root: lua.Value) -> bs.wm.State {
     let s = bs.wm.State {}
     for o in children(root) {
         let output = bs.convert.field_text(o, "name")
-        // Uno inventado, con las ventanas guardadas.
+        // A made-up one, with its windows kept.
         if output == "__i3" { continue }
         let current = bs.convert.field_text(o, "current_workspace")
         for w in children(o) {
@@ -90,11 +90,11 @@ priv fn walk(n: lua.Value, mut space: bs.wm.Space, mut s: bs.wm.State) {
     let nil = lua.Value.Nil
     s.title = bs.convert.field_text(n, "name")
     s.app = bs.convert.field_text(n, "app_id")
-    // Las de Xwayland no tienen app_id.
+    // Xwayland windows have no app_id.
     if s.app.len() == 0 { s.app = bs.convert.field_text(bs.convert.field(n, "window_properties") ?? nil, "class") }
 }
 
-test "los mensajes de Sway se separan aunque lleguen partidos" {
+test "Sway messages are split even when they arrive in pieces" {
     let all = message(EVENTS, "{}")
     all.push_bytes(message(GET_TREE, "{\"a\":1}"))
     let input: Vec<u8> = all[0..20].to_vec()

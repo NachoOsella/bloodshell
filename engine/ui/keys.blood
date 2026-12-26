@@ -1,4 +1,4 @@
-/// Nombres de teclas para la config: "a", "Escape", "ctrl+n", "shift+Tab".
+/// Key names for the config: "a", "Escape", "ctrl+n", "shift+Tab".
 namespace bs.keys
 
 priv const NAMED: [(u32, str); 40] = [
@@ -11,7 +11,7 @@ priv const NAMED: [(u32, str); 40] = [
     (0xff99, "Down"), (0xff9a, "Prior"), (0xff9b, "Next"), (0xff9c, "End"), (0xff9f, "Delete"),
 ]
 
-/// `mods`: 1 shift, 2 ctrl, 4 alt, 8 super. Vacío si es solo un modificador.
+/// `mods`: 1 shift, 2 ctrl, 4 alt, 8 super. Empty if it is only a modifier.
 pub fn name(sym: u32, mods: i32, text: str) -> str {
     let base = ""
     let named = false
@@ -22,7 +22,7 @@ pub fn name(sym: u32, mods: i32, text: str) -> str {
         }
     }
     if !named {
-        // Los modificadores ocupan 0xffe1..0xffee.
+        // The modifiers occupy 0xffe1..0xffee.
         if sym >= 0xffe1 && sym <= 0xffee || sym >= 0xfe01 && sym <= 0xfe13 { return "" }
         if sym >= 0x21 && sym < 0x7f {
             let c = Vec.filled<u8>(1, sym.to_u8())

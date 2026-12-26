@@ -1,14 +1,14 @@
-/// El servidor de notificaciones del escritorio, org.freedesktop.Notifications. Acá se guardan y se
-/// contesta a los programas; cuánto duran en pantalla y cuáles se muestran lo decide la config.
+/// The desktop's notification server, org.freedesktop.Notifications. Notices are stored here and the programs
+/// are answered; how long they stay on screen and which ones are shown is decided by the config.
 namespace bs.notes
 
 priv const NAME: str = "org.freedesktop.Notifications"
 priv const PATH: str = "/org/freedesktop/Notifications"
-/// Un programa que se vuelve loco no puede llenar la memoria.
+/// A program that goes haywire cannot fill the memory.
 priv const MAX_NOTES: u64 = 300
 priv const MAX_TEXT: u64 = 8192
 
-/// Por qué se cerró, como los numera la especificación.
+/// Why it was closed, as the specification numbers it.
 priv const EXPIRED: u32 = 1
 priv const DISMISSED: u32 = 2
 priv const CLOSED: u32 = 3
@@ -20,7 +20,7 @@ priv struct Note {
     desktop_entry: str
     summary: str
     body: str
-    /// Una ruta, un nombre de ícono o "mem:..." si llegaron los píxeles.
+    /// A path, an icon name, or "mem:..." if the pixels arrived.
     image: str
     urgency: u32
     actions: Vec<(str, str)>
@@ -31,13 +31,13 @@ priv struct Note {
     category: str
 }
 
-/// `list` va de la más vieja a la más nueva; se publica al revés.
+/// `list` goes from the oldest to the newest; it is published in reverse.
 pub struct Notes { priv list: Vec<Note>, priv next: u32, priv owned: bool, priv images: u32 }
 pub fn Notes.new() -> Notes { Notes { list: [], next: 1, owned: false, images: 0 } }
 
 priv const INTROSPECT: str = "<node><interface name=\"org.freedesktop.Notifications\"><method name=\"Notify\"><arg type=\"s\" direction=\"in\"/><arg type=\"u\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"as\" direction=\"in\"/><arg type=\"a{sv}\" direction=\"in\"/><arg type=\"i\" direction=\"in\"/><arg type=\"u\" direction=\"out\"/></method><method name=\"CloseNotification\"><arg type=\"u\" direction=\"in\"/></method><method name=\"GetCapabilities\"><arg type=\"as\" direction=\"out\"/></method><method name=\"GetServerInformation\"><arg type=\"s\" direction=\"out\"/><arg type=\"s\" direction=\"out\"/><arg type=\"s\" direction=\"out\"/><arg type=\"s\" direction=\"out\"/></method><signal name=\"NotificationClosed\"><arg type=\"u\"/><arg type=\"u\"/></signal><signal name=\"ActionInvoked\"><arg type=\"u\"/><arg type=\"s\"/></signal></interface></node>"
 
-/// Si otro programa ya atiende las notificaciones quedamos en la cola del nombre, sin sacárselo.
+/// If another program already serves the notifications, we stay in line for the name, without taking it away.
 pub fn Notes.up(mut x: Notes, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
     x.owned = false
     b.own(mut l, "RequestName", [bs.dbus.s(NAME), bs.dbus.u(0)])
@@ -50,7 +50,7 @@ pub fn Notes.down(mut x: Notes, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, mut new
 }
 pub fn Notes.lost(mut x: Notes) { x.owned = false }
 
-/// El bus avisa cuándo el nombre pasa a ser nuestro o deja de serlo.
+/// The bus reports when the name becomes ours or stops being ours.
 pub fn Notes.signal(mut x: Notes, m: bs.dbus.Msg, mut news: bs.value.News) {
     if m.sender != bs.dbus.SELF || m.arg(0).str() != NAME { return }
     if m.member == "NameAcquired" { x.owned = true } else if m.member == "NameLost" { x.owned = false } else { return }
@@ -65,13 +65,13 @@ priv fn short(v: bs.dbus.Val) -> str {
     "${t[0..end]}…"
 }
 
-/// Atiende un pedido. Devuelve `false` si no era para acá.
+/// Handles a request. Returns `false` if it was not for here.
 pub fn Notes.method(mut x: Notes, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.dbus.Msg, mut news: bs.value.News) -> bool needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     if m.path != PATH { return false }
     match m.member {
         "Notify" => {
             if bs.dbus.sigs(m.body) != "susssasa{sv}i" {
-                b.refuse(mut l, m, "org.freedesktop.DBus.Error.InvalidArgs", "Notify espera susssasa{sv}i")
+                b.refuse(mut l, m, "org.freedesktop.DBus.Error.InvalidArgs", "Notify expects susssasa{sv}i")
                 return true
             }
             let id = x.add(m, mut news)
@@ -148,7 +148,7 @@ priv fn Notes.close(mut x: Notes, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, id: u
     x.publish(mut news)
 }
 
-/// `dismiss(id)`, `expire(id)` e `invoke(id, acción)`.
+/// `dismiss(id)`, `expire(id)` and `invoke(id, action)`.
 pub fn Notes.call(mut x: Notes, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, method: str, args: [lua.Value], mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
     let id = if args.len() > 0 && args[0] is .Num(n) && n >= 0.0 && n <= 4294967295.0 { n.to_u32() } else { 0 }
     match method {

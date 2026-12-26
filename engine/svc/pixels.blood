@@ -1,7 +1,7 @@
-/// Imágenes que llegan por D-Bus como píxeles sueltos, pasadas a RGBA.
+/// Images that arrive over D-Bus as loose pixels, converted to RGBA.
 namespace bs.pixels
 
-/// Se guardan achicadas: con cientos de avisos pendientes, las originales llenarían la memoria.
+/// They are stored shrunk: with hundreds of pending notices, the originals would fill the memory.
 priv const MAX_SIDE: u32 = 256
 
 pub struct Img { pub w: u32, pub h: u32, pub rgba: Vec<u8> }
@@ -17,7 +17,7 @@ priv fn shrink(move i: Img) -> Img {
     Img { w: 0, h: 0, rgba: [] }
 }
 
-/// `(iiibiiay)` de las notificaciones: ancho, alto, bytes por renglón, alfa, bits, canales y datos.
+/// `(iiibiiay)` of the notifications: width, height, bytes per row, alpha, bits, channels and data.
 pub fn from_hint(v: bs.dbus.Val) -> Option<Img> {
     if v.open().sig() != "(iiibiiay)" { return .None }
     let f = v.items()
@@ -41,7 +41,7 @@ pub fn from_hint(v: bs.dbus.Val) -> Option<Img> {
     .Some(shrink(Img { w: w.to_u32(), h: h.to_u32(), rgba: out }))
 }
 
-/// De una lista `a(iiay)` de íconos en ARGB, el más chico que tenga al menos 32 de lado, o el mayor.
+/// From a list `a(iiay)` of icons in ARGB, the smallest one with at least 32 on a side, or else the largest.
 pub fn from_icons(v: bs.dbus.Val) -> Option<Img> {
     let best: Option<Img> = .None
     let side: u32 = 0
@@ -67,7 +67,7 @@ pub fn from_icons(v: bs.dbus.Val) -> Option<Img> {
     best
 }
 
-test "una imagen con medidas mentirosas se descarta" {
+test "an image with lying sizes is discarded" {
     let ok = bs.dbus.Val.Struct([bs.dbus.i(1), bs.dbus.i(2), bs.dbus.i(4), bs.dbus.b(false), bs.dbus.i(8), bs.dbus.i(3), .Bytes([1, 2, 3, 0, 4, 5, 6])])
     let .Some(i) = from_hint(ok) else { fail std.NotFound {} }
     assert i.rgba == [1, 2, 3, 255, 4, 5, 6, 255]

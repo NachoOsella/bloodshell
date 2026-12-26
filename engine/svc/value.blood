@@ -1,4 +1,4 @@
-/// Atajos para armar los valores que se le pasan a Lua.
+/// Shortcuts for building the values passed to Lua.
 namespace bs.value
 
 pub fn s(v: str) -> lua.Value { lua.Value.from_str(v) }
@@ -21,7 +21,7 @@ pub fn list(move items: Vec<lua.Value>) -> lua.Value {
     .Table(t)
 }
 
-/// Un nodo como los que arma la config: propiedades e hijos.
+/// A node like the ones the config builds: properties and children.
 pub fn node(move fields: Vec<(str, lua.Value)>, move children: Vec<lua.Value>) -> lua.Value {
     let t: Vec<lua.Entry> = []
     for f in move fields { t.push(lua.Entry { key: lua.Value.from_str(f.0), value: move f.1 }) }
@@ -33,19 +33,19 @@ pub fn node(move fields: Vec<(str, lua.Value)>, move children: Vec<lua.Value>) -
     .Table(t)
 }
 
-/// Los elementos de una lista de Lua, en orden.
+/// The items of a Lua list, in order.
 pub fn items(v: lua.Value) -> Vec<lua.Value> {
     let out: Vec<lua.Value> = []
     let i: f64 = 1.0
     if v is .Table(entries) {
-        // Lo normal es que vengan en orden: alcanza con una pasada.
+        // Usually they come in order: one pass is enough.
         for e in entries {
             if e.key is .Num(k) && k == i {
                 out.push(e.value.clone())
                 i += 1.0
             }
         }
-        // Si no, hay que buscar cada índice.
+        // If not, each index has to be looked for.
         while out.len() < entries.len() {
             let hit = false
             for e in entries {
@@ -61,19 +61,19 @@ pub fn items(v: lua.Value) -> Vec<lua.Value> {
     out
 }
 
-/// Lo que un servicio cambió en esta vuelta. Se entrega a Lua todo junto.
+/// What a service changed in this round. It is handed to Lua all at once.
 pub struct News {
     pub values: Vec<(str, Vec<(str, lua.Value)>)>
     pub events: Vec<(str, Vec<lua.Value>)>
-    /// Llamadas a funciones de Lua por número.
+    /// Lua function calls by number.
     pub calls: Vec<(u32, Vec<lua.Value>)>
-    /// Píxeles que se guardan con un nombre "mem:..."; sin píxeles, el nombre se olvida.
+    /// Pixels that are stored under a name "mem:..."; without pixels, the name is forgotten.
     pub images: Vec<(str, Option<bs.pixels.Img>)>
 }
 pub fn News.new() -> News { News { values: [], events: [], calls: [], images: [] } }
 pub fn News.is_empty(x: News) -> bool { x.values.len() == 0 && x.events.len() == 0 && x.calls.len() == 0 && x.images.len() == 0 }
 
-/// Publica valores de un servicio. Lua solo vuelve a ejecutar lo que lea algo distinto.
+/// Publishes values of a service. Lua only runs again what reads something different.
 pub fn News.set(mut x: News, service: str, move fields: Vec<(str, lua.Value)>) {
     x.values.push((service.clone(), move fields))
 }
@@ -87,7 +87,7 @@ pub fn News.call(mut x: News, handler: u32, move args: Vec<lua.Value>) { x.calls
 pub fn News.image(mut x: News, name: str, move i: bs.pixels.Img) { x.images.push((name.clone(), .Some(move i))) }
 pub fn News.drop_image(mut x: News, name: str) { x.images.push((name.clone(), .None)) }
 
-/// Lee un texto JSON. Uno roto da `nil`: del otro lado hay programas ajenos.
+/// Reads a JSON text. A broken one gives `nil`: on the other side there are foreign programs.
 pub fn parse(text: str) -> lua.Value {
     let v = std.json.decode<std.json.Value>(text) ?? std.json.Value.Null
     from_json(v)

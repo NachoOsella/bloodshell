@@ -1,4 +1,4 @@
-/// Batería y periféricos con carga, por UPower.
+/// Battery and peripherals with charge, through UPower.
 namespace bs.battery
 
 priv const NAME: str = "org.freedesktop.UPower"
@@ -7,7 +7,7 @@ priv const DISPLAY: str = "/org/freedesktop/UPower/devices/DisplayDevice"
 priv const DEVICE: str = "org.freedesktop.UPower.Device"
 
 priv const STATES: [str; 7] = ["unknown", "charging", "discharging", "empty", "full", "pending-charge", "pending-discharge"]
-/// Los tipos de UPower, en su orden.
+/// The UPower types, in their order.
 priv const KINDS: [str; 29] = [
     "unknown", "line-power", "battery", "ups", "monitor", "mouse", "keyboard", "pda", "phone", "media-player", "tablet", "computer", "gaming-input", "pen",
     "touchpad", "modem", "network", "headset", "speakers", "headphones", "video", "other-audio", "remote-control", "printer", "scanner", "camera", "wearable", "toy", "bluetooth",

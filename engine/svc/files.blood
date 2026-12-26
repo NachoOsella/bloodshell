@@ -1,9 +1,9 @@
-/// Avisos de cambios en archivos y carpetas, con un solo inotify.
+/// Notices of changes to files and folders, with a single inotify.
 namespace bs.files
 
-priv const MASK: u32 = 0x3ce  // modificado, atributos, cerrado tras escribir, movido, creado o borrado
+priv const MASK: u32 = 0x3ce  // modified, attributes, closed after writing, moved, created or deleted
 
-/// `target` 0 es la propia config, y ahí solo cuentan los `.lua`. Los demás son funciones de Lua.
+/// `target` 0 is the config itself, and there only `.lua` files count. The others are Lua functions.
 priv struct Watch { wd: i32, path: str, name: str, target: u32 }
 
 pub struct Files { priv fd: i32, priv watches: Vec<Watch> }
@@ -16,7 +16,7 @@ priv fn split(path: str) -> (str, str) {
     (if at == 1 { "/" } else { path[0..at - 1].clone() }, path[at..path.len()].clone())
 }
 
-/// Mira la carpeta y no el archivo: los editores guardan escribiendo otro y renombrándolo.
+/// Watches the folder and not the file: editors save by writing another one and renaming it.
 pub fn Files.add(mut f: Files, mut l: bs.poll.Loop, path: str, whole_dir: bool, target: u32) needs { bs.native.Sys, std.sys.Poll } {
     if f.fd < 0 {
         f.fd = bs.native.Sys.inotify()
@@ -38,7 +38,7 @@ pub fn Files.remove(mut f: Files, target: u32) needs { bs.native.Sys } {
     }
 }
 
-/// Los destinos que hay que avisar, sin repetir.
+/// The targets to notify, without repeats.
 pub fn Files.ready(mut f: Files) -> Vec<u32> needs { bs.native.Sys } {
     let hit: Vec<u32> = []
     let buf = Vec.filled<u8>(8192, 0)

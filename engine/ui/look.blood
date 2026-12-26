@@ -1,5 +1,5 @@
-/// Hover, apretado y animaciones. Se resuelven acá, sin pasar por Lua: mover el puntero o avanzar
-/// un cuadro de una animación no vuelve a ejecutar la config.
+/// Hover, pressed and animations. They are resolved here, without going through Lua: moving the pointer or
+/// advancing one frame of an animation does not run the config again.
 namespace bs.look
 
 @derive(Copy, Eq)
@@ -16,25 +16,25 @@ priv struct Values {
 
 priv struct Track { from: Values, to: Values, now: Values, start: f64, seen: u64 }
 
-/// Cuenta regresiva: lo que ya pasó, y cuándo se la miró por última vez si corría.
+/// Countdown: what has already passed, and when it was last looked at if it was running.
 @derive(Copy)
 priv struct Count { spent: f64, last: Option<f64>, seen: u64, over: bool }
 
-/// Dónde quedó un nodo con `slide`, para llevarlo de a poco si el diseño lo mueve.
+/// Where a node with `slide` ended up, to move it gradually if the layout moves it.
 @derive(Copy)
 priv struct Spot { y: f32, from: f32, start: f64, seen: u64 }
 
-/// Lo que recuerda una ventana entre cuadros.
+/// What a window remembers between frames.
 pub struct State {
     priv tracks: Map<u64, Track>
     priv counts: Map<u64, Count>
     priv spots: Map<u64, Spot>
-    /// `on_expire` de las cuentas que terminaron.
+    /// `on_expire` of the countdowns that finished.
     pub expired: Vec<u32>
     priv round: u64
-    /// Nodos bajo el puntero, del más profundo a la raíz.
+    /// Nodes under the pointer, from the deepest to the root.
     pub hover: Vec<u64>
-    /// Nodo apretado, o 0.
+    /// Node pressed, or 0.
     pub pressed: u64
     pub pressed_button: i32
 }
@@ -48,18 +48,18 @@ pub fn ease(kind: bs.tree.Ease, t: f64) -> f64 {
 }
 priv fn lerp(a: f32, b: f32, k: f64) -> f32 { a + (b - a) * k.to_f32() }
 
-/// Un color transparente toma el tono del otro, para que aparecer no pase por negro.
+/// A transparent color takes the tone of the other, so that appearing does not pass through black.
 priv fn blend(a: u32, b: u32, k: f64) -> u32 {
     let x = if a >> 24 == 0 { b & 0x00ff_ffff } else { a }
     let y = if b >> 24 == 0 { a & 0x00ff_ffff } else { b }
     if k >= 1.0 { b } else { bs.paint.mix(x, y, k) }
 }
 
-/// Llena los campos `now_*` del árbol. Devuelve si queda algo en movimiento.
+/// Fills the `now_*` fields of the tree. Returns whether anything is still moving.
 pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
     s.round += 1
     let moving = false
-    // Un texto adentro de un botón se resalta con el botón: lo que vale es la caja que atiende clics.
+    // A text inside a button is highlighted with the button: what counts is the box that takes clicks.
     let hot: Vec<bool> = Vec.with_capacity(t.nodes.len())
     for i in 0..t.nodes.len() {
         let mine = s.hover.contains(t.nodes[i].id)
@@ -132,15 +132,15 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
         n.now_dx = v.dx
         n.now_dy = v.dy
     }
-    // Lo que ya no está en el árbol se olvida: si vuelve, entra de nuevo.
+    // What is no longer in the tree is forgotten: if it comes back, it enters again.
     let round = s.round
     s.tracks.retain { _k, tr => tr.seen == round }
     s.counts.retain { _k, c => c.seen == round }
     moving
 }
 
-/// Después del diseño: un nodo con `slide` que cambió de lugar sale de donde estaba. Devuelve si
-/// queda algo en movimiento.
+/// After the layout: a node with `slide` that changed place leaves from where it was. Returns whether
+/// anything is still moving.
 pub fn State.follow(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
     let moving = false
     let round = s.round
@@ -164,7 +164,7 @@ pub fn State.follow(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
     moving
 }
 
-test "un cambio de color anima y termina en el valor pedido" {
+test "a color change animates and ends at the requested value" {
     let t = bs.tree.Tree.new()
     let _ = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { bg: 0xff000000, animate: 100.0 })
     let s = State.new()
@@ -178,7 +178,7 @@ test "un cambio de color anima y termina en el valor pedido" {
     assert t.nodes[0].now_bg == 0xffffffff
 }
 
-test "una cuenta regresiva se detiene bajo el puntero y avisa una sola vez" {
+test "a countdown stops under the pointer and reports only once" {
     let t = bs.tree.Tree.new()
     let _ = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { countdown: 100.0, on: bs.tree.Handlers { expire: 7 } })
     let s = State.new()

@@ -1,4 +1,4 @@
-/// Los archivos .desktop, según la especificación de freedesktop: qué dicen y qué orden corren.
+/// The .desktop files, following the freedesktop specification: what they say and how they run.
 namespace bs.desktop
 
 pub struct App {
@@ -7,20 +7,20 @@ pub struct App {
     pub generic: str
     pub comment: str
     pub icon: str
-    /// La orden tal como está escrita, con sus códigos `%`.
+    /// The command as it is written, with its `%` codes.
     pub exec: str
     pub terminal: bool
     pub keywords: Vec<str>
-    /// Con qué nombre se presentan sus ventanas.
+    /// The name its windows are shown with.
     pub class: str
-    /// Desde qué carpeta corre. Vacía es la de bloodshell.
+    /// The folder it runs from. Empty means bloodshell's.
     pub dir: str
     pub try_exec: str
-    /// Si va en un menú de programas.
+    /// Whether it goes in an application menu.
     pub shown: bool
 }
 
-/// De más a menos preciso: "es_AR.UTF-8@euro" busca es_AR@euro, es_AR, es@euro y es.
+/// From most to least precise: "es_AR.UTF-8@euro" looks for es_AR@euro, es_AR, es@euro and es.
 pub fn languages(locale: str) -> Vec<str> {
     let (rest, modifier) = cut(locale, "@")
     let (place, _) = cut(rest, ".")
@@ -39,7 +39,7 @@ priv fn cut(text: str, at: str) -> (str, str) {
     (text[0..i].clone(), text[i + at.len()..text.len()].clone())
 }
 
-/// Los escapes que valen en cualquier texto del archivo.
+/// The escapes that are valid in any text of the file.
 priv fn unescape(text: str) -> str {
     if !text.contains("\\") { return text.clone() }
     let out: Vec<u8> = []
@@ -57,7 +57,7 @@ priv fn unescape(text: str) -> str {
             't' => out.push('\t'),
             'r' => out.push('\r'),
             '\\' => out.push('\\'),
-            // No es de los suyos: sigue tal cual, que en `Exec` puede ser de las comillas.
+            // It is not one of its own: it stays as is, since in `Exec` it can be about quotes.
             _ => {
                 out.push('\\')
                 out.push(b[i + 1])
@@ -68,7 +68,7 @@ priv fn unescape(text: str) -> str {
     std.text.from_utf8_lossy(out)
 }
 
-/// Una lista separada por `;`, donde `\;` es un punto y coma.
+/// A list separated by `;`, where `\;` is a semicolon.
 priv fn items(text: str) -> Vec<str> {
     let out: Vec<str> = []
     let part = ""
@@ -84,10 +84,10 @@ priv fn items(text: str) -> Vec<str> {
     out
 }
 
-/// `None` si no es un programa. `desktops` es XDG_CURRENT_DESKTOP partido por `:`.
+/// `None` if it is not a program. `desktops` is XDG_CURRENT_DESKTOP split by `:`.
 pub fn parse(id: str, text: str, langs: [str], desktops: [str]) -> Option<App> {
     let app = App { id: id.clone(), name: "", generic: "", comment: "", icon: "", exec: "", terminal: false, keywords: [], class: "", dir: "", try_exec: "", shown: true }
-    // Qué tan preciso fue el idioma de cada texto: 0 es el mejor y `plain`, sin idioma.
+    // How precise the language of each text was: 0 is the best, and `plain` is no language.
     let plain = langs.len()
     let best: [u64; 5] = [plain + 1; 5]
     let inside = false
@@ -96,7 +96,7 @@ pub fn parse(id: str, text: str, langs: [str], desktops: [str]) -> Option<App> {
         let line = raw.trim()
         if line.len() == 0 || line.starts_with("#") { continue }
         if line.starts_with("[") {
-            // Después vienen las acciones, que repiten los mismos nombres.
+            // Then come the actions, which repeat the same names.
             if inside { break }
             inside = line == "[Desktop Entry]"
             continue
@@ -144,8 +144,8 @@ priv fn shares(a: [str], b: [str]) -> bool {
     false
 }
 
-/// Los argumentos de `Exec`, sin comillas y con sus códigos resueltos. Los de archivos y direcciones
-/// quedan en nada, porque acá siempre se abre el programa solo.
+/// The arguments of `Exec`, without quotes and with their codes resolved. The ones for files and paths
+/// become nothing, because here the program is always opened alone.
 pub fn argv(app: App, path: str) -> Vec<str> {
     let out: Vec<str> = []
     let word: Vec<u8> = []
@@ -190,31 +190,31 @@ pub fn argv(app: App, path: str) -> Vec<str> {
     out
 }
 
-priv const SAMPLE: str = "# comentario
+priv const SAMPLE: str = "# comment
 [Desktop Entry]
 Type=Application
 Name=Plain
-Name[es]=Llano
-Name[es_AR]=Llano\\sde acá
+Name[es]=Alpha
+Name[es_AR]=Plain\\sregional
 Name[fr]=Plat
 Comment[fr]=Rien
-Comment = Con = igual
-Keywords=uno;dos\\;tres;;
+Comment = With = equal
+Keywords=one;two\\;three;;
 Icon=x
-Exec=\"/opt/mi programa\" --a=\"b \\\\\"c\\\\\" \\\\$$d\" %F 100%% -t %c%U
+Exec=\"/opt/my program\" --a=\"b \\\\\"c\\\\\" \\\\$$d\" %F 100%% -t %c%U
 OnlyShowIn=GNOME;Hyprland;
-[Desktop Action nueva]
-Name=Otra
-Exec=otra
+[Desktop Action new]
+Name=Other
+Exec=other
 "
 
-test "un .desktop elige el idioma y no confunde las acciones con el programa" {
+test "a .desktop picks the language and does not confuse the actions with the program" {
     let langs = languages("es_AR.UTF-8")
     assert langs == ["es_AR", "es"] && languages("C.UTF-8").len() == 0 && languages("ca@valencia")[0] == "ca@valencia"
-    assert parse("x", SAMPLE, langs, ["Hyprland"]) is .Some(a) && a.name == "Llano de acá" && a.comment == "Con = igual" && a.shown && a.keywords == ["uno", "dos;tres"]
+    assert parse("x", SAMPLE, langs, ["Hyprland"]) is .Some(a) && a.name == "Plain regional" && a.comment == "With = equal" && a.shown && a.keywords == ["one", "two;three"]
     assert parse("x", SAMPLE, [], ["sway"]) is .Some(b) && b.name == "Plain" && !b.shown
 }
 
-test "Exec respeta las comillas y resuelve sus códigos" {
-    assert parse("x", SAMPLE, [], []) is .Some(a) && argv(a, "/x.desktop") == ["/opt/mi programa", "--a=b \"c\" $$d", "100%", "-t", "Plain"]
+test "Exec respects the quotes and resolves its codes" {
+    assert parse("x", SAMPLE, [], []) is .Some(a) && argv(a, "/x.desktop") == ["/opt/my program", "--a=b \"c\" $$d", "100%", "-t", "Plain"]
 }

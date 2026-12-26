@@ -1,5 +1,5 @@
-/// Escritorios y ventana activa, iguales en Hyprland, Sway y niri. Cada compositor avisa cuando algo
-/// cambia; nadie pregunta cada tanto.
+/// Desktops and the active window, the same in Hyprland, Sway and niri. Each compositor reports when something
+/// changes; nobody asks every so often.
 namespace bs.wm
 
 pub struct Space {
@@ -7,7 +7,7 @@ pub struct Space {
     pub name: str
     pub monitor: str
     pub focused: bool = false
-    /// Se está viendo en su monitor, aunque el foco esté en otro.
+    /// It is being seen on its monitor, even if the focus is on another.
     pub visible: bool = false
     pub urgent: bool = false
     pub windows: u32 = 0
@@ -27,13 +27,13 @@ pub struct Wm {
     priv stream: bs.poll.Stream
     priv state: State
     priv niri: bs.niri.Niri
-    /// Sway: hay un pedido del árbol sin responder, y pasó algo después de hacerlo.
+    /// Sway: there is a tree request without an answer, and something happened after making it.
     priv asking: bool
     priv dirty: bool
 }
 pub fn Wm.new() -> Wm { Wm { kind: .None, stream: bs.poll.Stream.new(-1), state: State {}, niri: bs.niri.Niri.new(), asking: false, dirty: false } }
 
-/// Un compositor adentro de otro hereda sus variables: XDG_CURRENT_DESKTOP dice en cuál se está.
+/// A compositor inside another one inherits its variables: XDG_CURRENT_DESKTOP says which one it is in.
 priv fn detect() -> (Kind, str) needs { std.sys.Env } {
     let desktop = (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").lower()
     let found: (Kind, str) = (.None, "")
@@ -80,8 +80,8 @@ pub fn Wm.stop(mut w: Wm, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Po
     w = Wm.new()
 }
 
-/// Sway manda el árbol entero: escritorios, monitores y ventanas en una sola respuesta. Con una ráfaga
-/// de eventos se pide una vez, y otra al llegar la respuesta.
+/// Sway sends the whole tree: desktops, monitors and windows in a single answer. With a burst of events
+/// it is asked once, and again when the answer arrives.
 priv fn Wm.ask(mut w: Wm) needs { bs.native.Sys } {
     w.dirty = w.asking
     if w.asking { return }
@@ -119,7 +119,7 @@ pub fn Wm.ready(mut w: Wm, mut l: bs.poll.Loop, mut news: bs.value.News) needs {
     if changed || !alive { w.publish(mut news) }
 }
 
-/// Hyprland ya lo sigue el servicio `hypr`: de ahí sale todo.
+/// The `hypr` service already follows Hyprland: everything comes from there.
 pub fn Wm.hypr_changed(mut w: Wm, fields: [(str, lua.Value)], mut news: bs.value.News) {
     if w.kind != Kind.Hyprland { return }
     w.state = from_hypr(fields)
@@ -141,7 +141,7 @@ priv fn from_hypr(fields: [(str, lua.Value)]) -> State {
     for x in bs.value.items(bs.convert.field(all, "workspaces") ?? nil) {
         let id = bs.convert.field_num(x, "id", 0.0)
         let name = bs.convert.field_text(x, "name")
-        // Los especiales son cajones que se abren encima, no escritorios.
+        // The specials are drawers that open on top, not desktops.
         if name.starts_with("special") { continue }
         s.spaces.push(Space {
             id: id.to_f64(), name, monitor: bs.convert.field_text(x, "monitor"), focused: id == active, visible: seen.contains(id),
@@ -168,8 +168,8 @@ pub fn Wm.publish(w: Wm, mut news: bs.value.News) {
     ])
 }
 
-/// Va a un escritorio por su id, o por su nombre si es un texto. Devuelve la orden para Hyprland, que
-/// la manda el servicio `hypr`.
+/// Goes to a desktop by its id, or by its name if it is a text. Returns the command for Hyprland, which
+/// is sent by the `hypr` service.
 pub fn Wm.focus(mut w: Wm, mut l: bs.poll.Loop, to: lua.Value) -> str needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
     let idle = w.kind == Kind.None
     if idle { w.connect(mut l) }
@@ -185,7 +185,7 @@ pub fn Wm.focus(mut w: Wm, mut l: bs.poll.Loop, to: lua.Value) -> str needs { bs
             let _ = w.stream.push()
         },
         .Niri => {
-            // La conexión de los eventos no acepta pedidos.
+            // The events connection does not accept requests.
             let fd = bs.native.Sys.unix_connect(detect().1)
             if fd >= 0 {
                 let _ = bs.native.Sys.write(fd, bs.niri.focus(to))

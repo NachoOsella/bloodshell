@@ -1,5 +1,5 @@
-/// Dibujo por CPU sobre un lienzo ARGB premultiplicado. Todo entra en píxeles del dispositivo y
-/// recortado a un rectángulo, así un repintado parcial cuesta solo lo que cambió.
+/// Drawing on the CPU onto a premultiplied ARGB canvas. Everything is in device pixels and
+/// clipped to a rectangle, so a partial repaint costs only what changed.
 namespace bs.paint
 
 @derive(Copy, Eq, Show)
@@ -46,7 +46,7 @@ pub fn Canvas.new(w: i32, h: i32) -> Canvas {
 }
 pub fn Canvas.bounds(c: Canvas) -> Rect { Rect { w: c.w, h: c.h } }
 
-/// Multiplica los cuatro canales por `k` (0 a 255), con redondeo.
+/// Multiplies the four channels by `k` (0 to 255), with rounding.
 @inline
 @overflow(wrap)
 priv fn scale(c: u32, k: u32) -> u32 {
@@ -57,7 +57,7 @@ priv fn scale(c: u32, k: u32) -> u32 {
     rb2 | ag2
 }
 
-/// `src` ya premultiplicado, encima de `dst`.
+/// `src` already premultiplied, on top of `dst`.
 @inline
 @overflow(wrap)
 priv fn over(src: u32, dst: u32) -> u32 {
@@ -65,13 +65,13 @@ priv fn over(src: u32, dst: u32) -> u32 {
     if a == 255 { src } else { src + scale(dst, 255 - a) }
 }
 
-/// De ARGB común a premultiplicado.
+/// From plain ARGB to premultiplied.
 pub fn premul(c: u32) -> u32 {
     let a = c >> 24
     if a == 255 { c } else { (scale(c, a) & 0x00ff_ffff) | (a << 24) }
 }
 
-/// Mezcla dos colores ARGB; `t` va de 0 a 1.
+/// Mixes two ARGB colors; `t` goes from 0 to 1.
 pub fn mix(a: u32, b: u32, t: f64) -> u32 {
     let k = std.num.clamp(t, 0.0, 1.0)
     let out: u32 = 0
@@ -84,7 +84,7 @@ pub fn mix(a: u32, b: u32, t: f64) -> u32 {
     out
 }
 
-/// Borra a transparente, sin mezclar.
+/// Clears to transparent, without mixing.
 pub fn clear(mut c: Canvas, r: Rect) {
     let q = r.intersect(c.bounds())
     if q.is_empty() { return }
@@ -124,13 +124,13 @@ priv fn put(mut c: Canvas, x: i32, y: i32, src: u32, cover: u32) {
     c.px[at] = over(s, c.px[at])
 }
 
-/// Cuánto cubre (0 a 1) un círculo de radio `r` centrado en el origen al píxel de centro (dx, dy).
+/// How much (0 to 1) a circle of radius `r` centered at the origin covers the center pixel (dx, dy).
 @inline
 priv fn disc(dx: f32, dy: f32, r: f32) -> f32 {
     std.num.clamp(r + 0.5 - (dx * dx + dy * dy).sqrt(), 0.0, 1.0)
 }
 
-/// Rectángulo con esquinas redondeadas. Con `border` mayor que 0 dibuja solo el marco.
+/// Rectangle with rounded corners. With `border` greater than 0 it draws only the frame.
 pub fn round(mut c: Canvas, clip: Rect, r: Rect, radius: f32, border: f32, color: u32) {
     if border <= 0.0 && radius < 0.5 {
         fill(mut c, clip, r, color)
@@ -150,7 +150,7 @@ pub fn round(mut c: Canvas, clip: Rect, r: Rect, radius: f32, border: f32, color
         while x < q.right() {
             let edge_col = x - r.x < band || r.right() - 1 - x < band
             if !edge_col && (!edge_row || border <= 0.0) {
-                // Tramo recto: se resuelve de una vez.
+                // Straight stretch: resolved at once.
                 let stop = std.num.min(r.right() - band, q.right())
                 if border <= 0.0 {
                     let at = (y * c.w + x).to_u64()
@@ -170,7 +170,7 @@ pub fn round(mut c: Canvas, clip: Rect, r: Rect, radius: f32, border: f32, color
     }
 }
 
-/// Cobertura de una esquina: `px` y `py` son la distancia (negativa adentro) a cada borde.
+/// Coverage of a corner: `px` and `py` are the distance (negative inside) to each edge.
 priv fn corner(px: f32, py: f32, rad: f32) -> f32 {
     if px > -rad && py > -rad && rad > 0.0 {
         disc(px + rad, py + rad, rad)
@@ -179,7 +179,7 @@ priv fn corner(px: f32, py: f32, rad: f32) -> f32 {
     }
 }
 
-/// Máscara de un glifo (un byte por píxel) teñida con `color`.
+/// Mask of a glyph (one byte per pixel) tinted with `color`.
 @overflow(wrap)
 pub fn mask(mut c: Canvas, clip: Rect, x: i32, y: i32, w: i32, h: i32, bits: [u8], color: u32) {
     let q = (Rect { x, y, w, h }).intersect(clip).intersect(c.bounds())
@@ -199,7 +199,7 @@ pub fn mask(mut c: Canvas, clip: Rect, x: i32, y: i32, w: i32, h: i32, bits: [u8
     }
 }
 
-/// Imagen ARGB premultiplicada, ya al tamaño final. `alpha` va de 0 a 255.
+/// Premultiplied ARGB image, already at its final size. `alpha` goes from 0 to 255.
 @overflow(wrap)
 pub fn image(mut c: Canvas, clip: Rect, x: i32, y: i32, w: i32, h: i32, px: [u32], alpha: u32) {
     let q = (Rect { x, y, w, h }).intersect(clip).intersect(c.bounds())
@@ -213,7 +213,7 @@ pub fn image(mut c: Canvas, clip: Rect, x: i32, y: i32, w: i32, h: i32, px: [u32
     }
 }
 
-/// Recorta las esquinas de una imagen de `w` por `h`.
+/// Rounds off the corners of an image of `w` by `h`.
 pub fn round_corners(mut px: Vec<u32>, w: i32, h: i32, radius: f32) {
     let rad = std.num.min(radius, std.num.min(w, h).to_f32() * 0.5)
     let band = std.num.min(rad.ceil().to_i32(), h)
@@ -231,7 +231,7 @@ pub fn round_corners(mut px: Vec<u32>, w: i32, h: i32, radius: f32) {
     }
 }
 
-/// Línea recta entre dos puntos, con las puntas redondas.
+/// Straight line between two points, with round ends.
 pub fn segment(mut c: Canvas, clip: Rect, r: Rect, p: [f32], thick: f32, color: u32) {
     let q = r.intersect(clip).intersect(c.bounds())
     if q.is_empty() { return }
@@ -252,7 +252,7 @@ pub fn segment(mut c: Canvas, clip: Rect, r: Rect, p: [f32], thick: f32, color: 
     }
 }
 
-/// Arco de círculo. Los ángulos van en centésimos de vuelta desde arriba, en el sentido del reloj.
+/// Circle arc. Angles are in hundredths of a turn from the top, clockwise.
 pub fn arc(mut c: Canvas, clip: Rect, r: Rect, p: [f32], thick: f32, color: u32) {
     let q = r.intersect(clip).intersect(c.bounds())
     if q.is_empty() { return }
@@ -271,8 +271,8 @@ pub fn arc(mut c: Canvas, clip: Rect, r: Rect, p: [f32], thick: f32, color: u32)
     }
 }
 
-/// Curva de una serie: `pts` son alturas de 0 a 1 repartidas a lo ancho. Con `thick` en 0 rellena
-/// por debajo; si no, traza la línea con ese grosor.
+/// Curve of a series: `pts` are heights from 0 to 1 spread across the width. With `thick` at 0 it fills
+/// below; otherwise it traces the line with that thickness.
 pub fn curve(mut c: Canvas, clip: Rect, r: Rect, pts: [f32], thick: f32, color: u32) {
     let q = r.intersect(clip).intersect(c.bounds())
     if q.is_empty() || pts.len() < 2 { return }
@@ -286,7 +286,7 @@ pub fn curve(mut c: Canvas, clip: Rect, r: Rect, pts: [f32], thick: f32, color: 
         let b = std.num.clamp(pts[i + 1], 0.0, 1.0)
         let slope = (b - a) * room / step
         let mid = r.y.to_f32() + thick * 0.5 + room * (1.0 - (a + (b - a) * std.num.min(at - i.to_f32(), 1.0)))
-        // En una pendiente, la columna corta la línea en un tramo más alto.
+        // On a slope, the column cuts the line at a higher stretch.
         let half = thick * 0.5 * (1.0 + slope * slope).sqrt()
         let top = if thick > 0.0 { mid - half } else { mid }
         let low = if thick > 0.0 { mid + half } else { r.bottom().to_f32() }
@@ -300,7 +300,7 @@ pub fn curve(mut c: Canvas, clip: Rect, r: Rect, pts: [f32], thick: f32, color: 
     }
 }
 
-test "un relleno opaco respeta el recorte" {
+test "an opaque fill respects the clip" {
     let c = Canvas.new(4, 4)
     fill(mut c, Rect { x: 1, y: 1, w: 2, h: 2 }, Rect { w: 4, h: 4 }, 0xff112233)
     assert c.px[0] == 0
@@ -309,14 +309,14 @@ test "un relleno opaco respeta el recorte" {
     assert c.px[15] == 0
 }
 
-test "mezclar medio transparente da el promedio" {
+test "mixing a half-transparent color gives the average" {
     let c = Canvas.new(1, 1)
     fill(mut c, c.bounds(), c.bounds(), 0xff000000)
     fill(mut c, c.bounds(), c.bounds(), 0x80ffffff)
     assert c.px[0] == 0xff808080
 }
 
-test "dibujar por partes da lo mismo que dibujar entero" {
+test "drawing in parts gives the same as drawing whole" {
     let whole = Canvas.new(24, 18)
     let parts = Canvas.new(24, 18)
     let r = Rect { x: 1, y: 2, w: 20, h: 14 }

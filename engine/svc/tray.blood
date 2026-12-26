@@ -1,5 +1,5 @@
-/// La bandeja: íconos de programas por StatusNotifierItem y sus menús por dbusmenu. Hace de
-/// StatusNotifierWatcher si nadie más lo es; si ya hay uno, se anota como anfitrión.
+/// The tray: program icons through StatusNotifierItem and their menus through dbusmenu. It acts as
+/// StatusNotifierWatcher if nobody else is one; if one already exists, it registers as a host.
 namespace bs.tray
 
 priv const WATCHER: str = "org.kde.StatusNotifierWatcher"
@@ -10,17 +10,17 @@ priv const RULE: str = "type='signal',interface='org.kde.StatusNotifierItem'"
 priv const MENU_RULE: str = "type='signal',interface='com.canonical.dbusmenu'"
 priv const MAX_ITEMS: u64 = 64
 
-/// `image` es el "mem:..." con sus píxeles y `file` el ícono encontrado en la carpeta propia del programa.
+/// `image` is the "mem:..." with its pixels, and `file` the icon found in the program's own folder.
 priv struct Item { id: str, name: str, path: str, owner: str, asking: bool, again: bool, image: str, file: str }
-/// Un menú abierto. `images` son sus íconos, para soltarlos al cerrarlo.
+/// An open menu. `images` are its icons, to release them when it closes.
 priv struct Menu { id: str, asking: bool, again: bool, tree: lua.Value, images: Vec<str> }
 
 pub struct Tray {
-    /// Propiedades de cada ícono, con su `id` como ruta.
+    /// Properties of each icon, with its `id` as the path.
     priv store: bs.dbus.Store
     priv items: Vec<Item>
     priv menus: Vec<Menu>
-    /// El watcher somos nosotros.
+    /// We are the watcher.
     priv watching: bool
     priv images: u32
 }
@@ -38,7 +38,7 @@ pub fn Tray.up(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.
     b.listen(mut l, RULE, true)
     b.listen(mut l, MENU_RULE, true)
     b.follow(mut l, WATCHER, true)
-    // Quien ya sea watcher se queda con el nombre; nosotros esperamos en la cola.
+    // Whoever is already the watcher keeps the name; we wait in the queue.
     b.ask_bus(mut l, "RequestName", [bs.dbus.s(WATCHER), bs.dbus.u(0)], ask("name", ""))
 }
 pub fn Tray.down(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
@@ -58,7 +58,7 @@ pub fn Tray.reset(mut x: Tray, mut news: bs.value.News) {
     x.watching = false
 }
 
-/// Un registro puede ser "nombre", "nombre/ruta" o solo una ruta de quien lo manda.
+/// A registration can be "name", "name/path" or just a path from whoever sends it.
 pub fn place(service: str, sender: str) -> (str, str) {
     if service.starts_with("/") { return (sender.clone(), service.clone()) }
     let cut = service.find("/") catch { std.NotFound {} => return (service.clone(), "/StatusNotifierItem") }
@@ -90,8 +90,8 @@ priv fn Tray.remove(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, id: st
     x.drop_menu(id, mut news)
 }
 
-/// Pide las propiedades. Los programas avisan de a varios cambios juntos: con un pedido en vuelo se
-/// anota y se vuelve a pedir una sola vez.
+/// Asks for the properties. Programs announce several changes at once: with a request in flight, it is
+/// noted and asked again only once.
 priv fn Tray.refresh(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, id: str) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     for i in mut x.items {
         if i.id != id { continue }
@@ -108,7 +108,7 @@ pub fn Tray.reply(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a: bs.db
     let failed = m.kind == bs.dbus.ERROR
     match a.what {
         "name" => if !failed && m.arg(0).id() != 1 { x.join(mut b, mut l) },
-        // Los que ya estaban anotados en el watcher de otro.
+        // The ones that were already registered with someone else's watcher.
         "items" => if !failed { for s in m.arg(0).items() { x.add(mut b, mut l, s.str(), "") } },
         "owner" => if !failed { for i in mut x.items { if i.id == a.arg { i.owner = m.arg(0).str() } } },
         "item" => {
@@ -129,27 +129,27 @@ pub fn Tray.reply(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a: bs.db
     }
     x.publish(mut news)
 }
-/// Un ícono que no contesta sus propiedades no sirve.
+/// An icon that does not answer its properties is no good.
 priv fn Tray.gone(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, id: str, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
     x.remove(mut b, mut l, id, mut news)
     x.publish(mut news)
 }
 
-/// Otro programa es el watcher: le decimos que hay un anfitrión y le pedimos la lista.
+/// Another program is the watcher: we tell it that there is a host and ask it for the list.
 priv fn Tray.join(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     x.watching = false
     b.tell(mut l, watcher("RegisterStatusNotifierHost"), [bs.dbus.s(b.name)])
     b.call(mut l, bs.dbus.To { dest: WATCHER, path: PATH, iface: bs.dbus.PROPS, member: "Get" }, [bs.dbus.s(WATCHER), bs.dbus.s("RegisteredStatusNotifierItems")], ask("items", ""), bs.dbus.TIMEOUT)
 }
 
-/// Busca el ícono en la carpeta que trae el programa, o pasa a RGBA los píxeles que mandó.
+/// Looks for the icon in the folder that the program ships with, or converts to RGBA the pixels it sent.
 priv fn Tray.dress(mut x: Tray, id: str, mut news: bs.value.News) needs { std.sys.Fs } {
     let alert = x.store.get(id, ITEM, "Status").str() == "NeedsAttention"
     let name = x.icon_name(id)
     let theme = x.store.get(id, ITEM, "IconThemePath").str()
     let pixels = x.store.get(id, ITEM, if alert { "AttentionIconPixmap" } else { "IconPixmap" })
     if alert && pixels.items().len() == 0 { pixels = x.store.get(id, ITEM, "IconPixmap") }
-    // Ya convertidos: no hace falta guardar además los originales.
+    // Already converted: no need to keep the originals as well.
     x.store.forget(id, ITEM, "IconPixmap")
     x.store.forget(id, ITEM, "AttentionIconPixmap")
     x.store.forget(id, ITEM, "OverlayIconPixmap")
@@ -170,7 +170,7 @@ priv fn Tray.icon_name(x: Tray, id: str) -> str {
     if alert.len() > 0 { alert } else { x.store.get(id, ITEM, "IconName").str() }
 }
 
-/// Busca `name` en una carpeta de íconos ajena, sin recorrer más de unas pocas subcarpetas.
+/// Looks for `name` in a folder of other icons, without going through more than a few subfolders.
 priv fn find_icon(root: str, name: str) -> str needs { std.sys.Fs } {
     if name.contains("/") { return "" }
     let dirs: Vec<str> = [root.clone()]
@@ -212,7 +212,7 @@ pub fn Tray.signal(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.d
     }
 }
 
-/// Cambios de dueño: el del watcher y los de cada ícono.
+/// Owner changes: the watcher's and those of each icon.
 priv fn Tray.names(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     let name = m.arg(0).str()
     if m.member == "NameAcquired" && name == WATCHER {
@@ -221,7 +221,7 @@ priv fn Tray.names(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.d
     }
     let .Some(c) = bs.dbus.owner_change(m) else { return }
     if name == WATCHER {
-        // Cambió el watcher: los programas se vuelven a anotar solos en el nuevo.
+        // The watcher changed: the programs register themselves again with the new one.
         if c.1 == b.name { return }
         for i in x.items { b.listen(mut l, owner_rule(i.name), false) }
         x.reset(mut news)
@@ -238,7 +238,7 @@ priv fn Tray.names(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.d
     x.publish(mut news)
 }
 
-/// Lo que nos piden como watcher.
+/// What they ask us as the watcher.
 pub fn Tray.method(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.dbus.Msg) -> bool needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     if m.path != PATH { return false }
     match m.member {
@@ -253,7 +253,7 @@ pub fn Tray.method(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.d
         "GetAll" => b.reply(mut l, m, [bs.dbus.dict([("RegisteredStatusNotifierItems", x.property("RegisteredStatusNotifierItems")), ("IsStatusNotifierHostRegistered", bs.dbus.b(true)), ("ProtocolVersion", bs.dbus.i(0))])]),
         "Get" => {
             let v = x.property(m.arg(1).str())
-            if v.str() == "?" { b.refuse(mut l, m, "org.freedesktop.DBus.Error.UnknownProperty", "no existe esa propiedad") } else { b.reply(mut l, m, [bs.dbus.variant(v)]) }
+            if v.str() == "?" { b.refuse(mut l, m, "org.freedesktop.DBus.Error.UnknownProperty", "that property does not exist") } else { b.reply(mut l, m, [bs.dbus.variant(v)]) }
         },
         "Introspect" => b.reply(mut l, m, [bs.dbus.s(INTROSPECT)]),
         _ => return false,
@@ -273,7 +273,7 @@ priv fn Tray.property(x: Tray, name: str) -> bs.dbus.Val {
     }
 }
 
-/// Los números de los ítems pueden ser grandes: con `num_at` se redondearían.
+/// The numbers of the items can be large: with `num_at` they would be rounded.
 priv fn int(args: [lua.Value], i: u64) -> i32 { if i < args.len() && args[i] is .Num(n) { n.to_i32() } else { 0 } }
 
 pub fn Tray.call(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, method: str, args: [lua.Value], mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
@@ -286,7 +286,7 @@ pub fn Tray.call(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, method: s
             to.member = match method { "activate" => "Activate", "secondary" => "SecondaryActivate", _ => "ContextMenu" }
             b.tell(mut l, to, [bs.dbus.i(int(args, 1)), bs.dbus.i(int(args, 2))])
         },
-        // Un paso de rueda son 120, y hacia abajo es negativo.
+        // A scroll step is 120, and downward it is negative.
         "scroll" => {
             to.member = "Scroll"
             b.tell(mut l, to, [bs.dbus.i(std.num.clamp(int(args, 1), -1000, 1000) * -120), bs.dbus.s("vertical")])
@@ -297,7 +297,7 @@ pub fn Tray.call(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, method: s
             x.prepare(mut b, mut l, menu, 0)
             x.ask_layout(mut b, mut l, id)
         },
-        // Hay programas que llenan un submenú recién cuando se abre.
+        // Some programs only fill a submenu when it is opened.
         "open_submenu" => {
             if !x.menus.any({ o => o.id == id }) { return }
             x.prepare(mut b, mut l, menu, int(args, 1))
@@ -357,7 +357,7 @@ priv fn Tray.layout(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, id: st
     }
 }
 
-/// `(ia{sv}av)`: número, propiedades e hijos.
+/// `(ia{sv}av)`: number, properties and children.
 priv fn Tray.branch(mut x: Tray, v: bs.dbus.Val, mut images: Vec<str>, mut news: bs.value.News) -> lua.Value {
     let f = v.items()
     if f.len() != 3 { return .Nil }
@@ -385,7 +385,7 @@ priv fn Tray.branch(mut x: Tray, v: bs.dbus.Val, mut images: Vec<str>, mut news:
         ("submenu", .Bool(p.at("children-display").str() == "submenu")), ("children", bs.value.list(children)),
     ])
 }
-/// En las etiquetas "_" marca la letra de acceso rápido, y "__" es un guion bajo.
+/// In labels, "_" marks the quick-access letter, and "__" is an underscore.
 pub fn plain(label: str) -> str {
     let out: Vec<u8> = []
     let k: u64 = 0
@@ -417,9 +417,9 @@ pub fn Tray.publish(x: Tray, mut news: bs.value.News) {
     news.set("tray", [("items", bs.value.list(list)), ("menus", bs.value.obj(menus))])
 }
 
-test "los tres modos de anotarse en la bandeja" {
+test "the three ways of registering in the tray" {
     assert place("/a/b", ":1.5") == (":1.5", "/a/b")
     assert place("org.x", ":1.5") == ("org.x", "/StatusNotifierItem")
     assert place(":1.9/org/ayatana/x", ":1.5") == (":1.9", "/org/ayatana/x")
-    assert plain("_Archivo __ñ_") == "Archivo _ñ_"
+    assert plain("_File __ë_") == "File _ë_"
 }

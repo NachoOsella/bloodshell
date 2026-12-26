@@ -1,5 +1,5 @@
-/// El agente de polkit: cuando un programa necesita permisos, el sistema nos pide que la persona se
-/// identifique. La contraseña la comprueba el ayudante que trae polkit, con PAM; acá solo pasa de largo.
+/// The polkit agent: when a program needs permissions, the system asks the person to authenticate.
+/// The password is checked by the helper that comes with polkit, with PAM; here it only passes through.
 namespace bs.polkit
 
 priv const NAME: str = "org.freedesktop.PolicyKit1"
@@ -8,9 +8,9 @@ priv const AGENT: str = "/bloodshell/polkit_agent"
 priv const CANCELLED: str = "org.freedesktop.PolicyKit1.Error.Cancelled"
 priv const FAILED: str = "org.freedesktop.PolicyKit1.Error.Failed"
 priv const LOGIN: str = "org.freedesktop.login1"
-/// Desde polkit 127 el ayudante puede ser un servicio de systemd en vez de un programa setuid.
+/// Since polkit 127 the helper can be a systemd service instead of a setuid program.
 priv const SOCKET: str = "/run/polkit/agent-helper.socket"
-/// NixOS (el setuid está aparte), Arch y Debian 13, Fedora, Debian y Ubuntu anteriores.
+/// NixOS (the setuid one is separate), Arch and Debian 13, Fedora, Debian and earlier Ubuntu.
 priv const HELPERS: [str; 5] = [
     "/run/wrappers/bin/polkit-agent-helper-1", "/usr/lib/polkit-1/polkit-agent-helper-1", "/usr/libexec/polkit-agent-helper-1",
     "/usr/lib/policykit-1/polkit-agent-helper-1", "/usr/libexec/polkit-1/polkit-agent-helper-1",
@@ -18,20 +18,20 @@ priv const HELPERS: [str; 5] = [
 
 priv struct Request {
     id: f64
-    /// El pedido de polkit, que se contesta recién al final.
+    /// The polkit request, which is answered only at the end.
     msg: bs.dbus.Msg
     cookie: str
     user: str
 }
 
 pub struct Polkit {
-    /// Dueño del nombre de polkit: al único que se le hace caso.
+    /// Owner of the polkit name: the only one we listen to.
     priv owner: str
-    /// Hay un registro en curso. Puede ser lo que arranca a polkit: que aparezca no pide otro.
+    /// A registration is in progress. It can be what starts polkit: its appearing does not ask for another.
     priv asking: bool
     priv session: str
     priv locale: str
-    /// El primero es el que está en pantalla.
+    /// The first one is the one on screen.
     priv queue: Vec<Request>
     priv next: f64
     priv talk: bs.talk.Talk
@@ -39,7 +39,7 @@ pub struct Polkit {
     priv echo: bool
     priv error: str
     priv info: str
-    /// Ya se contestó algo en esta charla: si falla, se puede volver a intentar.
+    /// Something was already answered in this conversation: if it fails, it can be tried again.
     priv tried: bool
 }
 pub fn Polkit.new() -> Polkit {
@@ -52,7 +52,7 @@ priv fn Polkit.subject(x: Polkit) -> bs.dbus.Val { .Struct([bs.dbus.s("unix-sess
 
 pub fn Polkit.start(mut x: Polkit) needs { std.sys.Env } {
     x.session = std.sys.Env.var("XDG_SESSION_ID") ?? ""
-    // Con esto polkit elige el idioma del mensaje.
+    // With this, polkit picks the language of the message.
     x.locale = std.sys.Env.var("LC_ALL") ?? std.sys.Env.var("LC_MESSAGES") ?? std.sys.Env.var("LANG") ?? "C"
 }
 pub fn Polkit.up(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
@@ -62,7 +62,7 @@ pub fn Polkit.up(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs {
 priv fn Polkit.register(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     x.asking = true
     if x.session.len() > 0 { return b.call(mut l, authority("RegisterAuthenticationAgent"), [x.subject(), bs.dbus.s(x.locale), bs.dbus.o(AGENT)], ask("register"), bs.dbus.TIMEOUT) }
-    // Lanzado por systemd no hay variable: es la sesión gráfica de la persona.
+    // Launched by systemd there is no variable: it is the person's graphical session.
     b.call(mut l, bs.dbus.To { dest: LOGIN, path: "/org/freedesktop/login1", iface: "org.freedesktop.login1.Manager", member: "GetUser" }, [bs.dbus.u(bs.native.Sys.uid().to_u32())], ask("user"), bs.dbus.TIMEOUT)
 }
 pub fn Polkit.down(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
@@ -71,7 +71,7 @@ pub fn Polkit.down(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs
     if x.owner.len() > 0 { b.tell(mut l, authority("UnregisterAuthenticationAgent"), [x.subject(), bs.dbus.o(AGENT)]) }
     x.reset(mut l)
 }
-/// Los pedidos en curso mueren con quien los hizo.
+/// The requests in progress die with whoever made them.
 pub fn Polkit.reset(mut x: Polkit, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
     x.owner = ""
     x.asking = false
@@ -119,7 +119,7 @@ pub fn Polkit.signal(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: 
     x.publish(mut news)
 }
 
-/// Quién se identifica: la misma persona si polkit la acepta, y si no el primer usuario de la lista.
+/// Who authenticates: the same person if polkit accepts it, and if not, the first user in the list.
 priv fn pick(identities: bs.dbus.Val) -> str needs { bs.native.Sys } {
     let first: Option<u32> = .None
     let mine = bs.native.Sys.uid().to_u32()
@@ -136,7 +136,7 @@ priv fn pick(identities: bs.dbus.Val) -> str needs { bs.native.Sys } {
     std.text.from_utf8_lossy(buf.view_of()[0..n.to_u64()])
 }
 
-/// polkit pide que alguien se identifique, o que dejemos de preguntar.
+/// polkit asks for someone to authenticate, or for us to stop asking.
 pub fn Polkit.method(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.dbus.Msg, mut news: bs.value.News) -> bool needs { bs.native.Sys, std.sys.Poll } {
     if m.path != AGENT { return false }
     if x.owner.len() == 0 || m.sender != x.owner {
@@ -147,7 +147,7 @@ pub fn Polkit.method(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: 
         "BeginAuthentication" => {
             let user = pick(m.arg(5))
             let cookie = m.arg(4).str()
-            // El ayudante lee la galleta como un renglón.
+            // The helper reads the cookie as one line.
             if user.len() == 0 || cookie.len() == 0 || cookie.contains("\n") {
                 b.refuse(mut l, m, FAILED, "No user to authenticate as")
                 return true
@@ -167,24 +167,24 @@ pub fn Polkit.method(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: 
     true
 }
 
-/// Abre una charla con el ayudante para el pedido que está primero.
+/// Opens a conversation with the helper for the request that is first.
 priv fn Polkit.begin(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
     while x.queue.len() > 0 {
         x.prompt = ""
         x.tried = false
         let user = x.queue[0].user.clone()
         let cookie = x.queue[0].cookie.clone()
-        // El orden es el de polkit: primero el servicio, y si no el programa.
+        // The order is polkit's: first the service, and if not, the program.
         if x.talk.connect(mut l, SOCKET) && x.talk.send(user) && x.talk.send(cookie) { return }
         for path in HELPERS {
             if x.talk.spawn(mut l, "$path\0$user\0") && x.talk.send(cookie) { return }
         }
-        news.emit("polkit", "error", [bs.value.s("No se encontró polkit-agent-helper-1")])
+        news.emit("polkit", "error", [bs.value.s("polkit-agent-helper-1 was not found")])
         x.drop_first(mut b, mut l, FAILED, "polkit-agent-helper-1 was not found")
     }
 }
 
-/// Contesta un pedido y pasa al que sigue. Sin `error`, polkit mira por su cuenta si alcanzó.
+/// Answers a request and moves on to the next. Without `error`, polkit checks by itself whether it got through.
 priv fn Polkit.finish(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, i: u64, error: str, why: str, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
     if i > 0 {
         b.refuse(mut l, x.queue[i].msg, error, why)
@@ -201,7 +201,7 @@ priv fn Polkit.drop_first(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop
     x.quiet()
 }
 
-/// Habló el ayudante.
+/// The helper spoke.
 pub fn Polkit.ready(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, fd: i32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
     let said = x.talk.ready(mut l, fd)
     if said.len() == 0 { return }
@@ -215,11 +215,11 @@ pub fn Polkit.ready(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, fd: 
             .Info(text) => x.info = text.clone(),
             .Over(ok) => {
                 if ok || !x.tried {
-                    if !ok { news.emit("polkit", "error", [bs.value.s(if x.error.len() > 0 { x.error.clone() } else { "El ayudante de polkit no pudo preguntar la contraseña" })]) }
+                    if !ok { news.emit("polkit", "error", [bs.value.s(if x.error.len() > 0 { x.error.clone() } else { "The polkit helper could not ask for the password" })]) }
                     x.finish(mut b, mut l, 0, if ok { "" } else { FAILED }, "Authentication failed", mut news)
                     break
                 }
-                // Contraseña equivocada: la misma galleta sirve para volver a probar.
+                // Wrong password: the same cookie can be used to try again.
                 if x.error.len() == 0 { x.error = "Wrong password" }
                 x.begin(mut b, mut l, mut news)
             },
@@ -237,7 +237,7 @@ pub fn Polkit.call(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, metho
             x.prompt = ""
             x.error = ""
             x.info = ""
-            // Si el ayudante ya no está, su salida cerrada avisa sola.
+            // If the helper is already gone, its closed output reports it by itself.
             let _ = x.talk.send(bs.convert.text_at(args, 0))
         },
         "cancel" => x.finish(mut b, mut l, 0, CANCELLED, "Authentication was dismissed", mut news),
@@ -247,7 +247,7 @@ pub fn Polkit.call(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, metho
 }
 
 pub fn Polkit.publish(x: Polkit, mut news: bs.value.News) {
-    // `nil` no viaja en una tabla: el prólogo lo pone en lugar de `false`.
+    // `nil` does not travel in a table: the prologue puts it in place of `false`.
     let now: lua.Value = .Bool(false)
     if x.queue.len() > 0 {
         let r = x.queue[0]

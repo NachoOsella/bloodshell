@@ -1,4 +1,4 @@
-/// El repintado parcial tiene que dar, píxel por píxel, lo mismo que dibujar todo de nuevo.
+/// Partial repainting must give, pixel by pixel, the same as drawing everything again.
 namespace bs.scene.tests
 
 priv fn sample(round: u64) -> bs.tree.Tree {
@@ -11,13 +11,13 @@ priv fn sample(round: u64) -> bs.tree.Tree {
             kind: .Row, h: 22.0, pad_l: 6.0, pad_r: 6.0, radius: 3.0, clip: i == 2,
             bg: if on { 0xff333e34 } else { 0x80282828 }, border: 0xffa9b665, border_w: if i == 4 { 1.0 } else { 0.0 },
         })
-        let label = if i == 3 { "vuelta $round" } else { "gj$i" }
+        let label = if i == 3 { "round $round" } else { "gj$i" }
         let _ = t.add(last, bs.tree.NONE, bs.tree.Node { kind: .Text, text: label, family: "monospace", opacity: if on { 0.5 } else { 1.0 } })
     }
     t
 }
 
-test "repintar por partes da lo mismo que dibujar todo" {
+test "repainting in parts gives the same as drawing everything" {
     provide { bs.native.Type } {
         for scale in [1.0f32, 1.25f32, 1.5f32] {
             let fonts = bs.text.Cache.new()
@@ -48,13 +48,13 @@ test "repintar por partes da lo mismo que dibujar todo" {
     }
 }
 
-test "el centro de la barra no pisa a los costados" {
+test "the center of the bar does not overlap the sides" {
     provide { bs.native.Type } {
         let fonts = bs.text.Cache.new()
         let t = bs.tree.Tree.new()
         let root = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { kind: .Bar, gap: 10.0 })
         let a = t.add(root, bs.tree.NONE, bs.tree.Node { kind: .Row, w: 100.0 })
-        let b = t.add(root, a, bs.tree.Node { kind: .Text, text: "un título bastante largo que no entra entero", family: "monospace" })
+        let b = t.add(root, a, bs.tree.Node { kind: .Text, text: "a rather long title that does not fit in full at all", family: "monospace" })
         let c = t.add(root, b, bs.tree.Node { kind: .Row, w: 60.0 })
         let look = bs.look.State.new()
         let _ = look.resolve(mut t, 0.0)
