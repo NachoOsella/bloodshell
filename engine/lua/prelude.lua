@@ -802,3 +802,5 @@ system = group("system", {
   disk = { disk = { used = 0, total = 0 } },
   processes = { processes = {} },
 }, { "top_memory" })
+
+brightness = service("brightness", { "set" }, { available = false, percent = 0, error = "" })

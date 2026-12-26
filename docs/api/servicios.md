@@ -23,3 +23,8 @@ prendida, por ejemplo para que el gráfico tenga historia al abrir el menú. Tam
 `processes` trae los 30 que más memoria usan y, de los demás, los 30 que más CPU.
 `system.top_memory(function(lista) end)` suma el PSS de los procesos por programa y entrega los diez
 mayores como `{ name, memory }`.
+
+## `brightness`
+
+`available`, `percent` (0 a 100) y `error`, con el motivo si el último pedido no se pudo cumplir.
+`brightness.set(50)` acepta de 1 a 100: escribe directo si hay permiso y si no usa `brightnessctl`.
