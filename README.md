@@ -30,8 +30,7 @@ OpenGL. The [benchmarks](docs/benchmarks.md) compare separately the ones that dr
 the graphics card.
 
 With the current default, which draws with the graphics card, bloodshell takes 55 MB against 165 and starts in 65 ms against 239.
-With 10 workspace changes per second it uses 1.9× less CPU, compositor included. The control center still opens later than in
-Quickshell. That run used Sway: see the [current comparison](docs/benchmarks.md#current-default-against-quickshell).
+With 10 workspace changes per second it uses 1.9× less CPU, compositor included. That run used Sway: see the [current comparison](docs/benchmarks.md#current-default-against-quickshell).
 
 <!-- scope -->
 > [!NOTE]

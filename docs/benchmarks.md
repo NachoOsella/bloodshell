@@ -245,7 +245,9 @@ Idle lasted 10 seconds and the rest 5. These are medians. CPU and GPU add the ba
 | Marking a region of the screen | 9.30% | 14.3% | 2.10% | 10.16% |
 | 20 notifications in a row | 4.69% | 11.1% | 1.26% | 2.13% |
 
-**Quickshell opens the control center sooner,** with a click and with a shortcut, although the runs overlap. Sway alone also
+**Quickshell opened the control center sooner,** with a click and with a shortcut, although the runs overlap. Most of that was
+a [slow disk sensor](decisions.md#a-slow-sensor-does-not-hold-up-the-drawing), fixed after this run.
+With the fix, twelve openings of each with a shortcut, alternating both programs, gave a median of 33.4 ms against 81.4. Sway alone also
 used a little more CPU with bloodshell in four scenarios, at most 1.3× at 10 changes per second. The sum with the bar was
 lower with bloodshell in every scenario. Quickshell Vulkan, two monitors, long use and a real Hyprland were not measured here.
 The GPU columns add the medians of each process.

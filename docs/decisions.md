@@ -55,6 +55,22 @@ To check buffer lifetime on a machine supporting the direct path, run
 The separate `monitor` test also opens GL popups. Its descriptor count varied between samples on both
 the old and new builds on Intel Arc, so it cannot isolate changes in the bar's own buffers.
 
+## A slow sensor does not hold up the drawing
+
+Reading the temperature of an NVMe drive asks the drive, and if it is saving power the read sleeps for about 48 ms. The
+control center and the system menu turn on the sensors when they open, so the only thread lost three frames there, and
+again every two seconds while they stayed open. That file is now read in a short-lived thread that answers through a pipe.
+Until it arrives, the previous temperature stays. `/proc/PID/stat` of every process is read in slices of 1 ms.
+
+With 2 seconds between openings, so the drive goes back to sleep, eight openings with a shortcut on the Intel Arc machine:
+
+| | Median, before → after | Worst, before → after |
+| --- | ---: | ---: |
+| Control center | 41.5 → 33.4 ms | 128 → 49.4 ms |
+| System | 41.4 → 33.3 ms | 86.1 → 34.4 ms |
+
+What is left in the control center is mostly Lua building its 20 components, 4 to 9 ms, enough to miss a frame at 60 Hz.
+
 ## Graphs with `--gpu`
 
 A moving graph used to build two images on the CPU and upload them every frame. Now each pair of samples describes
