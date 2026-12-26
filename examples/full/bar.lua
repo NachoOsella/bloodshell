@@ -5,7 +5,7 @@ local function workspaces(monitor)
   local out = { gap = 6 }
   for _, w in ipairs(wm.workspaces) do
     if w.monitor == monitor.name then
-      -- Un punto por escritorio; el que se ve se estira. La zona de clic es más grande que el punto.
+      -- One dot per workspace; the visible one is stretched. The click area is bigger than the dot.
       out[#out + 1] = row {
         key = tostring(w.id), w = w.visible and 28 or 10, h = 10, radius = 5, animate = 160, cursor = "pointer",
         hit_left = 3, hit_right = 3, hit_top = 12, hit_bottom = 12, hover_bg = not w.visible and theme.dim or nil,
@@ -21,9 +21,9 @@ local function status()
   local out = { gap = 12 }
   if network.wifi_connected then out[#out + 1] = text { network.ssid, max_w = 120 }
   elseif network.wired_connected then out[#out + 1] = text { "Cable" }
-  elseif network.available then out[#out + 1] = text { "Sin red", color = theme.dim } end
+  elseif network.available then out[#out + 1] = text { "No network", color = theme.dim } end
   if audio.available then
-    out[#out + 1] = text { audio.muted and "Mudo" or "Vol " .. math.floor(audio.volume * 100 + 0.5) .. "%", tnum = true, color = audio.muted and theme.dim or nil }
+    out[#out + 1] = text { audio.muted and "Muted" or "Vol " .. math.floor(audio.volume * 100 + 0.5) .. "%", tnum = true, color = audio.muted and theme.dim or nil }
   end
   if battery.available then
     local low = battery.percent < 15 and not battery.charging
@@ -33,7 +33,7 @@ local function status()
       text { math.floor(battery.percent) .. "%", tnum = true },
     }
   end
-  if #out == 0 then out[1] = text { "Ajustes" } end
+  if #out == 0 then out[1] = text { "Settings" } end
   return out
 end
 

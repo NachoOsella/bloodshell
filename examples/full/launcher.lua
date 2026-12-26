@@ -1,10 +1,10 @@
--- Lanzador: escribir filtra, las flechas eligen, Enter abre y Escape cierra.
+-- Launcher: typing filters, the arrows select, Enter opens and Escape closes.
 local theme = require("theme")
 
 return function(ui)
   local find = state { text = "", at = 1 }
 
-  -- Primero los que empiezan con lo escrito, después los que lo tienen en otra parte.
+  -- First the ones that start with what was typed, then the ones that contain it somewhere else.
   local function matches()
     local want = find.text:lower()
     local first, rest = {}, {}
@@ -47,11 +47,11 @@ return function(ui)
         pad = 10, gap = 8, bg = theme.bg, border = theme.line, radius = theme.radius,
         animate = 120, enter = { opacity = 0, y = 10 }, exit = { opacity = 0 },
         input {
-          text = find.text, placeholder = "Abrir un programa", placeholder_color = theme.dim, focus = true, h = 40, pad_x = 12, size = 16,
+          text = find.text, placeholder = "Open a program", placeholder_color = theme.dim, focus = true, h = 40, pad_x = 12, size = 16,
           on_change = function(t) find.text, find.at = t, 1 end, on_submit = function() open(matches()[find.at]) end,
         },
         #found > 0 and list { items = found, row = 44, h = 44 * 7, selected = find.at, render = entry }
-          or row { h = 44, pad_x = 12, text { "Ningún programa se llama así", color = theme.dim } },
+          or row { h = 44, pad_x = 12, text { "No program has that name", color = theme.dim } },
       }
     end,
   }

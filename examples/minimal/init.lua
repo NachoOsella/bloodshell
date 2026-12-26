@@ -1,5 +1,5 @@
--- Una barra corta para empezar: escritorios, hora, volumen y batería. Copiala a ~/.config/bloodshell
--- y cambiá lo que quieras: al guardar se recarga sola.
+-- A short bar to start with: workspaces, time, volume and battery. Copy it to ~/.config/bloodshell
+-- and change what you like: it reloads by itself on save.
 defaults { font = "sans-serif", size = 13, color = "#d8dee9" }
 
 local dim, accent = "#7b8494", "#88c0d0"
@@ -22,7 +22,7 @@ end
 local function volume()
   if not audio.available then return end
   return button {
-    text = audio.muted and "mudo" or "vol " .. math.floor(audio.volume * 100 + 0.5) .. "%",
+    text = audio.muted and "muted" or "vol " .. math.floor(audio.volume * 100 + 0.5) .. "%",
     color = audio.muted and dim or nil,
     on_click = function() audio.set_muted(not audio.muted) end,
     on_wheel = function(steps) audio.set_volume(math.min(audio.volume - steps * 0.05, 1)) end,

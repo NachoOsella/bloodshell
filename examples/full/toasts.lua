@@ -12,17 +12,17 @@ return function(ui)
     if ui.menu ~= "" or ui.quiet and n.urgency < 2 then return end
     local list = without(n.id)
     table.insert(list, 1, n)
-    -- Cuatro a la vista: los demás quedan en el menú.
+    -- Four in view: the rest stay in the menu.
     list[5] = nil
     shown.list = list
   end
 
-  -- Sin esto el servicio recién arrancaría al abrir el menú, y se perderían los avisos.
+  -- Without this the service would only start when the menu opens, and notifications would be lost.
   notifications.keep()
   notifications.on("added", show)
   notifications.on("updated", show)
   notifications.on("closed", function(id) shown.list = without(id) end)
-  -- El menú ya los muestra, y se abre en el mismo lugar.
+  -- The menu already shows them, and it opens in the same place.
   watch(function() return ui.menu ~= "" end, function(open) if open then shown.list = {} end end)
 
   toast_stack {
@@ -51,7 +51,7 @@ return function(ui)
             #actions > 0 and row { pad_top = 6, row(actions) } or nil,
           },
         },
-        -- Los urgentes esperan a que alguien los cierre.
+        -- Urgent ones wait until someone closes them.
         not urgent and stack { valign = "end", h = 3, pad_x = theme.radius, pad_bottom = 1, row { h = 2, bg = theme.accent, countdown = n.timeout > 0 and n.timeout or 6000, on_expire = hide } } or nil,
       }
     end,

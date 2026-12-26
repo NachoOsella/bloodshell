@@ -1,5 +1,5 @@
--- Una barra de tareas abajo, con lo que tienen en común Sway, niri y Hyprland: los servicios `wm`
--- (escritorios) y `windows` (ventanas).
+-- A taskbar at the bottom, with what Sway, niri and Hyprland have in common: the `wm` (workspaces)
+-- and `windows` (windows) services.
 local ink, dim, paper, line, accent = "#2b2a27", "#8a857a", "#f4f1ea", "#d9d3c5", "#b4532a"
 defaults { font = "sans-serif", size = 13, color = ink }
 
@@ -18,7 +18,7 @@ local function workspaces(monitor)
   return row(out)
 end
 
--- Una ventana: clic para ir, clic del medio para cerrarla.
+-- A window: click to go to it, middle click to close it.
 local task = component(function(p)
   local w = p.window
   local app = apps.find(w.app)
@@ -35,7 +35,7 @@ end)
 local function tasks(monitor)
   local out = { gap = 4, shrink = 1, clip = true }
   for _, w in ipairs(windows.list) do
-    -- Hay compositores que no dicen el monitor de una ventana mientras no se ve.
+    -- Some compositors do not report a window's monitor while it is not visible.
     local here = #w.monitors == 0
     for _, name in ipairs(w.monitors) do here = here or name == monitor.name end
     if here then out[#out + 1] = task { key = w.id, window = w } end

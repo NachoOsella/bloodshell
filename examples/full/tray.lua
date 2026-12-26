@@ -1,4 +1,4 @@
--- Los programas que dejan un ícono en la bandeja, y su menú.
+-- Programs that leave an icon in the tray, and their menu.
 local theme = require("theme")
 local open = state { id = "", monitor = "" }
 
@@ -23,7 +23,7 @@ local function entry(item)
   }
 end
 
--- Los submenús van abiertos, con sangría.
+-- Submenus are always open, indented.
 local function entries(items, out, depth)
   for _, item in ipairs(items) do
     if item.visible then
