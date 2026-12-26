@@ -141,6 +141,10 @@ class Player(Obj):
         self.put(MP + ".Player", "PlaybackStatus", "Playing" if self.faces[MP + ".Player"]["PlaybackStatus"] == "Paused" else "Paused")
 
     @dbus.service.method(MP + ".Player")
+    def Previous(self):
+        calls.append("Previous")
+
+    @dbus.service.method(MP + ".Player")
     def Next(self):
         calls.append("Next")
 
@@ -293,6 +297,10 @@ class Tray(Obj):
     @dbus.service.method(SNI, in_signature="ii")
     def Activate(self, x, y):
         calls.append(("Activate", int(x), int(y)))
+
+    @dbus.service.method(SNI, in_signature="ii")
+    def SecondaryActivate(self, x, y):
+        calls.append(("SecondaryActivate", int(x), int(y)))
 
     @dbus.service.method(SNI, in_signature="is")
     def Scroll(self, delta, way):

@@ -19,7 +19,9 @@ for a in sorted(qs.glob("*.png")):
         for i in pair:
             body = i.crop((0, top, w, h))
             boxes.append(ImageChops.difference(body, Image.new("RGB", body.size, body.getpixel((2, body.height - 3)))).getbbox() or (0, 0, 10, 10))
-        box = (max(0, min(b[0] for b in boxes) - 8), 0, min(w, max(b[2] for b in boxes) + 8), min(h, top + max(b[3] for b in boxes) + 8))
+        # El OSD está lejos de la barra: de ahí para arriba es todo fondo.
+        start = top + min(b[1] for b in boxes) - 8 if a.stem.startswith("osd") else 0
+        box = (max(0, min(b[0] for b in boxes) - 8), start, min(w, max(b[2] for b in boxes) + 8), min(h, top + max(b[3] for b in boxes) + 8))
     pair = [i.crop(box) for i in pair]
     wide = pair[0].width > 1000
     w, h = pair[0].size

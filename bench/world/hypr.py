@@ -100,13 +100,16 @@ def emit(line):
 
 
 def control(line):
-    global active
+    global active, outputs
     word, _, rest = line.partition(" ")
     if word == "workspace":
         active = int(rest)
         emit(f"workspace>>{active}")
         emit(f"workspacev2>>{active},{active}")
         emit(f"focusedmon>>{outputs[0]['name']},{active}")
+    elif word == "outputs":
+        outputs = json.loads(subprocess.check_output(["swaymsg", "-t", "get_outputs", "-r"]))
+        emit(f"monitoraddedv2>>{len(outputs) - 1},{outputs[-1]['name']},x")
     elif word == "raw":
         emit(rest)
 
