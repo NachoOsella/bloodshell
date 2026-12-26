@@ -25,8 +25,9 @@ compiling. The engine is a single binary, written in [Blood](https://github.com/
 </p>
 
 Both run the same everyday configuration, on the same machine: Quickshell's, unmodified, and the same one ported to
-bloodshell. The chart has what each one does when installed: bloodshell draws with the CPU and Quickshell with OpenGL. The
-[benchmarks](docs/benchmarks.md) compare separately the ones that draw with the CPU and the ones that draw with the graphics card.
+bloodshell. The chart was measured when bloodshell drew with the CPU by default, which is now `--cpu`, against Quickshell with
+OpenGL. The [benchmarks](docs/benchmarks.md) compare separately the ones that draw with the CPU and the ones that draw with
+the graphics card.
 
 <!-- scope -->
 > [!NOTE]
@@ -119,8 +120,9 @@ That window is [about 70 lines of Lua](examples/drawing/init.lua), without image
 
 - **One process and one loop.** Nothing is polled at intervals when the system can notify it. Without changes there is
   no frame.
-- **The default renderer uses the CPU** and shared memory. [GPU mode](docs/getting-started.md#drawing-with-the-graphics-card)
-  uses OpenGL ES and can paint narrow bars directly into buffers shared with the compositor.
+- **It draws with the graphics card** when there is one, with OpenGL ES, and paints narrow bars directly into buffers shared
+  with the compositor. Without a card, or with [`--cpu`](docs/getting-started.md#drawing-with-the-graphics-card), it uses the CPU
+  and shared memory.
 - **Only what changed is repainted.** A new number costs the rectangle of that number, not the whole bar.
 - **Animations run at the monitor's refresh rate**, and when they finish, nothing is left awake.
 
@@ -131,7 +133,7 @@ Each choice, with what was measured to make it, is in [decisions](docs/decisions
 | | |
 | --- | --- |
 | `bloodshell run [folder]` | Runs the config. Without a folder, `~/.config/bloodshell`. |
-| `bloodshell run --gpu [folder]` | Uses OpenGL ES 3 and, where supported, CPU painting into GPU buffers for thin bars. |
+| `bloodshell run --cpu [folder]` | Draws with the CPU and never loads the graphics driver. It takes less memory and starts sooner. |
 | `bloodshell check [folder]` | Tests the config without opening windows. |
 | `bloodshell reload` | Reads it again. |
 | `bloodshell ipc call <group> <function>` | Calls a function of the config, for example from a shortcut. `ipc list` shows them all. |

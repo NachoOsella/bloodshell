@@ -21,6 +21,13 @@ def direct_bar(stats):
     return any(line.startswith("direct: bar@") for line in stats.splitlines())
 
 
+def startup(args, build, binary, index):
+    f.BS = os.path.abspath(binary)
+    shell = f.Shell("bloodshell-default", args.dots)
+    f.emit("startup", name=shell.name, build=build, run=index, **m.startup(shell.cmd, shell.env, ["600", "3"], f.WALL))
+    time.sleep(0.5)
+
+
 def instructions(shell, seconds):
     """Count user instructions in the shell, including its rendering threads."""
     stat = subprocess.run(["perf", "stat", "--no-big-num", "-x,", "-p", str(shell.proc.pid),
@@ -52,7 +59,7 @@ def run(args, mouse, name, build, binary, index):
         row.update({k: v - start[k] for k, v in counters().items()})
         if scenario != "idle" and (not row["frames"] or not row["pixels"] or not row.get("changed", True)):
             sys.exit(f"{name} {build}: no visible activity during {scenario}")
-        if args.gpu_only:
+        if args.gpu_only or args.defaults:
             row["direct"] = direct_bar(stats)
         f.emit(scenario, name=name, build=build, run=index, seconds=seconds, driver=driver, **row)
 
@@ -101,6 +108,8 @@ def main():
     parser.add_argument("--core", type=int, help="pin the shell and its children to this CPU")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--gpu-only", action="store_true", help="measure the bar and compositor together under --gpu")
+    mode.add_argument("--defaults", action="store_true",
+                      help="run each build without drawing options, and also measure startup")
     parser.add_argument("--reference", help="include an older binary in the --gpu-only rotation")
     mode.add_argument("--workspace-perf", action="store_true",
                         help="only measure GPU workspace instruction counts and first visible change (needs perf)")
@@ -116,10 +125,14 @@ def main():
     for label, binary in builds:
         with open(binary, "rb") as src:
             digests[label] = hashlib.file_digest(src, "sha256").hexdigest()
-    suite = "workspaces" if args.workspace_perf else "gpu-bar" if args.gpu_only else "bar"
+    suite = "workspaces" if args.workspace_perf else "gpu-bar" if args.gpu_only else "defaults" if args.defaults else "bar"
     f.emit(suite, binaries=digests, scale=f.SCALE, mode=[f.MODE_W, f.MODE_H], rounds=args.rounds,
            compositor=os.environ.get("BENCH_COMPOSITOR", "sway"), core=args.core)
-    names = ["bloodshell-gpu"] if suite != "bar" else ["bloodshell-gpu", "bloodshell"]
+    names = {"bar": ["bloodshell-gpu", "bloodshell"], "defaults": ["bloodshell-default"]}.get(suite, ["bloodshell-gpu"])
+    if args.defaults:
+        for i in range(-1, 10):  # the first round fills the caches and is not reported
+            for label, binary in builds[i % 2:] + builds[:i % 2]:
+                startup(args, label, binary, i)
     mouse = f.Pointer()
     try:
         for i in range(args.rounds):

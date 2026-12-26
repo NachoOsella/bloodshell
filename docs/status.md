@@ -21,7 +21,7 @@ and GPU rendering tests also ran on an Intel Arc. The following checks still nee
 - **Real Hyprland:** focus with `hyprland-focus-grab-v1`, the background blur (`blur`, already seen on a real niri, and the one from `rules.lua`), and unplugging and plugging back in the HDMI monitor.
 - **Real hardware:** the lid and battery, a Bluetooth headset, Wi-Fi with iwd or NetworkManager, panel brightness and Spotify.
 - **Permissions and lock:** the polkit agent and the lock screen with Arch's PAM. The lock is off by default, and the config still uses hyprlock.
-- **Other GPU drivers** and a full day with `--gpu` on a physical display.
+- **Other GPU drivers** and a full day drawing with the card, now the default, on a physical display.
 - **Global shortcuts, previews of windows and the list of windows of Hyprland:** only against imitations of it.
 - **The login screen:** with greetd's `fakegreet`, not with a real login.
 - **Suspend and resume**, and a full day of use.

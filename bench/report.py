@@ -25,10 +25,10 @@ for path in o.files:
         elif "key" not in r:
             rows.append(r)
 
-NAMES = {"bloodshell": "bloodshell", "bloodshell-gpu": "bloodshell --gpu", "quickshell-sw": "Quickshell software", "quickshell-gl": "Quickshell OpenGL", "quickshell-vk": "Quickshell Vulkan"}
+NAMES = {"bloodshell": "bloodshell --cpu", "bloodshell-gpu": "bloodshell", "quickshell-sw": "Quickshell software", "quickshell-gl": "Quickshell OpenGL", "quickshell-vk": "Quickshell Vulkan"}
 # Each comparison: the title, ours, and the Quickshells it is compared with, one by one.
 GROUPS = {"cpu": ("Drawing with the CPU", "bloodshell", ["quickshell-sw"]), "gpu": ("Drawing with the graphics card", "bloodshell-gpu", ["quickshell-gl", "quickshell-vk"])}
-AS_IT_COMES = ("Without touching anything", "bloodshell", ["quickshell-gl"])
+AS_IT_COMES = ("Without touching anything", "bloodshell-gpu", ["quickshell-gl"])
 MENUS = {"control": "control center"}
 SCENARIOS = {"idle": "Idle", "hz10": "10 changes per second", "hz60": "60 changes per second", "music": "Music", "hover": "Pointer along the bar", "volume": "Changing the volume",
              "calculator": "Clicking in the calculator", "scroll": "Scrolling the clipboard", "region": "Marking a region of the screen", "notifications": "20 notifications in a row",
@@ -300,7 +300,7 @@ def cover(scale):
     if len(data) < 2:
         return None
     s = ink.Sheet(920, 110 + len(data) * 34, "bloodshell and Quickshell as they come")
-    s.tab(32, 42, f"As they come: bloodshell with the CPU, Quickshell with OpenGL. CPU with {COMP}")
+    s.tab(32, 42, f"As they come: bloodshell with OpenGL ES, Quickshell with OpenGL. CPU with {COMP}")
     rows_at(s, 88, data, ours, rival)
     return s.svg()
 
@@ -417,7 +417,7 @@ lost, many, compared_ = losses()
 out = [f"## Where bloodshell loses\n\nIn {many} of the {compared_} comparisons of medians, each program with the ones of its group. \"In every run\" says whether its best run was worse than the worst one of Quickshell.\n\n{lost}",
        f"## Machine\n\n{machine()}", comparison("cpu"), comparison("gpu")]
 if body := [x for s in scales for x in usual(s)]:
-    out.append(f"## Without touching anything\n\nWhat each one does when installed: bloodshell draws with the CPU and Quickshell with OpenGL. It is not a comparison of engines that work in the same way.\n\n{table(['Scale', 'Measure', 'bloodshell', 'Quickshell OpenGL', 'bloodshell uses'], body)}")
+    out.append(f"## Without touching anything\n\nWhat each one does when installed: both draw with the graphics card.\n\n{table(['Scale', 'Measure', 'bloodshell', 'Quickshell OpenGL', 'bloodshell uses'], body)}")
 # A run that failed and then succeeded when repeated also counts.
 if errors:
     out.append("## Runs that failed\n\n" + table(["Scale", "Program", "Error"], [[e.get("scale", ""), str(e.get("name", "")), e["error"]] for e in errors]))

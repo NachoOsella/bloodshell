@@ -5,6 +5,37 @@ The [everyday bar](#everyday-bar) compares recent builds of bloodshell. The sepa
 
 ## Everyday bar
 
+### The new default
+
+On December 26, 2026 we compared what `bloodshell run` does without options, before and after making the graphics card
+the default. Before is `88f00d1`, which drew with the CPU into shared memory. After paints the bar on the CPU into
+buffers that the compositor's GPU reads directly. The method, machine and columns are those of the
+[next section](#gpu-load-of-the-bar-and-compositor): three alternating rounds of three seconds.
+The [raw samples](../bench/results/bar/2026-12-26-default.jsonl) also have ten startups per build.
+
+Each cell shows before → after. All loads are percentages.
+
+| Activity | Bar GPU | Compositor GPU | Combined GPU | Bar CPU | Combined CPU | Frames |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idle | 0.000 → 0.000 | 0.000 → 0.000 | 0.000 → 0.000 | 0.039 → 0.025 | 0.039 → 0.025 | 0 → 0 |
+| Pointer | 0.000 → 0.000 | 0.991 → 0.675 | 0.991 → 0.675 | 1.472 → 1.821 | 5.820 → 5.659 | 108 → 106 |
+| Music | 0.000 → 0.000 | 0.027 → 0.016 | 0.027 → 0.016 | 0.151 → 0.130 | 0.280 → 0.222 | 4 → 4 |
+| 10 changes/s | 0.000 → 0.000 | 1.378 → 0.728 | 1.378 → 0.728 | 2.669 → 2.848 | 6.331 → 6.263 | 186 → 185 |
+| 60 changes/s | 0.000 → 0.000 | 1.387 → 0.720 | 1.387 → 0.720 | 6.973 → 6.198 | 9.852 → 8.495 | 186 → 187 |
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| Startup, ms | 48.4 | 68.6 |
+| Idle PSS, MB | 18.0 | 52.3 |
+| Idle GPU memory, MB | 0.0 | 5.4 |
+
+**Combined GPU load fell 32% with the pointer, 41% with music and 47 to 48% with workspace changes.** The bar did no GPU
+work in either build. The saving is in Sway, which no longer copies shared memory to the card. Combined CPU was lower in
+the median of every activity. At 10 changes/s the difference was 1%, and the bar alone used more CPU there and with the pointer.
+
+**The cost is memory and startup.** Loading the driver takes the bar from 18.0 to 52.3 MB of PSS and adds 20 ms to the
+startup. `bloodshell run --cpu` keeps the earlier behavior.
+
 ### GPU load of the bar and compositor
 
 On December 26, 2026 we rotated three `--gpu` builds through the same five activities.
@@ -158,6 +189,14 @@ BENCH_GPU=1 bench/lib/session.sh 1.25 bench/world/run.sh python3 bench/bar.py \
 python3 bench/bar_report.py build/bar.jsonl
 ```
 
+To compare what each build does without options, with startup and memory, add `--defaults`:
+
+```sh
+BENCH_GPU=1 bench/lib/session.sh 1.25 bench/world/run.sh python3 bench/bar.py \
+  ~/DotFiles-V4 build/before build/bloodshell --core 2 --seconds 3 --defaults > build/defaults.jsonl
+python3 bench/bar_report.py build/defaults.jsonl
+```
+
 To include compositor GPU load, run the GPU mode on its own. Omit `--reference build/reference`
 for a two-build comparison. Check the `direct` field in the JSON to see which path the bar used.
 
@@ -168,7 +207,7 @@ python3 bench/bar_report.py build/direct.jsonl
 ```
 
 To collect the separate workspace measurements, install `perf` and Pillow and use a CPU on which the
-current user can count instructions. The same report command accepts all three output formats.
+current user can count instructions. The same report command accepts all four output formats.
 
 ```sh
 BENCH_GPU=1 bench/lib/session.sh 1.25 bench/world/run.sh python3 bench/bar.py \
@@ -225,8 +264,8 @@ devices: it never opens the sound card of the machine.
 from beginning to end; the monitor that is measured has no screen. The workspaces and the windows that the bars show are
 still the invented ones. Without `--hyprland` it uses Sway (`sway` is needed), which draws in software unless `--card` is given.
 
-`--card` and `--hyprland` are about how the **compositor** draws. They are not the `--gpu` of `bloodshell run`, which is about
-how bloodshell draws.
+`--card` and `--hyprland` are about how the **compositor** draws. They are not the `--gpu` and `--cpu` of `bloodshell run`, which are
+about how bloodshell draws.
 
 ## What is compared
 
@@ -236,11 +275,11 @@ draw in the same way:
 
 | Comparison | bloodshell | Against |
 | --- | --- | --- |
-| Drawing with the CPU | `bloodshell`, the default | Quickshell software: `QT_QUICK_BACKEND=software`, Qt draws with the CPU and does not load the graphics driver |
-| Drawing with the graphics card | `bloodshell --gpu`, OpenGL ES | Quickshell OpenGL, its default, and Quickshell Vulkan (`QSG_RHI_BACKEND=vulkan`), each one separately |
+| Drawing with the CPU | `bloodshell`, the default at `30688f0` and now `--cpu` | Quickshell software: `QT_QUICK_BACKEND=software`, Qt draws with the CPU and does not load the graphics driver |
+| Drawing with the graphics card | `bloodshell --gpu`, OpenGL ES, now the default | Quickshell OpenGL, its default, and Quickshell Vulkan (`QSG_RHI_BACKEND=vulkan`), each one separately |
 
 Each comparison has its own goals, tables and charts, and the scales 1.25 and 1 go apart. There is no overall winner.
-At the end there is a short table with what each one does when installed, bloodshell with the CPU against Quickshell with
+At the end there is a short table with what each one does when installed at `30688f0`, bloodshell with the CPU against Quickshell with
 OpenGL: it mixes the two ways of drawing, and that is why it is apart.
 
 In all of them the compositor draws with the graphics card. Before the tables goes everything where bloodshell loses.
@@ -591,7 +630,7 @@ Not measured.
 
 ## Without touching anything
 
-What each one does when installed: bloodshell draws with the CPU and Quickshell with OpenGL. It is not a comparison of engines that work in the same way.
+What each one does when installed at `30688f0`: bloodshell drew with the CPU and Quickshell with OpenGL. It is not a comparison of engines that work in the same way.
 
 | Scale | Measure | bloodshell | Quickshell OpenGL | bloodshell uses |
 | --- | --- | --- | --- | --- |
@@ -648,4 +687,5 @@ At scale 1.25, in medians, inside Hyprland on an Intel Arc. "CPU of both" is the
      11.3%) and 20% off scrolling, in every run, and 20% off notifications, where the runs touch. In exchange the card works more, 6.8% of the time against 6.1%
      marking a region, and there are 73.6 MB instead of 48.2. Which one spends less battery was not measured.
 
-   For a bar of every day, the default is still the CPU.
+   At `30688f0` the CPU was the default for a bar of every day. Thin bars have since stopped submitting OpenGL work, and
+   [the default is now the card](#the-new-default).

@@ -1,4 +1,4 @@
-/// Drawing with the graphics card, only with `--gpu`. It takes the same draw list as the CPU and the same
+/// Drawing with the graphics card, unless `--cpu` is given. It takes the same draw list as the CPU and the same
 /// rectangles, and gives the same picture. What the shader does not know (free-form paths, turned text,
 /// the shadow of a drawing) the CPU draws once and it is kept as an image.
 namespace bs.gpu

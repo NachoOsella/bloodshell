@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# `--gpu` gives the same picture as the CPU, and without a card, or when it stops working, the CPU takes over.
+# Drawing with the graphics card gives the same picture as the CPU, and without a card, or when it stops working, the CPU takes over.
 # shellcheck disable=SC2317  # until_is calls the functions
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/../lib.sh"
@@ -13,10 +13,20 @@ apart() { python3 -c 'import sys
 a, b = (open(p, "rb").read().split(b"\n", 3)[3] for p in sys.argv[1:])
 print("same" if max(abs(x - y) for x, y in zip(a, b)) <= 3 else "different", "drawn" if len(set(a[i:i + 3] for i in range(0, len(a), 3))) > 1000 else "empty")' "$XDG_RUNTIME_DIR/$1.ppm" "$XDG_RUNTIME_DIR/$2.ppm"; }
 stop() { "$bs" quit; wait "$pid"; }
-export BLOODSHELL_ARGS=
+export BLOODSHELL_ARGS=--cpu
 start "$root/tests/gpu"
-check "the CPU, unless told otherwise" "drawing: CPU" "$(drawing)"
+check "--cpu draws on the CPU" "drawing: CPU" "$(drawing)"
+check "and loads no driver" 0 "$(grep -c libEGL "/proc/$pid/maps")"
 for n in 0 1 2 3 7; do call step $n; shot "cpu-$n"; done
+stop
+
+# Without options, a real card draws. A driver that works in software is not worth it: the CPU does.
+BLOODSHELL_ARGS=
+start "$root/tests/gpu" 1
+if [[ -n ${BENCH_GPU:-} ]]; then check "the card, unless told otherwise" "drawing: GPU, *" "$(drawing)"
+else check "the CPU if there is only a software driver" "drawing: CPU" "$(drawing)"; fi
+shot default
+check "the default draws the same" "same drawn" "$(apart cpu-0 default)"
 stop
 
 BLOODSHELL_ARGS=--gpu
@@ -43,6 +53,7 @@ check "the first draw after dropping another surface" "same drawn" "$(apart cpu-
 stop
 
 export __EGL_VENDOR_LIBRARY_FILENAMES=/dev/null
+BLOODSHELL_ARGS=
 start "$root/tests/gpu"
 unset __EGL_VENDOR_LIBRARY_FILENAMES
 check "without a driver it says so" "*cannot draw with the graphics card*" "$(cat "$XDG_RUNTIME_DIR/bs.log")"
@@ -71,6 +82,7 @@ void *dlsym(void *lib, const char *name) {
 C
 cc -shared -fPIC -o "$XDG_RUNTIME_DIR/broken.so" "$XDG_RUNTIME_DIR/broken.c"
 cd "$XDG_RUNTIME_DIR" || exit
+BLOODSHELL_ARGS=--gpu
 export LD_PRELOAD=$XDG_RUNTIME_DIR/broken.so
 start "$root/tests/gpu" 1
 unset LD_PRELOAD
@@ -90,4 +102,6 @@ check "it goes on" "same drawn" "$(apart cpu-7 later)"
 
 "$bs" run --unknown 2> /dev/null
 check "an option that does not exist" 2 $?
+"$bs" run --cpu --gpu 2> /dev/null
+check "--cpu and --gpu together" 2 $?
 finish

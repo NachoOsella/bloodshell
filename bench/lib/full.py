@@ -19,14 +19,23 @@ MODE_W, MODE_H = map(int, os.environ.get("BENCH_MODE", "1920x1200").split("x"))
 W, H = round(MODE_W / SCALE), round(MODE_H / SCALE)
 WALL = "504945"
 SHORTCUTS = ["control", "notifications", "power", "calculator", "clipboard", "network", "sound", "bluetooth", "energy", "system", "media", "calendar"]
-# How each program draws. The three Quickshells run the same config, without changes.
+# How each program draws: "bloodshell" is with the CPU, and "bloodshell-default" what it picks by itself. The three Quickshells run the same config, without changes.
 PROGRAMS = {
     "bloodshell": {},
     "bloodshell-gpu": {},
+    "bloodshell-default": {},
     "quickshell-gl": {"QSG_RHI_BACKEND": "opengl"},
     "quickshell-vk": {"QSG_RHI_BACKEND": "vulkan"},
     "quickshell-sw": {"QT_QUICK_BACKEND": "software"},
 }
+
+
+def drawing(name):
+    """The option that makes bloodshell draw that way. Builds from before `--cpu` already drew with the CPU without it."""
+    if name == "bloodshell-gpu":
+        return ["--gpu"]
+    usage = sp.run([BS, "help"], capture_output=True, text=True).stderr
+    return ["--cpu"] if name == "bloodshell" and "--cpu" in usage else []
 
 
 class Shell:
@@ -34,7 +43,7 @@ class Shell:
         self.name, self.env, self.ours = name, PROGRAMS[name], name.startswith("bloodshell")
         self.qs = [os.path.join(m.ROOT, "bench/lib/quickshell.sh")]
         self.conf = f"{dots}/bloodshell/.config/bloodshell" if self.ours else f"{dots}/quickshell/.config/quickshell"
-        self.cmd = [BS, "run", *(["--gpu"] if name == "bloodshell-gpu" else []), self.conf] if self.ours else [*self.qs, "-p", self.conf]
+        self.cmd = [BS, "run", *drawing(name), self.conf] if self.ours else [*self.qs, "-p", self.conf]
 
     def call(self, *args):
         """The same command a keyboard shortcut runs."""
