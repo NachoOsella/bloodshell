@@ -64,3 +64,10 @@ sirviendo el texto. Pesan poco (0,2 a 0,3 MB cada uno), pero con el protocolo so
 proceso y una dependencia menos. Lo copiado sigue disponible al cerrar el menú porque lo sirve
 bloodshell; a cambio, si bloodshell se cierra se pierde lo último que se copió desde él. Se usa `wlr-` y
 no `ext-data-control` porque lo tienen Hyprland, niri y Sway 1.9; el nuevo falta en el último.
+
+## El clic afuera de un menú se espera en una superficie transparente
+
+Hyprland tiene su propio pedido (`hyprland-focus-grab`). En Sway y niri, mientras hay un menú con teclado
+abierto, cada monitor lleva atrás una superficie de un píxel estirada en la capa de la barra, sin
+tapar las barras que apartan lugar. `xdg_popup.grab` haría lo mismo sin superficies, pero solo vale
+con un clic o una tecla recién recibidos, y un menú también se abre por IPC.

@@ -19,4 +19,20 @@ call extra 0
 call popup
 call extra 70
 until_is "crece mientras se abre" "320x$((before + 78)) 300x70 " menu
+
+# Con el puntero virtual, si está compilado (bench/lib/build.sh): el clic afuera cierra y el de adentro no.
+if [[ -x $root/build/bench/input ]]; then
+  coproc IN { "$root/build/bench/input"; }
+  input() { echo "$*" >&"${IN[1]}"; read -r _ <&"${IN[0]}"; }
+  click() { input move "$1" "$2"; sleep 0.1; input click left; sleep 0.5; }
+  input size 1920 1200
+  click 1750 60
+  check "un clic adentro no lo cierra" "320x*" "$(menu)"
+  click 1900 15
+  check "la barra sigue atendiendo" "" "$(menu)"
+  click 1900 15
+  check "y lo vuelve a abrir" "320x*" "$(menu)"
+  click 600 700
+  check "un clic afuera lo cierra" "" "$(menu)"
+fi
 finish

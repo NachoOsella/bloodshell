@@ -283,10 +283,16 @@ pub fn App.closed_popup(mut a: App, surface: u32) needs { bs.native.Wl, std.sys.
 /// Pide el teclado para los menús que lo necesitan y lo devuelve cuando no queda ninguno.
 pub fn App.sync_grab(mut a: App) needs { bs.native.Wl } {
     let want: Vec<u32> = []
+    let layer: i32 = -1
     for w in a.windows {
         if !w.popup || w.closing || w.surface == 0 || !bs.convert.field_true(w.spec, "keyboard") { continue }
         want.push(w.surface)
-        for p in a.windows { if !p.popup && p.monitor == w.monitor && p.surface != 0 && bs.convert.field_text(p.spec, "name") == bs.convert.field_text(w.spec, "parent") { want.push(p.surface) } }
+        for p in a.windows {
+            if !p.popup && p.monitor == w.monitor && p.surface != 0 && bs.convert.field_text(p.spec, "name") == bs.convert.field_text(w.spec, "parent") {
+                want.push(p.surface)
+                layer = layer_of(bs.convert.field_text(p.spec, "layer"))
+            }
+        }
     }
     if want == a.grabbed { return }
     if want.len() > 0 { bs.native.Wl.keyboard_enable() }
@@ -298,6 +304,8 @@ pub fn App.sync_grab(mut a: App) needs { bs.native.Wl } {
         // Sin el grab de Hyprland, el teclado lo pide la barra y las teclas van al menú abierto.
         for s in a.grabbed { a.bar_keyboard(s, want.contains(s)) }
         for s in want { a.bar_keyboard(s, true) }
+        // Y el clic afuera se espera en una superficie transparente detrás del menú.
+        bs.native.Wl.outside(layer)
     }
     a.grabbed = want
 }

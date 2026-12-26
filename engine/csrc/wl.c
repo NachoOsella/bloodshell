@@ -101,6 +101,7 @@ static struct zwp_idle_inhibit_manager_v1 *inhibit_mgr;
 static struct hyprland_focus_grab_manager_v1 *grab_mgr;
 static struct hyprland_focus_grab_v1 *grab;
 static uint32_t pointer_serial, input_serial;
+uint32_t bs_buf_new(int32_t w, int32_t h);
 static Output outputs[MAX_OUTPUTS];
 static Surface surfaces[MAX_SURFACES];
 static Buffer buffers[MAX_BUFFERS];
@@ -143,11 +144,59 @@ static void watch_logical(Output *o) {
     zxdg_output_v1_add_listener(o->logical, &logical_listener, o);
 }
 
+// --- clic afuera de los menús, sin el grab de Hyprland ---
+// Una superficie transparente de un píxel, estirada, por monitor. Va en la capa de la barra: los menús
+// se dibujan encima, y con zona exclusiva 0 el compositor la acomoda sin tapar las barras.
+typedef struct { struct wl_surface *surf; struct zwlr_layer_surface_v1 *layer; struct wp_viewport *viewport; } Outside;
+static Outside outside[MAX_OUTPUTS];
+static uint32_t outside_buf;
+static int outside_layer = -1, over_outside;
+static void outside_drop(Outside *o) {
+    if (!o->surf) return;
+    zwlr_layer_surface_v1_destroy(o->layer);
+    wp_viewport_destroy(o->viewport);
+    wl_surface_destroy(o->surf);
+    memset(o, 0, sizeof *o);
+}
+static void outside_configure(void *d, struct zwlr_layer_surface_v1 *l, uint32_t serial, uint32_t w, uint32_t h) {
+    Outside *o = d;
+    zwlr_layer_surface_v1_ack_configure(l, serial);
+    if (!w || !h) return;
+    wp_viewport_set_destination(o->viewport, (int32_t)w, (int32_t)h);
+    wl_surface_attach(o->surf, buffers[outside_buf].buf, 0, 0);
+    wl_surface_damage_buffer(o->surf, 0, 0, 1, 1);
+    wl_surface_commit(o->surf);
+}
+static void outside_closed(void *d, struct zwlr_layer_surface_v1 *l) { outside_drop(d); }
+static const struct zwlr_layer_surface_v1_listener outside_listener = {outside_configure, outside_closed};
+// Con `layer` de 0 a 3 empieza a esperar un clic afuera; con -1 deja de hacerlo.
+void bs_outside(int32_t layer) {
+    if (layer == outside_layer) return;
+    for (int i = 1; i < MAX_OUTPUTS; i++) outside_drop(&outside[i]);
+    outside_layer = layer;
+    over_outside = 0;
+    if (layer < 0 || !viewporter) return;
+    if (!outside_buf) outside_buf = bs_buf_new(1, 1);
+    if (!outside_buf) return;
+    for (int i = 1; i < MAX_OUTPUTS; i++) if (outputs[i].out) {
+        Outside *o = &outside[i];
+        o->surf = wl_compositor_create_surface(compositor);
+        o->viewport = wp_viewporter_get_viewport(viewporter, o->surf);
+        o->layer = zwlr_layer_shell_v1_get_layer_surface(layer_shell, o->surf, outputs[i].out, (uint32_t)layer, "bloodshell:outside");
+        zwlr_layer_surface_v1_add_listener(o->layer, &outside_listener, o);
+        zwlr_layer_surface_v1_set_anchor(o->layer, 15);
+        wl_surface_commit(o->surf);
+    }
+}
+
 // --- puntero ---
 static double scroll_x, scroll_y;
 static int scroll_discrete;
 static void p_enter(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) {
     pointer_serial = serial;
+    over_outside = 0;
+    for (int i = 1; i < MAX_OUTPUTS; i++) if (s && outside[i].surf == s) over_outside = 1;
+    if (over_outside && cursor_dev) wp_cursor_shape_device_v1_set_shape(cursor_dev, serial, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
     Slot *e = push(EV_POINTER_ENTER, surface_id(s));
     e->ev.x = wl_fixed_to_double(x); e->ev.y = wl_fixed_to_double(y);
 }
@@ -159,6 +208,7 @@ static void p_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl
 }
 static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t, uint32_t b, uint32_t st) {
     input_serial = serial;
+    if (over_outside && st == WL_POINTER_BUTTON_STATE_PRESSED) push(EV_GRAB_CLEARED, 0);
     Slot *e = push(EV_BUTTON, 0);
     e->ev.a = (int32_t)b; e->ev.b = st == WL_POINTER_BUTTON_STATE_PRESSED;
 }

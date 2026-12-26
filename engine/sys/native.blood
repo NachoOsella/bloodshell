@@ -116,6 +116,7 @@ pub extern service Wl {
     fn grab_add(id: u32) = "bs_grab_add";
     fn grab_commit() = "bs_grab_commit";
     fn grab_end() = "bs_grab_end";
+    fn outside(layer: i32) = "bs_outside";
     fn capture(output: i32, path: [u8]) -> u32 = "bs_capture";
 }
 
