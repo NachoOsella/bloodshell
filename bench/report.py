@@ -211,12 +211,11 @@ def cover(scale):
     full, small = compared("completa", scale), compared("minima", scale)
     if not full:
         return None
-    s = ink.Sheet(920, 176 + len(full) * 34 + (92 + len(small) * 34 if small else 0), "Rendimiento de bloodshell contra Quickshell")
-    s.heading(32, 46, "Rendimiento")
+    s = ink.Sheet(920, 148 + len(full) * 34 + (104 + len(small) * 34 if small else 0), "Rendimiento de bloodshell contra Quickshell")
     memory, start = full[0], full[1]
-    s.line(32, 80, [[times(memory[1], memory[2]).split()[0]], (" menos memoria y arranque ", ink.SOFT), [times(start[1], start[2]).split()[0]], (" más corto que Quickshell, con la misma configuración.", ink.SOFT)])
-    s.tab(32, 122, "Configuración completa")
-    y = rows_at(s, 160, full)
+    s.line(32, 46, [[times(memory[1], memory[2]).split()[0]], (" menos memoria y arranque ", ink.SOFT), [times(start[1], start[2]).split()[0]], (" más corto que Quickshell, con la misma configuración.", ink.SOFT)])
+    s.tab(32, 90, "Configuración completa")
+    y = rows_at(s, 128, full)
     if small:
         s.tab(32, y + 28, "Barra mínima")
         rows_at(s, y + 66, small)
