@@ -1,0 +1,141 @@
+{"meta": {"date": "20261226-004001", "cpu": "Intel(R) Xeon(R) Processor @ 2.60GHz", "cores": 4, "kernel": "6.18.44-fc-v5705", "sway": "sway version 1.9", "quickshell": "Quickshell 0.3.2 (revision tag-v0.3.2, distributed by Nixpkgs)", "commit": "afe45e6"}}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 27.503754, "scale": "1.25", "run": 0}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 27.20739, "scale": "1.25", "run": 0}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 210.958772, "scale": "1.25", "run": 0}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 180.896354, "scale": "1.25", "run": 0}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 23.991851, "scale": "1.25", "run": 1}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 260.536725, "scale": "1.25", "run": 1}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 176.372579, "scale": "1.25", "run": 1}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 31.980508, "scale": "1.25", "run": 1}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 214.478096, "scale": "1.25", "run": 2}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 174.509054, "scale": "1.25", "run": 2}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 24.227014, "scale": "1.25", "run": 2}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 25.202519, "scale": "1.25", "run": 2}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 206.370273, "scale": "1.25", "run": 3}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 25.676775, "scale": "1.25", "run": 3}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 28.058766, "scale": "1.25", "run": 3}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 228.599179, "scale": "1.25", "run": 3}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 28.769542, "scale": "1.25", "run": 4}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 24.810932, "scale": "1.25", "run": 4}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 230.159678, "scale": "1.25", "run": 4}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 166.643639, "scale": "1.25", "run": 4}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 26.171692, "scale": "1.25", "run": 5}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 223.615745, "scale": "1.25", "run": 5}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 197.186645, "scale": "1.25", "run": 5}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 31.543368, "scale": "1.25", "run": 5}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 211.275868, "scale": "1.25", "run": 6}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 183.418224, "scale": "1.25", "run": 6}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 53.299428, "scale": "1.25", "run": 6}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 24.470646, "scale": "1.25", "run": 6}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 192.691939, "scale": "1.25", "run": 7}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 25.303357, "scale": "1.25", "run": 7}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 23.88438, "scale": "1.25", "run": 7}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 210.981872, "scale": "1.25", "run": 7}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 24.958933, "scale": "1.25", "run": 8}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 30.360635, "scale": "1.25", "run": 8}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 202.436527, "scale": "1.25", "run": 8}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 173.069196, "scale": "1.25", "run": 8}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 24.015056, "scale": "1.25", "run": 9}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 223.497376, "scale": "1.25", "run": 9}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 173.470685, "scale": "1.25", "run": 9}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 25.132385, "scale": "1.25", "run": 9}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 206.164062, "scale": "1.25", "run": 10}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 164.664707, "scale": "1.25", "run": 10}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 24.381848, "scale": "1.25", "run": 10}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 27.061477, "scale": "1.25", "run": 10}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 180.290192, "scale": "1.25", "run": 11}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 24.961232, "scale": "1.25", "run": 11}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 24.260695, "scale": "1.25", "run": 11}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 201.471389, "scale": "1.25", "run": 11}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 24.090053, "scale": "1.25", "run": 12}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 25.056897, "scale": "1.25", "run": 12}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 208.223248, "scale": "1.25", "run": 12}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 156.88186, "scale": "1.25", "run": 12}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 27.879411, "scale": "1.25", "run": 13}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 205.041347, "scale": "1.25", "run": 13}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 189.90824, "scale": "1.25", "run": 13}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 24.469074, "scale": "1.25", "run": 13}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 202.356256, "scale": "1.25", "run": 14}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 168.347993, "scale": "1.25", "run": 14}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 24.032515, "scale": "1.25", "run": 14}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 24.173922, "scale": "1.25", "run": 14}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 195.338075, "scale": "1.25", "run": 15}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 23.796551, "scale": "1.25", "run": 15}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 25.147014, "scale": "1.25", "run": 15}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 211.908483, "scale": "1.25", "run": 15}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 24.452271, "scale": "1.25", "run": 16}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 33.860558, "scale": "1.25", "run": 16}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 205.247655, "scale": "1.25", "run": 16}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 172.41666, "scale": "1.25", "run": 16}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 24.361289, "scale": "1.25", "run": 17}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 203.044269, "scale": "1.25", "run": 17}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 162.637634, "scale": "1.25", "run": 17}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 24.361577, "scale": "1.25", "run": 17}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 211.202783, "scale": "1.25", "run": 18}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 162.77315, "scale": "1.25", "run": 18}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 23.811753, "scale": "1.25", "run": 18}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 25.006399, "scale": "1.25", "run": 18}
+{"name": "quickshell-vk", "scenario": "startup", "hz": 0, "ms": 171.907389, "scale": "1.25", "run": 19}
+{"name": "bloodshell", "scenario": "startup", "hz": 0, "ms": 25.337053, "scale": "1.25", "run": 19}
+{"name": "piso-c", "scenario": "startup", "hz": 0, "ms": 24.825382, "scale": "1.25", "run": 19}
+{"name": "quickshell-gl", "scenario": "startup", "hz": 0, "ms": 205.466205, "scale": "1.25", "run": 19}
+{"name": "bloodshell", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.0001971732112051933, "wakeups_s": 0.0, "pss_kb": 4905, "private_kb": 2912, "changed": false, "scale": "1.25", "run": 0}
+{"name": "piso-c", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.00020869759884021143, "wakeups_s": 0.0, "pss_kb": 3616, "private_kb": 1628, "changed": false, "scale": "1.25", "run": 0}
+{"name": "quickshell-gl", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.00018787381218660982, "wakeups_s": 0.0, "pss_kb": 181025, "private_kb": 180424, "changed": false, "scale": "1.25", "run": 0}
+{"name": "quickshell-vk", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.00020736776356977506, "wakeups_s": 0.0, "pss_kb": 141189, "private_kb": 140428, "changed": false, "scale": "1.25", "run": 0}
+{"name": "piso-c", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.0002458030202533143, "wakeups_s": 0.0, "pss_kb": 3623, "private_kb": 1632, "changed": false, "scale": "1.25", "run": 1}
+{"name": "quickshell-gl", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.0001820629848267493, "wakeups_s": 0.0, "pss_kb": 181057, "private_kb": 180456, "changed": false, "scale": "1.25", "run": 1}
+{"name": "quickshell-vk", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.00021726284100483323, "wakeups_s": 0.0, "pss_kb": 141103, "private_kb": 140344, "changed": false, "scale": "1.25", "run": 1}
+{"name": "bloodshell", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.0002086333651489507, "wakeups_s": 0.0, "pss_kb": 4881, "private_kb": 2868, "changed": false, "scale": "1.25", "run": 1}
+{"name": "quickshell-gl", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.00022776314850197766, "wakeups_s": 0.0, "pss_kb": 180905, "private_kb": 180304, "changed": false, "scale": "1.25", "run": 2}
+{"name": "quickshell-vk", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.00016205808259358998, "wakeups_s": 0.0, "pss_kb": 141103, "private_kb": 140344, "changed": false, "scale": "1.25", "run": 2}
+{"name": "bloodshell", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.00015767867119453424, "wakeups_s": 0.0, "pss_kb": 4945, "private_kb": 2944, "changed": false, "scale": "1.25", "run": 2}
+{"name": "piso-c", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.00019743313143361416, "wakeups_s": 0.0, "pss_kb": 3593, "private_kb": 1576, "changed": false, "scale": "1.25", "run": 2}
+{"name": "quickshell-vk", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.0001728737559313028, "wakeups_s": 0.0, "pss_kb": 141095, "private_kb": 140332, "changed": false, "scale": "1.25", "run": 3}
+{"name": "bloodshell", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.00020190305412903038, "wakeups_s": 0.0, "pss_kb": 4945, "private_kb": 2888, "changed": false, "scale": "1.25", "run": 3}
+{"name": "piso-c", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.00017619846547875422, "wakeups_s": 0.0, "pss_kb": 3613, "private_kb": 1580, "changed": false, "scale": "1.25", "run": 3}
+{"name": "quickshell-gl", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.00024261762506459176, "wakeups_s": 0.0, "pss_kb": 180997, "private_kb": 180396, "changed": false, "scale": "1.25", "run": 3}
+{"name": "bloodshell", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.0002551430933156637, "wakeups_s": 0.0, "pss_kb": 4932, "private_kb": 2904, "changed": false, "scale": "1.25", "run": 4}
+{"name": "piso-c", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.00023221774943845954, "wakeups_s": 0.0, "pss_kb": 3632, "private_kb": 1612, "changed": false, "scale": "1.25", "run": 4}
+{"name": "quickshell-gl", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.00017199382016539212, "wakeups_s": 0.0, "pss_kb": 181481, "private_kb": 180880, "changed": false, "scale": "1.25", "run": 4}
+{"name": "quickshell-vk", "scenario": "idle", "hz": 0, "cpu_pct": 0.0, "compositor_pct": 0.0001833236278593102, "wakeups_s": 0.0, "pss_kb": 141107, "private_kb": 140344, "changed": false, "scale": "1.25", "run": 4}
+{"name": "bloodshell", "scenario": "hz10", "hz": 10, "cpu_pct": 0.4852292203911149, "compositor_pct": 0.20598759389891058, "wakeups_s": 20.12465868075761, "pss_kb": 6112, "private_kb": 3976, "changed": true, "scale": "1.25", "run": 0}
+{"name": "piso-c", "scenario": "hz10", "hz": 10, "cpu_pct": 0.33539676400502794, "compositor_pct": 0.27164793222229866, "wakeups_s": 19.99957075671269, "pss_kb": 3769, "private_kb": 1608, "changed": true, "scale": "1.25", "run": 0}
+{"name": "quickshell-gl", "scenario": "hz10", "hz": 10, "cpu_pct": 3.335927847354067, "compositor_pct": 0.5167237650289028, "wakeups_s": 220.6205233338059, "pss_kb": 180709, "private_kb": 180108, "changed": true, "scale": "1.25", "run": 0}
+{"name": "quickshell-vk", "scenario": "hz10", "hz": 10, "cpu_pct": 3.890624046273519, "compositor_pct": 0.480355867930527, "wakeups_s": 364.61824850062436, "pss_kb": 140797, "private_kb": 140040, "changed": true, "scale": "1.25", "run": 0}
+{"name": "piso-c", "scenario": "hz10", "hz": 10, "cpu_pct": 0.2991455642244793, "compositor_pct": 0.24001432981997486, "wakeups_s": 15.624629250984817, "pss_kb": 3724, "private_kb": 1604, "changed": true, "scale": "1.25", "run": 1}
+{"name": "quickshell-gl", "scenario": "hz10", "hz": 10, "cpu_pct": 3.339621262159316, "compositor_pct": 0.49387203685894016, "wakeups_s": 224.99709539999694, "pss_kb": 181649, "private_kb": 181048, "changed": true, "scale": "1.25", "run": 1}
+{"name": "quickshell-vk", "scenario": "hz10", "hz": 10, "cpu_pct": 3.685646327824596, "compositor_pct": 0.4889724492101199, "wakeups_s": 367.368669640848, "pss_kb": 140939, "private_kb": 140176, "changed": true, "scale": "1.25", "run": 1}
+{"name": "bloodshell", "scenario": "hz10", "hz": 10, "cpu_pct": 0.5018927602819747, "compositor_pct": 0.20171263202032602, "wakeups_s": 20.124692663240406, "pss_kb": 6026, "private_kb": 3896, "changed": true, "scale": "1.25", "run": 1}
+{"name": "quickshell-gl", "scenario": "hz10", "hz": 10, "cpu_pct": 3.0845070896523183, "compositor_pct": 0.47967167841267483, "wakeups_s": 224.87096404404622, "pss_kb": 181417, "private_kb": 180816, "changed": true, "scale": "1.25", "run": 2}
+{"name": "quickshell-vk", "scenario": "hz10", "hz": 10, "cpu_pct": 3.6750290878096563, "compositor_pct": 0.48964315788576734, "wakeups_s": 359.2446773859543, "pss_kb": 141581, "private_kb": 140820, "changed": true, "scale": "1.25", "run": 2}
+{"name": "bloodshell", "scenario": "hz10", "hz": 10, "cpu_pct": 0.4726977466587242, "compositor_pct": 0.2179246419272396, "wakeups_s": 20.124665651320452, "pss_kb": 6116, "private_kb": 3948, "changed": true, "scale": "1.25", "run": 2}
+{"name": "piso-c", "scenario": "hz10", "hz": 10, "cpu_pct": 0.30027467106934774, "compositor_pct": 0.2424474242646233, "wakeups_s": 19.999640073977453, "pss_kb": 3796, "private_kb": 1616, "changed": true, "scale": "1.25", "run": 2}
+{"name": "quickshell-vk", "scenario": "hz10", "hz": 10, "cpu_pct": 3.8002387786779663, "compositor_pct": 0.5140565601679633, "wakeups_s": 360.8677502120067, "pss_kb": 140915, "private_kb": 140156, "changed": true, "scale": "1.25", "run": 3}
+{"name": "bloodshell", "scenario": "hz10", "hz": 10, "cpu_pct": 0.4714233769406778, "compositor_pct": 0.19953218966487693, "wakeups_s": 20.124745547748482, "pss_kb": 6006, "private_kb": 3896, "changed": true, "scale": "1.25", "run": 3}
+{"name": "piso-c", "scenario": "hz10", "hz": 10, "cpu_pct": 0.30502172845052217, "compositor_pct": 0.24789681496278476, "wakeups_s": 19.99966337066606, "pss_kb": 3753, "private_kb": 1600, "changed": true, "scale": "1.25", "run": 3}
+{"name": "quickshell-gl", "scenario": "hz10", "hz": 10, "cpu_pct": 3.1716754041641457, "compositor_pct": 0.5044861951626434, "wakeups_s": 221.3713996708986, "pss_kb": 179993, "private_kb": 179392, "changed": true, "scale": "1.25", "run": 3}
+{"name": "bloodshell", "scenario": "hz10", "hz": 10, "cpu_pct": 0.46587582859327514, "compositor_pct": 0.19503519601018512, "wakeups_s": 20.12469777232003, "pss_kb": 6036, "private_kb": 3908, "changed": true, "scale": "1.25", "run": 4}
+{"name": "piso-c", "scenario": "hz10", "hz": 10, "cpu_pct": 0.32873573130122746, "compositor_pct": 0.25602059636680635, "wakeups_s": 19.99949391030666, "pss_kb": 3737, "private_kb": 1624, "changed": true, "scale": "1.25", "run": 4}
+{"name": "quickshell-gl", "scenario": "hz10", "hz": 10, "cpu_pct": 3.0997251699103865, "compositor_pct": 0.4698310828599681, "wakeups_s": 230.87141055560332, "pss_kb": 177889, "private_kb": 177288, "changed": true, "scale": "1.25", "run": 4}
+{"name": "quickshell-vk", "scenario": "hz10", "hz": 10, "cpu_pct": 3.57781318095394, "compositor_pct": 0.4804388738654066, "wakeups_s": 359.4939756448929, "pss_kb": 141707, "private_kb": 140948, "changed": true, "scale": "1.25", "run": 4}
+{"name": "bloodshell", "scenario": "hz60", "hz": 60, "cpu_pct": 2.6867321110162274, "compositor_pct": 0.9889135659033912, "wakeups_s": 119.74789343996406, "pss_kb": 6452, "private_kb": 4328, "changed": true, "scale": "1.25", "run": 0}
+{"name": "piso-c", "scenario": "hz60", "hz": 60, "cpu_pct": 1.7582160698098372, "compositor_pct": 1.4477751842575033, "wakeups_s": 181.1214982648731, "pss_kb": 3850, "private_kb": 1676, "changed": true, "scale": "1.25", "run": 0}
+{"name": "quickshell-gl", "scenario": "hz60", "hz": 60, "cpu_pct": 17.285786232823895, "compositor_pct": 2.593374392657246, "wakeups_s": 1343.9840344776585, "pss_kb": 164905, "private_kb": 164304, "changed": true, "scale": "1.25", "run": 0}
+{"name": "quickshell-vk", "scenario": "hz60", "hz": 60, "cpu_pct": 20.51178033526999, "compositor_pct": 2.591667336979023, "wakeups_s": 2115.5982450867937, "pss_kb": 141173, "private_kb": 140412, "changed": true, "scale": "1.25", "run": 0}
+{"name": "piso-c", "scenario": "hz60", "hz": 60, "cpu_pct": 1.8496756882478949, "compositor_pct": 1.4995320013028153, "wakeups_s": 180.86872356138073, "pss_kb": 3882, "private_kb": 1696, "changed": true, "scale": "1.25", "run": 1}
+{"name": "quickshell-gl", "scenario": "hz60", "hz": 60, "cpu_pct": 18.082347963382716, "compositor_pct": 2.6829491997340154, "wakeups_s": 1331.73416568077, "pss_kb": 162597, "private_kb": 161996, "changed": true, "scale": "1.25", "run": 1}
+{"name": "quickshell-vk", "scenario": "hz60", "hz": 60, "cpu_pct": 21.019702811656092, "compositor_pct": 2.6073164365840746, "wakeups_s": 2115.5330391009984, "pss_kb": 140799, "private_kb": 140036, "changed": true, "scale": "1.25", "run": 1}
+{"name": "bloodshell", "scenario": "hz60", "hz": 60, "cpu_pct": 2.772893080072928, "compositor_pct": 1.0903197895915422, "wakeups_s": 120.12362857856343, "pss_kb": 6478, "private_kb": 4332, "changed": true, "scale": "1.25", "run": 1}
+{"name": "quickshell-gl", "scenario": "hz60", "hz": 60, "cpu_pct": 17.42767357207567, "compositor_pct": 2.573381433069793, "wakeups_s": 1351.59956374096, "pss_kb": 162349, "private_kb": 161748, "changed": true, "scale": "1.25", "run": 2}
+{"name": "quickshell-vk", "scenario": "hz60", "hz": 60, "cpu_pct": 20.008287387282465, "compositor_pct": 2.5161082343312478, "wakeups_s": 2110.3520264440463, "pss_kb": 141681, "private_kb": 140920, "changed": true, "scale": "1.25", "run": 2}
+{"name": "bloodshell", "scenario": "hz60", "hz": 60, "cpu_pct": 2.756004780217105, "compositor_pct": 0.971204877945116, "wakeups_s": 119.6226878579249, "pss_kb": 6482, "private_kb": 4340, "changed": true, "scale": "1.25", "run": 2}
+{"name": "piso-c", "scenario": "hz60", "hz": 60, "cpu_pct": 1.7478566254302017, "compositor_pct": 1.4215349146276741, "wakeups_s": 181.62188920298448, "pss_kb": 3852, "private_kb": 1700, "changed": true, "scale": "1.25", "run": 2}
+{"name": "quickshell-vk", "scenario": "hz60", "hz": 60, "cpu_pct": 20.802436654502102, "compositor_pct": 2.619911251865322, "wakeups_s": 2117.2170703936, "pss_kb": 141015, "private_kb": 140252, "changed": true, "scale": "1.25", "run": 3}
+{"name": "bloodshell", "scenario": "hz60", "hz": 60, "cpu_pct": 2.606627603217791, "compositor_pct": 1.0418048193364446, "wakeups_s": 121.87276058802419, "pss_kb": 6472, "private_kb": 4304, "changed": true, "scale": "1.25", "run": 3}
+{"name": "piso-c", "scenario": "hz60", "hz": 60, "cpu_pct": 1.7976996082858876, "compositor_pct": 1.4532420229036063, "wakeups_s": 180.62214109017305, "pss_kb": 3870, "private_kb": 1700, "changed": true, "scale": "1.25", "run": 3}
+{"name": "quickshell-gl", "scenario": "hz60", "hz": 60, "cpu_pct": 17.40304160419977, "compositor_pct": 2.568477491895897, "wakeups_s": 1327.8597965032775, "pss_kb": 166333, "private_kb": 165732, "changed": true, "scale": "1.25", "run": 3}
+{"name": "bloodshell", "scenario": "hz60", "hz": 60, "cpu_pct": 2.654023192388211, "compositor_pct": 1.0262906008769404, "wakeups_s": 119.99821993140576, "pss_kb": 6528, "private_kb": 4340, "changed": true, "scale": "1.25", "run": 4}
+{"name": "piso-c", "scenario": "hz60", "hz": 60, "cpu_pct": 1.9001372058842565, "compositor_pct": 1.5039867630161765, "wakeups_s": 181.8720298024133, "pss_kb": 3872, "private_kb": 1708, "changed": true, "scale": "1.25", "run": 4}
+{"name": "quickshell-gl", "scenario": "hz60", "hz": 60, "cpu_pct": 18.535131064454028, "compositor_pct": 2.7261122230910675, "wakeups_s": 1320.8601000376416, "pss_kb": 165201, "private_kb": 164600, "changed": true, "scale": "1.25", "run": 4}
+{"name": "quickshell-vk", "scenario": "hz60", "hz": 60, "cpu_pct": 24.490256401290686, "compositor_pct": 2.911895473031289, "wakeups_s": 2174.4579098336612, "pss_kb": 141891, "private_kb": 141128, "changed": true, "scale": "1.25", "run": 4}
