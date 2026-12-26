@@ -1,0 +1,388 @@
+/// Gradients, soft shadows, turned text and free-form paths. A drawing with an effect goes first to a
+/// layer of its own, only as large as what is being repainted. Every pixel depends on its position and
+/// not on the area asked for, so a partial repaint gives the same as a whole one.
+namespace bs.effects
+
+/// Colors spread evenly. The angle is in degrees, as in CSS: 90 goes to the right and 180, down.
+pub struct Gradient {
+    pub colors: Vec<u32>
+    pub angle: f32 = 180.0
+    pub radial: bool = false
+}
+
+/// In logical pixels.
+@derive(Copy, Eq)
+pub struct Shadow {
+    pub dx: f32 = 0.0
+    pub dy: f32 = 0.0
+    pub blur: f32 = 0.0
+    pub spread: f32 = 0.0
+    pub color: u32 = 0x80000000
+}
+
+/// Which part of a node an effect applies to.
+pub enum Effect { Bg(Gradient), Color(Gradient), Border(Gradient), Fill(Gradient), Shadow(Shadow) }
+
+pub fn grow(r: bs.paint.Rect, by: i32) -> bs.paint.Rect { bs.paint.Rect { x: r.x - by, y: r.y - by, w: r.w + by * 2, h: r.h + by * 2 } }
+
+// ---------------------------------------------------------------- gradients
+
+/// The 256 steps of a gradient, premultiplied.
+priv fn steps(g: Gradient) -> Vec<u32> {
+    let out = Vec.with_capacity<u32>(256)
+    let last = g.colors.len() - 1
+    for i in 0..256u32 {
+        let at = i.to_f64() / 255.0 * last.to_f64()
+        let k = std.num.min(at.to_u64(), std.num.max(last, 1) - 1)
+        let a = g.colors[k]
+        let b = g.colors[std.num.min(k + 1, last)]
+        // Toward a transparent color only the opacity changes, without passing through black.
+        let from = if a >> 24 == 0 { b & 0x00ff_ffff } else { a }
+        let to = if b >> 24 == 0 { a & 0x00ff_ffff } else { b }
+        out.push(bs.paint.premul(bs.paint.mix(from, to, at - k.to_f64())))
+    }
+    out
+}
+
+/// Replaces the color of everything drawn on `layer`, keeping how much it covers. `area` is what the
+/// gradient spans from end to end.
+pub fn tint(mut layer: bs.paint.Canvas, g: Gradient, area: bs.paint.Rect) {
+    if g.colors.len() == 0 { return }
+    let ramp = steps(g)
+    let w = std.num.max(area.w, 1).to_f32()
+    let h = std.num.max(area.h, 1).to_f32()
+    let cx = area.x.to_f32() + w * 0.5
+    let cy = area.y.to_f32() + h * 0.5
+    let (sin, cos) = turn_of(g.angle)
+    let span = std.num.max(w * sin.abs() + h * cos.abs(), 1.0)
+    let at: u64 = 0
+    for y in 0..layer.h {
+        let dy = (layer.y + y).to_f32() + 0.5 - cy
+        for x in 0..layer.w {
+            let cover = layer.px[at] >> 24
+            if cover > 0 {
+                let dx = (layer.x + x).to_f32() + 0.5 - cx
+                let t = if g.radial {
+                    let u = dx / w * 2.0
+                    let v = dy / h * 2.0
+                    (u * u + v * v).sqrt()
+                } else { (dx * sin - dy * cos) / span + 0.5 }
+                layer.px[at] = bs.paint.scale(ramp[(std.num.clamp(t, 0.0, 1.0) * 255.0 + 0.5).to_u64()], cover)
+            }
+            at += 1
+        }
+    }
+}
+
+/// Sine and cosine, exact in quarter turns.
+pub fn turn_of(degrees: f32) -> (f32, f32) {
+    let d = degrees - (degrees / 360.0).floor() * 360.0
+    if d == 0.0 { return (0.0, 1.0) }
+    if d == 90.0 { return (1.0, 0.0) }
+    if d == 180.0 { return (0.0, -1.0) }
+    if d == 270.0 { return (-1.0, 0.0) }
+    let a = d.to_f64() * 0.017453292519943295
+    (a.sin().to_f32(), a.cos().to_f32())
+}
+
+// ---------------------------------------------------------------- blur
+
+/// Half the window of each of the three averages that together resemble a bell curve. As in CSS, its
+/// deviation is half the `blur`.
+priv fn half_window(blur: f32) -> i32 { (((blur * blur + 1.0).sqrt() - 1.0) * 0.5 + 0.5).to_i32() }
+/// How many pixels a blur spreads beyond the shape.
+pub fn reach(blur: f32) -> i32 { half_window(blur) * 3 }
+
+/// Turns what was drawn on `layer` into its shadow, of a single color. What is near the edges of the
+/// layer needs what is outside, so it comes out right only `reach` pixels inside.
+@overflow(wrap)
+pub fn blur(mut layer: bs.paint.Canvas, amount: f32, color: u32) {
+    let k = half_window(amount)
+    let w = layer.w.to_u64()
+    let h = layer.h.to_u64()
+    let src = bs.paint.premul(color)
+    if k > 0 {
+        // Coverage with 8 more bits, so that averaging three times leaves no visible bands.
+        let a: Vec<u32> = Vec.with_capacity(layer.px.len())
+        for p in layer.px { a.push((p >> 24) << 8) }
+        let b: Vec<u32> = Vec.filled(layer.px.len(), 0)
+        for _i in 0..3 {
+            rows(a, mut b, w, k.to_u64())
+            columns(b, mut a, w, h, k.to_u64())
+        }
+        for i in 0..layer.px.len() { layer.px[i] = bs.paint.scale(src, (a[i] + 128) >> 8) }
+    } else {
+        for p in mut layer.px { p = bs.paint.scale(src, p >> 24) }
+    }
+}
+
+/// Dividing by the size of the window, as a multiplication: it is several times faster.
+priv fn share_of(k: u64) -> u64 { 4294967296 / (k * 2 + 1) + 1 }
+@inline
+@overflow(wrap)
+priv fn part(sum: u32, share: u64) -> u32 { ((sum.to_u64() * share) >> 32).to_u32() }
+
+@overflow(wrap)
+priv fn rows(from: [u32], mut to: [u32], w: u64, k: u64) {
+    let share = share_of(k)
+    let start: u64 = 0
+    while start < from.len() {
+        let line = from[start..start + w]
+        let sum: u32 = 0
+        for i in 0..std.num.min(k, w) { sum += line[i] }
+        for x in 0..w {
+            if x + k < w { sum += line[x + k] }
+            if x > k { sum -= line[x - k - 1] }
+            to[start + x] = part(sum, share)
+        }
+        start += w
+    }
+}
+
+/// The same downwards, but advancing by whole rows: jumping from row to row on each pixel is much slower.
+@overflow(wrap)
+priv fn columns(from: [u32], mut to: [u32], w: u64, h: u64, k: u64) {
+    let share = share_of(k)
+    let sum: Vec<u32> = Vec.filled(w, 0)
+    for y in 0..std.num.min(k, h) { for x in 0..w { sum[x] += from[y * w + x] } }
+    for y in 0..h {
+        if y + k < h { for x in 0..w { sum[x] += from[(y + k) * w + x] } }
+        if y > k { for x in 0..w { sum[x] -= from[(y - k - 1) * w + x] } }
+        for x in 0..w { to[y * w + x] = part(sum[x], share) }
+    }
+}
+
+/// The shadow of a box: `r` is the shadow's own, already moved and grown, and `hole` is the box, under
+/// which it is not drawn so it does not darken a translucent background. Only one corner of each size
+/// is blurred; the sides repeat it.
+pub fn box_shadow(mut c: bs.paint.Canvas, clip: bs.paint.Rect, r: bs.paint.Rect, radius: f32, amount: f32, hole: bs.paint.Rect, hole_radius: f32, color: u32) {
+    if r.is_empty() { return }
+    let far = reach(amount)
+    let q = grow(r, far).intersect(clip).intersect(c.bounds())
+    if q.is_empty() { return }
+    // From here inwards, the blur no longer notices the corner.
+    let edge = far + radius.ceil().to_i32() + 1
+    let tw = std.num.min(r.w, edge * 2 + 1)
+    let th = std.num.min(r.h, edge * 2 + 1)
+    let tile = bs.paint.Canvas.layer(grow(bs.paint.Rect { w: tw, h: th }, far))
+    let all = tile.bounds()
+    bs.paint.round(mut tile, all, bs.paint.Rect { w: tw, h: th }, radius, 0.0, 0xffffffff)
+    blur(mut tile, amount, color)
+    // The stretch of each row that the box covers whole.
+    let band = hole_radius.ceil().to_i32()
+    for y in q.y..q.bottom() {
+        let from = pick(y - r.y, r.h, th) + far
+        let side = if y >= hole.y + band && y < hole.bottom() - band { 0 } else { band }
+        let l = hole.x + side
+        let stop = if y >= hole.y && y < hole.bottom() { hole.right() - side } else { l }
+        let x: i32 = q.x
+        while x < q.right() {
+            if x >= l && x < stop {
+                x = stop
+                continue
+            }
+            let open = 255 - bs.paint.round_cover(hole, hole_radius, x, y)
+            if open > 0 { bs.paint.put(mut c, x, y, tile.px[(from * tile.w + pick(x - r.x, r.w, tw) + far).to_u64()], open) }
+            x += 1
+        }
+    }
+}
+
+/// Which pixel of a tile of `n` corresponds to pixel `i` of a side of `len`.
+priv fn pick(i: i32, len: i32, n: i32) -> i32 {
+    if i <= n / 2 { i } else if i >= len - n / 2 { i - len + n } else { n / 2 }
+}
+
+// ---------------------------------------------------------------- turning
+
+/// The box that holds `r` after turning it around a point.
+pub fn turned(r: bs.paint.Rect, cx: i32, cy: i32, degrees: f32) -> bs.paint.Rect {
+    let (sin, cos) = turn_of(degrees)
+    let x0: f32 = 1.0e9
+    let y0: f32 = 1.0e9
+    let x1: f32 = -1.0e9
+    let y1: f32 = -1.0e9
+    for (x, y) in [(r.x, r.y), (r.right(), r.y), (r.x, r.bottom()), (r.right(), r.bottom())] {
+        let dx = (x - cx).to_f32()
+        let dy = (y - cy).to_f32()
+        let u = cx.to_f32() + dx * cos - dy * sin
+        let v = cy.to_f32() + dx * sin + dy * cos
+        x0 = std.num.min(x0, u)
+        y0 = std.num.min(y0, v)
+        x1 = std.num.max(x1, u)
+        y1 = std.num.max(y1, v)
+    }
+    let l = (x0 - 0.01).floor().to_i32()
+    let t = (y0 - 0.01).floor().to_i32()
+    bs.paint.Rect { x: l, y: t, w: (x1 + 0.01).ceil().to_i32() - l, h: (y1 + 0.01).ceil().to_i32() - t }
+}
+
+/// Draws `from` on `to`, turned clockwise around a point. A quarter turn copies the pixels as they are.
+pub fn turn(from: bs.paint.Canvas, mut to: bs.paint.Canvas, cx: i32, cy: i32, degrees: f32) {
+    let (sin, cos) = turn_of(degrees)
+    let at: u64 = 0
+    for y in 0..to.h {
+        let dy = (to.y + y - cy).to_f32() + 0.5
+        for x in 0..to.w {
+            let dx = (to.x + x - cx).to_f32() + 0.5
+            let u = dx * cos + dy * sin + (cx - from.x).to_f32() - 0.5
+            let v = dy * cos - dx * sin + (cy - from.y).to_f32() - 0.5
+            to.px[at] = sample(from, u, v)
+            at += 1
+        }
+    }
+}
+
+/// The color between four pixels.
+@overflow(wrap)
+priv fn sample(c: bs.paint.Canvas, u: f32, v: f32) -> u32 {
+    if u <= -1.0 || v <= -1.0 || u >= c.w.to_f32() || v >= c.h.to_f32() { return 0 }
+    let x = u.floor()
+    let y = v.floor()
+    let fx = ((u - x) * 256.0 + 0.5).to_u32()
+    let fy = ((v - y) * 256.0 + 0.5).to_u32()
+    let xi = x.to_i32()
+    let yi = y.to_i32()
+    let p = [pixel(c, xi, yi), pixel(c, xi + 1, yi), pixel(c, xi, yi + 1), pixel(c, xi + 1, yi + 1)]
+    let k = [(256 - fx) * (256 - fy), fx * (256 - fy), (256 - fx) * fy, fx * fy]
+    let out: u32 = 0
+    for sh in [0u32, 8, 16, 24] {
+        let sum: u32 = 32768
+        for i in 0..4 { sum += ((p[i] >> sh) & 255) * k[i] }
+        out |= std.num.min(sum >> 16, 255) << sh
+    }
+    out
+}
+priv fn pixel(c: bs.paint.Canvas, x: i32, y: i32) -> u32 {
+    if x < 0 || y < 0 || x >= c.w || y >= c.h { 0 } else { c.px[(y * c.w + x).to_u64()] }
+}
+
+// ---------------------------------------------------------------- paths
+
+/// A path is kept as a list of numbers: 0 x y moves, 1 x y draws a line, 2 and 3 a curve with one or two
+/// control points, and 4 closes.
+pub fn parse_path(d: str) -> Vec<f32> {
+    let p = svg.path_buf_new(16)
+    svg.parse_path_d(d, svg.Span { start: 0, end: d.len() }, mut p)
+    let out: Vec<f32> = []
+    for c in p.cmds {
+        match c {
+            .Move { x, y } => add(mut out, 0.0, [x, y]),
+            .Line { x, y } => add(mut out, 1.0, [x, y]),
+            .Quad { cx, cy, x, y } => add(mut out, 2.0, [cx, cy, x, y]),
+            .Cubic { c1x, c1y, c2x, c2y, x, y } => add(mut out, 3.0, [c1x, c1y, c2x, c2y, x, y]),
+            .Close => out.push(4.0),
+        }
+    }
+    out
+}
+priv fn add(mut out: Vec<f32>, code: f32, at: [f64]) {
+    out.push(code)
+    for v in at { out.push(if v == v { std.num.clamp(v, -1.0e6, 1.0e6).to_f32() } else { 0.0 }) }
+}
+
+/// How many coordinates follow each code.
+priv const COORDS: [u64; 5] = [2, 2, 4, 6, 0]
+
+/// The same path at another scale and place.
+pub fn place(p: [f32], x: f32, y: f32, scale: f32) -> Vec<f32> {
+    let out = Vec.with_capacity<f32>(p.len())
+    let i: u64 = 0
+    while i < p.len() {
+        out.push(p[i])
+        let n = COORDS[p[i].to_u64()]
+        for k in 0..n { out.push(((if k % 2 == 0 { x } else { y }) + p[i + 1 + k]) * scale) }
+        i += n + 1
+    }
+    out
+}
+
+/// The box a path fits in. Control points count too, so it can be larger than what is seen.
+pub fn path_box(p: [f32], thick: f32) -> bs.paint.Rect {
+    let b = svg.bbox_empty()
+    let i: u64 = 0
+    while i < p.len() {
+        let n = COORDS[p[i].to_u64()]
+        for k in 0..n / 2 { svg.bbox_include(mut b, p[i + 1 + k * 2].to_f64(), p[i + 2 + k * 2].to_f64()) }
+        i += n + 1
+    }
+    if !b.valid { return bs.paint.Rect {} }
+    let half = thick.to_f64() * 0.5 + 1.0
+    let l = (b.min_x - half).floor().to_i32()
+    let t = (b.min_y - half).floor().to_i32()
+    bs.paint.Rect { x: l, y: t, w: (b.max_x + half).ceil().to_i32() - l, h: (b.max_y + half).ceil().to_i32() - t }
+}
+
+/// Fills a path or, with `thick`, traces it. `area` is where it can be seen: it is always computed whole,
+/// so the edges do not depend on which part is being repainted.
+pub fn path(mut c: bs.paint.Canvas, clip: bs.paint.Rect, area: bs.paint.Rect, p: [f32], thick: f32, color: u32) {
+    let q = area.intersect(clip).intersect(c.bounds())
+    if q.is_empty() { return }
+    let shape = svg.path_buf_new(p.len() / 3 + 1)
+    let i: u64 = 0
+    while i < p.len() {
+        let v: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let n = COORDS[p[i].to_u64()]
+        for k in 0..n { v[k] = p[i + 1 + k].to_f64() }
+        match n {
+            2 => if p[i] == 0.0 { shape.move_to(v[0], v[1]) } else { shape.line_to(v[0], v[1]) },
+            4 => shape.quad_to(v[0], v[1], v[2], v[3]),
+            6 => shape.cubic_to(v[0], v[1], v[2], v[3], v[4], v[5]),
+            _ => shape.close(),
+        }
+        i += n + 1
+    }
+    if thick > 0.0 {
+        let line = svg.path_buf_new(shape.cmds.len() * 4)
+        let scratch = svg.stroke_scratch_new()
+        svg.expand_stroke(shape, svg.StrokeStyle { width: thick.to_f64(), cap: .Round, join: .Round, miter_limit: 4.0 }, 0.1, mut scratch, mut line)
+        shape = line
+    }
+    let w = area.w.to_u64()
+    let h = area.h.to_u64()
+    let sheet = svg.canvas_try_new(w, h) catch {
+        // Larger than any screen: there is no way to see it whole.
+        svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => return,
+    }
+    let scratch = svg.raster_scratch_new(w, h)
+    svg.raster_fill_solid(mut sheet, shape, svg.tf_translate(-area.x.to_f64(), -area.y.to_f64()), .NonZero, 0xffffffff, mut scratch)
+    let src = bs.paint.premul(color)
+    for y in q.y..q.bottom() {
+        let at = ((y - area.y) * area.w + q.x - area.x).to_u64() * 4 + 3
+        for x in q.x..q.right() {
+            bs.paint.put(mut c, x, y, src, sheet.pixels[at].to_u32())
+            at += 4
+        }
+    }
+}
+
+test "a gradient starts and ends on its colors" {
+    let c = bs.paint.Canvas.new(64, 2)
+    let all = c.bounds()
+    bs.paint.fill(mut c, all, all, 0xffffffff)
+    tint(mut c, Gradient { colors: [0xffff0000, 0xff0000ff], angle: 90.0 }, all)
+    assert (c.px[0] >> 16) & 255 > 250 && c.px[63] & 255 > 250
+    assert c.px[0] == c.px[64] && c.px[10] != c.px[40]
+}
+
+test "a quarter turn moves the pixels without blurring them" {
+    let a = bs.paint.Canvas.new(4, 4)
+    a.px[1] = 0xff112233
+    let b = bs.paint.Canvas.new(4, 4)
+    turn(a, mut b, 2, 2, 90.0)
+    assert b.px[7] == 0xff112233
+    let n: u32 = 0
+    for p in b.px { if p != 0 { n += 1 } }
+    assert n == 1
+}
+
+test "the shadow of a large box equals blurring it whole" {
+    let r = bs.paint.Rect { x: 40, y: 40, w: 120, h: 90 }
+    let fast = bs.paint.Canvas.new(200, 170)
+    let all = fast.bounds()
+    box_shadow(mut fast, all, r, 9.0, 14.0, bs.paint.Rect {}, 0.0, 0xff000000)
+    let slow = bs.paint.Canvas.new(200, 170)
+    bs.paint.round(mut slow, all, r, 9.0, 0.0, 0xffffffff)
+    blur(mut slow, 14.0, 0xff000000)
+    assert fast.px.view_of().eq(slow.px.view_of())
+}

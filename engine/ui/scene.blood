@@ -3,7 +3,7 @@
 namespace bs.scene
 
 @derive(Copy, Eq)
-pub enum What { Fill, Frame, Text, Image, Area, Line, Segment, Arc }
+pub enum What { Fill, Frame, Text, Image, Area, Line, Segment, Arc, Path, BoxShadow }
 
 pub struct Item {
     pub what: What
@@ -19,8 +19,31 @@ pub struct Item {
     pub ty: i32 = 0
     pub image: u64 = 0
     pub points: Vec<f32> = []
+    /// What it touches, if an effect takes it out of `rect`.
+    pub area: bs.paint.Rect = bs.paint.Rect {}
+    pub gradient: Option<bs.effects.Gradient> = .None
+    /// From where to where the gradient goes.
+    pub span: bs.paint.Rect = bs.paint.Rect {}
+    /// Degrees it is turned, and around what point.
+    pub turn: f32 = 0.0
+    pub cx: i32 = 0
+    pub cy: i32 = 0
+    /// It is a shadow: how much it is blurred and moved. Negative if it is not.
+    pub blur: f32 = -1.0
+    pub ox: i32 = 0
+    pub oy: i32 = 0
+    /// The box that a `BoxShadow` leaves uncovered, and its radius.
+    pub hole: bs.paint.Rect = bs.paint.Rect {}
+    pub hole_radius: f32 = 0.0
     pub hash: u64 = 0
 }
+
+/// How far from what is seen a shadow still needs its drawing.
+priv fn Item.margin(it: Item) -> i32 {
+    if it.blur < 0.0 { 0 } else { bs.effects.reach(it.blur) + std.num.max(it.ox.abs(), it.oy.abs()) }
+}
+/// It needs a layer of its own.
+priv fn Item.layered(it: Item) -> bool { it.gradient is .Some(_) || it.turn != 0.0 || it.blur >= 0.0 }
 
 priv fn px(v: f32, scale: f32) -> i32 { (v * scale + 0.5).floor().to_i32() }
 
@@ -37,11 +60,19 @@ priv fn fade(c: u32, k: f32) -> u32 {
     (c & 0x00ff_ffff) | (a << 24)
 }
 
+/// Leaves ready what it touches and what identifies it.
 priv fn seal(mut it: Item) {
+    it.area = it.rect
+    if it.turn != 0.0 { it.area = bs.effects.turned(it.area, it.cx, it.cy, it.turn) }
+    if it.blur >= 0.0 {
+        it.area = bs.effects.grow(it.area, bs.effects.reach(it.blur))
+        it.area.x += it.ox
+        it.area.y += it.oy
+    }
     let h: u64 = 7
     let r = it.rect
     let c = it.clip
-    let what: u64 = match it.what { .Fill => 1, .Frame => 2, .Text => 3, .Image => 4, .Area => 5, .Line => 6, .Segment => 7, .Arc => 8 }
+    let what: u64 = match it.what { .Fill => 1, .Frame => 2, .Text => 3, .Image => 4, .Area => 5, .Line => 6, .Segment => 7, .Arc => 8, .Path => 9, .BoxShadow => 10 }
     for v in [what, r.x.to_u64(), r.y.to_u64(), r.w.to_u64(), r.h.to_u64(), c.x.to_u64(), c.y.to_u64(), c.w.to_u64(), c.h.to_u64(), it.color.to_u64(), (it.radius * 64.0).to_i32().to_u64(), (it.border * 64.0).to_i32().to_u64(), it.tx.to_u64(), it.ty.to_u64(), it.image] {
         h = bs.text.hash_u64(h, v)
     }
@@ -49,6 +80,15 @@ priv fn seal(mut it: Item) {
         h = bs.text.hash_u64(h, (s.size.to_u64() << 16) ^ (s.tracking.to_u64() << 40) ^ s.weight.to_u64() ^ (if s.italic { 1u64 << 60 } else { 0u64 }))
         h = bs.text.hash(h, s.family)
         h = bs.text.hash(h, it.text)
+    }
+    if it.layered() {
+        let o = it.hole
+        let g = it.span
+        for v in [(it.blur * 64.0).to_i32(), it.ox, it.oy, (it.turn * 64.0).to_i32(), it.cx, it.cy, o.x, o.y, o.w, o.h, (it.hole_radius * 64.0).to_i32(), g.x, g.y, g.w, g.h] { h = bs.text.hash_u64(h, v.to_u64()) }
+        if it.gradient is .Some(g) {
+            h = bs.text.hash_u64(h, (g.angle * 64.0).to_i64().to_u64() ^ (if g.radial { 1u64 << 40 } else { 0u64 }))
+            for c in g.colors { h = bs.text.hash_u64(h, c.to_u64()) }
+        }
     }
     for p in it.points { h = bs.text.hash_u64(h, (p * 16.0).to_i64().to_u64()) }
     it.hash = h
@@ -67,8 +107,8 @@ pub fn build(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, size: bs.pai
 }
 
 priv fn push(mut out: Vec<Item>, move it: Item) {
-    if it.rect.intersect(it.clip).is_empty() { return }
     seal(mut it)
+    if it.area.intersect(it.clip).is_empty() { return }
     out.push(move it)
 }
 
@@ -83,73 +123,196 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
     let radius = n.radius * scale
     let clip = up.clip
     if opacity <= 0.0 { return }
+    let shadow = shadow_of(n.effects)
+    let bare = n.kind is .Text && n.bg == 0 && gradient_of(n.effects, 0) is .None
+    if shadow is .Some(s) && !bare {
+        let more = (s.spread * scale + 0.5).floor().to_i32()
+        let r = bs.effects.grow(to_device(x + s.dx, y + s.dy, n.rw, n.rh, scale), more)
+        push(mut out, Item {
+            what: .BoxShadow, rect: r, clip, color: fade(s.color, opacity), blur: s.blur * scale,
+            radius: if radius > 0.0 { std.num.max(radius + more.to_f32(), 0.0) } else { 0.0 }, hole: rect, hole_radius: radius,
+        })
+    }
+    if gradient_of(n.effects, 0) is .Some(g) {
+        push(mut out, Item { what: .Fill, rect, clip, color: fade(0xffffffff, opacity), radius, gradient: .Some(g), span: rect })
+    }
     if n.now_bg >> 24 != 0 {
         push(mut out, Item { what: .Fill, rect, clip, color: fade(n.now_bg, opacity), radius })
     }
     if n.border_w > 0.0 && n.now_border >> 24 != 0 {
         let b = std.num.max((n.border_w * scale + 0.25).floor(), 1.0)
-        push(mut out, Item { what: .Frame, rect, clip, color: fade(n.now_border, opacity), radius, border: b })
+        let it = Item { what: .Frame, rect, clip, color: fade(n.now_border, opacity), radius, border: b, span: rect }
+        if n.now_border == n.border { it.gradient = gradient_of(n.effects, 2) }
+        push(mut out, move it)
     }
     match n.kind {
         .Input => emit_input(n, mut fonts, scale, to_device(x + n.pad_l, y + n.pad_t, n.rw - n.pad_l - n.pad_r, n.rh - n.pad_t - n.pad_b, scale), clip, opacity, mut out),
         .Text => {
-            let style = n.style(scale)
             let inner = to_device(x + n.pad_l, y + n.pad_t, n.rw - n.pad_l - n.pad_r, n.rh - n.pad_t - n.pad_b, scale)
-            let rows = std.num.max(n.shown.len(), 1).to_f32()
-            for r in 0..n.shown.len() {
-                if n.shown[r].len() == 0 { continue }
-                let id = fonts.line(style, n.shown[r])
-                let line = fonts.at(id)
-                let pitch = bs.text.pitch(line.ascent + line.descent, n.leading, scale) * scale
-                let high = pitch.ceil().to_i32()
-                // What `leading` adds goes above each line, as in Qt.
-                let extra = pitch - pitch / std.num.max(n.leading, 0.1)
-                let top = inner.y + ((inner.h.to_f32() - pitch * rows) * 0.5 + pitch * r.to_f32() + extra + 0.5).floor().to_i32()
-                let spare = inner.w * 64 - line.width
-                let tx = inner.x * 64 + (match n.halign {
-                    .Center => spare / 2,
-                    .End => spare,
-                    _ => 0,
-                })
-                // Glyphs can poke a little out of their box, so the damage has a margin.
-                let pad = high / 3 + 1
-                let r2 = bs.paint.Rect { x: (tx >> 6) - pad, y: top - pad, w: (line.width >> 6) + 1 + pad * 2, h: high + pad * 2 }
-                let ty = top + ((line.ascent + 32) >> 6)
-                push(mut out, Item { what: .Text, rect: r2, clip, color: fade(n.now_fg, opacity), text: n.shown[r].clone(), style: .Some(style.clone()), tx, ty })
-            }
+            emit_text(n, mut fonts, scale, inner, clip, n.now_fg, opacity, if bare { shadow } else { .None }, mut out)
         },
         .Image => if n.image != 0 {
             push(mut out, Item { what: .Image, rect, clip, image: n.image, color: fade(0xffffffff, opacity) })
         },
         .Graph => {
-            if n.fill >> 24 != 0 { push(mut out, Item { what: .Area, rect, clip, color: fade(n.fill, opacity), points: n.points.clone() }) }
-            push(mut out, Item { what: .Line, rect, clip, color: fade(n.now_fg, opacity), points: n.points.clone(), border: scale * 1.5 })
-        },
-        .Canvas => for s in n.shapes {
-            let c = fade(s.color, opacity)
-            if s.form is .Rect {
-                push(mut out, Item { what: .Fill, rect: to_device(x + s.p[0], y + s.p[1], s.p[2], s.p[3], scale), clip, color: c, radius: s.thick * scale })
-                continue
+            if n.fill >> 24 != 0 {
+                push(mut out, Item { what: .Area, rect, clip, color: fade(n.fill, opacity), points: n.points.clone(), gradient: gradient_of(n.effects, 3), span: rect })
             }
-            let px = (x + s.p[0]) * scale
-            let py = (y + s.p[1]) * scale
-            let half = s.thick * scale * 0.5
-            if s.form is .Line {
-                let qx = (x + s.p[2]) * scale
-                let qy = (y + s.p[3]) * scale
-                let r = around(std.num.min(px, qx), std.num.min(py, qy), std.num.max(px, qx), std.num.max(py, qy), half)
-                push(mut out, Item { what: .Segment, rect: r, clip, color: c, points: [px, py, qx, qy], border: half * 2.0 })
-            } else {
-                let rad = s.p[2] * scale
-                push(mut out, Item { what: .Arc, rect: around(px - rad, py - rad, px + rad, py + rad, half), clip, color: c, points: [px, py, rad, s.p[3] * 100.0, s.p[4] * 100.0], border: half * 2.0 })
-            }
+            let line = Item { what: .Line, rect, clip, color: fade(n.now_fg, opacity), points: n.points.clone(), border: scale * 1.5, span: rect }
+            if n.now_fg == n.fg { line.gradient = gradient_of(n.effects, 1) }
+            push(mut out, move line)
         },
+        .Canvas => for s in n.shapes { emit_shape(s, mut fonts, scale, x, y, clip, opacity, mut out) },
         _ => {},
     }
     let inside = if n.clip || n.kind is .Scroll { clip.intersect(rect) } else { clip }
     let c = n.first
     while c != bs.tree.NONE {
         emit(t, mut fonts, scale, c, Up { clip: inside, opacity, dx, dy }, mut out)
+        c = t.nodes[c.to_u64()].next
+    }
+}
+
+priv fn emit_shape(s: bs.tree.Shape, mut fonts: bs.text.Cache, scale: f32, x: f32, y: f32, clip: bs.paint.Rect, opacity: f32, mut out: Vec<Item>) needs { bs.native.Type } {
+    let color = fade(s.color, opacity)
+    let shadow = shadow_of(s.effects)
+    if s.form is .Label {
+        for n in s.label {
+            let at = bs.paint.Rect { x: px(x + s.p[0], scale), y: px(y + s.p[1], scale) }
+            emit_text(n, mut fonts, scale, at, clip, n.fg, opacity * n.opacity, shadow_of(n.effects), mut out)
+        }
+        return
+    }
+    let px = (x + s.p[0]) * scale
+    let py = (y + s.p[1]) * scale
+    let thick = s.thick * scale
+    let half = thick * 0.5
+    let it = match s.form {
+        .Rect => Item { what: .Fill, rect: to_device(x + s.p[0], y + s.p[1], s.p[2], s.p[3], scale), clip, color, radius: thick },
+        .Line => {
+            let qx = (x + s.p[2]) * scale
+            let qy = (y + s.p[3]) * scale
+            let r = around(std.num.min(px, qx), std.num.min(py, qy), std.num.max(px, qx), std.num.max(py, qy), half)
+            Item { what: .Segment, rect: r, clip, color, points: [px, py, qx, qy], border: thick }
+        },
+        .Arc => {
+            let rad = s.p[2] * scale
+            Item { what: .Arc, rect: around(px - rad, py - rad, px + rad, py + rad, half), clip, color, points: [px, py, rad, s.p[3] * 100.0, s.p[4] * 100.0], border: thick }
+        },
+        _ => {
+            let points = bs.effects.place(s.p, x, y, scale)
+            Item { what: .Path, rect: bs.effects.path_box(points, thick), clip, color, points, border: thick }
+        },
+    }
+    it.gradient = gradient_of(s.effects, 1)
+    it.span = it.rect
+    if shadow is .Some(k) { cast(it, k, scale, opacity, mut out) }
+    push(mut out, move it)
+}
+
+/// The shadow of a drawing: the same one, blurred, moved and of a single color.
+priv fn cast(it: Item, s: bs.effects.Shadow, scale: f32, opacity: f32, mut out: Vec<Item>) {
+    let k = it.clone()
+    k.gradient = .None
+    k.color = fade(s.color, opacity)
+    k.blur = std.num.max(s.blur * scale, 0.0)
+    k.ox = px(s.dx, scale)
+    k.oy = px(s.dy, scale)
+    push(mut out, move k)
+}
+
+priv fn shadow_of(list: [bs.effects.Effect]) -> Option<bs.effects.Shadow> {
+    for e in list { if e is .Shadow(s) { return .Some(s) } }
+    .None
+}
+/// The gradient of the background (0), the text or the shape (1), the border (2) or a graph's filling (3).
+priv fn gradient_of(list: [bs.effects.Effect], part: u32) -> Option<bs.effects.Gradient> {
+    for e in list {
+        match e {
+            .Bg(g) => if part == 0 { return .Some(g.clone()) },
+            .Color(g) => if part == 1 { return .Some(g.clone()) },
+            .Border(g) => if part == 2 { return .Some(g.clone()) },
+            .Fill(g) => if part == 3 { return .Some(g.clone()) },
+            .Shadow(_) => {},
+        }
+    }
+    .None
+}
+
+/// The lines of a text inside `inner`. An empty rectangle is a point: the text is placed around it.
+priv fn emit_text(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner: bs.paint.Rect, clip: bs.paint.Rect, fg: u32, opacity: f32, shadow: Option<bs.effects.Shadow>, mut out: Vec<Item>) needs { bs.native.Type } {
+    let style = n.style(scale)
+    let rows = std.num.max(n.shown.len(), 1).to_f32()
+    let room = inner
+    let cx = inner.x + inner.w / 2
+    let cy = inner.y + inner.h / 2
+    if n.turn != 0.0 && inner.w > 0 {
+        // The box is the one of the turned text: before turning it, it is laid out around its center.
+        room = bs.paint.Rect { x: cx, y: cy }
+        for r in n.shown {
+            let id = fonts.line(style, r)
+            room.w = std.num.max(room.w, (fonts.at(id).width + 63) >> 6)
+        }
+        room.x -= room.w / 2
+    }
+    let items: Vec<Item> = []
+    for r in 0..n.shown.len() {
+        if n.shown[r].len() == 0 { continue }
+        let id = fonts.line(style, n.shown[r])
+        let line = fonts.at(id)
+        let pitch = bs.text.pitch(line.ascent + line.descent, n.leading, scale) * scale
+        let high = pitch.ceil().to_i32()
+        // What `leading` adds goes above each line, as in Qt.
+        let extra = pitch - pitch / std.num.max(n.leading, 0.1)
+        let top = room.y + ((room.h.to_f32() - pitch * rows) * 0.5 + pitch * r.to_f32() + extra + 0.5).floor().to_i32()
+        let spare = room.w * 64 - line.width
+        let tx = room.x * 64 + (match n.halign {
+            .Center => spare / 2,
+            .End => spare,
+            _ => 0,
+        })
+        // Glyphs can poke a little out of their box, so the damage has a margin.
+        let pad = high / 3 + 1
+        let rect = bs.paint.Rect { x: (tx >> 6) - pad, y: top - pad, w: (line.width >> 6) + 1 + pad * 2, h: high + pad * 2 }
+        let ty = top + ((line.ascent + 32) >> 6)
+        let it = Item { what: .Text, rect, clip, color: fade(fg, opacity), text: n.shown[r].clone(), style: .Some(style.clone()), tx, ty, turn: n.turn, cx, cy }
+        if fg == n.fg { it.gradient = gradient_of(n.effects, 1) }
+        it.span = if inner.w > 0 { inner } else { bs.paint.Rect { x: tx >> 6, y: top, w: (line.width >> 6) + 1, h: high } }
+        items.push(move it)
+    }
+    // All the shadows go below, so one line does not darken the previous one.
+    if shadow is .Some(s) { for it in items { cast(it, s, scale, opacity, mut out) } }
+    for it in move items { push(mut out, move it) }
+}
+
+/// The boxes with `blur`, as x, y, width and height in logical pixels. Rounded corners go row by row.
+pub fn blurred(t: bs.tree.Tree) -> Vec<i32> {
+    let out: Vec<i32> = []
+    if t.blurs && t.nodes.len() > 0 { find_blurred(t, 0, 0.0, 0.0, mut out) }
+    out
+}
+priv fn find_blurred(t: bs.tree.Tree, i: u32, up_x: f32, up_y: f32, mut out: Vec<i32>) {
+    let n = t.nodes[i.to_u64()]
+    if n.now_opacity <= 0.0 { return }
+    let dx = up_x + n.now_dx
+    let dy = up_y + n.now_dy
+    if n.blur && n.rw >= 1.0 && n.rh >= 1.0 {
+        let x = (n.x + dx).ceil().to_i32()
+        let y = (n.y + dy).ceil().to_i32()
+        let w = (n.x + dx + n.rw).floor().to_i32() - x
+        let h = (n.y + dy + n.rh).floor().to_i32() - y
+        let rad = std.num.min(n.radius, std.num.min(n.rw, n.rh) * 0.5)
+        let band = rad.ceil().to_i32()
+        for r in 0..band {
+            let far = std.num.max(rad - r.to_f32() - 0.5, 0.0)
+            let cut = (rad - std.num.max(rad * rad - far * far, 0.0).sqrt()).ceil().to_i32()
+            for v in [x + cut, y + r, w - cut * 2, 1, x + cut, y + h - 1 - r, w - cut * 2, 1] { out.push(v) }
+        }
+        for v in [x, y + band, w, h - band * 2] { out.push(v) }
+    }
+    let c = n.first
+    while c != bs.tree.NONE {
+        find_blurred(t, c, dx, dy, mut out)
         c = t.nodes[c.to_u64()].next
     }
 }
@@ -236,7 +399,7 @@ pub fn changes(old: [Item], new: [Item]) -> Vec<bs.paint.Rect> {
     out
 }
 
-priv fn mark(mut out: Vec<bs.paint.Rect>, it: Item) { add(mut out, it.rect.intersect(it.clip)) }
+priv fn mark(mut out: Vec<bs.paint.Rect>, it: Item) { add(mut out, it.area.intersect(it.clip)) }
 
 /// Adds a rectangle to the list, joining the ones that touch or are close. There are never more than 12.
 pub fn add(mut out: Vec<bs.paint.Rect>, r: bs.paint.Rect) {
@@ -267,23 +430,62 @@ pub fn draw(items: [Item], mut fonts: bs.text.Cache, pictures: bs.pictures.Pictu
     bs.paint.clear(mut cv, area)
     for it in items {
         let clip = it.clip.intersect(area)
-        if it.rect.intersect(clip).is_empty() { continue }
-        match it.what {
-            .Fill => bs.paint.round(mut cv, clip, it.rect, it.radius, 0.0, it.color),
-            .Frame => bs.paint.round(mut cv, clip, it.rect, it.radius, it.border, it.color),
-            .Text => if it.style is .Some(s) {
-                let id = fonts.line(s, it.text)
-                fonts.draw(mut cv, clip, id, it.tx, it.ty, it.color)
-            },
-            .Image => if pictures.get(it.image) is .Some(k) {
-                let p = pictures.at(k)
-                bs.paint.image(mut cv, clip, it.rect.x, it.rect.y, p.w, p.h, p.px, it.color >> 24)
-            },
-            .Segment => bs.paint.segment(mut cv, clip, it.rect, it.points, it.border, it.color),
-            .Arc => bs.paint.arc(mut cv, clip, it.rect, it.points, it.border, it.color),
-            .Area => bs.paint.curve(mut cv, clip, it.rect, it.points, 0.0, it.color),
-            .Line => bs.paint.curve(mut cv, clip, it.rect, it.points, it.border, it.color),
+        if it.area.intersect(clip).is_empty() { continue }
+        if it.what is .BoxShadow {
+            bs.effects.box_shadow(mut cv, clip, it.rect, it.radius, it.blur, it.hole, it.hole_radius, it.color)
+        } else if it.layered() {
+            let q = clip.intersect(it.area)
+            let layer = effect(it, mut fonts, pictures, q)
+            bs.paint.image(mut cv, q, layer.x, layer.y, layer.w, layer.h, layer.px, if it.gradient is .Some(_) && it.blur < 0.0 { it.color >> 24 } else { 255 })
+        } else {
+            plain(it, mut fonts, pictures, mut cv, clip, it.color)
         }
+    }
+}
+
+/// A drawing with its effects, on a layer that covers at least `q`.
+priv fn effect(it: Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, q: bs.paint.Rect) -> bs.paint.Canvas needs { bs.native.Type } {
+    let shadow = it.blur >= 0.0
+    // A shadow is the same drawing, moved: it is drawn in its place and what moves is the layer.
+    let around = if shadow { bs.effects.grow(bs.paint.Rect { x: q.x - it.ox, y: q.y - it.oy, ..q }, bs.effects.reach(it.blur)) } else { q }
+    let layer = bs.paint.Canvas.layer(around)
+    let color = if shadow || it.gradient is .Some(_) { 0xffffffff } else { it.color }
+    if it.turn != 0.0 {
+        let flat = bs.paint.Canvas.layer(it.rect)
+        plain(it, mut fonts, pictures, mut flat, it.rect, color)
+        bs.effects.turn(flat, mut layer, it.cx, it.cy, it.turn)
+    } else {
+        plain(it, mut fonts, pictures, mut layer, around, color)
+    }
+    if shadow {
+        bs.effects.blur(mut layer, it.blur, it.color)
+        layer.x += it.ox
+        layer.y += it.oy
+    } else if it.gradient is .Some(g) {
+        bs.effects.tint(mut layer, g, it.span)
+    }
+    layer
+}
+
+priv fn plain(it: Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, mut cv: bs.paint.Canvas, clip: bs.paint.Rect, color: u32) needs { bs.native.Type } {
+    match it.what {
+        .Fill => bs.paint.round(mut cv, clip, it.rect, it.radius, 0.0, color),
+        .Frame => bs.paint.round(mut cv, clip, it.rect, it.radius, it.border, color),
+        .Text => if it.style is .Some(s) {
+            let id = fonts.line(s, it.text)
+            fonts.draw(mut cv, clip, id, it.tx, it.ty, color)
+        },
+        .Image => if pictures.get(it.image) is .Some(k) {
+            let p = pictures.at(k)
+            bs.paint.image(mut cv, clip, it.rect.x, it.rect.y, p.w, p.h, p.px, color >> 24)
+        },
+        .Segment => bs.paint.segment(mut cv, clip, it.rect, it.points, it.border, color),
+        .Arc => bs.paint.arc(mut cv, clip, it.rect, it.points, it.border, color),
+        .Area => bs.paint.curve(mut cv, clip, it.rect, it.points, 0.0, color),
+        .Line => bs.paint.curve(mut cv, clip, it.rect, it.points, it.border, color),
+        // Only what can end up being seen is computed, always the same whatever is being repainted.
+        .Path => bs.effects.path(mut cv, clip, it.rect.intersect(bs.effects.grow(it.clip, it.margin())), it.points, it.border, color),
+        .BoxShadow => {},
     }
 }
 

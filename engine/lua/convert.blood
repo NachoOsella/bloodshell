@@ -149,6 +149,7 @@ priv fn add(mut ctx: Ctx, mut t: bs.tree.Tree, parent: u32, last: u32, v: lua.Va
             // `image { "path" }`.
             if k is .Image && n.src.len() == 0 { for e in entries { if e.key is .Num(_i) { n.src = text(e.value) } } }
             if n.key.len() == 0 && outer_key.len() > 0 { n.key = outer_key.clone() }
+            if n.turn != 0.0 { n.shrink = 0.0 }
             let at = t.add(parent, last, move n)
             if !(k is .Text | .Image) { let _ = children(mut ctx, mut t, at, bs.tree.NONE, entries, depth) }
             at
@@ -185,10 +186,11 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
             n.text = text(v)
             n.bound = true
         },
-        "color" => n.fg = color(v),
+        "color" => n.fg = paint(mut n.effects, v, 1),
         "size" => n.size = dim(v),
         "weight" => n.weight = dim(v).to_i32(),
-        "bg" => n.bg = color(v),
+        // A gradient goes below: what `hover_bg` puts on top appears little by little.
+        "bg" => n.bg = if paint(mut n.effects, v, 0) != 0 && v is .Table(_) { 0 } else { color(v) },
         "hover_bg" => n.hover_bg = color(v),
         "hover_color" => n.hover_fg = color(v),
         "hover_border" => n.hover_border = color(v),
@@ -225,7 +227,7 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
         "lines" => n.lines = std.num.max(dim(v), 1.0).to_u32(),
         "elide" => n.elide = truthy(v),
         "border" => {
-            n.border = color(v)
+            n.border = paint(mut n.effects, v, 2)
             if n.border_w == 0.0 { n.border_w = 1.0 }
         },
         "border_width" => n.border_w = dim(v),
@@ -268,7 +270,10 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
         "hit_bottom" => n.hit_b = dim(v),
         "src" => n.src = text(v),
         "fit" => n.cover = text(v) == "cover",
-        "fill" => n.fill = color(v),
+        "fill" => n.fill = paint(mut n.effects, v, 3),
+        "shadow" => if shadow(v) is .Some(s) { n.effects.push(.Shadow(s)) },
+        "rotate" => n.turn = dim(v),
+        "blur" => n.blur = truthy(v),
         "points" => if v is .Table(list) { for e in list { n.points.push(dim(e.value)) } },
         "markup" => n.markup = truthy(v),
         "placeholder" => n.hint = text(v),
@@ -290,7 +295,7 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
             n.reveal_y = dim_at(list, 0)
             n.reveal_h = dim_at(list, 1)
         },
-        "draw" => for s in bs.value.items(v) { shape(mut n, bs.value.items(s)) },
+        "draw" => for s in bs.value.items(v) { shape(mut ctx, mut n, s) },
         "on_change" => n.on.change = num(v).to_u32(),
         "on_submit" => n.on.submit = num(v).to_u32(),
         _ => ctx.problem("unknown property '$name'"),
@@ -301,17 +306,85 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
 pub fn num_at(s: [lua.Value], i: u64) -> f32 { if i < s.len() { num(s[i]) } else { 0.0 } }
 pub fn text_at(s: [lua.Value], i: u64) -> str { if i < s.len() { text(s[i]) } else { "" } }
 
-/// `{ "rect", x, y, w, h, color, radius }`, `{ "line", x1, y1, x2, y2, color, thick }`,
-/// `{ "circle", x, y, radius, color }` or `{ "arc", x, y, radius, from, to, color, thick }`.
-priv fn shape(mut n: bs.tree.Node, s: [lua.Value]) {
-    if s.len() < 5 { return }
-    match text(s[0]) {
-        "rect" => if s.len() > 5 { n.shapes.push(bs.tree.Shape { form: .Rect, p: [dim_at(s, 1), dim_at(s, 2), dim_at(s, 3), dim_at(s, 4)], color: color(s[5]), thick: dim_at(s, 6) }) },
-        "circle" => n.shapes.push(bs.tree.Shape { form: .Rect, p: [dim_at(s, 1) - dim_at(s, 3), dim_at(s, 2) - dim_at(s, 3), dim_at(s, 3) * 2.0, dim_at(s, 3) * 2.0], color: color(s[4]), thick: dim_at(s, 3) }),
-        "line" => if s.len() > 5 { n.shapes.push(bs.tree.Shape { form: .Line, p: [dim_at(s, 1), dim_at(s, 2), dim_at(s, 3), dim_at(s, 4)], color: color(s[5]), thick: std.num.max(dim_at(s, 6), 1.0) }) },
-        "arc" => if s.len() > 6 { n.shapes.push(bs.tree.Shape { form: .Arc, p: [dim_at(s, 1), dim_at(s, 2), dim_at(s, 3), dim_at(s, 4), dim_at(s, 5)], color: color(s[6]), thick: std.num.max(dim_at(s, 7), 1.0) }) },
-        _ => {},
+/// A color, or a gradient: `{ "#f00", "#00f", angle = 90 }`. The gradient is added to the effects, and what
+/// is returned is one of its colors, opaque.
+priv fn paint(mut effects: Vec<bs.effects.Effect>, v: lua.Value, part: u32) -> u32 {
+    if !(v is .Table(_)) { return color(v) }
+    let g = bs.effects.Gradient { colors: [], angle: dim_field(v, "angle", 180.0), radial: field_true(v, "radial") }
+    for c in bs.value.items(v) { g.colors.push(color(c)) }
+    if g.colors.len() == 0 { return 0 }
+    let first = g.colors[0] | 0xff000000
+    effects.push(match part { 0 => .Bg(g), 1 => .Color(g), 2 => .Border(g), _ => .Fill(g) })
+    first
+}
+priv fn dim_field(v: lua.Value, name: str, default: f32) -> f32 { if field(v, name) is .Some(x) { dim(x) } else { default } }
+
+/// `{ x = 0, y = 4, blur = 12, spread = 0, color = "#00000080" }`. The measures are limited because
+/// blurring costs according to them.
+priv fn shadow(v: lua.Value) -> Option<bs.effects.Shadow> {
+    if !(v is .Table(_)) { return .None }
+    let s = bs.effects.Shadow { dx: dim_field(v, "x", 0.0), dy: dim_field(v, "y", 0.0), blur: std.num.clamp(dim_field(v, "blur", 0.0), 0.0, 200.0), spread: dim_field(v, "spread", 0.0) }
+    if field(v, "color") is .Some(c) { s.color = color(c) }
+    .Some(s)
+}
+
+/// `{ "rect", x, y, w, h, color, radius }`, `{ "line", x1, y1, x2, y2, color, thickness }`,
+/// `{ "circle", x, y, radius, color }`, `{ "arc", x, y, radius, from, to, color, thickness }`,
+/// `{ "polygon", { x1, y1, x2, y2, ... }, color, thickness }`, `{ "path", "M 0 0 L 9 9", color, thickness }`
+/// or `{ "text", x, y, text, color }`. All of them accept `shadow`.
+priv fn shape(mut ctx: Ctx, mut n: bs.tree.Node, v: lua.Value) {
+    let s = bs.value.items(v)
+    if s.len() < 3 { return }
+    let name = text(s[0])
+    if name == "text" {
+        let label = bs.tree.Node { kind: .Text, family: n.family.clone(), size: ctx.size, fg: ctx.color, halign: .Center }
+        if v is .Table(entries) {
+            for e in entries {
+                if e.key is .Str(key) {
+                    let what = std.text.from_utf8_lossy(key)
+                    if what == "align" { label.halign = align(e.value) } else { set(mut ctx, mut label, what, e.value) }
+                }
+            }
+        }
+        if s.len() > 3 { label.text = text(s[3]) }
+        if s.len() > 4 { label.fg = paint(mut label.effects, s[4], 1) }
+        label.shown = [label.visible_text()]
+        n.shapes.push(bs.tree.Shape { form: .Label, p: [dim_at(s, 1), dim_at(s, 2)], color: 0, label: [label] })
+        return
     }
+    let form: bs.tree.Form = match name { "rect" | "circle" => bs.tree.Form.Rect, "line" => .Line, "arc" => .Arc, _ => .Path }
+    let r = dim_at(s, 3)
+    let p: Vec<f32> = match name {
+        "rect" | "line" => [dim_at(s, 1), dim_at(s, 2), dim_at(s, 3), dim_at(s, 4)],
+        "circle" => [dim_at(s, 1) - r, dim_at(s, 2) - r, r * 2.0, r * 2.0],
+        "arc" => [dim_at(s, 1), dim_at(s, 2), r, dim_at(s, 4), dim_at(s, 5)],
+        "polygon" => polygon(bs.value.items(s[1])),
+        "path" => bs.effects.parse_path(text(s[1])),
+        _ => {
+            ctx.problem("unknown shape '$name'")
+            return
+        },
+    }
+    // Where the color is.
+    let at: u64 = match name { "rect" | "line" => 5, "circle" => 4, "arc" => 6, _ => 2 }
+    if s.len() <= at { return }
+    let out = bs.tree.Shape { form, p, color: 0 }
+    out.color = paint(mut out.effects, s[at], 1)
+    out.thick = match name { "circle" => dim_at(s, 3), "line" | "arc" => std.num.max(dim_at(s, at + 1), 1.0), _ => dim_at(s, at + 1) }
+    if field(v, "shadow") is .Some(k) { if shadow(k) is .Some(k) { out.effects.push(.Shadow(k)) } }
+    n.shapes.push(move out)
+}
+
+/// The corners of a closed shape, as the steps of a path.
+priv fn polygon(list: [lua.Value]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..list.len() / 2 {
+        out.push(if i == 0 { 0.0 } else { 1.0 })
+        out.push(dim(list[i * 2]))
+        out.push(dim(list[i * 2 + 1]))
+    }
+    if out.len() > 0 { out.push(4.0) }
+    out
 }
 
 /// `pad = 8`, or `pad = { top, right, bottom, left }`.

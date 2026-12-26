@@ -36,6 +36,9 @@ pub fn Rect.contains(a: Rect, b: Rect) -> bool {
 }
 
 pub struct Canvas {
+    /// Where its first pixel is. Not 0 only on the layers of an effect, which cover a piece.
+    pub x: i32 = 0
+    pub y: i32 = 0
     pub w: i32
     pub h: i32
     pub px: Vec<u32>
@@ -44,12 +47,22 @@ pub struct Canvas {
 pub fn Canvas.new(w: i32, h: i32) -> Canvas {
     Canvas { w, h, px: Vec.filled<u32>(w.to_u64() * h.to_u64(), 0) }
 }
-pub fn Canvas.bounds(c: Canvas) -> Rect { Rect { w: c.w, h: c.h } }
+/// A transparent canvas for a piece of another one, drawn with the same coordinates.
+pub fn Canvas.layer(r: Rect) -> Canvas {
+    let c = Canvas.new(std.num.max(r.w, 0), std.num.max(r.h, 0))
+    c.x = r.x
+    c.y = r.y
+    c
+}
+pub fn Canvas.bounds(c: Canvas) -> Rect { Rect { x: c.x, y: c.y, w: c.w, h: c.h } }
+@inline
+@overflow(wrap)
+priv fn Canvas.at(c: Canvas, x: i32, y: i32) -> u64 { ((y - c.y) * c.w + x - c.x).to_u64() }
 
 /// Multiplies the four channels by `k` (0 to 255), with rounding.
 @inline
 @overflow(wrap)
-priv fn scale(c: u32, k: u32) -> u32 {
+pub fn scale(c: u32, k: u32) -> u32 {
     let rb = (c & 0x00ff_00ff) * k + 0x0080_0080
     let ag = ((c >> 8) & 0x00ff_00ff) * k + 0x0080_0080
     let rb2 = ((rb + ((rb >> 8) & 0x00ff_00ff)) >> 8) & 0x00ff_00ff
@@ -89,7 +102,7 @@ pub fn clear(mut c: Canvas, r: Rect) {
     let q = r.intersect(c.bounds())
     if q.is_empty() { return }
     for y in q.y..q.bottom() {
-        let at = (y * c.w + q.x).to_u64()
+        let at = c.at(q.x, y)
         let row = c.px.slice_mut(at, at + q.w.to_u64())
         row.fill(0)
     }
@@ -100,7 +113,7 @@ pub fn fill(mut c: Canvas, clip: Rect, r: Rect, color: u32) {
     let src = premul(color)
     if q.is_empty() || src >> 24 == 0 { return }
     for y in q.y..q.bottom() {
-        let at = (y * c.w + q.x).to_u64()
+        let at = c.at(q.x, y)
         let row = c.px.slice_mut(at, at + q.w.to_u64())
         span(mut row, src)
     }
@@ -117,9 +130,9 @@ priv fn span(mut row: [u32], src: u32) {
 
 @inline
 @overflow(wrap)
-priv fn put(mut c: Canvas, x: i32, y: i32, src: u32, cover: u32) {
+pub fn put(mut c: Canvas, x: i32, y: i32, src: u32, cover: u32) {
     if cover == 0 { return }
-    let at = (y * c.w + x).to_u64()
+    let at = c.at(x, y)
     let s = if cover >= 255 { src } else { scale(src, cover) }
     c.px[at] = over(s, c.px[at])
 }
@@ -153,7 +166,7 @@ pub fn round(mut c: Canvas, clip: Rect, r: Rect, radius: f32, border: f32, color
                 // Straight stretch: resolved at once.
                 let stop = std.num.min(r.right() - band, q.right())
                 if border <= 0.0 {
-                    let at = (y * c.w + x).to_u64()
+                    let at = c.at(x, y)
                     let row = c.px.slice_mut(at, at + (stop - x).to_u64())
                     span(mut row, src)
                 }
@@ -179,6 +192,16 @@ priv fn corner(px: f32, py: f32, rad: f32) -> f32 {
     }
 }
 
+/// How much (0 to 255) a rounded rectangle covers a pixel.
+pub fn round_cover(r: Rect, radius: f32, x: i32, y: i32) -> u32 {
+    if x < r.x || y < r.y || x >= r.right() || y >= r.bottom() { return 0 }
+    let half_w = r.w.to_f32() * 0.5
+    let half_h = r.h.to_f32() * 0.5
+    let px = ((x - r.x).to_f32() + 0.5 - half_w).abs() - half_w
+    let py = ((y - r.y).to_f32() + 0.5 - half_h).abs() - half_h
+    (corner(px, py, std.num.min(radius, std.num.min(half_w, half_h))) * 255.0 + 0.5).to_u32()
+}
+
 /// Mask of a glyph (one byte per pixel) tinted with `color`.
 @overflow(wrap)
 pub fn mask(mut c: Canvas, clip: Rect, x: i32, y: i32, w: i32, h: i32, bits: [u8], color: u32) {
@@ -188,7 +211,7 @@ pub fn mask(mut c: Canvas, clip: Rect, x: i32, y: i32, w: i32, h: i32, bits: [u8
     let n = q.w.to_u64()
     for row in q.y..q.bottom() {
         let from = ((row - y) * w + (q.x - x)).to_u64()
-        let at = (row * c.w + q.x).to_u64()
+        let at = c.at(q.x, row)
         let dst = c.px.slice_mut(at, at + n)
         let m = bits[from..from + n]
         for i in 0..n {
@@ -207,7 +230,7 @@ pub fn image(mut c: Canvas, clip: Rect, x: i32, y: i32, w: i32, h: i32, px: [u32
     for row in q.y..q.bottom() {
         for col in q.x..q.right() {
             let s = px[((row - y) * w + (col - x)).to_u64()]
-            let at = (row * c.w + col).to_u64()
+            let at = c.at(col, row)
             c.px[at] = over(if alpha >= 255 { s } else { scale(s, alpha) }, c.px[at])
         }
     }
@@ -265,7 +288,8 @@ pub fn arc(mut c: Canvas, clip: Rect, r: Rect, p: [f32], thick: f32, color: u32)
             if cover <= 0.0 { continue }
             let turn = dx.to_f64().atan2(-dy.to_f64()).to_f32() / 6.2831853
             let at = (if turn < 0.0 { turn + 1.0 } else { turn }) * 100.0
-            if at < p[3] || at > p[4] { continue }
+            // A stretch can start before the top or go past it: from -10 to 10, for example.
+            if !(at >= p[3] && at <= p[4] || at - 100.0 >= p[3] && at - 100.0 <= p[4] || at + 100.0 <= p[4]) { continue }
             put(mut c, x, y, src, (cover * 255.0 + 0.5).to_u32())
         }
     }
