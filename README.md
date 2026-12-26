@@ -13,6 +13,11 @@ tools/ci.sh                     # revisa, prueba y deja el binario en build/bloo
 build/bloodshell run ~/.config/bloodshell
 ```
 
+## Pruebas
+
+`tools/ci.sh` corre las unitarias. Las integrales están en `tests/`, cada una con su config y en un
+Sway sin pantalla: `bench/lib/session.sh 1 bash tests/system/run.sh`.
+
 ## Documentación
 
 - [Estado](docs/estado.md): qué anda, qué falta y con qué se probó.

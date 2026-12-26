@@ -776,4 +776,33 @@ function time.epoch(year, month, day, hour, min) return __epoch(year, month, day
 hypr = service("hypr", { "dispatch", "query" }, { available = false, monitors = {}, workspaces = {}, window = {} })
 
 json = { decode = function(text) return __json(text) end }
+
+-- Varios servicios bajo un mismo nombre: cada campo arranca solo la parte que lo mide.
+-- `parts` dice qué campos tiene cada una, con su valor inicial; Blood la conoce como "nombre.parte".
+-- Los métodos y los campos de `defaults` son del servicio principal, "nombre".
+local function group(name, parts, methods, defaults)
+  local main, where = service(name, methods, defaults), {}
+  for part, fields in pairs(parts) do
+    local s = service(name .. "." .. part, nil, fields)
+    for k in pairs(fields) do where[k] = s end
+  end
+  local out = {}
+  -- keep("cpu") deja prendida esa parte aunque nadie la lea; keep() sola, el servicio principal.
+  function out.keep(part) if part then services_used[name .. "." .. part] = "always" else main.keep() end end
+  return setmetatable(out, {
+    __index = function(_, k) return (where[k] or main)[k] end,
+    __newindex = function(_, k) error(name .. "." .. tostring(k) .. " es de solo lectura", 2) end,
+  })
+end
+
+system = group("system", {
+  cpu = { cpu = 0, cores = {}, cpu_history = {} },
+  load = { load = { 0, 0, 0 } },
+  memory = { memory = { used = 0, total = 0, ratio = 0, swap_used = 0, swap_total = 0 } },
+  uptime = { uptime = 0 },
+  kernel = { kernel = "" },
+  sensors = { sensors = {} },
+  disk = { disk = { used = 0, total = 0 } },
+  processes = { processes = {} },
+}, { "top_memory" })
 "##

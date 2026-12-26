@@ -1,0 +1,342 @@
+/// Lo que se mide de la máquina, leído de /proc y /sys. Cada parte tiene su ritmo y solo se mide si
+/// alguien la lee: abrir un menú prende la temperatura y los procesos, cerrarlo los apaga.
+namespace bs.system
+
+priv const HISTORY: u64 = 60
+/// Cuántos procesos se publican por uso de CPU y cuántos por memoria.
+priv const TOP: u64 = 30
+/// Cuánto se puede trabajar de corrido al sumar memoria por programa, en nanosegundos.
+priv const SLICE: u64 = 3_000_000
+
+priv struct Part { name: str, due: i64, fields: Vec<(str, lua.Value)> }
+@derive(Copy)
+priv struct Busy { idle: u64, total: u64 }
+priv struct Proc { pid: u32, name: str, ticks: u64, memory: u64, cpu: f64 }
+/// Suma en curso de la memoria de cada programa.
+priv struct Scan { pids: Vec<str>, at: u64, sums: Map<str, u64>, handlers: Vec<u32> }
+
+pub struct System {
+    priv fd: i32
+    priv parts: Vec<Part>
+    priv busy: Vec<Busy>
+    priv history: Vec<lua.Value>
+    /// Tics de CPU de cada proceso en la medición anterior, y los de toda la máquina.
+    priv ticks: Map<u32, u64>
+    priv ticks_total: u64
+    priv sensors: Vec<(str, str)>
+    priv page: u64
+    priv scan_fd: i32
+    priv scan: Scan
+}
+
+pub fn System.new() -> System {
+    System { fd: -1, parts: [], busy: [], history: [], ticks: Map.new(), ticks_total: 0, sensors: [], page: 0, scan_fd: -1, scan: Scan { pids: [], at: 0, sums: Map.new(), handlers: [] } }
+}
+
+priv fn System.has(s: System, name: str) -> bool {
+    for p in s.parts { if p.name == name { return true } }
+    false
+}
+
+/// Cada cuántos segundos se mide. 0 es una sola vez.
+priv fn System.period(s: System, name: str) -> i64 {
+    match name {
+        "cpu" | "load" | "sensors" => 2,
+        // Con un menú abierto, que es cuando se lee la carga, acompaña al resto.
+        "memory" => if s.has("load") { 2 } else { 10 },
+        "disk" | "processes" => 4,
+        "uptime" => 60,
+        _ => 0,
+    }
+}
+
+priv fn wall() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
+
+pub fn System.set(mut s: System, mut l: bs.poll.Loop, name: str, on: bool, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Fs } {
+    if !on {
+        s.parts.retain { p => p.name != name }
+        if name == "cpu" {
+            s.busy.clear()
+            s.history.clear()
+        }
+        if name == "processes" { s.ticks.clear() }
+        if s.parts.len() == 0 && s.fd >= 0 {
+            l.forget(s.fd)
+            bs.native.Sys.close(s.fd)
+            s.fd = -1
+        }
+        return
+    }
+    if s.has(name) { return s.snapshot(mut news) }
+    if s.fd < 0 {
+        s.fd = bs.native.Sys.clock_fd()
+        l.watch(s.fd, .System, 0)
+    }
+    s.parts.push(Part { name: name.clone(), due: 0, fields: [] })
+    s.measure(mut news)
+}
+
+/// Mide lo que ya toca y programa el próximo despertar en segundos redondos, para que todas las
+/// partes compartan el mismo.
+priv fn System.measure(mut s: System, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Clock, std.sys.Fs } {
+    let now = wall()
+    let next: i64 = 0
+    for i in 0..s.parts.len() {
+        let every = s.period(s.parts[i].name)
+        // `due` muy lejos: alguien atrasó el reloj.
+        if s.parts[i].due <= now || s.parts[i].due > now + every {
+            let name = s.parts[i].name.clone()
+            let first = s.parts[i].due == 0
+            let fields = s.read(name)
+            if fields.len() > 0 {
+                news.set("system.$name", fields.clone())
+                s.parts[i].fields = fields
+            }
+            s.parts[i].due = if every == 0 { std.i64.MAX } else { now - now % every + every }
+            // El uso de CPU sale de comparar dos mediciones: la segunda no espera el turno completo.
+            if first && (name == "processes" || name == "cpu") { s.parts[i].due = now + 1 }
+        }
+        let due = s.parts[i].due
+        if next == 0 || due < next { next = due }
+    }
+    bs.native.Sys.clock_set(s.fd, if next == std.i64.MAX { 0 } else { next })
+}
+
+pub fn System.ready(mut s: System, mut l: bs.poll.Loop, fd: i32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Clock, std.sys.Fs, std.sys.Poll } {
+    let buf: [u8; 8] = [0u8; 8]
+    if fd == s.scan_fd { return s.scan_step(mut l, mut news) }
+    let _ = bs.native.Sys.read(fd, mut buf)
+    s.measure(mut news)
+}
+
+pub fn System.snapshot(s: System, mut news: bs.value.News) {
+    for p in s.parts { if p.fields.len() > 0 { news.set("system.${p.name}", p.fields.clone()) } }
+}
+
+priv fn load(path: str) -> Vec<u8> needs { std.sys.Fs } { std.sys.Fs.read(path) ?? [] }
+priv fn line(path: str) -> str needs { std.sys.Fs } { std.text.from_utf8_lossy(load(path)).trim() }
+
+/// Los números de `b` desde `at` hasta el fin de línea.
+priv fn numbers(b: [u8], at: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let i = at
+    while i < b.len() && b[i] != '\n' {
+        if b[i] < '0' || b[i] > '9' {
+            i += 1
+            continue
+        }
+        let n: u64 = 0
+        while i < b.len() && b[i] >= '0' && b[i] <= '9' {
+            n = n * 10 + (b[i] - '0').to_u64()
+            i += 1
+        }
+        out.push(n)
+    }
+    out
+}
+
+/// El valor en KiB de una línea `Nombre:   123 kB`.
+priv fn kib(text: str, name: str) -> u64 {
+    let at = (text.find("$name:") catch { std.NotFound {} => return 0 }) + name.len()
+    let n = numbers(text, at)
+    if n.len() > 0 { n[0] } else { 0 }
+}
+
+priv fn size_of(text: str, name: str) -> f64 { (kib(text, name) * 1024).to_f64() }
+
+/// Tiempo ocioso y total de la máquina y de cada núcleo, en tics desde el arranque.
+priv fn busy(stat: [u8]) -> Vec<Busy> {
+    let out: Vec<Busy> = []
+    let at: u64 = 0
+    while at + 3 < stat.len() && stat[at] == 'c' && stat[at + 1] == 'p' && stat[at + 2] == 'u' {
+        let i = at
+        while i < stat.len() && stat[i] != ' ' { i += 1 }
+        let n = numbers(stat, i)
+        let total: u64 = 0
+        // guest y guest_nice, al final, ya están contados en user y nice.
+        for k in 0..std.num.min(n.len(), 8) { total += n[k] }
+        out.push(Busy { idle: if n.len() > 4 { n[3] + n[4] } else { 0 }, total })
+        while at < stat.len() && stat[at] != '\n' { at += 1 }
+        at += 1
+    }
+    out
+}
+
+priv fn System.read(mut s: System, name: str) -> Vec<(str, lua.Value)> needs { bs.native.Sys, std.sys.Fs } {
+    match name {
+        "cpu" => s.cpu(),
+        "load" => {
+            let words = line("/proc/loadavg").split(" ")
+            let out: Vec<lua.Value> = []
+            for i in 0..std.num.min(words.len(), 3) { out.push(.Num(std.num.parse_f64(words[i]) ?? 0.0)) }
+            [("load", bs.value.list(out))]
+        },
+        "memory" => {
+            let t = std.text.from_utf8_lossy(load("/proc/meminfo"))
+            let total = size_of(t, "MemTotal")
+            let used = total - size_of(t, "MemAvailable")
+            let swap = size_of(t, "SwapTotal")
+            [("memory", bs.value.obj([
+                ("total", .Num(total)), ("used", .Num(used)), ("ratio", .Num(if total > 0.0 { used / total } else { 0.0 })),
+                ("swap_total", .Num(swap)), ("swap_used", .Num(swap - size_of(t, "SwapFree"))),
+            ]))]
+        },
+        "uptime" => {
+            let n = numbers(load("/proc/uptime"), 0)
+            [("uptime", .Num(if n.len() > 0 { n[0].to_f64() } else { 0.0 }))]
+        },
+        "kernel" => [("kernel", bs.value.s(line("/proc/sys/kernel/osrelease")))],
+        "sensors" => s.temperatures(),
+        "disk" => {
+            let out: [i64; 2] = [0, 0]
+            let _ = bs.native.Sys.disk("/", mut out)
+            [("disk", bs.value.obj([("total", .Num(out[0].to_f64())), ("used", .Num(out[1].to_f64()))]))]
+        },
+        "processes" => {
+            if s.page == 0 { s.page = bs.native.Sys.page_size().to_u64() }
+            s.processes()
+        },
+        _ => [],
+    }
+}
+
+priv fn System.cpu(mut s: System) -> Vec<(str, lua.Value)> needs { std.sys.Fs } {
+    let now = busy(load("/proc/stat"))
+    let was = std.mem.replace(mut s.busy, now)
+    if was.len() != s.busy.len() { return [] }
+    let use: Vec<lua.Value> = []
+    for i in 0..was.len() {
+        // El tiempo ocioso puede retroceder un tic en algunos núcleos.
+        let total = s.busy[i].total.to_f64() - was[i].total.to_f64()
+        let idle = s.busy[i].idle.to_f64() - was[i].idle.to_f64()
+        use.push(.Num(if total > 0.0 { std.num.clamp((1.0 - idle / total) * 100.0, 0.0, 100.0) } else { 0.0 }))
+    }
+    if use.len() == 0 { return [] }
+    let all = use[0].clone()
+    let _ = use.try_remove(0)
+    if s.history.len() >= HISTORY { s.history.drop_front(s.history.len() + 1 - HISTORY) }
+    s.history.push(all.clone())
+    [("cpu", all), ("cores", bs.value.list(use)), ("cpu_history", bs.value.list(s.history.clone()))]
+}
+
+/// Qué archivo tiene cada temperatura. Se busca una vez: los sensores no aparecen solos.
+priv fn find_sensors() -> Vec<(str, str)> needs { std.sys.Fs } {
+    let out: Vec<(str, str)> = []
+    for d in std.sys.Fs.list("/sys/class/hwmon") ?? [] {
+        let dir = "/sys/class/hwmon/${d.name}"
+        let chip = line("$dir/name")
+        let name = if chip == "coretemp" || chip == "k10temp" { "cpu" } else if chip == "nvme" { "nvme" } else if chip == "acpitz" { "board" } else if chip.starts_with("iwlwifi") { "wifi" } else { continue }
+        out.push((name, "$dir/temp1_input"))
+    }
+    out
+}
+
+priv fn System.temperatures(mut s: System) -> Vec<(str, lua.Value)> needs { std.sys.Fs } {
+    if s.sensors.len() == 0 { s.sensors = find_sensors() }
+    let out: Vec<(str, lua.Value)> = []
+    for e in s.sensors {
+        let n = std.num.parse_f64(line(e.1)) ?? 0.0
+        if n != 0.0 { out.push((e.0.clone(), .Num(n / 1000.0))) }
+    }
+    let sum = 0.0
+    let cores: u64 = 0
+    while true {
+        let khz = std.num.parse_f64(line("/sys/devices/system/cpu/cpu$cores/cpufreq/scaling_cur_freq")) ?? 0.0
+        if khz == 0.0 { break }
+        sum += khz
+        cores += 1
+    }
+    if cores > 0 { out.push(("mhz", .Num(sum / cores.to_f64() / 1000.0))) }
+    [("sensors", bs.value.obj(out))]
+}
+
+priv fn is_pid(name: str) -> bool { name.len() > 0 && name.byte(0) >= '0' && name.byte(0) <= '9' }
+
+/// `/proc/PID/stat`. El nombre va entre paréntesis y puede traer cualquier cosa, paréntesis incluidos.
+priv fn parse_stat(text: str, page: u64) -> Option<Proc> {
+    let open = text.find("(") catch { std.NotFound {} => return .None }
+    let close = text.rfind(")") catch { std.NotFound {} => return .None }
+    if close <= open { return .None }
+    // Los campos que siguen al estado. Alguno puede ser negativo, pero no los que se usan.
+    let n = numbers(text, close + 1)
+    if n.len() < 21 { return .None }
+    let pid = numbers(text, 0)
+    .Some(Proc { pid: pid[0].to_u32(), name: text[open + 1..close].clone(), ticks: n[10] + n[11], memory: n[20] * page, cpu: 0.0 })
+}
+
+priv fn System.processes(mut s: System) -> Vec<(str, lua.Value)> needs { std.sys.Fs } {
+    let all = busy(load("/proc/stat"))
+    let total = if all.len() > 0 { all[0].total } else { 0 }
+    let span = total.to_f64() - s.ticks_total.to_f64()
+    let first = s.ticks.len() == 0
+    let found: Vec<Proc> = []
+    let ticks: Map<u32, u64> = Map.new()
+    for d in std.sys.Fs.list("/proc") ?? [] {
+        if !is_pid(d.name) { continue }
+        let .Some(p) = parse_stat(std.text.from_utf8_lossy(load("/proc/${d.name}/stat")), s.page) else { continue }
+        let was = s.ticks.lookup(p.pid) ?? 0
+        if !first && span > 0.0 && p.ticks > was { p.cpu = (p.ticks - was).to_f64() / span * 100.0 }
+        ticks.insert(p.pid, p.ticks)
+        found.push(p)
+    }
+    s.ticks = ticks
+    s.ticks_total = total
+    if first { return [] }
+    // Los que más memoria usan y, de los demás, los que más CPU.
+    found.sort_by { a, b => if a.memory > b.memory { .Less } else if a.memory < b.memory { .Greater } else { .Equal } }
+    let out: Vec<Proc> = []
+    let rest: Vec<Proc> = []
+    for p in move found { if out.len() < TOP { out.push(move p) } else { rest.push(move p) } }
+    rest.sort_by(by_cpu)
+    for p in move rest { if out.len() < TOP * 2 && p.cpu > 0.0 { out.push(move p) } }
+    out.sort_by(by_cpu)
+    let items: Vec<lua.Value> = []
+    for p in out {
+        items.push(bs.value.obj([("pid", .Num(p.pid.to_f64())), ("name", bs.value.s(p.name)), ("cpu", .Num(p.cpu)), ("memory", .Num(p.memory.to_f64()))]))
+    }
+    [("processes", bs.value.list(items))]
+}
+priv fn by_cpu(a: Proc, b: Proc) -> std.Ordering { if a.cpu > b.cpu { .Less } else if a.cpu < b.cpu { .Greater } else { .Equal } }
+
+/// Suma la memoria (PSS) de cada programa y la entrega a `handler`. El núcleo tarda milisegundos por
+/// proceso en calcularla, así que se hace de a tajos entre vueltas del bucle.
+pub fn System.top_memory(mut s: System, mut l: bs.poll.Loop, handler: u32) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs } {
+    if s.scan_fd >= 0 { return s.scan.handlers.push(handler) }
+    let pids: Vec<str> = []
+    for d in std.sys.Fs.list("/proc") ?? [] { if is_pid(d.name) { pids.push(d.name.clone()) } }
+    s.scan = Scan { pids, at: 0, sums: Map.new(), handlers: [handler] }
+    // Un reloj ya vencido: despierta en cada vuelta hasta que se cierra.
+    s.scan_fd = bs.native.Sys.clock_fd()
+    bs.native.Sys.clock_set(s.scan_fd, 1)
+    l.watch(s.scan_fd, .System, 1)
+}
+
+priv fn System.scan_step(mut s: System, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Clock, std.sys.Fs, std.sys.Poll } {
+    let start = std.sys.Clock.now()
+    while s.scan.at < s.scan.pids.len() && std.sys.Clock.now() - start < SLICE {
+        let pid = s.scan.pids[s.scan.at]
+        s.scan.at += 1
+        let pss = kib(std.text.from_utf8_lossy(load("/proc/$pid/smaps_rollup")), "Pss")
+        if pss == 0 { continue }
+        let name = line("/proc/$pid/comm")
+        let sum = (s.scan.sums.lookup(name) ?? 0) + pss
+        s.scan.sums.insert(name, sum)
+    }
+    if s.scan.at < s.scan.pids.len() { return }
+    let all: Vec<(str, u64)> = []
+    for e in s.scan.sums.entries() { all.push((e.0.clone(), e.1)) }
+    all.sort_by { a, b => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { .Equal } }
+    let items: Vec<lua.Value> = []
+    for i in 0..std.num.min(all.len(), 10) { items.push(bs.value.obj([("name", bs.value.s(all[i].0)), ("memory", .Num(all[i].1.to_f64() * 1024.0))])) }
+    for h in s.scan.handlers { news.call(h, [bs.value.list(items.clone())]) }
+    l.forget(s.scan_fd)
+    bs.native.Sys.close(s.scan_fd)
+    s.scan_fd = -1
+    s.scan = Scan { pids: [], at: 0, sums: Map.new(), handlers: [] }
+}
+
+test "el nombre de un proceso puede traer paréntesis y espacios" {
+    let text = "812 (a) b (c) S 1 812 812 0 -1 4194560 100 0 0 0 70 30 0 0 20 0 5 0 900 1000000 250 18446744073709551615 0 0"
+    let .Some(p) = parse_stat(text, 4096) else { assert false }
+    assert p.name == "a) b (c" && p.pid == 812 && p.ticks == 100 && p.memory == 1024000
+}

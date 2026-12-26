@@ -14,9 +14,13 @@ pub enum Owner {
     HyprAsk
     SystemBus
     SessionBus
+    System
+    Brightness
+    Audio
+    Apps
 }
 
-priv const OWNERS: [Owner; 10] = [.Wayland, .Ipc, .IpcClient, .Files, .Clock, .Proc, .Hypr, .HyprAsk, .SystemBus, .SessionBus]
+priv const OWNERS: [Owner; 14] = [.Wayland, .Ipc, .IpcClient, .Files, .Clock, .Proc, .Hypr, .HyprAsk, .SystemBus, .SessionBus, .System, .Brightness, .Audio, .Apps]
 
 priv fn code(o: Owner) -> u64 {
     for i in 0..OWNERS.len() { if OWNERS[i] == o { return i } }

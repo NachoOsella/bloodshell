@@ -152,6 +152,7 @@ pub extern service Sys {
     fn clock_fd() -> i32 = "bs_clock_fd";
     fn clock_set(fd: i32, at: i64) = "bs_clock_set";
     fn disk(path: [u8], mut out: [i64]) -> i32 = "bs_disk";
+    fn page_size() -> i32 = "bs_page_size";
     fn uid() -> i32 = "bs_uid";
     fn setup() = "bs_process_setup";
 }
