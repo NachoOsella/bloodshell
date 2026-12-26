@@ -1,13 +1,13 @@
-"""Los gráficos del README y de docs/benchmarks: SVG sueltos, con las letras adentro.
+"""The charts for the README and docs/benchmarks: standalone SVGs, with the letters inside.
 
-El estilo es el de la página de Blood: fondo casi negro, un solo rojo impreso y lo ahorrado en rayas.
-GitHub no deja cargar nada desde un SVG, así que cada uno lleva las letras que usa (OpenMono y Anton, OFL).
+The style is the one from the Blood page: almost black background, one printed red, and the savings in stripes.
+GitHub does not let an SVG load anything, so each one carries the letters it uses (OpenMono and Anton, OFL).
 """
 import base64, functools, html, io, os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GROUND, RED, WHITE, SOFT, DIM = "#0a0a0a", "#dc1f3a", "#f0f0f0", "#909090", "#6e6e6e"
-CELL = 0.5986  # ancho de una letra de OpenMono, en em
+CELL = 0.5986  # advance width of an OpenMono letter, in em
 FACES = {"text": "openmono-kinky-400", "bold": "openmono-brand-700", "mark": "anton"}
 
 
@@ -50,14 +50,14 @@ class Sheet:
         return width(s, size, face)
 
     def tag(self, x, y, s, size=14):
-        """Una palabra sobre un sello rojo de borde gastado. Devuelve lo que ocupa."""
+        """One word on a red stamp with a worn edge. Returns the space it takes."""
         w = width(s, size, "bold") + 12
         self.add(f'<rect x="{x:.1f}" y="{y - size * 1.02:.1f}" width="{w:.1f}" height="{size * 1.42:.1f}" fill="{RED}" filter="url(#worn)"/>')
         self.text(x + 6, y, s, size, GROUND, "bold")
         return w
 
     def line(self, x, y, parts, size=14):
-        """Texto corrido. Una parte es un texto, o (texto, color), o [texto] para el sello."""
+        """Running text. A part is a text, or (text, color), or [text] for the stamp."""
         for p in parts:
             if isinstance(p, list):
                 x += self.tag(x, y, p[0], size)
@@ -74,7 +74,7 @@ class Sheet:
         self.add(f'<rect x="{x:.1f}" y="{y + 9}" width="{w:.1f}" height="2.6" fill="{RED}" filter="url(#worn)"/>')
 
     def bar(self, x, y, w, share, h=14):
-        """Lleno, la parte que se usa; en rayas, lo que se ahorra."""
+        """Solid, the part in use; striped, what is saved."""
         full = max(3, w * min(share, 1))
         self.add(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="url(#void)"/>')
         self.add(f'<g filter="url(#worn)"><rect x="{x}" y="{y}" width="{full:.1f}" height="{h}" fill="{RED}"/><rect x="{x}" y="{y}" width="{full:.1f}" height="{h}" fill="url(#ink)"/></g>')
@@ -92,15 +92,15 @@ class Sheet:
 
 
 def header():
-    s = Sheet(920, 250, "bloodshell: shells de escritorio para Wayland")
-    # La marca: una pantalla con su barra.
+    s = Sheet(920, 250, "bloodshell: desktop shells for Wayland")
+    # The mark: a screen with its bar.
     s.add(f'<g filter="url(#worn)"><path d="M32 44h54v60h-54z" fill="none" stroke="{RED}" stroke-width="7"/><rect x="29" y="41" width="60" height="21" fill="{RED}"/></g>')
     s.add('<g filter="url(#worn)">')
     s.text(104, 107, "BLOODSHELL", 76, RED, "mark")
     s.add("</g>")
-    s.line(32, 154, ["barras, menús, avisos y overlays para ", ["WAYLAND"], "."], 15)
-    s.line(32, 181, ["motor en ", ["BLOOD"], ", configuración en ", ["LUA"], ". se guarda y ", ["SE RECARGA SOLA"], "."], 15)
-    s.line(32, 219, [("un proceso, un bucle, sin GPU. ", RED), ("quieto, casi no gasta.", SOFT)], 15)
+    s.line(32, 154, ["bars, menus, notifications and overlays for ", ["WAYLAND"], "."], 15)
+    s.line(32, 181, ["engine in ", ["BLOOD"], ", configuration in ", ["LUA"], ". save and it ", ["RELOADS ITSELF"], "."], 15)
+    s.line(32, 219, [("one process, one loop, no GPU. ", RED), ("idle, it costs almost nothing.", SOFT)], 15)
     return s.svg()
 
 

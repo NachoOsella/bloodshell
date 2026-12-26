@@ -2,7 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 
-// Barra mínima de 25 elementos. BENCH_HZ dice cuántas veces por segundo cambia el contador.
+// Minimal bar of 25 elements. BENCH_HZ says how many times per second the counter changes.
 ShellRoot {
     id: root
     property int n: 0

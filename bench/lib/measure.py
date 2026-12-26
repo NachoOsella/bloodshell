@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mide un programa dentro de una sesión de prueba. Lo llama bench/run; escribe una línea JSON por medición."""
+"""Measures a program inside a test session. bench/run calls it; it writes one JSON line per measurement."""
 import argparse, json, os, signal, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -7,7 +7,7 @@ PIXELWAIT = os.path.join(ROOT, "build/bench/pixelwait")
 
 
 def tree(pid):
-    """El proceso y todos sus descendientes."""
+    """The process and all its descendants."""
     kids = {}
     for p in filter(str.isdigit, os.listdir("/proc")):
         try:
@@ -15,16 +15,16 @@ def tree(pid):
             kids.setdefault(int(stat[stat.rindex(")") + 2:].split()[1]), []).append(int(p))
         except OSError:
             pass
-    out, todo = [], [pid]
-    while todo:
-        p = todo.pop()
+    out, queue = [], [pid]
+    while queue:
+        p = queue.pop()
         out.append(p)
-        todo += kids.get(p, [])
+        queue += kids.get(p, [])
     return out
 
 
 def cpu_ns(pids):
-    # Reloj de CPU del proceso entero: exacto al nanosegundo y cuenta hilos ya terminados.
+    # CPU clock of the whole process: exact to the nanosecond, and it counts threads that already ended.
     total = 0
     for p in pids:
         try:
@@ -35,7 +35,7 @@ def cpu_ns(pids):
 
 
 def reaped_ns(pids):
-    """CPU de los hijos que ya terminaron (cutime y cstime, en tics de 10 ms)."""
+    """CPU of the children that already ended (cutime and cstime, in ticks of 10 ms)."""
     total = 0
     for p in pids:
         try:
@@ -60,7 +60,7 @@ def memory(pids):
                     out["private_kb"] += int(v.split()[0])
         except OSError:
             pass
-        # Memoria de GPU: el kernel la informa por cliente, y un cliente puede tener varios descriptores.
+        # GPU memory: the kernel reports it per client, and a client can have several descriptors.
         try:
             for fd in os.listdir(f"/proc/{p}/fdinfo"):
                 info = dict(l.split(":", 1) for l in open(f"/proc/{p}/fdinfo/{fd}") if l.startswith("drm-") and ":" in l)
@@ -109,17 +109,17 @@ def shot():
 
 
 def startup(cmd, pixel, color, other=False):
-    w = subprocess.Popen([PIXELWAIT, *pixel, color, "10000", *(["distinto"] if other else [])], stdout=subprocess.PIPE, text=True)
+    w = subprocess.Popen([PIXELWAIT, *pixel, color, "10000", *(["different"] if other else [])], stdout=subprocess.PIPE, text=True)
     first = w.stdout.readline().strip()
-    if first != "listo":
-        sys.exit(f"el píxel de control no sirve: {first}")
+    if first != "ready":
+        sys.exit(f"the control pixel is not usable: {first}")
     t0 = time.monotonic_ns()
     proc = start(cmd, 0)
     seen = w.stdout.readline().strip()
     w.wait()
     stop(proc)
     if not seen.isdigit():
-        sys.exit("la barra nunca apareció")
+        sys.exit("the bar never appeared")
     return {"ms": (int(seen) - t0) / 1e6}
 
 
@@ -127,7 +127,7 @@ def steady(cmd, hz, seconds, settle):
     proc = start(cmd, hz)
     time.sleep(settle)
     if proc.poll() is not None:
-        sys.exit("el programa se cerró solo")
+        sys.exit("the program closed by itself")
     before = shot()
     pids, comp = tree(proc.pid), [int(os.environ["BENCH_COMP_PID"])]
     c0, s0, w0, t0 = cpu_ns(pids), cpu_ns(comp), wakeups(pids), time.monotonic_ns()
@@ -136,10 +136,10 @@ def steady(cmd, hz, seconds, settle):
     c1, s1, w1 = cpu_ns(pids), cpu_ns(comp), wakeups(pids)
     out = {"cpu_pct": 100 * (c1 - c0) / dt, "compositor_pct": 100 * (s1 - s0) / dt, "wakeups_s": (w1 - w0) * 1e9 / dt}
     out.update(memory(tree(proc.pid)))
-    # Con cambios activos la pantalla tiene que ser otra; en reposo, la misma.
+    # With changes running, the screen must be different; at rest, it must be the same.
     out["changed"] = shot() != before
     if out["changed"] != (hz > 0):
-        sys.exit(f"control de capturas: se esperaba cambio={hz > 0} y dio {out['changed']}")
+        sys.exit(f"screenshot control: expected changed={hz > 0} and got {out['changed']}")
     stop(proc)
     return out
 

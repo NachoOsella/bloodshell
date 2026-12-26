@@ -1,7 +1,7 @@
-// Espera a que un píxel de la pantalla tome un color, mirando lo que compone el compositor.
-// Uso: pixelwait X Y RRGGBB MS_MAXIMO [distinto]
-// Imprime "listo" cuando ya está mirando y después el instante (CLOCK_MONOTONIC, ns) en que lo vio.
-// Es igual para cualquier programa: no depende de lo que el programa diga de sí mismo.
+// Waits for a pixel on the screen to take a color, watching what the compositor composes.
+// Usage: pixelwait X Y RRGGBB MAX_MS [different]
+// Prints "ready" once it is already watching, then the instant (CLOCK_MONOTONIC, ns) when it saw it.
+// It is the same for any program: it does not depend on what the program says about itself.
 #define _GNU_SOURCE
 #include <poll.h>
 #include <stdint.h>
@@ -66,7 +66,7 @@ int main(int argc, char **argv) {
         zwlr_screencopy_frame_v1_add_listener(f, &fl, NULL);
         while (!want_copy && !done) if (wl_display_dispatch(dpy) < 0) return 2;
         if (want_copy) {
-            // La primera copia es inmediata; las demás esperan a que algo cambie en pantalla.
+            // The first copy is immediate; the others wait for something to change on screen.
             if (first) zwlr_screencopy_frame_v1_copy(f, buffer);
             else zwlr_screencopy_frame_v1_copy_with_damage(f, buffer);
         }
@@ -75,13 +75,13 @@ int main(int argc, char **argv) {
             wl_display_flush(dpy);
             int64_t left = (limit - now()) / 1000000;
             struct pollfd p = {wl_display_get_fd(dpy), POLLIN, 0};
-            if (left <= 0 || poll(&p, 1, (int)left) <= 0) { puts("nunca"); return 1; }
+            if (left <= 0 || poll(&p, 1, (int)left) <= 0) { puts("never"); return 1; }
             wl_display_read_events(dpy);
             wl_display_dispatch_pending(dpy);
         }
         zwlr_screencopy_frame_v1_destroy(f);
         int hit = !failed && (((pixels[0] & 0xffffff) == want) != other);
         if (hit && !first) { printf("%lld\n", (long long)now()); return 0; }
-        if (first) { puts(hit ? "ya estaba" : "listo"); fflush(stdout); if (hit) return 1; }
+        if (first) { puts(hit ? "already there" : "ready"); fflush(stdout); if (hit) return 1; }
     }
 }

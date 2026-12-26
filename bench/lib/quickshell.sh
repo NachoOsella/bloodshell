@@ -1,3 +1,3 @@
 #!/usr/bin/env bash
-# Ejecuta Quickshell. En Arch usa el del paquete; en otra distro, QS_BIN y las variables de Mesa.
+# Runs Quickshell. On Arch it uses the packaged one; on another distro, set QS_BIN and the Mesa variables.
 exec "${QS_BIN:-qs}" "$@"

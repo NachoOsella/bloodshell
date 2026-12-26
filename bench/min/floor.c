@@ -1,5 +1,5 @@
-// Piso de referencia: la barra mínima en C, sin Lua, sin árbol y sin diseño. Usa la misma capa de
-// Wayland y texto que el motor, así la diferencia con bloodshell es lo que cuesta el motor en sí.
+// C floor: the minimal bar in C, without Lua, tree or design. It uses the same Wayland and text layer as the
+// engine, so the difference from bloodshell is what the engine itself costs.
 #include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
