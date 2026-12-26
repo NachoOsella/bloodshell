@@ -517,8 +517,8 @@ priv fn Tree.measure_text(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, at: u
     }
     t.nodes[at].shown = shown
     // Píxeles lógicos enteros: el diseño no cambia con la escala del monitor.
-    let high = line_h.to_f32() * t.nodes[at].leading * rows
-    (((w.to_f32() / 64.0 / ctx.scale) - 0.01).ceil(), (high / 64.0 / ctx.scale - 0.01).ceil())
+    let high = bs.text.pitch(line_h, t.nodes[at].leading, ctx.scale) * rows
+    (((w.to_f32() / 64.0 / ctx.scale) - 0.01).ceil(), (high - 0.01).ceil())
 }
 
 /// De 1/64 de píxel a lógico, redondeado hacia arriba al píxel real para que medir y dibujar coincidan.

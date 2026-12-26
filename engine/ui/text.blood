@@ -30,6 +30,9 @@ pub struct Placed {
     pub cluster: u32
 }
 
+/// Lo que baja cada renglón, en píxeles lógicos: el alto de la letra subido a entero, por `leading`.
+pub fn pitch(high: i32, leading: f32, scale: f32) -> f32 { (high.to_f32() / 64.0 / scale - 0.01).ceil() * leading }
+
 pub struct Line {
     priv text: str
     priv font: i32

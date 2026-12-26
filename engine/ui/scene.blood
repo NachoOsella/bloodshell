@@ -86,6 +86,10 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
     if n.now_bg >> 24 != 0 {
         push(mut out, Item { what: .Fill, rect, clip, color: fade(n.now_bg, opacity), radius })
     }
+    if n.border_w > 0.0 && n.now_border >> 24 != 0 {
+        let b = std.num.max((n.border_w * scale + 0.25).floor(), 1.0)
+        push(mut out, Item { what: .Frame, rect, clip, color: fade(n.now_border, opacity), radius, border: b })
+    }
     match n.kind {
         .Input => emit_input(n, mut fonts, scale, to_device(x + n.pad_l, y + n.pad_t, n.rw - n.pad_l - n.pad_r, n.rh - n.pad_t - n.pad_b, scale), clip, opacity, mut out),
         .Text => {
@@ -96,7 +100,7 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
                 if n.shown[r].len() == 0 { continue }
                 let id = fonts.line(style, n.shown[r])
                 let line = fonts.at(id)
-                let pitch = (line.ascent + line.descent).to_f32() * n.leading / 64.0
+                let pitch = bs.text.pitch(line.ascent + line.descent, n.leading, scale) * scale
                 let high = pitch.ceil().to_i32()
                 let top = inner.y + ((inner.h.to_f32() - pitch * rows) * 0.5 + pitch * r.to_f32() + 0.5).floor().to_i32()
                 let spare = inner.w * 64 - line.width
@@ -145,10 +149,6 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
     while c != bs.tree.NONE {
         emit(t, mut fonts, scale, c, Up { clip: inside, opacity, dx, dy }, mut out)
         c = t.nodes[c.to_u64()].next
-    }
-    if n.border_w > 0.0 && n.now_border >> 24 != 0 {
-        let b = std.num.max((n.border_w * scale + 0.25).floor(), 1.0)
-        push(mut out, Item { what: .Frame, rect, clip, color: fade(n.now_border, opacity), radius, border: b })
     }
 }
 
