@@ -20,6 +20,12 @@ Drawing goes to a canvas in shared memory, and from there only the rectangles th
 into it. Reading from shared memory to blend transparencies would force redrawing, in each buffer, what changed in the
 previous one. It costs one more buffer of memory per window.
 
+## Drawing with the graphics card is an option, not the default
+
+`bloodshell run --gpu` draws the same list with OpenGL ES, and nothing of it is loaded without the flag. Measured only
+with Mesa's software driver, idle memory goes from 12.7 to 117 MB and startup from 32 to 75 ms. Most of that is the
+driver, so it is still to be measured on a real card, which is where it could pay off with large animated surfaces.
+
 ## A box that moves repaints only its edge
 
 The changes come from comparing two draw lists. When a plain box or a frame changes only its place or its size, what both

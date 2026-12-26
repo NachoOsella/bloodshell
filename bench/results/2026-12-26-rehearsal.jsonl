@@ -1,0 +1,169 @@
+{"meta": {"date": "2026-12-26 14:28", "cpu": "Intel(R) Xeon(R) Processor @ 2.60GHz", "cores": 4, "gpu": [], "render": "software", "distro": "Ubuntu 24.04.5 LTS", "kernel": "6.18.44-fc-v5705", "compositor": "sway version 1.12", "quickshell": "Quickshell 0.3.2 (revision tag-v0.3.2, distributed by Nixpkgs)", "bloodshell": "838bdf2", "changes": false, "dots": "929caf7", "idle_s": 10, "busy_s": 5}}
+{"scenario": "startup", "name": "bloodshell", "run": 0, "ms": 32.199027, "scale": "1.25"}
+{"scenario": "startup", "name": "bloodshell-gpu", "run": 0, "ms": 78.884873, "scale": "1.25"}
+{"scenario": "startup", "name": "quickshell-gl", "run": 0, "ms": 325.709152, "scale": "1.25"}
+{"scenario": "startup", "name": "quickshell-vk", "run": 0, "ms": 297.536861, "scale": "1.25"}
+{"scenario": "startup", "name": "quickshell-sw", "run": 0, "ms": 233.634304, "scale": "1.25"}
+{"scenario": "startup", "name": "bloodshell-gpu", "run": 1, "ms": 74.45242, "scale": "1.25"}
+{"scenario": "startup", "name": "quickshell-gl", "run": 1, "ms": 306.009923, "scale": "1.25"}
+{"scenario": "startup", "name": "quickshell-vk", "run": 1, "ms": 292.598102, "scale": "1.25"}
+{"scenario": "startup", "name": "quickshell-sw", "run": 1, "ms": 233.53368, "scale": "1.25"}
+{"scenario": "startup", "name": "bloodshell", "run": 1, "ms": 32.26764, "scale": "1.25"}
+{"scenario": "startup", "name": "quickshell-gl", "run": 2, "ms": 316.732536, "scale": "1.25"}
+{"scenario": "startup", "name": "quickshell-vk", "run": 2, "ms": 284.860384, "scale": "1.25"}
+{"scenario": "startup", "name": "quickshell-sw", "run": 2, "ms": 229.44906, "scale": "1.25"}
+{"scenario": "startup", "name": "bloodshell", "run": 2, "ms": 32.19972, "scale": "1.25"}
+{"scenario": "startup", "name": "bloodshell-gpu", "run": 2, "ms": 73.326354, "scale": "1.25"}
+{"scenario": "startup", "name": "quickshell-vk", "run": 3, "ms": 282.179465, "scale": "1.25"}
+{"scenario": "startup", "name": "quickshell-sw", "run": 3, "ms": 223.547986, "scale": "1.25"}
+{"scenario": "startup", "name": "bloodshell", "run": 3, "ms": 32.191265, "scale": "1.25"}
+{"scenario": "startup", "name": "bloodshell-gpu", "run": 3, "ms": 74.118656, "scale": "1.25"}
+{"scenario": "startup", "name": "quickshell-gl", "run": 3, "ms": 317.236624, "scale": "1.25"}
+{"scenario": "startup", "name": "quickshell-sw", "run": 4, "ms": 227.048947, "scale": "1.25"}
+{"scenario": "startup", "name": "bloodshell", "run": 4, "ms": 32.291603, "scale": "1.25"}
+{"scenario": "startup", "name": "bloodshell-gpu", "run": 4, "ms": 75.14811, "scale": "1.25"}
+{"scenario": "startup", "name": "quickshell-gl", "run": 4, "ms": 303.16309, "scale": "1.25"}
+{"scenario": "startup", "name": "quickshell-vk", "run": 4, "ms": 286.768079, "scale": "1.25"}
+{"key": ["startup", "1.25"]}
+{"scenario": "cold", "name": "bloodshell", "run": 0, "ms": 71.465095, "scale": "1.25"}
+{"scenario": "cold", "name": "bloodshell-gpu", "run": 0, "ms": 251.671554, "scale": "1.25"}
+{"scenario": "cold", "name": "quickshell-gl", "run": 0, "ms": 906.005384, "scale": "1.25"}
+{"scenario": "cold", "name": "quickshell-vk", "run": 0, "ms": 932.335734, "scale": "1.25"}
+{"scenario": "cold", "name": "quickshell-sw", "run": 0, "ms": 515.572543, "scale": "1.25"}
+{"scenario": "cold", "name": "bloodshell-gpu", "run": 1, "ms": 248.768977, "scale": "1.25"}
+{"scenario": "cold", "name": "quickshell-gl", "run": 1, "ms": 843.066679, "scale": "1.25"}
+{"scenario": "cold", "name": "quickshell-vk", "run": 1, "ms": 784.86421, "scale": "1.25"}
+{"scenario": "cold", "name": "quickshell-sw", "run": 1, "ms": 501.658453, "scale": "1.25"}
+{"scenario": "cold", "name": "bloodshell", "run": 1, "ms": 82.79672, "scale": "1.25"}
+{"key": ["cold", "1.25"]}
+{"scenario": "pixels-idle", "commits_s": 0.0, "pixels_s": 0.0, "scale": "1.25", "name": "bloodshell"}
+{"scenario": "pixels-hz10", "commits_s": 62.0, "pixels_s": 164784.0, "scale": "1.25", "name": "bloodshell"}
+{"scenario": "pixels-music", "commits_s": 2.2, "pixels_s": 5717.6, "scale": "1.25", "name": "bloodshell"}
+{"key": ["pixels", "1.25", "bloodshell"]}
+{"scenario": "pixels-idle", "commits_s": 0.2, "pixels_s": 539.6, "scale": "1.25", "name": "bloodshell-gpu"}
+{"scenario": "pixels-hz10", "commits_s": 62.0, "pixels_s": 164784.0, "scale": "1.25", "name": "bloodshell-gpu"}
+{"scenario": "pixels-music", "commits_s": 1.8, "pixels_s": 4704.0, "scale": "1.25", "name": "bloodshell-gpu"}
+{"key": ["pixels", "1.25", "bloodshell-gpu"]}
+{"scenario": "pixels-idle", "commits_s": 0.8, "pixels_s": 58368.0, "scale": "1.25", "name": "quickshell-gl"}
+{"scenario": "pixels-hz10", "commits_s": 61.8, "pixels_s": 4508928.0, "scale": "1.25", "name": "quickshell-gl"}
+{"scenario": "pixels-music", "commits_s": 61.8, "pixels_s": 4508928.0, "scale": "1.25", "name": "quickshell-gl"}
+{"key": ["pixels", "1.25", "quickshell-gl"]}
+{"scenario": "pixels-idle", "commits_s": 5.0, "pixels_s": 364800.0, "scale": "1.25", "name": "quickshell-vk"}
+{"scenario": "pixels-hz10", "commits_s": 61.8, "pixels_s": 4508928.0, "scale": "1.25", "name": "quickshell-vk"}
+{"scenario": "pixels-music", "commits_s": 61.8, "pixels_s": 4508928.0, "scale": "1.25", "name": "quickshell-vk"}
+{"key": ["pixels", "1.25", "quickshell-vk"]}
+{"scenario": "pixels-idle", "commits_s": 0.2, "pixels_s": 14592.0, "scale": "1.25", "name": "quickshell-sw"}
+{"scenario": "pixels-hz10", "commits_s": 61.8, "pixels_s": 4508928.0, "scale": "1.25", "name": "quickshell-sw"}
+{"scenario": "pixels-music", "commits_s": 61.8, "pixels_s": 4508928.0, "scale": "1.25", "name": "quickshell-sw"}
+{"key": ["pixels", "1.25", "quickshell-sw"]}
+{"scenario": "idle", "cpu_pct": 0.02420041242235576, "cpu_ms": 2.420078, "compositor_pct": 0.0006158606457542377, "wakeups_s": 0.9999848113306992, "children": 0, "pss_kb": 13001, "private_kb": 11928, "threads": 2, "libraries": 32, "scale": "1.25", "name": "bloodshell", "run": 0}
+{"scenario": "hz10", "cpu_pct": 2.0445564843413577, "cpu_ms": 102.229881, "compositor_pct": 1.002086358423303, "wakeups_s": 132.79732817087614, "children": 0, "pss_kb": 11245, "private_kb": 8456, "changes_s": 10.0, "changed": true, "scale": "1.25", "name": "bloodshell", "run": 0}
+{"scenario": "hz60", "cpu_pct": 5.949677502433295, "cpu_ms": 297.490326, "compositor_pct": 0.998477068224471, "wakeups_s": 187.7959276828674, "children": 0, "pss_kb": 11409, "private_kb": 8624, "changes_s": 60.2, "changed": true, "scale": "1.25", "name": "bloodshell", "run": 0}
+{"scenario": "reaction", "times": [32.196583, 32.202449, 32.181501, 32.135155, 32.233274, 32.184763, 32.122052, 32.156712, 32.183951, 32.078059, 32.251978, 32.067366, 32.143306, 32.124141, 32.112705, 32.096981, 32.103318, 32.062459, 32.118478, 32.18123], "scale": "1.25", "name": "bloodshell", "run": 0}
+{"scenario": "music", "cpu_pct": 0.2170437881254397, "cpu_ms": 10.852435, "compositor_pct": 0.02281524367278349, "wakeups_s": 16.39962886327912, "children": 0, "pss_kb": 11487, "private_kb": 8692, "changed": true, "scale": "1.25", "name": "bloodshell", "run": 0}
+{"scenario": "hover", "cpu_pct": 0.911545045712612, "cpu_ms": 45.580067, "compositor_pct": 1.2211060081562544, "wakeups_s": 118.79266372146655, "children": 0, "pss_kb": 13881, "private_kb": 12724, "changed": false, "scale": "1.25", "name": "bloodshell", "run": 0}
+{"scenario": "volume", "cpu_pct": 1.138715608402901, "cpu_ms": 56.938713, "compositor_pct": 0.8218501691277088, "wakeups_s": 102.19473627615757, "children": 0, "pss_kb": 14053, "private_kb": 12816, "changed": true, "scale": "1.25", "name": "bloodshell", "run": 0}
+{"scenario": "calculator", "cpu_pct": 2.2515675010737115, "cpu_ms": 112.583469, "compositor_pct": 1.414583712916158, "wakeups_s": 142.99352982876232, "children": 0, "pss_kb": 16143, "private_kb": 14056, "changed": true, "scale": "1.25", "name": "bloodshell", "run": 0}
+{"scenario": "scroll", "cpu_pct": 2.2636685743919616, "cpu_ms": 113.188913, "compositor_pct": 1.7964435136888328, "wakeups_s": 55.79729635316467, "children": 0, "pss_kb": 18823, "private_kb": 15788, "changed": true, "scale": "1.25", "name": "bloodshell", "run": 0}
+{"scenario": "region", "cpu_pct": 4.433684175223506, "cpu_ms": 221.694329, "compositor_pct": 1.73962358340002, "wakeups_s": 179.9917830871152, "children": 0, "pss_kb": 49925, "private_kb": 40616, "changed": true, "scale": "1.25", "name": "bloodshell", "run": 0}
+{"scenario": "menus", "opens": [{"menu": "control", "how": "click", "ms": 17.181959}, {"menu": "control", "how": "shortcut", "ms": 16.906748}, {"menu": "notifications", "how": "click", "ms": 16.36185}, {"menu": "notifications", "how": "shortcut", "ms": 16.279794}, {"menu": "power", "how": "click", "ms": 17.153616}, {"menu": "power", "how": "shortcut", "ms": 17.139038}, {"menu": "calculator", "how": "shortcut", "ms": 17.177749}, {"menu": "clipboard", "how": "shortcut", "ms": 18.224298}, {"menu": "network", "how": "click", "ms": 17.68972}, {"menu": "network", "how": "shortcut", "ms": 17.530528}, {"menu": "sound", "how": "click", "ms": 16.964329}, {"menu": "sound", "how": "shortcut", "ms": 16.904256}, {"menu": "bluetooth", "how": "click", "ms": 16.650341}, {"menu": "bluetooth", "how": "shortcut", "ms": 16.588829}, {"menu": "energy", "how": "click", "ms": 17.404671}, {"menu": "energy", "how": "shortcut", "ms": 17.344225}, {"menu": "system", "how": "shortcut", "ms": 16.801083}, {"menu": "media", "how": "click", "ms": 16.478193}, {"menu": "media", "how": "shortcut", "ms": 16.408282}, {"menu": "calendar", "how": "click", "ms": 16.638663}, {"menu": "calendar", "how": "shortcut", "ms": 16.509299}], "pss_kb": 40587, "private_kb": 39344, "scale": "1.25", "name": "bloodshell", "run": 0}
+{"scenario": "notifications", "cpu_pct": 2.502122237020639, "cpu_ms": 250.215493, "compositor_pct": 1.227036787414632, "wakeups_s": 88.79883974548, "children": 0, "pss_kb": 40591, "private_kb": 39348, "changed": true, "scale": "1.25", "name": "bloodshell", "run": 0}
+{"key": ["life", "1.25", "bloodshell", 0]}
+{"scenario": "idle", "cpu_pct": 0.025442047552590566, "cpu_ms": 2.544241, "compositor_pct": 0.0002639162402492414, "wakeups_s": 0.9999857542029457, "children": 0, "pss_kb": 119342, "private_kb": 118196, "threads": 11, "libraries": 67, "scale": "1.25", "name": "bloodshell-gpu", "run": 0}
+{"scenario": "hz10", "cpu_pct": 5.2652478472382995, "cpu_ms": 263.266917, "compositor_pct": 0.9770656673677881, "wakeups_s": 939.58385156026, "children": 0, "pss_kb": 119406, "private_kb": 118260, "changes_s": 10.0, "changed": true, "scale": "1.25", "name": "bloodshell-gpu", "run": 0}
+{"scenario": "hz60", "cpu_pct": 8.973937028451745, "cpu_ms": 448.705839, "compositor_pct": 0.9235534008559595, "wakeups_s": 1012.9797096112246, "children": 0, "pss_kb": 119448, "private_kb": 118308, "changes_s": 60.0, "changed": true, "scale": "1.25", "name": "bloodshell-gpu", "run": 0}
+{"scenario": "reaction", "times": [32.177036, 32.101787, 32.153387, 32.105068, 32.14118, 32.168085, 32.116799, 32.241209, 32.186396, 32.088056, 32.106932, 32.087139, 32.053053, 32.113431, 32.154739, 32.223751, 32.100562, 32.163767, 32.128423, 32.068652], "scale": "1.25", "name": "bloodshell-gpu", "run": 0}
+{"scenario": "music", "cpu_pct": 0.31140728317384797, "cpu_ms": 15.570852, "compositor_pct": 0.022317440763336468, "wakeups_s": 33.99893476577528, "children": 0, "pss_kb": 118729, "private_kb": 116800, "changed": true, "scale": "1.25", "name": "bloodshell-gpu", "run": 0}
+{"scenario": "hover", "cpu_pct": 2.4119352307247426, "cpu_ms": 120.602955, "compositor_pct": 1.1834935595579605, "wakeups_s": 460.7763360018672, "children": 0, "pss_kb": 118647, "private_kb": 116652, "changed": false, "scale": "1.25", "name": "bloodshell-gpu", "run": 0}
+{"scenario": "volume", "cpu_pct": 2.5155565178151464, "cpu_ms": 125.783863, "compositor_pct": 0.7806201316387976, "wakeups_s": 527.1746965634794, "children": 0, "pss_kb": 118727, "private_kb": 116652, "changed": true, "scale": "1.25", "name": "bloodshell-gpu", "run": 0}
+{"scenario": "calculator", "cpu_pct": 8.786769895305195, "cpu_ms": 439.357477, "compositor_pct": 1.3902738112736006, "wakeups_s": 964.3583335480973, "children": 0, "pss_kb": 121063, "private_kb": 118132, "changed": true, "scale": "1.25", "name": "bloodshell-gpu", "run": 0}
+{"scenario": "scroll", "cpu_pct": 12.711365966249636, "cpu_ms": 635.606092, "compositor_pct": 1.8200038745616016, "wakeups_s": 367.7781302941489, "children": 0, "pss_kb": 126059, "private_kb": 122180, "changed": true, "scale": "1.25", "name": "bloodshell-gpu", "run": 0}
+{"scenario": "region", "cpu_pct": 29.87698215240301, "cpu_ms": 1493.924037, "compositor_pct": 2.0918482558200755, "wakeups_s": 1099.1448684322022, "children": 0, "pss_kb": 168009, "private_kb": 157836, "changed": true, "scale": "1.25", "name": "bloodshell-gpu", "run": 0}
+{"scenario": "menus", "opens": [{"menu": "control", "how": "click", "ms": 17.02966}, {"menu": "control", "how": "shortcut", "ms": 16.961739}, {"menu": "notifications", "how": "click", "ms": 16.286921}, {"menu": "notifications", "how": "shortcut", "ms": 16.326879}, {"menu": "power", "how": "click", "ms": 17.087927}, {"menu": "power", "how": "shortcut", "ms": 17.224833}, {"menu": "calculator", "how": "shortcut", "ms": 17.308688}, {"menu": "clipboard", "how": "shortcut", "ms": 18.423835}, {"menu": "network", "how": "click", "ms": 17.667594}, {"menu": "network", "how": "shortcut", "ms": 17.561326}, {"menu": "sound", "how": "click", "ms": 17.00538}, {"menu": "sound", "how": "shortcut", "ms": 16.939043}, {"menu": "bluetooth", "how": "click", "ms": 16.631322}, {"menu": "bluetooth", "how": "shortcut", "ms": 16.732837}, {"menu": "energy", "how": "click", "ms": 17.405289}, {"menu": "energy", "how": "shortcut", "ms": 17.361242}, {"menu": "system", "how": "shortcut", "ms": 119.891813}, {"menu": "media", "how": "click", "ms": 16.438934}, {"menu": "media", "how": "shortcut", "ms": 16.55301}, {"menu": "calendar", "how": "click", "ms": 16.467709}, {"menu": "calendar", "how": "shortcut", "ms": 16.467787}], "pss_kb": 158746, "private_kb": 156640, "scale": "1.25", "name": "bloodshell-gpu", "run": 0}
+{"scenario": "notifications", "cpu_pct": 11.330217623041312, "cpu_ms": 1133.038093, "compositor_pct": 1.333935913448105, "wakeups_s": 644.2907135802288, "children": 0, "pss_kb": 158750, "private_kb": 156644, "changed": true, "scale": "1.25", "name": "bloodshell-gpu", "run": 0}
+{"key": ["life", "1.25", "bloodshell-gpu", 0]}
+{"scenario": "idle", "cpu_pct": 0.6831216262632389, "cpu_ms": 68.312823, "compositor_pct": 0.06890844386207319, "wakeups_s": 60.49941515215372, "children": 1, "pss_kb": 203289, "private_kb": 194448, "threads": 21, "libraries": 155, "scale": "1.25", "name": "quickshell-gl", "run": 0}
+{"scenario": "hz10", "cpu_pct": 13.861220546695879, "cpu_ms": 693.077449, "compositor_pct": 1.6639301141743028, "wakeups_s": 1212.7712641125597, "children": 1, "pss_kb": 205337, "private_kb": 196496, "changes_s": 10.0, "changed": true, "scale": "1.25", "name": "quickshell-gl", "run": 0}
+{"scenario": "hz60", "cpu_pct": 17.375070661889303, "cpu_ms": 868.77518, "compositor_pct": 1.640260909290871, "wakeups_s": 1369.565874253198, "children": 1, "pss_kb": 206027, "private_kb": 197204, "changes_s": 60.0, "changed": true, "scale": "1.25", "name": "quickshell-gl", "run": 0}
+{"scenario": "reaction", "times": [32.357482, 48.513253, 32.347832, 48.543651, 65.168035, 47.847326, 32.354257, 48.394963, 32.285654, 48.572963, 32.275613, 48.401975, 32.256158, 48.422051, 32.248852, 48.358651, 32.224072, 48.433582, 32.276945, 48.447657], "scale": "1.25", "name": "quickshell-gl", "run": 0}
+{"scenario": "music", "cpu_pct": 10.371232633068622, "cpu_ms": 518.571235, "compositor_pct": 1.4019403371865076, "wakeups_s": 1365.7747069450472, "children": 1, "pss_kb": 204942, "private_kb": 196088, "changed": true, "scale": "1.25", "name": "quickshell-gl", "run": 0}
+{"scenario": "hover", "cpu_pct": 9.234861582988758, "cpu_ms": 461.766176, "compositor_pct": 1.7571518255085363, "wakeups_s": 1057.7470904327895, "children": 1, "pss_kb": 203201, "private_kb": 197056, "changed": false, "scale": "1.25", "name": "quickshell-gl", "run": 0}
+{"scenario": "volume", "cpu_pct": 10.936623216299308, "cpu_ms": 546.859452, "compositor_pct": 1.5820798885656373, "wakeups_s": 1501.9222956469591, "children": 1, "pss_kb": 237054, "private_kb": 230792, "changed": true, "scale": "1.25", "name": "quickshell-gl", "run": 0}
+{"scenario": "calculator", "cpu_pct": 34.87685656800757, "cpu_ms": 1743.919185, "compositor_pct": 3.153516298873931, "wakeups_s": 1364.540251694723, "children": 1, "pss_kb": 248775, "private_kb": 241240, "changed": true, "scale": "1.25", "name": "quickshell-gl", "run": 0}
+{"scenario": "scroll", "cpu_pct": 40.09523189313369, "cpu_ms": 2004.857144, "compositor_pct": 7.953044208369376, "wakeups_s": 1340.136127504, "children": 1, "pss_kb": 248383, "private_kb": 239472, "changed": true, "scale": "1.25", "name": "quickshell-gl", "run": 0}
+{"scenario": "region", "cpu_pct": 225.2866765471235, "cpu_ms": 11264.908991, "compositor_pct": 13.22737530228064, "wakeups_s": 1448.5260373914152, "children": 1, "pss_kb": 287226, "private_kb": 269176, "changed": true, "scale": "1.25", "name": "quickshell-gl", "run": 0}
+{"scenario": "menus", "opens": [{"menu": "control", "how": "click", "ms": 78.826307}, {"menu": "control", "how": "shortcut", "ms": 103.666277}, {"menu": "notifications", "how": "click", "ms": 48.923172}, {"menu": "notifications", "how": "shortcut", "ms": 97.23889}, {"menu": "power", "how": "click", "ms": 64.9988}, {"menu": "power", "how": "shortcut", "ms": 131.949857}, {"menu": "calculator", "how": "shortcut", "ms": 97.6215}, {"menu": "clipboard", "how": "shortcut", "ms": 98.612507}, {"menu": "network", "how": "click", "ms": 65.589736}, {"menu": "network", "how": "shortcut", "ms": 97.761501}, {"menu": "sound", "how": "click", "ms": 65.660306}, {"menu": "sound", "how": "shortcut", "ms": 97.663154}, {"menu": "bluetooth", "how": "click", "ms": 48.949222}, {"menu": "bluetooth", "how": "shortcut", "ms": 97.436945}, {"menu": "energy", "how": "click", "ms": 65.887114}, {"menu": "energy", "how": "shortcut", "ms": 98.010885}, {"menu": "system", "how": "shortcut", "ms": 101.240292}, {"menu": "media", "how": "click", "ms": 65.1513}, {"menu": "media", "how": "shortcut", "ms": 97.483025}, {"menu": "calendar", "how": "click", "ms": 65.397663}, {"menu": "calendar", "how": "shortcut", "ms": 88.150022}], "pss_kb": 268984, "private_kb": 259920, "scale": "1.25", "name": "quickshell-gl", "run": 0}
+{"scenario": "notifications", "cpu_pct": 18.870069238955686, "cpu_ms": 1887.034404, "compositor_pct": 2.740487510828477, "wakeups_s": 873.7872752106686, "children": 1, "pss_kb": 228332, "private_kb": 219268, "changed": true, "scale": "1.25", "name": "quickshell-gl", "run": 0}
+{"key": ["life", "1.25", "quickshell-gl", 0]}
+{"scenario": "idle", "cpu_pct": 0.6748711665325164, "cpu_ms": 67.487778, "compositor_pct": 0.07431587173418336, "wakeups_s": 95.999059247619, "children": 1, "pss_kb": 181681, "private_kb": 175312, "threads": 22, "libraries": 150, "scale": "1.25", "name": "quickshell-vk", "run": 0}
+{"scenario": "hz10", "cpu_pct": 15.130024426082057, "cpu_ms": 756.51782, "compositor_pct": 1.610273408347038, "wakeups_s": 2236.150935717859, "children": 1, "pss_kb": 181403, "private_kb": 175256, "changes_s": 10.0, "changed": true, "scale": "1.25", "name": "quickshell-vk", "run": 0}
+{"scenario": "hz60", "cpu_pct": 18.885114257634573, "cpu_ms": 944.276468, "compositor_pct": 1.6054705111159775, "wakeups_s": 2394.9473580990903, "children": 1, "pss_kb": 181871, "private_kb": 175724, "changes_s": 60.0, "changed": true, "scale": "1.25", "name": "quickshell-vk", "run": 0}
+{"scenario": "reaction", "times": [32.295958, 48.360698, 32.299364, 48.350039, 64.646779, 48.583617, 32.21356, 48.4451, 32.299722, 48.466308, 32.264359, 48.339206, 32.276811, 48.381884, 32.182807, 48.483931, 32.287212, 48.464662, 32.178788, 48.49427], "scale": "1.25", "name": "quickshell-vk", "run": 0}
+{"scenario": "music", "cpu_pct": 14.512246512712334, "cpu_ms": 725.634295, "compositor_pct": 1.6562897725145576, "wakeups_s": 2199.3334107823216, "children": 1, "pss_kb": 185540, "private_kb": 176476, "changed": true, "scale": "1.25", "name": "quickshell-vk", "run": 0}
+{"scenario": "hover", "cpu_pct": 10.708687227179684, "cpu_ms": 535.470981, "compositor_pct": 1.8157606157736617, "wakeups_s": 1631.0884459465694, "children": 1, "pss_kb": 185488, "private_kb": 176404, "changed": true, "scale": "1.25", "name": "quickshell-vk", "run": 0}
+{"scenario": "volume", "cpu_pct": 11.934280144795546, "cpu_ms": 596.747631, "compositor_pct": 1.655033221857008, "wakeups_s": 2248.873280038642, "children": 1, "pss_kb": 199320, "private_kb": 190112, "changed": true, "scale": "1.25", "name": "quickshell-vk", "run": 0}
+{"scenario": "calculator", "cpu_pct": 38.32456247894865, "cpu_ms": 1916.297734, "compositor_pct": 3.1895516344335966, "wakeups_s": 2352.114555675382, "children": 1, "pss_kb": 212663, "private_kb": 204544, "changed": true, "scale": "1.25", "name": "quickshell-vk", "run": 0}
+{"scenario": "scroll", "cpu_pct": 42.41977751846279, "cpu_ms": 2121.085456, "compositor_pct": 8.052387231326467, "wakeups_s": 2331.0938527089793, "children": 1, "pss_kb": 213852, "private_kb": 204788, "changed": true, "scale": "1.25", "name": "quickshell-vk", "run": 0}
+{"scenario": "region", "cpu_pct": 252.7909688892391, "cpu_ms": 12640.359906, "compositor_pct": 13.631372603152602, "wakeups_s": 2079.066523513377, "children": 1, "pss_kb": 260962, "private_kb": 241156, "changed": true, "scale": "1.25", "name": "quickshell-vk", "run": 0}
+{"scenario": "menus", "opens": [{"menu": "control", "how": "click", "ms": 66.53666}, {"menu": "control", "how": "shortcut", "ms": 82.4308}, {"menu": "notifications", "how": "click", "ms": 32.912143}, {"menu": "notifications", "how": "shortcut", "ms": 64.802084}, {"menu": "power", "how": "click", "ms": 32.732712}, {"menu": "power", "how": "shortcut", "ms": 81.387392}, {"menu": "calculator", "how": "shortcut", "ms": 81.703299}, {"menu": "clipboard", "how": "shortcut", "ms": 82.650868}, {"menu": "network", "how": "click", "ms": 49.051385}, {"menu": "network", "how": "shortcut", "ms": 81.55768}, {"menu": "sound", "how": "click", "ms": 33.32126}, {"menu": "sound", "how": "shortcut", "ms": 81.546676}, {"menu": "bluetooth", "how": "click", "ms": 32.888588}, {"menu": "bluetooth", "how": "shortcut", "ms": 81.039424}, {"menu": "energy", "how": "click", "ms": 50.224191}, {"menu": "energy", "how": "shortcut", "ms": 82.093377}, {"menu": "system", "how": "shortcut", "ms": 82.260008}, {"menu": "media", "how": "click", "ms": 32.996249}, {"menu": "media", "how": "shortcut", "ms": 81.28891}, {"menu": "calendar", "how": "click", "ms": 33.038711}, {"menu": "calendar", "how": "shortcut", "ms": 81.547929}], "pss_kb": 206090, "private_kb": 199788, "scale": "1.25", "name": "quickshell-vk", "run": 0}
+{"scenario": "notifications", "cpu_pct": 19.066176472467617, "cpu_ms": 1906.647678, "compositor_pct": 2.688785259481135, "wakeups_s": 1395.4780201048009, "children": 1, "pss_kb": 214252, "private_kb": 205096, "changed": true, "scale": "1.25", "name": "quickshell-vk", "run": 0}
+{"key": ["life", "1.25", "quickshell-vk", 0]}
+{"scenario": "idle", "cpu_pct": 0.160040618262932, "cpu_ms": 16.004368, "compositor_pct": 0.0028780749395483315, "wakeups_s": 11.199785736899067, "children": 1, "pss_kb": 101484, "private_kb": 94484, "threads": 11, "libraries": 134, "scale": "1.25", "name": "quickshell-sw", "run": 0}
+{"scenario": "hz10", "cpu_pct": 5.39472329345426, "cpu_ms": 269.741541, "compositor_pct": 1.709267311225806, "wakeups_s": 714.1857649921693, "children": 1, "pss_kb": 101600, "private_kb": 94600, "changes_s": 10.2, "changed": true, "scale": "1.25", "name": "quickshell-sw", "run": 0}
+{"scenario": "hz60", "cpu_pct": 8.204039685924492, "cpu_ms": 410.209628, "compositor_pct": 1.7225455820856235, "wakeups_s": 840.7843328247421, "children": 1, "pss_kb": 102092, "private_kb": 95092, "changes_s": 60.0, "changed": true, "scale": "1.25", "name": "quickshell-sw", "run": 0}
+{"scenario": "reaction", "times": [32.266839, 32.371782, 32.22918, 32.372146, 32.393595, 32.370213, 32.321877, 32.357095, 32.35481, 32.480383, 32.324984, 32.373482, 32.30914, 32.382385, 32.303205, 32.297108, 32.210446, 32.221051, 32.242344, 32.434685], "scale": "1.25", "name": "quickshell-sw", "run": 0}
+{"scenario": "music", "cpu_pct": 4.946256809622892, "cpu_ms": 247.320335, "compositor_pct": 1.7824702643776023, "wakeups_s": 675.9795152519657, "children": 1, "pss_kb": 101967, "private_kb": 94976, "changed": true, "scale": "1.25", "name": "quickshell-sw", "run": 0}
+{"scenario": "hover", "cpu_pct": 3.8955377192862195, "cpu_ms": 194.788078, "compositor_pct": 1.7694715047517597, "wakeups_s": 667.5616413740373, "children": 1, "pss_kb": 102340, "private_kb": 95260, "changed": false, "scale": "1.25", "name": "quickshell-sw", "run": 0}
+{"scenario": "volume", "cpu_pct": 3.9329546658218217, "cpu_ms": 196.658124, "compositor_pct": 1.5267757463909812, "wakeups_s": 576.9695133924879, "children": 1, "pss_kb": 102592, "private_kb": 95432, "changed": true, "scale": "1.25", "name": "quickshell-sw", "run": 0}
+{"scenario": "calculator", "cpu_pct": 6.974624472340634, "cpu_ms": 348.745191, "compositor_pct": 3.5043409641357046, "wakeups_s": 756.7696898603817, "children": 1, "pss_kb": 104733, "private_kb": 96684, "changed": true, "scale": "1.25", "name": "quickshell-sw", "run": 0}
+{"scenario": "scroll", "cpu_pct": 11.114471431731989, "cpu_ms": 555.754707, "compositor_pct": 8.40500527445049, "wakeups_s": 720.7596181450261, "children": 1, "pss_kb": 106167, "private_kb": 97396, "changed": true, "scale": "1.25", "name": "quickshell-sw", "run": 0}
+{"scenario": "region", "cpu_pct": 30.933656497605735, "cpu_ms": 1546.774945, "compositor_pct": 15.88034063008814, "wakeups_s": 3192.209872618429, "children": 1, "pss_kb": 123612, "private_kb": 107460, "changed": true, "scale": "1.25", "name": "quickshell-sw", "run": 0}
+{"scenario": "menus", "opens": [{"menu": "control", "how": "click", "ms": 33.307054}, {"menu": "control", "how": "shortcut", "ms": 81.539072}, {"menu": "notifications", "how": "click", "ms": 32.755154}, {"menu": "notifications", "how": "shortcut", "ms": 64.620448}, {"menu": "power", "how": "click", "ms": 32.479389}, {"menu": "power", "how": "shortcut", "ms": 64.9116}, {"menu": "calculator", "how": "shortcut", "ms": 62.384554}, {"menu": "clipboard", "how": "shortcut", "ms": 66.37368}, {"menu": "network", "how": "click", "ms": 33.394207}, {"menu": "network", "how": "shortcut", "ms": 65.402417}, {"menu": "sound", "how": "click", "ms": 33.182271}, {"menu": "sound", "how": "shortcut", "ms": 81.689201}, {"menu": "bluetooth", "how": "click", "ms": 32.825504}, {"menu": "bluetooth", "how": "shortcut", "ms": 81.502162}, {"menu": "energy", "how": "click", "ms": 33.811471}, {"menu": "energy", "how": "shortcut", "ms": 66.010697}, {"menu": "system", "how": "shortcut", "ms": 68.361807}, {"menu": "media", "how": "click", "ms": 32.584094}, {"menu": "media", "how": "shortcut", "ms": 64.72053}, {"menu": "calendar", "how": "click", "ms": 32.629375}, {"menu": "calendar", "how": "shortcut", "ms": 60.986676}], "pss_kb": 108120, "private_kb": 100952, "scale": "1.25", "name": "quickshell-sw", "run": 0}
+{"scenario": "notifications", "cpu_pct": 7.5044058181079665, "cpu_ms": 750.45172, "compositor_pct": 2.6985475276178854, "wakeups_s": 447.1933626666726, "children": 1, "pss_kb": 114776, "private_kb": 107608, "changed": true, "scale": "1.25", "name": "quickshell-sw", "run": 0}
+{"key": ["life", "1.25", "quickshell-sw", 0]}
+{"scenario": "two-idle", "cpu_pct": 0.028829288380540444, "cpu_ms": 0.961023, "compositor_pct": 0.001367813499780049, "wakeups_s": 0.8999562460172268, "children": 0, "pss_kb": 13825, "private_kb": 12508, "scale": "1.25", "name": "bloodshell", "run": 0}
+{"scenario": "two-hz10", "cpu_pct": 2.932823050954433, "cpu_ms": 146.64404, "compositor_pct": 1.2215433670781761, "wakeups_s": 134.3973536354685, "children": 0, "pss_kb": 14713, "private_kb": 13380, "scale": "1.25", "name": "bloodshell", "run": 0}
+{"key": ["monitors", "1.25", "bloodshell", 0]}
+{"scenario": "two-idle", "cpu_pct": 0.019503490122863083, "cpu_ms": 0.650143, "compositor_pct": 0.00118303148151288, "wakeups_s": 0.8999630907137236, "children": 0, "pss_kb": 119978, "private_kb": 118596, "scale": "1.25", "name": "bloodshell-gpu", "run": 0}
+{"scenario": "two-hz10", "cpu_pct": 9.579441930377564, "cpu_ms": 478.988144, "compositor_pct": 1.451273516532102, "wakeups_s": 1728.9420735247686, "children": 0, "pss_kb": 120062, "private_kb": 118680, "scale": "1.25", "name": "bloodshell-gpu", "run": 0}
+{"key": ["monitors", "1.25", "bloodshell-gpu", 0]}
+{"scenario": "two-idle", "cpu_pct": 0.10857496551552658, "cpu_ms": 3.619342, "compositor_pct": 0.0010086708137816392, "wakeups_s": 4.199795203706564, "children": 1, "pss_kb": 254541, "private_kb": 245652, "scale": "1.25", "name": "quickshell-gl", "run": 0}
+{"scenario": "two-hz10", "cpu_pct": 24.458594464014325, "cpu_ms": 1222.955765, "compositor_pct": 2.5455364338198563, "wakeups_s": 2304.15093402752, "children": 1, "pss_kb": 239223, "private_kb": 230076, "scale": "1.25", "name": "quickshell-gl", "run": 0}
+{"key": ["monitors", "1.25", "quickshell-gl", 0]}
+{"scenario": "two-idle", "cpu_pct": 0.1084774909941893, "cpu_ms": 3.616133, "compositor_pct": 0.0011374118564045298, "wakeups_s": 5.099694471694537, "children": 1, "pss_kb": 210138, "private_kb": 200816, "scale": "1.25", "name": "quickshell-vk", "run": 0}
+{"scenario": "two-hz10", "cpu_pct": 27.10276055428125, "cpu_ms": 1355.169729, "compositor_pct": 2.639623290236522, "wakeups_s": 4346.298325304757, "children": 1, "pss_kb": 209250, "private_kb": 199928, "scale": "1.25", "name": "quickshell-vk", "run": 0}
+{"key": ["monitors", "1.25", "quickshell-vk", 0]}
+{"scenario": "two-idle", "cpu_pct": 0.12324173577163829, "cpu_ms": 4.108274, "compositor_pct": 0.0010904126291389718, "wakeups_s": 7.499605416510576, "children": 1, "pss_kb": 108793, "private_kb": 101616, "scale": "1.25", "name": "quickshell-sw", "run": 0}
+{"scenario": "two-hz10", "cpu_pct": 7.404959193977763, "cpu_ms": 370.256795, "compositor_pct": 2.2289387103897664, "wakeups_s": 825.5802990122086, "children": 1, "pss_kb": 109257, "private_kb": 102080, "scale": "1.25", "name": "quickshell-sw", "run": 0}
+{"key": ["monitors", "1.25", "quickshell-sw", 0]}
+{"scenario": "reload", "run": 0, "ms": 75.300211, "scale": "1.25", "name": "bloodshell"}
+{"scenario": "reload", "run": 1, "ms": 75.911478, "scale": "1.25", "name": "bloodshell"}
+{"key": ["reload", "1.25", "bloodshell"]}
+{"scenario": "reload", "run": 0, "ms": 75.040846, "scale": "1.25", "name": "bloodshell-gpu"}
+{"scenario": "reload", "run": 1, "ms": 76.052818, "scale": "1.25", "name": "bloodshell-gpu"}
+{"key": ["reload", "1.25", "bloodshell-gpu"]}
+{"scenario": "reload", "run": 0, "ms": 177.35675, "scale": "1.25", "name": "quickshell-gl"}
+{"scenario": "reload", "run": 1, "ms": 151.632767, "scale": "1.25", "name": "quickshell-gl"}
+{"key": ["reload", "1.25", "quickshell-gl"]}
+{"scenario": "reload", "run": 0, "ms": 172.673499, "scale": "1.25", "name": "quickshell-vk"}
+{"scenario": "reload", "run": 1, "ms": 148.714707, "scale": "1.25", "name": "quickshell-vk"}
+{"key": ["reload", "1.25", "quickshell-vk"]}
+{"scenario": "reload", "run": 0, "ms": 174.581082, "scale": "1.25", "name": "quickshell-sw"}
+{"scenario": "reload", "run": 1, "ms": 151.276547, "scale": "1.25", "name": "quickshell-sw"}
+{"key": ["reload", "1.25", "quickshell-sw"]}
+{"scenario": "long", "minute": 0, "fds": 21, "pss_kb": 11594, "private_kb": 10268, "scale": "1.25", "name": "bloodshell"}
+{"scenario": "long", "minute": 1, "rounds": 6, "fds": 21, "pss_kb": 18852, "private_kb": 17404, "scale": "1.25", "name": "bloodshell"}
+{"scenario": "long", "minute": 2, "rounds": 12, "fds": 21, "pss_kb": 20948, "private_kb": 19860, "scale": "1.25", "name": "bloodshell"}
+{"key": ["long", "1.25", "bloodshell"]}
+{"scenario": "long", "minute": 0, "fds": 44, "pss_kb": 223854, "private_kb": 218060, "scale": "1.25", "name": "quickshell-gl"}
+{"scenario": "long", "minute": 1, "rounds": 5, "fds": 45, "pss_kb": 282594, "private_kb": 276412, "scale": "1.25", "name": "quickshell-gl"}
+{"scenario": "long", "minute": 2, "rounds": 10, "fds": 45, "pss_kb": 297046, "private_kb": 290864, "scale": "1.25", "name": "quickshell-gl"}
+{"key": ["long", "1.25", "quickshell-gl"]}
+{"scenario": "long", "minute": 0, "fds": 22, "pss_kb": 118733, "private_kb": 117136, "scale": "1.25", "name": "bloodshell-gpu"}
+{"scenario": "long", "minute": 1, "rounds": 6, "fds": 22, "pss_kb": 143000, "private_kb": 141128, "scale": "1.25", "name": "bloodshell-gpu"}
+{"scenario": "long", "minute": 2, "rounds": 11, "fds": 22, "pss_kb": 147968, "private_kb": 146096, "scale": "1.25", "name": "bloodshell-gpu"}
+{"key": ["long", "1.25", "bloodshell-gpu"]}
+{"scenario": "long", "minute": 0, "fds": 42, "pss_kb": 97541, "private_kb": 92232, "scale": "1.25", "name": "quickshell-sw"}
+{"scenario": "long", "minute": 1, "rounds": 6, "fds": 47, "pss_kb": 108931, "private_kb": 103272, "scale": "1.25", "name": "quickshell-sw"}
+{"scenario": "long", "minute": 2, "rounds": 11, "fds": 47, "pss_kb": 117223, "private_kb": 110252, "scale": "1.25", "name": "quickshell-sw"}
+{"key": ["long", "1.25", "quickshell-sw"]}

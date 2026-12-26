@@ -10,7 +10,7 @@
 | 5. D-Bus | done |
 | 6. Completion | done; niri and the lock screen are experimental |
 | 7. Config port | done and tested with fake data; the [cutover](parity.md) waits for the maintainer's decision |
-| 8. Benchmarks | done, [with software rendering](benchmarks.md); missing on the Intel Arc with Hyprland |
+| 8. Benchmarks | the suite is done and [rehearsed with software rendering](benchmarks.md); the complete run is missing, on the Intel Arc |
 | After the plan | what Quickshell had and this did not: [the comparison](quickshell.md) |
 
 ## What is still to test on a real machine

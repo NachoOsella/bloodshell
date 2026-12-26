@@ -24,14 +24,14 @@ compiling. The engine is a single binary, written in [Blood](https://github.com/
   <img src="docs/benchmarks/overview.svg" width="920" alt="Memory, startup, CPU and menu opening time of bloodshell vs. Quickshell. The numbers are in docs/benchmarks.md.">
 </p>
 
-Both bars show the same thing, on the same machine and alternating the order. The full config is the everyday one:
-Quickshell's, unmodified, and the same one ported to bloodshell. The comparison is against the better of Quickshell's
-two modes, OpenGL and Vulkan.
+Both run the same everyday configuration, on the same machine: Quickshell's, unmodified, and the same one ported to
+bloodshell. In each measure the comparison is against the best of Quickshell's three ways of drawing: OpenGL, Vulkan and
+software.
 
 <!-- scope -->
 > [!NOTE]
-> The numbers are **preliminary**, based on a few repetitions, and **measured without a graphics card**: Quickshell
-> 0.3.2 drew in software, which is its worst case. With a GPU, the CPU difference may be smaller. The tables, the
+> The numbers are **preliminary**, based on a few repetitions, and **measured without a graphics card**, which is the
+> worst case of OpenGL and Vulkan. With a GPU, the CPU difference may be smaller. The tables, the
 > method and the raw data are in [benchmarks](docs/benchmarks.md).
 <!-- /scope -->
 
