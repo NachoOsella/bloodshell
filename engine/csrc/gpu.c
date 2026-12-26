@@ -41,6 +41,7 @@ static PFNEGLSWAPBUFFERSWITHDAMAGEKHRPROC p_swap_damage;
 typedef struct { struct wl_egl_window *win; EGLSurface surf; int32_t w, h; } Target;
 #define MAX_TARGETS 64  // as many as surfaces in wl.c
 static Target targets[MAX_TARGETS];
+static Target *current;
 static EGLDisplay display;
 static EGLContext context;
 static EGLConfig config;
@@ -216,6 +217,7 @@ void bs_gpu_close(void) {
     if (context) p_eglDestroyContext(display, context);
     p_eglTerminate(display);
     p_eglReleaseThread();
+    current = NULL;
     context = NULL;
     display = NULL;
     program = 0;
@@ -276,7 +278,10 @@ int32_t bs_gpu_open(uint8_t *out, size_t n) {
 
 void bs_gpu_drop(uint32_t id) {
     if (!display || id >= MAX_TARGETS || !targets[id].win) return;
-    p_eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context);
+    if (current == &targets[id]) {
+        p_eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context);
+        current = NULL;
+    }
     p_eglDestroySurface(display, targets[id].surf);
     p_wl_egl_window_destroy(targets[id].win);
     targets[id] = (Target){0};
@@ -295,14 +300,19 @@ int32_t bs_gpu_begin(uint32_t id, int32_t w, int32_t h) {
         if (!t->surf) { p_wl_egl_window_destroy(t->win); t->win = NULL; return -1; }
         t->w = w;
         t->h = h;
+    }
+    // The bar often draws hundreds of frames without switching surfaces. Its context,
+    // viewport and size stay valid until a switch or a resize (which drops the target).
+    if (current != t) {
         if (!p_eglMakeCurrent(display, t->surf, t->surf, context)) return -1;
-        // The compositor's own notice sets the pace: swapping never waits for the screen.
+        // The compositor's own notice sets the pace.
         p_eglSwapInterval(display, 0);
-    } else if (!p_eglMakeCurrent(display, t->surf, t->surf, context)) return -1;
-    if (prepare() < 0) return -1;
-    current_h = h;
-    p_glViewport(0, 0, w, h);
-    p_glUniform2f(u_size, (float)w, (float)h);
+        if (prepare() < 0) return -1;
+        current_h = h;
+        p_glViewport(0, 0, w, h);
+        p_glUniform2f(u_size, (float)w, (float)h);
+        current = t;
+    }
     EGLint age = 0;
     if (has_age && !p_eglQuerySurface(display, t->surf, EGL_BUFFER_AGE_EXT, &age)) age = 0;
     return age;
@@ -317,8 +327,10 @@ void bs_gpu_clear(int32_t x, int32_t y, int32_t w, int32_t h) {
 
 void bs_gpu_draw(const float *boxes, size_t n, uint32_t image) {
     if (n < FIELDS) return;
-    p_glActiveTexture(GL_TEXTURE1);
-    p_glBindTexture(GL_TEXTURE_2D, image);
+    if (image) {
+        p_glActiveTexture(GL_TEXTURE1);
+        p_glBindTexture(GL_TEXTURE_2D, image);
+    }
     p_glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(n * sizeof *boxes), boxes, GL_STREAM_DRAW);
     p_glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, (GLsizei)(n / FIELDS));
 }

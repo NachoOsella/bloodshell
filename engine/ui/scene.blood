@@ -575,9 +575,18 @@ pub fn add(mut out: Vec<bs.paint.Rect>, r: bs.paint.Rect) {
     }
 }
 
+/// The first draw replaces every pixel in the damaged area. A translucent or rounded
+/// background, a gradient and a clipped fill still need the previous pixels cleared.
+pub fn covered(items: [Item], area: bs.paint.Rect) -> bool {
+    if items.len() == 0 { return false }
+    let it = items[0]
+    it.what is .Fill && it.color >> 24 == 255 && it.radius == 0.0 && !it.layered() &&
+        it.rect.contains(area) && it.clip.contains(area)
+}
+
 /// Draws again everything that touches `area`.
 pub fn draw(items: [Item], mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, mut cv: bs.paint.Canvas, area: bs.paint.Rect) needs { bs.native.Type } {
-    bs.paint.clear(mut cv, area)
+    if !covered(items, area) { bs.paint.clear(mut cv, area) }
     for it in items {
         let clip = it.clip.intersect(area)
         if !it.area.intersect(clip).is_empty() { draw_item(it, mut fonts, pictures, mut cv, clip) }
@@ -767,4 +776,22 @@ priv fn boxes(items: [Item], mut cv: bs.paint.Canvas, area: bs.paint.Rect) {
         let clip = it.clip.intersect(area)
         bs.paint.round(mut cv, clip, it.rect, it.radius, it.border, it.color)
     }
+}
+
+test "only an opaque background covering the requested area can replace a clear" {
+    let it = box(0, 0xff334455)
+    let area = it.rect
+    assert covered([it.clone()], area)
+    assert !covered([], area)
+    it.radius = 1.0
+    assert !covered([it.clone()], area)
+    it.radius = 0.0
+    it.color = 0xfe334455
+    assert !covered([it.clone()], area)
+    it.color = 0xff334455
+    it.clip.w = 5
+    assert !covered([it.clone()], area)
+    assert covered([it.clone()], bs.paint.Rect { w: 5, h: 10 })
+    it.gradient = .Some(bs.effects.Gradient { colors: [0x00ff0000, 0xffff0000] })
+    assert !covered([it.clone()], bs.paint.Rect { w: 5, h: 10 })
 }

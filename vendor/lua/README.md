@@ -7,6 +7,10 @@ the file and line. Local changes:
 - each instruction keeps its line (`Proto.lines`), and each function records which file it came from;
 - `Vm.eval_named(src, name)`: errors start with `name:line: `;
 - `error(message, level)` respects the level.
+- Plain table writes skip the check for an old value when no metatable exists. Insertion reuses the
+  first empty bucket found by the lookup, probing again if the table is rebuilt.
+- The prelude captures and removes the private `__same_fields` builtin. It compares plain tables within
+  the VM step budget and returns control to Lua for metatables or deep nesting.
 
 The rest is the original. Its documentation follows below.
 

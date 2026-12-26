@@ -8,7 +8,9 @@ window {
     local dense = {}
     for i = 1, 173 do dense[i] = ((i * 17 + s.step) % 23) / 22 end
     local arc = { "arc", 180, 50, 20, -0.1, 0.1 + s.step * 0.1, "#d3869b", 4 }
-    return col { pad = 16, gap = 12, bg = "#1d2021e0", radius = 14, w_frac = 1, h_frac = 1,
+    local solid = s.step == 1 or s.step == 2
+    return col { pad = 16, gap = 12, bg = solid and "#1d2021" or "#1d2021e0",
+      radius = solid and 0 or 14, w_frac = 1, h_frac = 1,
       row { gap = 12,
         box { bg = "#ea6962", radius = 9, border = "#d4be98", border_width = 2 },
         box { bg = "#a9b66580", radius = 20 },

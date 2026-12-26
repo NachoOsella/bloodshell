@@ -289,35 +289,49 @@ pub fn Node.live(n: Node) -> bool {
 /// is a box the pointer does not care about.
 pub fn Tree.under(t: Tree, x: f32, y: f32) -> Vec<u64> {
     let out: Vec<u64> = []
-    if t.nodes.len() > 0 { let _ = t.seek(0, x, y, mut out) }
+    if t.nodes.len() == 0 { return out }
+    let (at, _) = t.seek(0, x, y)
+    while at != NONE {
+        out.push(at.to_u64())
+        at = t.nodes[at.to_u64()].parent
+    }
     out
 }
 
-priv fn Tree.seek(t: Tree, i: u64, x: f32, y: f32, mut out: Vec<u64>) -> bool {
-    let n = t.nodes[i]
+/// Keep just the winning leaf while walking in paint order. The last live branch wins,
+/// or the last passive one if none accepts input. Only the winner needs a path.
+priv fn Tree.seek(t: Tree, i: u32, x: f32, y: f32) -> (u32, bool) {
+    let n = t.nodes[i.to_u64()]
     let px = x - n.now_dx
     let py = y - n.now_dy
-    if px < n.x - n.hit_l || px >= n.x + n.rw + n.hit_r || py < n.y - n.hit_t || py >= n.y + n.rh + n.hit_b { return false }
-    let kids: Vec<u64> = []
+    if px < n.x - n.hit_l || px >= n.x + n.rw + n.hit_r || py < n.y - n.hit_t || py >= n.y + n.rh + n.hit_b { return (NONE, false) }
+    let leaf = i
+    let live = false
     let c = n.first
     while c != NONE {
-        kids.push(c.to_u64())
+        let (hit, active) = t.seek(c, px, py)
+        if hit != NONE && (active || !live) {
+            leaf = hit
+            live = active
+        }
         c = t.nodes[c.to_u64()].next
     }
-    let spare: Vec<u64> = []
-    for back in 1..kids.len() + 1 {
-        let k = kids[kids.len() - back]
-        let path: Vec<u64> = []
-        if t.seek(k, px, py, mut path) {
-            out.append_cloned(path)
-            out.push(i)
-            return true
-        }
-        if path.len() > 0 && spare.len() == 0 { spare = path }
-    }
-    out.append_cloned(spare)
-    out.push(i)
-    n.live()
+    (leaf, live || n.live())
+}
+
+test "the top live branch owns the pointer through passive labels and overlays" {
+    let t = Tree.new()
+    let box = Node { rw: 100.0, rh: 40.0 }
+    let root = t.add(NONE, NONE, box.clone())
+    let first = t.add(root, NONE, Node { cursor: 1, ..box.clone() })
+    let second = t.add(root, first, Node { cursor: 1, now_dx: 40.0, ..box.clone() })
+    let _ = t.add(second, NONE, box.clone())
+    let _ = t.add(root, second, box.clone())
+    assert t.under(20.0, 10.0).view_of().eq([1u64, 0])
+    assert t.under(60.0, 10.0).view_of().eq([3u64, 2, 0])
+    t.nodes[1].cursor = 0
+    assert t.under(20.0, 10.0).view_of().eq([4u64, 0])
+    assert t.under(100.0, 10.0).len() == 0
 }
 
 /// Where the first node with that key ended up.

@@ -592,6 +592,11 @@ priv fn call_base(
             table_rawset(mut vm, tid, args[1], args[2])?
             [.Table(tid)]
         },
+        .SameFields => {
+            let a = need_table(args, 0, "__same_fields")?.to_u64()
+            let b = need_table(args, 1, "__same_fields")?.to_u64()
+            [same_fields(vm.tables, a, b, vm.hash_key, mut vm.budget, 0)?]
+        },
         .RawEqual => {
             if args.len() < 2 {
                 fail runtime_err("bad argument to 'rawequal' (value expected)")

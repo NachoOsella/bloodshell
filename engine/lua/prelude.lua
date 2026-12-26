@@ -65,7 +65,9 @@ local function kill(o)
   -- The number is not reused: what is leaving the screen can still name it.
   for i = 1, #o.ids do handlers[o.ids[i]] = nil end
   if o.up then dead_parts[#dead_parts + 1] = o.id end
-  for _, p in pairs(o.parts) do kill(p) end
+  for _, group in pairs(o.parts) do
+    for _, p in pairs(group) do kill(p) end
+  end
 end
 
 -- An owner's numbers are reused in order, so running it again does not use up new numbers.
@@ -106,7 +108,6 @@ local function execute(o, ...)
   forget(o)
   o.used = 0
   o.runs = o.runs + 1
-  o.seen = {}
   o.order, o.at = 0, 0
   local before = owner
   owner = o
@@ -114,8 +115,11 @@ local function execute(o, ...)
   owner = before
   -- On an error the previous output stays on screen, so its components have to stay alive.
   if not ok then error(out, 0) end
-  for k, p in pairs(o.parts) do
-    if not o.seen[k] then kill(p); o.parts[k] = nil end
+  for view, group in pairs(o.parts) do
+    for slot, p in pairs(group) do
+      if p.seen ~= o.runs then kill(p); group[slot] = nil end
+    end
+    if not next(group) then o.parts[view] = nil end
   end
   return out
 end
@@ -160,8 +164,12 @@ end
 
 ---------------------------------------------------------------- state and services
 
+local same_fields = __same_fields
+__same_fields = nil
 local function same_table(a, b)
   if type(a) ~= "table" or type(b) ~= "table" then return false end
+  local equal = same_fields(a, b)
+  if equal ~= nil then return equal end
   for k, v in pairs(a) do
     local other = b[k]
     if v ~= other and not same_table(v, other) then return false end
@@ -426,16 +434,22 @@ function component(view)
     if not up then error("a component is used inside the view of a window", 2) end
     up.order = up.order + 1
     local key = type(props) == "table" and props.key
-    local slot = tostring(view) .. ":" .. tostring(key or up.order)
+    -- Index by the function itself. Its printed address can change during collection.
+    local group = up.parts[view]
+    if not group then group = {}; up.parts[view] = group end
+    local slot = tostring(key or up.order)
+    local p = group[slot]
     -- Two with the same key in the same view cannot share a place.
-    if up.seen[slot] then slot = slot .. ":" .. up.order end
-    local p = up.parts[slot]
+    if p and p.seen == up.runs then
+      slot = slot .. ":" .. up.order
+      p = group[slot]
+    end
     if not p then
       p = new_owner(view)
       p.id = next_part
       next_part = next_part + 1
       p.up = up
-      up.parts[slot] = p
+      group[slot] = p
       p.props = props
       run_part(p)
     elseif dirty[p] or not same(p.props, props) then
@@ -443,7 +457,7 @@ function component(view)
       p.props = props
       run_part(p)
     end
-    up.seen[slot] = true
+    p.seen = up.runs
     return { t = "part", id = p.id, key = key or nil }
   end
 end
@@ -796,7 +810,8 @@ end
 
 function __event(name, event, ...)
   local s = services[name]
-  for _, f in ipairs(s and s.events[event] or {}) do f(...) end
+  local listeners = s and s.events[event]
+  if listeners then for _, f in ipairs(listeners) do f(...) end end
 end
 
 function __set_service(name, values)
@@ -812,10 +827,12 @@ function __runs()
   local out = {}
   local function count(o)
     local n, k = 0, 0
-    for _, p in pairs(o.parts) do
-      local a, b = count(p)
-      n, k = n + p.runs + a, k + 1 + b
-      o.ms, p.ms = (o.ms or 0) + (p.ms or 0), 0
+    for _, group in pairs(o.parts) do
+      for _, p in pairs(group) do
+        local a, b = count(p)
+        n, k = n + p.runs + a, k + 1 + b
+        o.ms, p.ms = (o.ms or 0) + (p.ms or 0), 0
+      end
     end
     return n, k
   end
