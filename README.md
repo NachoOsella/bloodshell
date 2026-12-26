@@ -38,7 +38,7 @@ two modes, OpenGL and Vulkan.
 To measure it on your machine, without touching the open session:
 
 ```sh
-bench/run --quick --gpu --only minimal --out bench/results/my-machine.jsonl
+bench/run --dots ~/DotFiles-V4 --quick --card --out bench/results/my-machine.jsonl
 bench/report.py bench/results/my-machine.jsonl
 ```
 

@@ -13,12 +13,12 @@ Quickshell vs. bloodshell with the same content, on the same machine, alternatin
 
 ```sh
 tools/build.sh
-bench/run --dots ~/DotFiles-V4 --gpu --out bench/results/my-machine.jsonl
+bench/run --dots ~/DotFiles-V4 --card --out bench/results/my-machine.jsonl
 bench/report.py --docs bench/results/my-machine.jsonl
 ```
 
-It takes about three and a half hours. If it stops, the same command picks up where it left off; `--quick` gives an
-idea in 15 minutes. On Arch you need:
+It takes about four and a half hours. If it stops, the same command picks up where it left off. `--quick` gives an idea in
+half an hour, `--only life` measures one part and `--program bloodshell` one program. On Arch you need:
 
 ```sh
 sudo pacman -S --needed sway grim wayland-protocols python-dbus python-gobject python-pillow libnotify quickshell
@@ -28,27 +28,51 @@ To have `report.py --docs` also regenerate the charts: `python-fonttools python-
 
 It does not touch the open session or the Quickshell in use: each run starts its own headless compositor, its own D-Bus
 buses, its own PipeWire and a fake computer ([bench/world](../bench/world)) with a battery, Wi-Fi, Bluetooth, a media
-player and Hyprland workspaces. That way both bars show the same thing in every run.
+player and Hyprland workspaces. That way every bar shows the same thing in every run.
+
+`--card` makes the compositor draw with the graphics card. It is not the `--gpu` of `bloodshell run`, which is about how
+bloodshell draws and is always measured, as one more program.
 
 `--hyprland` uses a nested Hyprland instead of Sway, to also measure what it uses. **It could not be tested:** the
 container where the engine was built has no graphics card and Hyprland does not start. If the monitor is not set up as
 requested, the run stops and says so.
 
+## What is compared
+
+The same everyday configuration, complete: the Quickshell one from the dotfiles, unchanged, and its port to Lua. Each
+one runs in all the ways it knows how to draw.
+
+| Program | How it draws |
+| --- | --- |
+| bloodshell | with the CPU, the default |
+| bloodshell --gpu | OpenGL ES |
+| Quickshell OpenGL | the default |
+| Quickshell Vulkan | `QSG_RHI_BACKEND=vulkan` |
+| Quickshell software | `QT_QUICK_BACKEND=software`: Qt draws with the CPU and does not load the graphics driver |
+
+The goals compare plain bloodshell against whichever Quickshell does best **in that measure**, which is stricter than
+comparing it against the default one.
+
 ## How it is measured
 
-- **Content.** The minimal bar has 25 elements and is the same in both. The full config is the dotfiles one: the
-  Quickshell one, unchanged, and the one in `bloodshell/`.
 - **Startup.** A separate program watches one pixel of the screen and records when it changes. It does not depend on
-  what the bar says. The first round fills both programs' caches and is not counted.
+  what the bar says. The first round fills everybody's caches and is not counted. With an empty disk cache, the kernel
+  forgets before each startup everything it had read.
 - **CPU.** CPU time of the process and its children, including the ones that start and exit in the meantime.
-- **Memory.** PSS and private, adding up the children.
-- **10 and 60 changes per second.** The minimal bar changes a counter. The full one switches workspace, which in both
-  triggers the same animation.
-- **Menus.** A virtual pointer clicks the pill, or the same command that a shortcut runs is executed. Time is counted
-  until the first different pixel. On a 60 Hz screen, between 0 and 16 ms is waiting for the frame.
-- **Control.** In each run with changes, screenshots are compared: if the bar did not change on screen, it is noted.
-- **Vulkan.** Quickshell is measured with OpenGL, which is what it uses, and with Vulkan. The goals are compared against
-  the better of the two.
+- **Memory.** PSS and private, adding up the children. The scenarios are measured in a row, in the same life: what a menu
+  leaves in memory is seen in the next one.
+- **10 and 60 changes per second.** The workspace changes, which in both triggers the same animation.
+- **From a workspace change to the bar.** From Hyprland announcing it to the pixel changing. On a 60 Hz screen, up to
+  16 ms is waiting for the frame, and it is also the smallest step that can be seen.
+- **Pointer, calculator, clipboard, region.** A virtual pointer goes back and forth along the bar, clicks the keys of the
+  calculator, scrolls 150 copied texts and marks a region of the whole screen, 60 positions per second.
+- **Changing the volume.** Five times per second, with its indicator on screen.
+- **Menus.** The pointer clicks the pill, or the same command that a shortcut runs is executed. Time is counted until the
+  first different pixel.
+- **From saving the config to the bar.** The background color changes in a copy of the config.
+- **Two monitors.** The second one is 1920x1080 at scale 1, with its own bar.
+- **Long use.** Thirty minutes in rounds. They run two at a time, because what is watched is the memory.
+- **Control.** In each run with changes, screenshots are compared: if the screen did not change, it is noted.
 
 <!-- data -->
 
