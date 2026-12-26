@@ -1,0 +1,67 @@
+/// Perfiles de energía de power-profiles-daemon, por su nombre nuevo o el viejo.
+namespace bs.power
+
+priv const NEW: str = "org.freedesktop.UPower.PowerProfiles"
+priv const OLD: str = "net.hadess.PowerProfiles"
+
+pub struct Power { priv name: str, priv props: bs.dbus.Val }
+pub fn Power.new() -> Power { Power { name: "", props: bs.dbus.dict([]) } }
+pub fn Power.reset(mut x: Power) {
+    x.name = ""
+    x.props = bs.dbus.dict([])
+}
+
+priv fn path(name: str) -> str { if name == NEW { "/org/freedesktop/UPower/PowerProfiles" } else { "/net/hadess/PowerProfiles" } }
+priv fn ask(what: str, arg: str) -> bs.dbus.Ask { bs.dbus.Ask { who: .Power, what: what.clone(), arg: arg.clone() } }
+
+pub fn Power.up(mut x: Power, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    x.reset()
+    b.follow(mut l, NEW, true)
+    b.follow(mut l, OLD, true)
+    b.get_all(mut l, NEW, path(NEW), NEW, ask("all", NEW))
+}
+pub fn Power.down(mut x: Power, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    b.follow(mut l, NEW, false)
+    b.follow(mut l, OLD, false)
+    x.reset()
+}
+
+pub fn Power.reply(mut x: Power, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a: bs.dbus.Ask, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    if a.what == "set" {
+        if m.kind == bs.dbus.ERROR { news.emit("power", "error", [bs.value.s(m.arg(0).str())]) }
+        return
+    }
+    if m.kind == bs.dbus.ERROR {
+        if a.arg == NEW && x.name.len() == 0 { b.get_all(mut l, OLD, path(OLD), OLD, ask("all", OLD)) }
+        return
+    }
+    x.name = a.arg.clone()
+    x.props = m.arg(0)
+    x.publish(mut news)
+}
+
+pub fn Power.signal(mut x: Power, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    if bs.dbus.owner_change(m) is .Some(c) {
+        if c.0 != NEW && c.0 != OLD { return }
+        if c.1.len() > 0 && (x.name.len() == 0 || x.name == c.0) { return b.get_all(mut l, c.0, path(c.0), c.0, ask("all", c.0)) }
+        if c.1.len() == 0 && x.name == c.0 {
+            x.reset()
+            x.publish(mut news)
+        }
+        return
+    }
+    if x.name.len() == 0 || m.path != path(x.name) || m.member != "PropertiesChanged" { return }
+    b.get_all(mut l, x.name, path(x.name), x.name, ask("all", x.name))
+}
+
+pub fn Power.choose(mut x: Power, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, profile: str) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    if x.name.len() > 0 { b.set_prop(mut l, bs.dbus.To { dest: x.name.clone(), path: path(x.name), iface: x.name.clone(), member: "" }, "ActiveProfile", bs.dbus.s(profile), ask("set", "")) }
+}
+
+pub fn Power.publish(x: Power, mut news: bs.value.News) {
+    let names: Vec<lua.Value> = []
+    for p in x.props.at("Profiles").items() { names.push(bs.value.s(p.at("Profile").str())) }
+    news.set("power", [
+        ("available", .Bool(x.name.len() > 0)), ("profile", bs.value.s(x.props.at("ActiveProfile").str())), ("profiles", bs.value.list(names)),
+    ])
+}

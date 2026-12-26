@@ -94,6 +94,8 @@ Eventos: `on_click`, `on_right_click`, `on_middle_click`, `on_wheel(pasos)`, `on
 | `json.decode(texto)` | |
 | `time.format("%H:%M")`, `time.date()`, `time.now()`, `time.epoch(año, mes, día)` | En una vista se actualizan solas. |
 
+Batería y energía: [servicios de D-Bus](api/servicios-dbus.md).
+
 ## Servicios
 
 Leer un campo en una vista o en un `watch` arranca el servicio; cuando nadie lo lee se detiene.

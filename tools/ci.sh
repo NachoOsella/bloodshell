@@ -8,4 +8,4 @@ blood check
 blood lint
 blood test
 (cd engine && blood build --release -o ../build/bloodshell)
-shellcheck bench/lib/*.sh protocols/generate.sh tools/*.sh
+shellcheck bench/lib/*.sh protocols/generate.sh tools/*.sh tests/*.sh

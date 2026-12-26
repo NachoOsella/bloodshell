@@ -321,6 +321,7 @@ priv fn App.run_timers(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.
 /// Cuánto se puede dormir. Sin timers ni recarga pendiente, hasta que pase algo.
 priv fn App.sleep(a: App) -> Option<u64> needs { std.sys.Clock } {
     let first = std.num.min(a.reload_at ?? std.u64.MAX, a.input.deadline() ?? std.u64.MAX)
+    first = std.num.min(first, a.hub.deadline() ?? std.u64.MAX)
     for t in a.timers { first = std.num.min(first, t.due) }
     if first == std.u64.MAX { return .None }
     let now = std.sys.Clock.now()
@@ -386,6 +387,7 @@ pub fn run(dir: str) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, 
             a.reload()
         }
         a.run_timers()
+        a.hub.tick(mut a.poll, mut a.news)
         a.repeat_key()
         a.flush()
         a.draw()

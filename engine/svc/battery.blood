@@ -1,0 +1,92 @@
+/// Batería y periféricos con carga, por UPower.
+namespace bs.battery
+
+priv const NAME: str = "org.freedesktop.UPower"
+priv const ROOT: str = "/org/freedesktop/UPower"
+priv const DISPLAY: str = "/org/freedesktop/UPower/devices/DisplayDevice"
+priv const DEVICE: str = "org.freedesktop.UPower.Device"
+
+priv const STATES: [str; 7] = ["unknown", "charging", "discharging", "empty", "full", "pending-charge", "pending-discharge"]
+/// Los tipos de UPower, en su orden.
+priv const KINDS: [str; 29] = [
+    "unknown", "line-power", "battery", "ups", "monitor", "mouse", "keyboard", "pda", "phone", "media-player", "tablet", "computer", "gaming-input", "pen",
+    "touchpad", "modem", "network", "headset", "speakers", "headphones", "video", "other-audio", "remote-control", "printer", "scanner", "camera", "wearable", "toy", "bluetooth",
+]
+
+pub struct Battery { priv store: bs.dbus.Store }
+pub fn Battery.new() -> Battery { Battery { store: bs.dbus.Store.new() } }
+pub fn Battery.reset(mut x: Battery) { x.store.clear() }
+
+priv fn ask(what: str, arg: str) -> bs.dbus.Ask { bs.dbus.Ask { who: .Battery, what: what.clone(), arg: arg.clone() } }
+
+pub fn Battery.up(mut x: Battery, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    x.store.clear()
+    b.follow(mut l, NAME, true)
+    x.fetch(mut b, mut l)
+}
+priv fn Battery.fetch(x: Battery, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    b.get_all(mut l, NAME, ROOT, NAME, ask("root", ""))
+    x.device(mut b, mut l, DISPLAY)
+    b.call(mut l, bs.dbus.To { dest: NAME, path: ROOT, iface: NAME, member: "EnumerateDevices" }, [], ask("list", ""), bs.dbus.TIMEOUT)
+}
+priv fn Battery.device(_x: Battery, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, path: str) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    b.get_all(mut l, NAME, path, DEVICE, ask("device", path))
+}
+pub fn Battery.down(mut x: Battery, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    b.follow(mut l, NAME, false)
+    x.store.clear()
+}
+
+pub fn Battery.reply(mut x: Battery, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a: bs.dbus.Ask, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    if m.kind == bs.dbus.ERROR { return }
+    match a.what {
+        "root" => x.store.merge(ROOT, NAME, m.arg(0), true),
+        "device" => x.store.merge(a.arg, DEVICE, m.arg(0), true),
+        "list" => for p in m.arg(0).items() { x.device(mut b, mut l, p.str()) },
+        _ => {},
+    }
+    x.publish(mut news)
+}
+
+pub fn Battery.signal(mut x: Battery, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    if bs.dbus.owner_change(m) is .Some(c) {
+        if c.0 != NAME { return }
+        x.store.clear()
+        if c.1.len() > 0 { x.fetch(mut b, mut l) }
+        return x.publish(mut news)
+    }
+    if !m.path.starts_with(ROOT) { return }
+    if m.member == "DeviceAdded" { x.device(mut b, mut l, m.arg(0).str()) } else if m.member == "DeviceRemoved" { x.store.drop(m.arg(0).str()) } else if x.store.signal(m) is .None { return }
+    x.publish(mut news)
+}
+
+priv fn Battery.num(x: Battery, path: str, name: str) -> f64 { x.store.get(path, DEVICE, name).num() }
+
+pub fn Battery.publish(x: Battery, mut news: bs.value.News) {
+    let here = x.store.get(DISPLAY, DEVICE, "IsPresent").yes()
+    let state = STATES[std.num.clamp(x.num(DISPLAY, "State"), 0.0, 6.0).to_u64()].clone()
+    let on_battery = x.store.get(ROOT, NAME, "OnBattery").yes()
+    let health: f64 = -1.0
+    let devices: Vec<lua.Value> = []
+    for p in x.store.paths(DEVICE) {
+        if p == DISPLAY { continue }
+        let kind = x.num(p, "Type")
+        if kind == 2.0 && x.store.get(p, DEVICE, "PowerSupply").yes() {
+            let c = x.num(p, "Capacity")
+            if health < 0.0 && c > 0.0 { health = c.round() }
+            continue
+        }
+        if kind == 1.0 || !x.store.get(p, DEVICE, "IsPresent").yes() || x.num(p, "Percentage") <= 0.0 { continue }
+        devices.push(bs.value.obj([
+            ("name", bs.value.s(x.store.get(p, DEVICE, "Model").str())), ("percent", .Num(x.num(p, "Percentage").round())),
+            ("kind", bs.value.s(KINDS[if kind > 0.0 && kind < 29.0 { kind.to_u64() } else { 0 }])),
+        ]))
+    }
+    news.set("battery", [
+        ("available", .Bool(here)), ("percent", .Num(if here { x.num(DISPLAY, "Percentage").round() } else { 0.0 })), ("state", bs.value.s(state)),
+        ("charging", .Bool(here && (state == "charging" || state == "pending-charge"))), ("plugged", .Bool(here && !on_battery)), ("full", .Bool(here && state == "full")),
+        ("to_full", .Num(x.num(DISPLAY, "TimeToFull"))), ("to_empty", .Num(x.num(DISPLAY, "TimeToEmpty"))), ("health", .Num(health)),
+        ("rate", .Num(x.num(DISPLAY, "EnergyRate"))), ("energy", .Num(x.num(DISPLAY, "Energy"))), ("capacity", .Num(x.num(DISPLAY, "EnergyFull"))),
+        ("on_battery", .Bool(on_battery)), ("devices", bs.value.list(devices)),
+    ])
+}

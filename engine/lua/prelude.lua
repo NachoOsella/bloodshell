@@ -773,3 +773,9 @@ function time.epoch(year, month, day, hour, min) return __epoch(year, month, day
 hypr = service("hypr", { "dispatch", "query" }, { available = false, monitors = {}, workspaces = {}, window = {} })
 
 json = { decode = function(text) return __json(text) end }
+
+---------------------------------------------------------------- servicios de D-Bus
+
+battery = service("battery", nil, { available = false, percent = 0, state = "unknown", charging = false, plugged = false, full = false,
+  to_full = 0, to_empty = 0, health = -1, rate = 0, energy = 0, capacity = 0, on_battery = false, devices = {} })
+power = service("power", { "set_profile" }, { available = false, profile = "", profiles = {} })
