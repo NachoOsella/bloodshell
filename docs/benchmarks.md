@@ -5,6 +5,61 @@ The [everyday bar](#everyday-bar) compares two builds of bloodshell. The separat
 
 ## Everyday bar
 
+### Workspace changes with GPU drawing
+
+On December 26, 2026 we compared `c27eb0c` → `46a91e9` on an Intel Core Ultra 9 288V with Intel Arc graphics.
+The bar ran the full DotFiles-V4 config at `929caf7` under headless Sway 1.12, GLES2, 1920×1200, scale 1.25.
+The [test desktop](../bench/world) simulated Hyprland workspace events, devices and playback.
+These figures measure changes in the bar, excluding window movement and desktop effects.
+
+**With `--gpu`, workspace changes used 12% less CPU at 10 changes/s and 16% less at 60 changes/s.**
+Both builds submitted a median of 188 frames in three seconds at each rate. Including Sway, median CPU use
+went from 4.40% to 4.08% of one core at 10 changes/s and from 9.05% to 8.11% at 60.
+GPU busy time fell by 0.018 percentage points at 60 changes/s but rose by 0.025 at 10 and 0.029 during
+pointer movement. CPU drawing also used less CPU for both workspace rates, slightly more for pointer and music.
+Short samples of light activity are sensitive to service updates and clock ticks.
+
+Each cell shows the median **before → after** over three alternating rounds of three seconds after warmup.
+CPU includes the shell and its children pinned to core 2. GPU busy time comes from the shell's DRM clients.
+The [raw samples](../bench/results/bar/2026-12-26-workspaces.jsonl) include Sway separately. Frames count
+Wayland submissions. Pixels include repairs to older GPU buffers. The pointer moved 60 times per second.
+
+**GPU drawing**
+
+| Activity | CPU, % of one core | GPU busy, % | Layouts | Frames | Pixels repainted |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 0.052 → 0.033 | 0.000 → 0.000 | 1 → 0 | 0 → 0 | 0 → 0 |
+| Pointer | 1.413 → 1.180 | 0.408 → 0.437 | 0 → 0 | 106 → 108 | 586,520 → 590,116 |
+| Music | 0.178 → 0.167 | 0.016 → 0.016 | 3 → 3 | 4 → 4 | 3,080 → 3,080 |
+| 10 changes/s | 2.876 → 2.528 | 0.759 → 0.784 | 33 → 33 | 188 → 188 | 573,604 → 569,572 |
+| 60 changes/s | 7.417 → 6.248 | 0.776 → 0.758 | 186 → 185 | 188 → 188 | 697,490 → 699,814 |
+
+**CPU drawing**
+
+| Activity | CPU, % of one core | Layouts | Frames | Pixels repainted |
+| --- | ---: | ---: | ---: | ---: |
+| Idle | 0.024 → 0.023 | 0 → 0 | 0 → 0 | 0 → 0 |
+| Pointer | 0.862 → 0.892 | 1 → 0 | 107 → 107 | 382,624 → 382,624 |
+| Music | 0.114 → 0.130 | 3 → 3 | 4 → 6 | 560 → 560 |
+| 10 changes/s | 2.377 → 2.036 | 33 → 31 | 189 → 188 | 504,520 → 501,324 |
+| 60 changes/s | 6.463 → 5.787 | 185 → 187 | 188 → 189 | 484,386 → 487,582 |
+
+A [separate run](../bench/results/bar/2026-12-26-perf.jsonl) counted user-space CPU instructions with
+`perf stat` on the shell and its threads. The first two rows give the median count per submitted frame
+over three rounds. The last row measures the time from a simulated workspace switch to the first visible
+pixel change in the indicator, including compositor scheduling and capture. It uses 20 isolated switches per
+build in the first round. It does not time the full animation. Frame counters bracket the `perf` process,
+so launching and stopping it can add a frame to the denominator. The new build used about 18% fewer
+instructions per frame at both rates. The indicator still took about 33 ms to change.
+
+| GPU drawing | Before | After |
+| --- | ---: | ---: |
+| 10 changes/s | 618,197 instructions/frame | 507,761 instructions/frame |
+| 60 changes/s | 3,084,827 instructions/frame | 2,514,344 instructions/frame |
+| Visible change | 32.60 ms | 32.55 ms |
+
+### Earlier bar comparison
+
 On December 26, 2026 we compared `1dcdd86` → `cbea831` with the full Lua configuration from DotFiles-V4 at `929caf7`.
 Both ran on the same Intel Core Ultra 9 288V with Intel Arc graphics. Headless Sway 1.12 used GLES2 at 1920×1200,
 scale 1.25. The [test desktop](../bench/world) provided the same devices, player and simulated Hyprland workspaces.
@@ -63,6 +118,15 @@ bench/lib/build.sh
 BENCH_GPU=1 bench/lib/session.sh 1.25 bench/world/run.sh python3 bench/bar.py \
   ~/DotFiles-V4 build/before build/bloodshell --core 2 --seconds 3 > build/bar.jsonl
 python3 bench/bar_report.py build/bar.jsonl
+```
+
+To collect the separate workspace measurements, install `perf` and Pillow and use a CPU on which the
+current user can count instructions. The same report command accepts both output formats.
+
+```sh
+BENCH_GPU=1 bench/lib/session.sh 1.25 bench/world/run.sh python3 bench/bar.py \
+  ~/DotFiles-V4 build/before build/bloodshell --core 2 --seconds 3 --workspace-perf > build/perf.jsonl
+python3 bench/bar_report.py build/perf.jsonl
 ```
 
 ## Quickshell comparison

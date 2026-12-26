@@ -5,9 +5,30 @@ from collections import defaultdict
 SCENARIOS = {"idle": "Idle", "hover": "Pointer", "music": "Music", "hz10": "10 changes/s", "hz60": "60 changes/s"}
 
 
+def workspaces(meta, rows):
+    print("| GPU drawing | Before | After |")
+    print("| --- | ---: | ---: |")
+    for key, label in (("hz10", "10 changes/s"), ("hz60", "60 changes/s"), ("reaction", "Visible change")):
+        cells = []
+        for build in ("before", "after"):
+            sample = [r for r in rows if r["build"] == build and r["scenario"] == key]
+            if key == "reaction":
+                if len(sample) != 1 or len(sample[0]["ms"]) != 20 or None in sample[0]["ms"]:
+                    sys.exit(f"incomplete reaction samples for {build}")
+                cells.append(f'{statistics.median(sample[0]["ms"]):.2f} ms')
+            else:
+                if sorted(r["run"] for r in sample) != list(range(meta["rounds"])):
+                    sys.exit(f"incomplete results for {build} {key}")
+                cost = statistics.median(r["instructions"] / r["frames"] for r in sample)
+                cells.append(f"{cost:,.0f} instructions/frame")
+        print("| " + " | ".join([label, *cells]) + " |")
+
+
 def report(path):
     with open(path) as src:
         meta, *rows = map(json.loads, src)
+    if meta["scenario"] == "workspaces":
+        return workspaces(meta, rows)
     if meta["scenario"] != "bar":
         sys.exit("expected the output of bench/bar.py")
     runs = list(range(meta["rounds"]))
