@@ -22,9 +22,10 @@ previous one. It costs one more buffer of memory per window.
 
 ## Drawing with the graphics card is an option, not the default
 
-`bloodshell run --gpu` draws the same list with OpenGL ES, and nothing of it is loaded without the flag. Measured only
-with Mesa's software driver, idle memory goes from 12.7 to 117 MB and startup from 32 to 75 ms. Most of that is the
-driver, so it is still to be measured on a real card, which is where it could pay off with large animated surfaces.
+`bloodshell run --gpu` draws the same list with OpenGL ES, and nothing of it is loaded without the flag. On an
+Intel Arc, idle memory goes from 20.6 to 50.7 MB and startup from 50 to 83 ms. With small changes it saves no CPU. With large
+animated surfaces it takes 12 to 20% off the bar and Hyprland together, and the card works more:
+[the numbers](benchmarks.md#conclusion).
 
 ## A box that moves repaints only its edge
 

@@ -25,20 +25,21 @@ compiling. The engine is a single binary, written in [Blood](https://github.com/
 </p>
 
 Both run the same everyday configuration, on the same machine: Quickshell's, unmodified, and the same one ported to
-bloodshell. In each measure the comparison is against the best of Quickshell's three ways of drawing: OpenGL, Vulkan and
-software.
+bloodshell. The chart has what each one does when installed: bloodshell draws with the CPU and Quickshell with OpenGL. The
+[benchmarks](docs/benchmarks.md) compare separately the ones that draw with the CPU and the ones that draw with the graphics card.
 
 <!-- scope -->
 > [!NOTE]
-> The numbers are **preliminary**, based on a few repetitions, and **measured without a graphics card**, which is the
-> worst case of OpenGL and Vulkan. With a GPU, the CPU difference may be smaller. The tables, the
-> method and the raw data are in [benchmarks](docs/benchmarks.md).
+> Measured on an Intel Arc, inside Hyprland, at scale 1.25: 20 startups and 5 runs of each scenario. CPU is the one of the bar and
+> Hyprland together. bloodshell does not win at everything: opening the system menu or the control center with a shortcut
+> takes longer than in Quickshell. That, what was not measured, the method and the raw data are in
+> [benchmarks](docs/benchmarks.md).
 <!-- /scope -->
 
 To measure it on your machine, without touching the open session:
 
 ```sh
-bench/run --dots ~/DotFiles-V4 --quick --card --out bench/results/my-machine.jsonl
+bench/run --dots ~/DotFiles-V4 --quick --hyprland --out bench/results/my-machine.jsonl
 bench/report.py bench/results/my-machine.jsonl
 ```
 
