@@ -14,7 +14,7 @@ output HEADLESS-1 resolution ${mode}@60Hz scale ${scale} bg #504945 solid_color
 default_border none
 CFG
 WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
-  sway -c "$dir/config" > "$dir/sway.log" 2>&1 &
+  "${SWAY_BIN:-sway}" -c "$dir/config" > "$dir/sway.log" 2>&1 &
 sway_pid=$!
 cleanup() { kill "$sway_pid" 2>/dev/null || true; wait "$sway_pid" 2>/dev/null || true; rm -rf "$dir"; }
 trap cleanup EXIT

@@ -4,6 +4,17 @@
 #   bench/lib/session.sh 1.25 bench/world/run.sh COMANDO...
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+# Con permiso, una red propia con una placa Wi-Fi conectada. Sin él se ve la red de la máquina.
+if [[ -z ${WORLD_NET:-} ]] && unshare -nm true 2> /dev/null; then
+  export WORLD_NET=1
+  exec unshare -nm "$0" "$@"
+elif [[ ${WORLD_NET:-} == 1 ]]; then
+  export WORLD_NET=2
+  mount -t sysfs s /sys
+  ip link set lo up; ip link add wlan9 type veth peer name aire
+  ip addr add 192.168.0.23/24 dev wlan9; ip link set aire up; ip link set wlan9 up
+  ip route add default via 192.168.0.1
+fi
 export HYPRLAND_INSTANCE_SIGNATURE=mentira XDG_CURRENT_DESKTOP=Hyprland TZ=America/Argentina/Buenos_Aires
 export XDG_STATE_HOME=$XDG_RUNTIME_DIR/state PIPEWIRE_RUNTIME_DIR=$XDG_RUNTIME_DIR
 mkdir -p "$XDG_STATE_HOME"
@@ -40,7 +51,7 @@ if command -v pipewire > /dev/null && [[ -z ${WORLD_SILENT:-} ]]; then
   node() { pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=$1 node.description=\"$2\" media.class=$3 object.linger=true audio.position=[$4] }" > /dev/null; }
   node alsa_output.pci "Built-in Audio Speakers" Audio/Sink "FL FR"
   node bluez_output.xm4 "WH-1000XM4" Audio/Sink "FL FR"
-  node alsa_input.pci "Built-in Audio Microphone" Audio/Source/Virtual MONO
+  node alsa_input.pci "Built-in Audio Microphone" Audio/Source MONO
   sleep 0.3
   wpctl set-default "$(pw-cli ls Node | awk '/^\tid/{i=$2} /node.name = "alsa_output.pci"/{print i}' | tr -d ,)"
   wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.45

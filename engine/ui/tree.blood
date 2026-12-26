@@ -516,7 +516,9 @@ priv fn Tree.measure_text(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, at: u
         t.nodes[at].base = whole(fonts.at(id).ascent, ctx.scale)
     }
     t.nodes[at].shown = shown
-    (w.to_f32() / 64.0 / ctx.scale, whole((line_h.to_f32() * t.nodes[at].leading).to_i32(), ctx.scale) * rows)
+    // Píxeles lógicos enteros: el diseño no cambia con la escala del monitor.
+    let high = line_h.to_f32() * t.nodes[at].leading * rows
+    (((w.to_f32() / 64.0 / ctx.scale) - 0.01).ceil(), (high / 64.0 / ctx.scale - 0.01).ceil())
 }
 
 /// De 1/64 de píxel a lógico, redondeado hacia arriba al píxel real para que medir y dibujar coincidan.
@@ -550,7 +552,11 @@ priv fn Tree.share(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, at: u64, inn
             std.num.max(was + spare * t.nodes[k].shrink * was / shrink, t.nodes[k].min_w)
         }
         if (now - was).abs() > 0.01 {
+            // El ancho fijo de quien crece es solo su punto de partida.
+            let fixed = t.nodes[k].now_w
+            if fixed >= 0.0 { t.nodes[k].now_w = now }
             t.measure(mut fonts, ctx, c, now)
+            t.nodes[k].now_w = fixed
             t.nodes[k].mw = now
         }
         c = t.nodes[k].next
@@ -684,19 +690,26 @@ priv fn Tree.arrange_bar(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, at: u6
     let center = t.nodes[left.to_u64()].next
     let right = if center == NONE { NONE } else { t.nodes[center.to_u64()].next }
     let lw = std.num.min(t.nodes[left.to_u64()].mw, iw)
-    t.arrange(mut fonts, ctx, left, ix, iy, lw, ih)
+    t.arrange_side(mut fonts, ctx, left, ix, iy, lw, ih)
     let rw: f32 = 0.0
     if right != NONE {
         rw = std.num.min(t.nodes[right.to_u64()].mw, std.num.max(iw - lw, 0.0))
-        t.arrange(mut fonts, ctx, right, ix + iw - rw, iy, rw, ih)
+        t.arrange_side(mut fonts, ctx, right, ix + iw - rw, iy, rw, ih)
     }
     if center != NONE {
         let gap = t.nodes[at].gap
         let room = std.num.max(iw - 2.0 * (std.num.max(lw, rw) + gap), 0.0)
         if t.nodes[center.to_u64()].mw > room { t.measure(mut fonts, ctx, center, room) }
         let cw = std.num.min(t.nodes[center.to_u64()].mw, room)
-        t.arrange(mut fonts, ctx, center, ix + (iw - cw) * 0.5, iy, cw, ih)
+        t.arrange_side(mut fonts, ctx, center, ix + (iw - cw) * 0.5, iy, cw, ih)
     }
+}
+
+/// Un lado de la barra ocupa todo el alto, o el suyo en el medio si lo tiene fijo.
+priv fn Tree.arrange_side(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, x: f32, y: f32, w: f32, room: f32) needs { bs.native.Type } {
+    let own = t.nodes[i.to_u64()].h
+    let h = if own >= 0.0 { std.num.min(own, room) } else { room }
+    t.arrange(mut fonts, ctx, i, x, y + (room - h) * 0.5, w, h)
 }
 
 /// Reparte los hijos ya medidos de una fila que sigue abajo. Devuelve cuánto ocupa.
