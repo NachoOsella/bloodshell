@@ -1,0 +1,251 @@
+/// Hyprland por sus dos sockets. El de eventos dice que algo cambió y ya trae lo urgente (qué
+/// escritorio está activo); el resto se vuelve a preguntar una sola vez por ráfaga de eventos.
+namespace bs.hypr
+
+priv const QUERY: str = "[[BATCH]]j/monitors;j/workspaces;j/activewindow"
+
+/// Un pedido en vuelo: su conexión y la función de Lua que espera el texto. 0 es el estado propio.
+pub const NOBODY: u32 = 4294967295
+priv struct Ask { id: u32, stream: bs.poll.Stream, handler: u32 }
+
+pub struct Hypr {
+    dir: str
+    events: bs.poll.Stream
+    asks: Vec<Ask>
+    next: u32
+    /// Pasó algo mientras había una consulta en vuelo.
+    dirty: bool
+    fields: Vec<(str, lua.Value)>
+}
+
+pub fn Hypr.new() -> Hypr { Hypr { dir: "", events: bs.poll.Stream.new(-1), asks: [], next: 1, dirty: false, fields: [] } }
+
+priv fn find_dir() -> str needs { std.sys.Env } {
+    let sig = std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") ?? ""
+    if sig.len() == 0 { return "" }
+    "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"}/hypr/$sig"
+}
+
+pub fn Hypr.start(mut h: Hypr, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
+    if h.events.fd >= 0 {
+        h.snapshot(mut news)
+        return
+    }
+    h.dir = find_dir()
+    if h.dir.len() == 0 { return }
+    let fd = bs.native.Sys.unix_connect("${h.dir}/.socket2.sock")
+    if fd < 0 { return }
+    h.events = bs.poll.Stream.new(fd)
+    l.watch(fd, .Hypr, 0)
+    h.refresh(mut l)
+}
+
+pub fn Hypr.stop(mut h: Hypr, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    if h.events.fd >= 0 {
+        l.forget(h.events.fd)
+        bs.native.Sys.close(h.events.fd)
+    }
+    h.events = bs.poll.Stream.new(-1)
+    h.dirty = false
+}
+
+/// Manda un pedido al socket de órdenes y entrega la respuesta cuando llega entera.
+pub fn Hypr.ask(mut h: Hypr, mut l: bs.poll.Loop, text: str, handler: u32) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
+    if h.dir.len() == 0 { h.dir = find_dir() }
+    if h.dir.len() == 0 { return }
+    let fd = bs.native.Sys.unix_connect("${h.dir}/.socket.sock")
+    if fd < 0 { return }
+    let s = bs.poll.Stream.new(fd)
+    s.queue(text)
+    // Un pedido entra de sobra en la cola del socket.
+    let _ = s.push()
+    let id = h.next
+    h.next += 1
+    l.watch(fd, .HyprAsk, id)
+    h.asks.push(Ask { id, stream: s, handler })
+}
+
+priv fn Hypr.refresh(mut h: Hypr, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
+    for a in h.asks {
+        if a.handler == 0 {
+            h.dirty = true
+            return
+        }
+    }
+    h.dirty = false
+    h.ask(mut l, QUERY, 0)
+}
+
+pub fn Hypr.ready(mut h: Hypr, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
+    if w.owner is .Hypr {
+        if h.events.fd < 0 { return }
+        let alive = h.events.fill()
+        let any = false
+        for line in h.events.lines() { any = h.event(line, mut news) || any }
+        if !alive {
+            h.stop(mut l)
+            return
+        }
+        if any { h.refresh(mut l) }
+        return
+    }
+    let at: Option<u64> = .None
+    for i in 0..h.asks.len() { if h.asks[i].id == w.id { at = .Some(i) } }
+    let .Some(i) = at else { return }
+    if h.asks[i].stream.fill() { return }
+    let done = h.asks.swap_remove(i) catch { std.NotFound {} => return }
+    l.forget(done.stream.fd)
+    bs.native.Sys.close(done.stream.fd)
+    let text = std.text.from_utf8_lossy(done.stream.input)
+    if done.handler != 0 {
+        if done.handler == NOBODY { return }
+        news.call(done.handler, [bs.value.s(text)])
+        return
+    }
+    if h.events.fd < 0 { return }
+    h.fields = state_of(text)
+    h.snapshot(mut news)
+    if h.dirty { h.refresh(mut l) }
+}
+
+pub fn Hypr.snapshot(h: Hypr, mut news: bs.value.News) {
+    if h.fields.len() > 0 { news.set("hypr", h.fields.clone()) }
+}
+
+/// Eventos que no cambian nada de lo que se publica.
+priv fn quiet(name: str) -> bool {
+    match name { "activelayout" | "openlayer" | "closelayer" | "bell" | "screencast" | "screencastv2" | "minimized" | "pin" => true, _ => false }
+}
+
+/// Un renglón `nombre>>datos`. Devuelve si hay que volver a preguntar el estado.
+priv fn Hypr.event(mut h: Hypr, line: str, mut news: bs.value.News) -> bool {
+    let cut = line.find(">>") catch { std.NotFound {} => return false }
+    let name = line[0..cut].clone()
+    let data = line[cut + 2..line.len()].clone()
+    news.emit("hypr", name, [bs.value.s(data)])
+    // La barra cambia de escritorio sin esperar la consulta.
+    match name {
+        "workspacev2" => news.set("hypr", [("active_workspace", number(part(data, 0, 2)))]),
+        "focusedmonv2" => {
+            news.set("hypr", [("focused_monitor", bs.value.s(part(data, 0, 2))), ("active_workspace", number(part(data, 1, 2)))])
+        },
+        "submap" => news.set("hypr", [("submap", bs.value.s(data))]),
+        _ => {},
+    }
+    !quiet(name)
+}
+
+priv fn number(s: str) -> lua.Value { .Num((std.num.parse_i64(s) ?? 0).to_f64()) }
+
+/// Campo `i` de una lista con comas de `n` campos; el último se queda con las comas que sobren.
+pub fn part(data: str, i: u64, n: u64) -> str {
+    let from: u64 = 0
+    let k: u64 = 0
+    for at in 0..data.len() {
+        if data.byte(at) != ',' || k + 1 >= n { continue }
+        if k == i { return data[from..at].clone() }
+        k += 1
+        from = at + 1
+    }
+    if k == i { data[from..data.len()].clone() } else { "" }
+}
+
+/// Separa los documentos JSON pegados de una respuesta por lotes.
+pub fn documents(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let depth: i32 = 0
+    let from: u64 = 0
+    let quoted = false
+    let escaped = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if quoted {
+            if escaped { escaped = false } else if c == '\\' { escaped = true } else if c == '"' { quoted = false }
+            continue
+        }
+        match c {
+            '"' => quoted = depth > 0,
+            '{' | '[' => {
+                if depth == 0 { from = i }
+                depth += 1
+            },
+            '}' | ']' => if depth > 0 {
+                depth -= 1
+                if depth == 0 { out.push(text[from..i + 1].clone()) }
+            },
+            _ => {},
+        }
+    }
+    out
+}
+
+priv fn get(v: lua.Value, name: str) -> lua.Value {
+    let nil = lua.Value.Nil
+    (bs.convert.field(v, name) ?? nil).to_owned()
+}
+
+/// Arma lo que ve la config a partir de monitors, workspaces y activewindow.
+pub fn state_of(text: str) -> Vec<(str, lua.Value)> {
+    let docs: Vec<lua.Value> = []
+    for d in documents(text) {
+        docs.push(bs.value.parse(d))
+    }
+    if docs.len() < 3 { return [] }
+    let monitors: Vec<lua.Value> = []
+    let focused = ""
+    let active = lua.Value.Nil
+    for m in bs.value.items(docs[0]) {
+        let ws = get(get(m, "activeWorkspace"), "id")
+        if bs.convert.field_true(m, "focused") {
+            focused = bs.convert.field_text(m, "name")
+            active = ws.clone()
+        }
+        monitors.push(bs.value.obj([
+            ("name", get(m, "name")), ("x", get(m, "x")), ("y", get(m, "y")), ("width", get(m, "width")), ("height", get(m, "height")),
+            ("scale", get(m, "scale")), ("workspace", ws), ("focused", get(m, "focused")), ("fullscreen", .Bool(false)),
+        ]))
+    }
+    let spaces: Vec<(f64, lua.Value)> = []
+    for w in bs.value.items(docs[1]) {
+        spaces.push((bs.convert.field_num(w, "id", 0.0).to_f64(), bs.value.obj([
+            ("id", get(w, "id")), ("name", get(w, "name")), ("monitor", get(w, "monitor")), ("windows", get(w, "windows")), ("fullscreen", get(w, "hasfullscreen")),
+        ])))
+    }
+    spaces.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+    let sorted: Vec<lua.Value> = []
+    for w in spaces { sorted.push(w.1.clone()) }
+    let win = docs[2].clone()
+    [
+        ("available", .Bool(true)), ("monitors", bs.value.list(monitors)), ("workspaces", bs.value.list(sorted)),
+        ("focused_monitor", bs.value.s(focused)), ("active_workspace", active),
+        ("window", bs.value.obj([
+            ("title", bs.value.s(bs.convert.field_text(win, "title"))), ("class", bs.value.s(bs.convert.field_text(win, "class"))),
+            ("address", bs.value.s(bs.convert.field_text(win, "address"))),
+        ])),
+    ]
+}
+
+test "los eventos de Hyprland se parten bien aunque el título tenga comas" {
+    assert part("3,mi, escritorio", 0, 2) == "3"
+    assert part("3,mi, escritorio", 1, 2) == "mi, escritorio"
+    assert part("solo", 1, 2) == ""
+    let h = Hypr.new()
+    let news = bs.value.News.new()
+    assert h.event("workspacev2>>4,cuatro", mut news)
+    assert !h.event("openlayer>>waybar", mut news)
+    assert !h.event("sin separador", mut news)
+    assert news.values.len() == 1 && bs.convert.num(news.values[0].1[0].1) == 4.0
+    assert news.events.len() == 2
+}
+
+test "una respuesta por lotes se separa en documentos y arma el estado" {
+    let text = "[{\"name\":\"eDP-1\",\"x\":0,\"y\":0,\"width\":1920,\"height\":1200,\"scale\":1.25,\"focused\":true,\"activeWorkspace\":{\"id\":2,\"name\":\"2\"}}]\n\n\n[{\"id\":3,\"windows\":1},{\"id\":2,\"windows\":2}]\n\n\n{\"title\":\"a ] \\\" }\",\"class\":\"foot\"}"
+    assert documents(text).len() == 3
+    let f = bs.value.obj(state_of(text))
+    assert bs.convert.field_num(f, "active_workspace", 0.0) == 2.0
+    assert bs.convert.field_text(f, "focused_monitor") == "eDP-1"
+    let nil = lua.Value.Nil
+    assert bs.convert.field_text(bs.convert.field(f, "window") ?? nil, "class") == "foot"
+    assert bs.convert.field_num(bs.value.items(bs.convert.field(f, "workspaces") ?? nil)[0], "id", 0.0) == 2.0
+    assert state_of("unknown request").len() == 0
+}

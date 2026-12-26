@@ -1,0 +1,108 @@
+/// Atajos para armar los valores que se le pasan a Lua.
+namespace bs.value
+
+pub fn s(v: str) -> lua.Value { lua.Value.from_str(v) }
+pub fn n(v: f64) -> lua.Value { .Num(v) }
+pub fn b(v: bool) -> lua.Value { .Bool(v) }
+
+pub fn obj(move fields: Vec<(str, lua.Value)>) -> lua.Value {
+    let t: Vec<lua.Entry> = []
+    for f in move fields { t.push(lua.Entry { key: lua.Value.from_str(f.0), value: move f.1 }) }
+    .Table(t)
+}
+
+pub fn list(move items: Vec<lua.Value>) -> lua.Value {
+    let t: Vec<lua.Entry> = []
+    let i: f64 = 0.0
+    for v in move items {
+        i += 1.0
+        t.push(lua.Entry { key: .Num(i), value: move v })
+    }
+    .Table(t)
+}
+
+/// Un nodo como los que arma la config: propiedades e hijos.
+pub fn node(move fields: Vec<(str, lua.Value)>, move children: Vec<lua.Value>) -> lua.Value {
+    let t: Vec<lua.Entry> = []
+    for f in move fields { t.push(lua.Entry { key: lua.Value.from_str(f.0), value: move f.1 }) }
+    let i: f64 = 0.0
+    for v in move children {
+        i += 1.0
+        t.push(lua.Entry { key: .Num(i), value: move v })
+    }
+    .Table(t)
+}
+
+/// Los elementos de una lista de Lua, en orden.
+pub fn items(v: lua.Value) -> Vec<lua.Value> {
+    let out: Vec<lua.Value> = []
+    let i: f64 = 1.0
+    if v is .Table(entries) {
+        // Lo normal es que vengan en orden: alcanza con una pasada.
+        for e in entries {
+            if e.key is .Num(k) && k == i {
+                out.push(e.value.clone())
+                i += 1.0
+            }
+        }
+        // Si no, hay que buscar cada índice.
+        while out.len() < entries.len() {
+            let hit = false
+            for e in entries {
+                if e.key is .Num(k) && k == i {
+                    out.push(e.value.clone())
+                    hit = true
+                }
+            }
+            if !hit { break }
+            i += 1.0
+        }
+    }
+    out
+}
+
+/// Lo que un servicio cambió en esta vuelta. Se entrega a Lua todo junto.
+pub struct News {
+    pub values: Vec<(str, Vec<(str, lua.Value)>)>
+    pub events: Vec<(str, Vec<lua.Value>)>
+    /// Llamadas a funciones de Lua por número.
+    pub calls: Vec<(u32, Vec<lua.Value>)>
+}
+pub fn News.new() -> News { News { values: [], events: [], calls: [] } }
+pub fn News.is_empty(x: News) -> bool { x.values.len() == 0 && x.events.len() == 0 && x.calls.len() == 0 }
+
+/// Publica valores de un servicio. Lua solo vuelve a ejecutar lo que lea algo distinto.
+pub fn News.set(mut x: News, service: str, move fields: Vec<(str, lua.Value)>) {
+    x.values.push((service.clone(), move fields))
+}
+pub fn News.emit(mut x: News, service: str, event: str, move args: Vec<lua.Value>) {
+    let all: Vec<lua.Value> = [s(service), s(event)]
+    for a in move args { all.push(move a) }
+    x.events.push((service.clone(), all))
+}
+pub fn News.call(mut x: News, handler: u32, move args: Vec<lua.Value>) { x.calls.push((handler, move args)) }
+
+/// Lee un texto JSON. Uno roto da `nil`: del otro lado hay programas ajenos.
+pub fn parse(text: str) -> lua.Value {
+    let v = std.json.decode<std.json.Value>(text) ?? std.json.Value.Null
+    from_json(v)
+}
+
+pub fn from_json(v: std.json.Value) -> lua.Value {
+    match v {
+        .Null => .Nil,
+        .Bool { value } => .Bool(value),
+        .Number { value } => .Num(std.num.parse_f64(value.text) ?? 0.0),
+        .Str { value } => s(value),
+        .List { items } => {
+            let out: Vec<lua.Value> = []
+            for i in 0..items.len() { out.push(from_json(items[i])) }
+            list(out)
+        },
+        .Object { keys, values } => {
+            let out: Vec<(str, lua.Value)> = []
+            for i in 0..keys.len() { out.push((keys[i].clone(), from_json(values[i]))) }
+            obj(out)
+        },
+    }
+}

@@ -1,0 +1,167 @@
+/// Procesos que pide la config. Todo por descriptores: ni hilos ni esperas.
+namespace bs.procs
+
+/// Lo más que se guarda de la salida de un proceso.
+priv const MAX_OUTPUT: u64 = 16_777_216
+
+priv struct Job {
+    id: u32
+    child: bs.native.Child
+    out: bs.poll.Stream
+    err: bs.poll.Stream
+    inp: bs.poll.Stream
+    by_line: bool
+    /// Cerrar la entrada cuando se termine de mandar lo pendiente.
+    finish_input: bool
+    on_line: u32
+    on_exit: u32
+}
+
+pub struct Procs { priv jobs: Vec<Job> }
+pub fn Procs.new() -> Procs { Procs { jobs: [] } }
+pub fn Procs.count(p: Procs) -> u64 { p.jobs.len() }
+
+priv const EXIT: u32 = 0
+priv const OUT: u32 = 1
+priv const ERR: u32 = 2
+priv const IN: u32 = 3
+
+priv fn command(spec: lua.Value) -> Vec<u8> {
+    let argv: Vec<u8> = []
+    let .Some(cmd) = bs.convert.field(spec, "cmd") else { return argv }
+    if cmd is .Str(line) {
+        // Un texto suelto es una línea de shell.
+        argv.push_bytes("sh")
+        argv.push(0)
+        argv.push_bytes("-c")
+        argv.push(0)
+        argv.push_bytes(line)
+        argv.push(0)
+        return argv
+    }
+    for a in bs.value.items(cmd) {
+        argv.push_bytes(bs.convert.text(a))
+        argv.push(0)
+    }
+    argv
+}
+
+/// Lanza un proceso. `spec` es lo que arma `spawn` en el prólogo.
+pub fn Procs.start(mut p: Procs, mut l: bs.poll.Loop, spec: lua.Value, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    let id = bs.convert.field_num(spec, "id", 0.0).to_u32()
+    let on_line = bs.convert.field_num(spec, "on_line", 0.0).to_u32()
+    let on_exit = bs.convert.field_num(spec, "on_exit", 0.0).to_u32()
+    let input = bs.convert.field(spec, "input")
+    let wants_in = bs.convert.field_true(spec, "stdin") || input.is_some()
+    let want = (if on_line != 0 || on_exit != 0 { bs.native.WANT_OUT | bs.native.WANT_ERR } else { 0 }) | (if wants_in { bs.native.WANT_IN } else { 0 })
+    let child = bs.native.Child {}
+    let rc = bs.native.Sys.spawn(command(spec), want, mut child)
+    if rc < 0 {
+        if on_exit != 0 {
+            news.call(on_exit, [bs.value.s(""), .Num(127.0), bs.value.s("no se pudo ejecutar (errno ${-rc})")])
+        }
+        return
+    }
+    let job = Job {
+        id, child, on_line, on_exit, by_line: on_line != 0, finish_input: false,
+        out: bs.poll.Stream.new(child.stdout), err: bs.poll.Stream.new(child.stderr), inp: bs.poll.Stream.new(child.stdin),
+    }
+    if child.pidfd >= 0 { l.watch(child.pidfd, .Proc, id * 4 + EXIT) }
+    if child.stdout >= 0 { l.watch(child.stdout, .Proc, id * 4 + OUT) }
+    if child.stderr >= 0 { l.watch(child.stderr, .Proc, id * 4 + ERR) }
+    if input is .Some(text) {
+        job.inp.queue(bs.convert.bytes(text))
+        job.finish_input = !bs.convert.field_true(spec, "stdin")
+    }
+    job.feed(mut l)
+    p.jobs.push(job)
+}
+
+/// Manda lo que haya en la cola de entrada y la cierra si no se espera más.
+priv fn Job.feed(mut j: Job, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    if j.inp.fd < 0 { return }
+    let alive = j.inp.push()
+    if !alive || j.finish_input && !j.inp.pending() {
+        l.forget(j.inp.fd)
+        bs.native.Sys.close(j.inp.fd)
+        j.inp.fd = -1
+        return
+    }
+    if j.inp.pending() {
+        l.watch(j.inp.fd, .Proc, j.id * 4 + IN)
+        l.want_write(j.inp.fd, .Proc, j.id * 4 + IN, true)
+    } else {
+        l.forget(j.inp.fd)
+    }
+}
+
+pub fn Procs.write(mut p: Procs, mut l: bs.poll.Loop, id: u32, bytes: [u8], done: bool) needs { bs.native.Sys, std.sys.Poll } {
+    for j in mut p.jobs {
+        if j.id == id {
+            j.inp.queue(bytes)
+            j.finish_input = j.finish_input || done
+            j.feed(mut l)
+        }
+    }
+}
+
+pub fn Procs.signal(p: Procs, id: u32, sig: i32) needs { bs.native.Sys } {
+    for j in p.jobs { if j.id == id { let _ = bs.native.Sys.kill(j.child.pid, sig) } }
+}
+
+priv fn shut(mut l: bs.poll.Loop, mut s: bs.poll.Stream) needs { bs.native.Sys, std.sys.Poll } {
+    if s.fd < 0 { return }
+    l.forget(s.fd)
+    bs.native.Sys.close(s.fd)
+    s.fd = -1
+}
+
+priv fn Job.deliver(mut j: Job, mut news: bs.value.News) {
+    if !j.by_line { return }
+    for line in j.out.lines() { news.call(j.on_line, [bs.value.s(line)]) }
+}
+
+/// Atiende un aviso de epoll.
+pub fn Procs.ready(mut p: Procs, mut l: bs.poll.Loop, id: u32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    let over = false
+    for j in mut p.jobs {
+        if j.id != id / 4 { continue }
+        match id % 4 {
+            OUT => {
+                if j.out.fd >= 0 && !j.out.fill() || j.out.input.len() > MAX_OUTPUT { shut(mut l, mut j.out) }
+                j.deliver(mut news)
+            },
+            ERR => if j.err.fd >= 0 && !j.err.fill() || j.err.input.len() > MAX_OUTPUT { shut(mut l, mut j.err) },
+            IN => j.feed(mut l),
+            _ => {
+                let status = bs.native.Sys.reap(j.child.pid)
+                if status < 0 { continue }
+                // Un nieto puede haberse quedado con el pipe abierto: alcanza con lo que ya llegó.
+                if j.out.fd >= 0 { let _ = j.out.fill() }
+                if j.err.fd >= 0 { let _ = j.err.fill() }
+                j.deliver(mut news)
+                if j.on_exit != 0 {
+                    news.call(j.on_exit, [bs.value.s(std.text.from_utf8_lossy(j.out.input)), .Num(status.to_f64()), bs.value.s(std.text.from_utf8_lossy(j.err.input))])
+                }
+                shut(mut l, mut j.out)
+                shut(mut l, mut j.err)
+                shut(mut l, mut j.inp)
+                l.forget(j.child.pidfd)
+                bs.native.Sys.close(j.child.pidfd)
+                j.child.pid = 0
+                over = true
+            },
+        }
+    }
+    if over { p.jobs.retain { j => j.child.pid != 0 } }
+}
+
+/// Al recargar la config: lo que esperaba respuesta se termina y ya no avisa a nadie.
+pub fn Procs.orphan(mut p: Procs) needs { bs.native.Sys } {
+    for j in mut p.jobs {
+        if j.on_exit != 0 || j.on_line != 0 { let _ = bs.native.Sys.kill(j.child.pid, 15) }
+        j.on_exit = 0
+        j.on_line = 0
+        j.by_line = false
+    }
+}

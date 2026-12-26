@@ -1,0 +1,49 @@
+/// Reparte avisos, pedidos y plazos entre los servicios. Cada servicio arranca cuando alguien lo
+/// lee en Lua y se detiene cuando nadie lo usa.
+namespace bs.hub
+
+pub struct Hub {
+    priv on: Vec<str>
+    priv clock: bs.clock.Clock
+    priv hypr: bs.hypr.Hypr
+}
+
+pub fn Hub.new() -> Hub { Hub { on: [], clock: bs.clock.Clock.new(), hypr: bs.hypr.Hypr.new() } }
+pub fn Hub.running(h: Hub) -> [str] { h.on }
+
+/// Prende o apaga un servicio. Prender uno que ya corre vuelve a publicar lo que sabe.
+pub fn Hub.set(mut h: Hub, mut l: bs.poll.Loop, name: str, on: bool, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env } {
+    let was = h.on.contains(name)
+    if on && !was { h.on.push(name.clone()) }
+    if !on { h.on.retain { x => x != name } }
+    match name {
+        "minute" | "second" => h.clock.set(mut l, name, on, mut news),
+        "hypr" => if on { h.hypr.start(mut l, mut news) } else { h.hypr.stop(mut l) },
+        _ => {},
+    }
+}
+
+/// Atiende un descriptor. Devuelve `false` si no es de ningún servicio.
+pub fn Hub.ready(mut h: Hub, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: bs.value.News) -> bool needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env } {
+    match w.owner {
+        .Clock => h.clock.ready(mut news),
+        .Hypr | .HyprAsk => h.hypr.ready(mut l, w, mut news),
+        _ => return false,
+    }
+    true
+}
+
+/// Pedido de la config: `audio.set_volume(0.5)` llega como ("audio", "set_volume", [0.5]).
+pub fn Hub.call(mut h: Hub, mut l: bs.poll.Loop, service: str, method: str, args: [lua.Value], mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
+    match service {
+        // hypr.dispatch("workspace 3"), y hypr.query("j/clients", f(texto)).
+        "hypr" => if method == "dispatch" { h.hypr.ask(mut l, "/dispatch ${bs.convert.text_at(args, 0)}", bs.hypr.NOBODY) } else { h.hypr.ask(mut l, bs.convert.text_at(args, 0), bs.convert.num_at(args, 1).to_u32()) },
+        _ => {},
+    }
+}
+
+/// Lo que ya se sabe de los servicios prendidos, para una config recién recargada.
+pub fn Hub.snapshot(mut h: Hub, mut news: bs.value.News) needs { std.sys.Clock } {
+    if h.on.contains("hypr") { h.hypr.snapshot(mut news) }
+    if h.on.contains("minute") || h.on.contains("second") { h.clock.publish(mut news) }
+}

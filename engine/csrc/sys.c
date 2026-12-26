@@ -1,0 +1,162 @@
+// Llamadas al sistema que la std de Blood no ofrece sin bloquear: procesos con pipes y pidfd,
+// sockets Unix, inotify y el reloj de pared. Todo devuelve descriptores para el mismo epoll.
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/inotify.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/syscall.h>
+#include <sys/timerfd.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char **environ;
+
+typedef struct { int32_t pid, pidfd, in, out, err; } Child;
+enum { WANT_IN = 1, WANT_OUT = 2, WANT_ERR = 4 };
+
+static void nonblock(int fd) { fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK); }
+static void close_pair(int p[2]) { for (int i = 0; i < 2; i++) if (p[i] >= 0) close(p[i]); }
+
+// `argv` trae los argumentos separados por NUL. Lo que no se pide va a /dev/null, salvo stderr,
+// que se hereda. El hijo queda en su propia sesión para sobrevivir a la barra si hace falta.
+int32_t bs_spawn(const uint8_t *argv, size_t len, int32_t want, Child *out) {
+    char *copy = malloc(len + 1);
+    char *args[256];
+    int n = 0, pipes[3][2] = {{-1, -1}, {-1, -1}, {-1, -1}}, failed = 0;
+    if (!copy) return -ENOMEM;
+    memcpy(copy, argv, len);
+    copy[len] = 0;
+    for (size_t at = 0; at < len && n < 255; at += strlen(copy + at) + 1) args[n++] = copy + at;
+    args[n] = NULL;
+    if (n == 0) { free(copy); return -EINVAL; }
+    for (int i = 0; i < 3; i++) if (want & 1 << i) failed |= pipe2(pipes[i], O_CLOEXEC);
+    pid_t pid = -1;
+    int rc = failed ? errno : 0;
+    if (!failed) {
+        posix_spawn_file_actions_t fa;
+        posix_spawnattr_t at;
+        posix_spawn_file_actions_init(&fa);
+        posix_spawnattr_init(&at);
+        for (int i = 0; i < 3; i++) {
+            if (want & 1 << i) posix_spawn_file_actions_adddup2(&fa, pipes[i][i == 0 ? 0 : 1], i);
+            else if (i < 2) posix_spawn_file_actions_addopen(&fa, i, "/dev/null", i == 0 ? O_RDONLY : O_WRONLY, 0);
+        }
+        sigset_t none, dfl;
+        sigemptyset(&none);
+        sigemptyset(&dfl);
+        sigaddset(&dfl, SIGPIPE);
+        posix_spawnattr_setsigmask(&at, &none);
+        posix_spawnattr_setsigdefault(&at, &dfl);
+        posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
+        rc = posix_spawnp(&pid, args[0], &fa, &at, args, environ);
+        posix_spawn_file_actions_destroy(&fa);
+        posix_spawnattr_destroy(&at);
+    }
+    free(copy);
+    if (rc) { for (int i = 0; i < 3; i++) close_pair(pipes[i]); return -rc; }
+    if (pipes[0][0] >= 0) close(pipes[0][0]);
+    for (int i = 1; i < 3; i++) if (pipes[i][1] >= 0) close(pipes[i][1]);
+    out->pid = pid;
+    out->pidfd = (int)syscall(SYS_pidfd_open, pid, 0);
+    out->in = pipes[0][1];
+    out->out = pipes[1][0];
+    out->err = pipes[2][0];
+    if (out->in >= 0) nonblock(out->in);
+    if (out->out >= 0) nonblock(out->out);
+    if (out->err >= 0) nonblock(out->err);
+    return 0;
+}
+
+// Código de salida, 128 + señal si lo mataron, o -1 si todavía corre.
+int32_t bs_reap(int32_t pid) {
+    int st;
+    pid_t r = waitpid(pid, &st, WNOHANG);
+    if (r == 0) return -1;
+    if (r < 0) return 127;
+    return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+}
+int32_t bs_kill(int32_t pid, int32_t sig) { return pid > 1 ? kill(pid, sig) : -1; }
+
+// Bytes movidos, 0 al final, -1 si hay que esperar y -2 si falló.
+static int32_t moved(ssize_t n) { return n >= 0 ? (int32_t)n : errno == EAGAIN || errno == EINTR ? -1 : -2; }
+int32_t bs_read(int32_t fd, uint8_t *out, size_t cap) { return moved(read(fd, out, cap)); }
+int32_t bs_write(int32_t fd, const uint8_t *src, size_t len) { return moved(write(fd, src, len)); }
+void bs_close(int32_t fd) { if (fd >= 0) close(fd); }
+
+static int address(struct sockaddr_un *a, const uint8_t *path, size_t len) {
+    if (len == 0 || len >= sizeof a->sun_path) return -1;
+    memset(a, 0, sizeof *a);
+    a->sun_family = AF_UNIX;
+    memcpy(a->sun_path, path, len);
+    if (a->sun_path[0] == '@') a->sun_path[0] = 0;  // espacio abstracto
+    return (int)(offsetof(struct sockaddr_un, sun_path) + len + (a->sun_path[0] ? 1 : 0));
+}
+int32_t bs_unix_connect(const uint8_t *path, size_t len) {
+    struct sockaddr_un a;
+    int size = address(&a, path, len), fd = size < 0 ? -1 : socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    if (connect(fd, (struct sockaddr *)&a, (socklen_t)size) < 0) { close(fd); return -1; }
+    nonblock(fd);
+    return fd;
+}
+// -2 si ya hay otro proceso atendiendo ahí. Un socket huérfano se reemplaza.
+int32_t bs_unix_listen(const uint8_t *path, size_t len) {
+    struct sockaddr_un a;
+    int size = address(&a, path, len);
+    if (size < 0) return -1;
+    int probe = bs_unix_connect(path, len);
+    if (probe >= 0) { close(probe); return -2; }
+    unlink(a.sun_path);
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (fd < 0) return -1;
+    mode_t old = umask(0177);
+    int rc = bind(fd, (struct sockaddr *)&a, (socklen_t)size);
+    umask(old);
+    if (rc < 0 || listen(fd, 16) < 0) { close(fd); return -1; }
+    return fd;
+}
+int32_t bs_accept(int32_t fd) { return accept4(fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK); }
+
+int32_t bs_inotify(void) { return inotify_init1(IN_CLOEXEC | IN_NONBLOCK); }
+int32_t bs_inotify_add(int32_t fd, const uint8_t *path, size_t len, uint32_t mask) {
+    char p[4096];
+    if (len >= sizeof p) return -1;
+    memcpy(p, path, len);
+    p[len] = 0;
+    return inotify_add_watch(fd, p, mask);
+}
+void bs_inotify_rm(int32_t fd, int32_t wd) { inotify_rm_watch(fd, wd); }
+
+// Dispara cuando el reloj de pared llega a `at` (segundos), y también si alguien lo cambia o la
+// máquina vuelve de suspender.
+int32_t bs_clock_fd(void) { return timerfd_create(CLOCK_REALTIME, TFD_CLOEXEC | TFD_NONBLOCK); }
+void bs_clock_set(int32_t fd, int64_t at) {
+    struct itimerspec t = {.it_value = {.tv_sec = at}};
+    timerfd_settime(fd, TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &t, NULL);
+}
+
+int32_t bs_disk(const uint8_t *path, size_t len, int64_t *out, size_t n) {
+    char p[4096];
+    struct statvfs s;
+    if (len >= sizeof p || n < 2) return -1;
+    memcpy(p, path, len);
+    p[len] = 0;
+    if (statvfs(p, &s) < 0) return -1;
+    out[0] = (int64_t)(s.f_blocks * s.f_frsize);
+    out[1] = (int64_t)((s.f_blocks - s.f_bfree) * s.f_frsize);
+    return 0;
+}
+int32_t bs_uid(void) { return (int32_t)getuid(); }
+void bs_process_setup(void) { signal(SIGPIPE, SIG_IGN); }

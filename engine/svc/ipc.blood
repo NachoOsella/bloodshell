@@ -1,0 +1,109 @@
+/// El socket por el que `bloodshell ipc`, `stats` e `inspect` hablan con la barra que ya corre.
+/// Un pedido son textos separados por NUL y termina en dos NUL. La respuesta empieza con "0" si
+/// salió bien o "1" si no, y termina cuando se cierra el socket.
+namespace bs.ipc
+
+priv struct Client { id: u32, stream: bs.poll.Stream, answered: bool }
+pub struct Server { priv fd: i32, priv next: u32, priv clients: Vec<Client> }
+pub struct Request { pub client: u32, pub args: Vec<str> }
+
+/// Una barra por compositor.
+pub fn path() -> str needs { std.sys.Env } {
+    let dir = std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"
+    let display = std.sys.Env.var("WAYLAND_DISPLAY") ?? "wayland-0"
+    let name = display.replace("/", "_")
+    "$dir/bloodshell-$name.sock"
+}
+
+/// Devuelve `None` si otra barra ya atiende este compositor.
+pub fn Server.open(mut l: bs.poll.Loop, at: str) -> Option<Server> needs { bs.native.Sys, std.sys.Poll } {
+    let fd = bs.native.Sys.unix_listen(at)
+    if fd == -2 { return .None }
+    if fd >= 0 { l.watch(fd, .Ipc, 0) }
+    .Some(Server { fd, next: 1, clients: [] })
+}
+
+pub fn Server.accept(mut s: Server, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    let fd = bs.native.Sys.accept(s.fd)
+    if fd < 0 { return }
+    s.clients.push(Client { id: s.next, stream: bs.poll.Stream.new(fd), answered: false })
+    l.watch(fd, .IpcClient, s.next)
+    s.next += 1
+}
+
+/// Lee de un cliente. Devuelve el pedido cuando está completo.
+pub fn Server.ready(mut s: Server, mut l: bs.poll.Loop, id: u32) -> Option<Request> needs { bs.native.Sys, std.sys.Poll } {
+    let out: Option<Request> = .None
+    let gone = false
+    for c in mut s.clients {
+        if c.id != id { continue }
+        if c.answered {
+            gone = !c.stream.push() || !c.stream.pending()
+            continue
+        }
+        let open = c.stream.fill()
+        let n = c.stream.input.len()
+        if n >= 2 && c.stream.input[n - 1] == 0 && c.stream.input[n - 2] == 0 {
+            let args: Vec<str> = []
+            let from: u64 = 0
+            for i in 0..n - 1 {
+                if c.stream.input[i] == 0 {
+                    args.push(std.text.from_utf8_lossy(c.stream.input.view_of()[from..i]))
+                    from = i + 1
+                }
+            }
+            c.stream.input.clear()
+            out = .Some(Request { client: id, args })
+        } else if !open || n > 1_048_576 {
+            gone = true
+        }
+    }
+    if gone { s.drop(mut l, id) }
+    out
+}
+
+priv fn Server.drop(mut s: Server, mut l: bs.poll.Loop, id: u32) needs { bs.native.Sys, std.sys.Poll } {
+    for c in s.clients {
+        if c.id == id {
+            l.forget(c.stream.fd)
+            bs.native.Sys.close(c.stream.fd)
+        }
+    }
+    s.clients.retain { c => c.id != id }
+}
+
+pub fn Server.answer(mut s: Server, mut l: bs.poll.Loop, id: u32, ok: bool, body: str) needs { bs.native.Sys, std.sys.Poll } {
+    let done = false
+    for c in mut s.clients {
+        if c.id != id { continue }
+        c.answered = true
+        c.stream.queue(if ok { "0" } else { "1" })
+        c.stream.queue(body)
+        done = !c.stream.push() || !c.stream.pending()
+        if !done { l.want_write(c.stream.fd, .IpcClient, id, true) }
+    }
+    if done { s.drop(mut l, id) }
+}
+
+/// El lado del cliente: manda `args` y espera la respuesta entera.
+pub fn ask(at: str, args: [str]) -> Option<(bool, str)> needs { bs.native.Sys, std.sys.Poll } fails { std.sys.IoError } {
+    let fd = bs.native.Sys.unix_connect(at)
+    if fd < 0 { return .None }
+    let s = bs.poll.Stream.new(fd)
+    for a in args {
+        s.queue(a)
+        s.queue([0u8])
+    }
+    s.queue([0u8])
+    let l = bs.poll.Loop.new()?
+    l.watch(fd, .Ipc, 0)
+    if !s.push() { return .None }
+    // Diez segundos sin respuesta es una barra colgada.
+    while s.fill() {
+        if l.wait(.Some(10_000_000_000))?.len() == 0 { return .None }
+        if s.pending() && !s.push() { return .None }
+    }
+    bs.native.Sys.close(fd)
+    if s.input.len() == 0 { return .None }
+    .Some((s.input[0] == '0', std.text.from_utf8_lossy(s.input.view_of()[1..s.input.len()])))
+}

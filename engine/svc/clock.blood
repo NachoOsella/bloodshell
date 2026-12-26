@@ -1,0 +1,43 @@
+/// La hora. Un timerfd de reloj de pared: despierta en el cambio de minuto (o de segundo, si alguien
+/// muestra segundos), al volver de suspender y cuando se cambia la hora.
+namespace bs.clock
+
+@derive(Copy)
+pub struct Clock { priv fd: i32, priv minute: bool, priv second: bool }
+pub fn Clock.new() -> Clock { Clock { fd: -1, minute: false, second: false } }
+
+pub fn Clock.set(mut c: Clock, mut l: bs.poll.Loop, name: str, on: bool, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    if name == "second" { c.second = on } else { c.minute = on }
+    if !c.second && !c.minute {
+        if c.fd >= 0 {
+            l.forget(c.fd)
+            bs.native.Sys.close(c.fd)
+            c.fd = -1
+        }
+        return
+    }
+    if c.fd < 0 {
+        c.fd = bs.native.Sys.clock_fd()
+        l.watch(c.fd, .Clock, 0)
+    }
+    c.publish(mut news)
+    c.arm()
+}
+
+priv fn Clock.arm(c: Clock) needs { bs.native.Sys, std.sys.Clock } {
+    let now = std.time.wall_ns() / 1_000_000_000
+    bs.native.Sys.clock_set(c.fd, if c.second { now + 1 } else { now - now % 60 + 60 })
+}
+
+pub fn Clock.publish(c: Clock, mut news: bs.value.News) needs { std.sys.Clock } {
+    let now = std.time.wall_ns() / 1_000_000_000
+    if c.minute { news.set("minute", [("at", .Num((now - now % 60).to_f64()))]) }
+    if c.second { news.set("second", [("at", .Num(now.to_f64()))]) }
+}
+
+pub fn Clock.ready(mut c: Clock, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Clock } {
+    let buf: [u8; 8] = [0u8; 8]
+    let _ = bs.native.Sys.read(c.fd, mut buf)
+    c.publish(mut news)
+    c.arm()
+}

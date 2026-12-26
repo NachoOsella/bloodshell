@@ -7,6 +7,7 @@ como biblioteca. Blood ve estas capas en `engine/sys/native.blood`.
 | --- | --- | --- |
 | `engine/csrc/wl.c` | libwayland-client, xkbcommon | libwayland avisa con tablas de callbacks y funciones variádicas, que el FFI de Blood no expresa. Traduce todo a una cola de eventos planos que Blood lee de a uno. También crea los `memfd` de los buffers. |
 | `engine/csrc/text.c` | FreeType, HarfBuzz, fontconfig | Son structs grandes con punteros internos. Expone abrir una fuente, medir, formar una línea y copiar un glifo. |
+| `engine/csrc/sys.c` | libc | Crear procesos con tuberías y `pidfd`, sockets Unix, `inotify`, `timerfd` de reloj de pared y espacio en disco. Son llamadas del sistema con structs y macros de C; se devuelven descriptores y números. Quién los espera y qué se hace con ellos se decide en Blood. |
 | `engine/csrc/gen/` | wayland-scanner | Código generado de `protocols/*.xml` con `protocols/generate.sh`. |
 
 Reglas: ninguna función de C guarda punteros a memoria de Blood, los textos viajan con su largo, y

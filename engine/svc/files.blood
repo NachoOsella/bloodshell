@@ -1,0 +1,67 @@
+/// Avisos de cambios en archivos y carpetas, con un solo inotify.
+namespace bs.files
+
+priv const MASK: u32 = 0x3ce  // modificado, atributos, cerrado tras escribir, movido, creado o borrado
+
+/// `target` 0 es la propia config, y ahí solo cuentan los `.lua`. Los demás son funciones de Lua.
+priv struct Watch { wd: i32, path: str, name: str, target: u32 }
+
+pub struct Files { priv fd: i32, priv watches: Vec<Watch> }
+pub fn Files.new() -> Files { Files { fd: -1, watches: [] } }
+
+priv fn split(path: str) -> (str, str) {
+    let at = path.len()
+    while at > 0 && path.byte(at - 1) != '/' { at -= 1 }
+    if at == 0 { return (".", path.clone()) }
+    (if at == 1 { "/" } else { path[0..at - 1].clone() }, path[at..path.len()].clone())
+}
+
+/// Mira la carpeta y no el archivo: los editores guardan escribiendo otro y renombrándolo.
+pub fn Files.add(mut f: Files, mut l: bs.poll.Loop, path: str, whole_dir: bool, target: u32) needs { bs.native.Sys, std.sys.Poll } {
+    if f.fd < 0 {
+        f.fd = bs.native.Sys.inotify()
+        l.watch(f.fd, .Files, 0)
+    }
+    let (dir, name) = if whole_dir { (path.clone(), "") } else { split(path) }
+    let wd = bs.native.Sys.inotify_add(f.fd, dir, MASK)
+    if wd >= 0 { f.watches.push(Watch { wd, path: dir, name, target }) }
+}
+
+pub fn Files.remove(mut f: Files, target: u32) needs { bs.native.Sys } {
+    let gone: Vec<i32> = []
+    for w in f.watches { if w.target == target { gone.push(w.wd) } }
+    f.watches.retain { w => w.target != target }
+    for wd in gone {
+        let used = false
+        for w in f.watches { if w.wd == wd { used = true } }
+        if !used { bs.native.Sys.inotify_rm(f.fd, wd) }
+    }
+}
+
+/// Los destinos que hay que avisar, sin repetir.
+pub fn Files.ready(mut f: Files) -> Vec<u32> needs { bs.native.Sys } {
+    let hit: Vec<u32> = []
+    let buf = Vec.filled<u8>(8192, 0)
+    while true {
+        let n = bs.native.Sys.read(f.fd, mut buf)
+        if n <= 0 { break }
+        let at: u64 = 0
+        while at + 16 <= n.to_u64() {
+            let wd = word(buf, at).to_i32()
+            let len = word(buf, at + 12).to_u64()
+            let end = at + 16
+            while end < at + 16 + len && buf[end] != 0 { end += 1 }
+            let name = std.text.from_utf8_lossy(buf.view_of()[at + 16..end])
+            for w in f.watches {
+                if w.wd == wd && (if w.name.len() == 0 { name.ends_with(".lua") } else { w.name == name }) && !hit.contains(w.target) { hit.push(w.target) }
+            }
+            at += 16 + len
+        }
+    }
+    hit
+}
+
+@overflow(wrap)
+priv fn word(b: [u8], at: u64) -> u32 {
+    b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24)
+}

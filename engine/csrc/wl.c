@@ -208,7 +208,19 @@ static void k_repeat(void *d, struct wl_keyboard *k, int32_t rate, int32_t delay
 }
 static const struct wl_keyboard_listener keyboard_listener = {k_keymap, k_enter, k_leave, k_key, k_mods, k_repeat};
 
+static int want_keyboard, has_keyboard;
+static void bind_keyboard(void) {
+    if (keyboard || !seat || !want_keyboard || !has_keyboard) return;
+    keyboard = wl_seat_get_keyboard(seat);
+    wl_keyboard_add_listener(keyboard, &keyboard_listener, NULL);
+}
 static void seat_caps(void *d, struct wl_seat *s, uint32_t caps) {
+    has_keyboard = (caps & WL_SEAT_CAPABILITY_KEYBOARD) != 0;
+    if (!has_keyboard && keyboard) {
+        wl_keyboard_destroy(keyboard);
+        keyboard = NULL;
+    }
+    bind_keyboard();
     if ((caps & WL_SEAT_CAPABILITY_POINTER) && !pointer) {
         pointer = wl_seat_get_pointer(s);
         wl_pointer_add_listener(pointer, &pointer_listener, NULL);
@@ -332,6 +344,17 @@ typedef struct {
     int32_t passthrough;  // 1: los clics pasan de largo
 } LayerSpec;
 
+static void layer_state(Surface *s, const LayerSpec *o) {
+    zwlr_layer_surface_v1_set_size(s->layer, (uint32_t)o->w, (uint32_t)o->h);
+    zwlr_layer_surface_v1_set_anchor(s->layer, (uint32_t)o->anchor);
+    zwlr_layer_surface_v1_set_exclusive_zone(s->layer, o->exclusive);
+    zwlr_layer_surface_v1_set_margin(s->layer, o->top, o->right, o->bottom, o->left);
+    zwlr_layer_surface_v1_set_keyboard_interactivity(s->layer, (uint32_t)o->keyboard);
+    struct wl_region *r = o->passthrough ? wl_compositor_create_region(compositor) : NULL;
+    wl_surface_set_input_region(s->surf, r);
+    if (r) wl_region_destroy(r);
+    wl_surface_commit(s->surf);
+}
 uint32_t bs_surf_layer(const LayerSpec *o, const uint8_t *ns, size_t ns_len) {
     char name[128];
     if (ns_len > 127) ns_len = 127;
@@ -342,24 +365,14 @@ uint32_t bs_surf_layer(const LayerSpec *o, const uint8_t *ns, size_t ns_len) {
     struct wl_output *out = o->output > 0 && o->output < MAX_OUTPUTS ? outputs[o->output].out : NULL;
     s->layer = zwlr_layer_shell_v1_get_layer_surface(layer_shell, s->surf, out, (uint32_t)o->layer, name);
     zwlr_layer_surface_v1_add_listener(s->layer, &layer_listener, (void *)(uintptr_t)id);
-    zwlr_layer_surface_v1_set_size(s->layer, (uint32_t)o->w, (uint32_t)o->h);
-    zwlr_layer_surface_v1_set_anchor(s->layer, (uint32_t)o->anchor);
-    zwlr_layer_surface_v1_set_exclusive_zone(s->layer, o->exclusive);
-    zwlr_layer_surface_v1_set_margin(s->layer, o->top, o->right, o->bottom, o->left);
-    zwlr_layer_surface_v1_set_keyboard_interactivity(s->layer, (uint32_t)o->keyboard);
-    if (o->passthrough) {
-        struct wl_region *r = wl_compositor_create_region(compositor);
-        wl_surface_set_input_region(s->surf, r);
-        wl_region_destroy(r);
-    }
-    wl_surface_commit(s->surf);
+    layer_state(s, o);
     return id;
 }
-void bs_surf_layer_size(uint32_t id, int32_t w, int32_t h) {
-    if (surfaces[id].layer) zwlr_layer_surface_v1_set_size(surfaces[id].layer, (uint32_t)w, (uint32_t)h);
-}
-void bs_surf_layer_keyboard(uint32_t id, int32_t mode) {
-    if (surfaces[id].layer) zwlr_layer_surface_v1_set_keyboard_interactivity(surfaces[id].layer, (uint32_t)mode);
+void bs_surf_layer_apply(uint32_t id, const LayerSpec *o) {
+    Surface *s = &surfaces[id];
+    if (!s->layer) return;
+    if (zwlr_layer_surface_v1_get_version(s->layer) >= 2) zwlr_layer_surface_v1_set_layer(s->layer, (uint32_t)o->layer);
+    layer_state(s, o);
 }
 
 static void xdg_configure(void *d, struct xdg_surface *x, uint32_t serial) {
@@ -512,9 +525,8 @@ void bs_cursor(int32_t shape) { if (cursor_dev) wp_cursor_shape_device_v1_set_sh
 
 // El teclado se pide cuando una ventana lo necesita: el keymap de xkb pesa cerca de 1 MB.
 void bs_keyboard_enable(void) {
-    if (keyboard || !seat) return;
-    keyboard = wl_seat_get_keyboard(seat);
-    wl_keyboard_add_listener(keyboard, &keyboard_listener, NULL);
+    want_keyboard = 1;
+    bind_keyboard();
 }
 
 static void grab_cleared(void *d, struct hyprland_focus_grab_v1 *g) { push(EV_GRAB_CLEARED, 0); }
