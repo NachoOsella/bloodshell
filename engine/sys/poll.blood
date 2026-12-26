@@ -21,9 +21,11 @@ pub enum Owner {
     Links
     Clipboard
     Wm
+    Polkit
+    Lock
 }
 
-priv const OWNERS: [Owner; 17] = [.Wayland, .Ipc, .IpcClient, .Files, .Clock, .Proc, .Hypr, .HyprAsk, .SystemBus, .SessionBus, .System, .Brightness, .Audio, .Apps, .Links, .Clipboard, .Wm]
+priv const OWNERS: [Owner; 19] = [.Wayland, .Ipc, .IpcClient, .Files, .Clock, .Proc, .Hypr, .HyprAsk, .SystemBus, .SessionBus, .System, .Brightness, .Audio, .Apps, .Links, .Clipboard, .Wm, .Polkit, .Lock]
 
 priv fn code(o: Owner) -> u64 {
     for i in 0..OWNERS.len() { if OWNERS[i] == o { return i } }

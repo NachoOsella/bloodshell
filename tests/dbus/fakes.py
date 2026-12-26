@@ -391,6 +391,53 @@ def start_weird():
     call("/org/freedesktop/Notifications", "org.freedesktop.Notifications", "CloseNotification", "s", ("x",))
 
 
+# ------------------------------------------------------------------ polkit y logind
+PK = "org.freedesktop.PolicyKit1"
+agents = []  # quién se registró, para qué sesión, en qué idioma y dónde
+answers = {}  # cómo terminó cada pedido, por galleta
+
+
+class Authority(dbus.service.Object):
+    @dbus.service.method(PK + ".Authority", in_signature="(sa{sv})ss", sender_keyword="who")
+    def RegisterAuthenticationAgent(self, subject, locale, path, who):
+        if refuse_agent:
+            raise dbus.DBusException("An authentication agent already exists for the given subject", name=PK + ".Error.Failed")
+        agents.append((str(who), str(subject[0]), str(subject[1]["session-id"]), str(path)))
+
+    @dbus.service.method(PK + ".Authority", in_signature="(sa{sv})s", sender_keyword="who")
+    def UnregisterAuthenticationAgent(self, subject, path, who):
+        calls.append("agente de polkit borrado")
+
+
+class Logind(Obj):
+    @dbus.service.method("org.freedesktop.login1.Manager", in_signature="u", out_signature="o")
+    def GetUser(self, uid):
+        return "/user"
+
+
+refuse_agent = False
+
+
+def start_polkit():
+    global polkit_bus, authority, logind
+    polkit_bus = dbus.bus.BusConnection(os.environ["DBUS_SYSTEM_BUS_ADDRESS"])
+    logind = (Logind(polkit_bus, "/org/freedesktop/login1", {}), Obj(polkit_bus, "/user", {"org.freedesktop.login1.User": {"Display": dbus.Struct(("c7", dbus.ObjectPath("/s")), signature="so")}}))
+    authority = Authority(polkit_bus, "/org/freedesktop/PolicyKit1/Authority")
+    polkit_bus.request_name("org.freedesktop.login1")
+    polkit_bus.request_name(PK)
+
+
+def begin(cookie, uids=(4242, os.getuid()), bus=None):
+    who, _, _, path = agents[-1]
+    ids = [("unix-group", sv({"gid": dbus.UInt32(0)}))] + [("unix-user", sv({"uid": dbus.UInt32(u)})) for u in uids]
+    end = lambda how: lambda *a: answers.__setitem__(cookie, how or a[0].get_dbus_name())
+    (bus or polkit_bus).call_async(who, path, PK + ".AuthenticationAgent", "BeginAuthentication", "sssa{ss}sa(sa{sv})", ("org.x.montar", "Hace falta permiso", "drive", {}, cookie, ids), end("listo"), end(None), timeout=60)
+
+
+def cancel(cookie):
+    polkit_bus.call_blocking(agents[-1][0], agents[-1][3], PK + ".AuthenticationAgent", "CancelAuthentication", "s", (cookie,))
+
+
 # ------------------------------------------------------------------ manejo desde la prueba
 class Fake(dbus.service.Object):
     @dbus.service.method("test.Fake", in_signature="s", out_signature="s")

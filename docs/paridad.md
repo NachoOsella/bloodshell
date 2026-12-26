@@ -11,7 +11,7 @@ No hay funciones faltantes.
 
 ## Cómo se probó
 
-- **Uso:** `tests/config/run.sh DOTFILES` maneja la config con puntero y teclado virtuales y revisa 115 cosas en unos 20 s.
+- **Uso:** `tests/config/run.sh DOTFILES` maneja la config con puntero y teclado virtuales y revisa unas 145 cosas en 25 s.
 - **Aspecto:** `bench/paridad.sh DOTFILES docs/paridad 1 1.25` saca 19 pantallas de cada una, a la vez y con los mismos datos. Están en [1](paridad/1) y [1.25](paridad/1.25), Quickshell a la izquierda o arriba.
 - **Dónde:** Sway 1.12 sin pantalla, con Hyprland, iwd, BlueZ, UPower, perfiles de energía y reproductor de mentira. PipeWire, `cliphist` y `qalc` son los verdaderos.
 
@@ -26,8 +26,8 @@ No hay funciones faltantes.
 | Pista con avance, clic, play/pausa y rueda | Hecha | |
 | Grabación, pantalla compartida, micrófono en uso y no dormirse | Hecha | |
 | Bandeja: clic, medio, derecho y rueda; menús y submenús | Distinta | los íconos que no son cuadrados conservan la proporción; Quickshell los estira |
-| Bluetooth, red, volumen, batería, campana, reloj, control y sesión | Hecha | |
-| Memoria, solo arriba de 80 % | Sin probar | la máquina de prueba nunca llegó a ese uso |
+| Bluetooth, red, volumen, batería, campana, reloj, control y sesión | Hecha | con sus clics del medio y derecho |
+| Memoria, solo arriba de 80 % | Hecha | con un `/proc/meminfo` falso |
 | Barra por monitor, conectar y desconectar uno | Hecha | |
 
 ## Menús
@@ -38,12 +38,11 @@ No hay funciones faltantes.
 | Clic afuera en los que piden teclado | Sin probar | usa `hyprland-focus-grab-v1`, que Sway no tiene |
 | Control: interruptores, volumen, brillo, música, sistema y navegación | Hecha | |
 | Red: buscar, conectar con contraseña, desconectar y gráfico | Hecha | sin `iwd-client.py`: habla con iwd por D-Bus |
-| Red: olvidar una red | Sin probar | |
-| Sonido: volúmenes y elegir salida | Hecha | elegir entrada usa el mismo camino, pero había un solo micrófono |
-| Bluetooth: conectar, desconectar y batería | Hecha | emparejar un equipo nuevo está sin probar |
+| Sonido: volúmenes, programas y elegir salida | Hecha | elegir entrada, sin probar: había un solo micrófono |
+| Bluetooth: emparejar, desconectar, olvidar y batería | Hecha | |
 | Energía: batería, perfiles, automático y brillo | Distinta | «Health» muestra 94 %; Quickshell mostraba 9400 % |
-| Sistema: CPU, memoria, disco y procesos | Hecha | temperaturas sin probar: el contenedor no tiene sensores |
-| Música: avance, controles, aleatorio y repetir | Hecha | |
+| Sistema: CPU, memoria, disco, temperaturas y procesos | Hecha | con sensores falsos |
+| Música: avance, controles, aleatorio y repetir | Hecha | varios reproductores a la vez, sin probar |
 | Calendario: meses, hoy y semana | Hecha | |
 | Notificaciones: grupos, descartar, limpiar y no molestar | Hecha | |
 | Sesión: letras L S E R P, y dos toques para reiniciar y apagar | Hecha | |

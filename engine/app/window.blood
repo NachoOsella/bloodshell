@@ -63,6 +63,10 @@ pub struct Window {
     has_root: bool = false
     /// Recién se calculó el diseño: lo que hay bajo el puntero puede ser otra cosa.
     pub settled: bool = false
+    /// En una ventana de bloqueo, cuántas letras lleva la contraseña. Su campo muestra solo eso.
+    pub typed: Option<u64> = .None
+    /// Muestra la vista de bloqueo del motor, no la de la config.
+    pub plain: bool = false
     pub stats: Stats = Stats {}
 }
 
@@ -210,7 +214,7 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     w.dirty = false
     w.stats.layouts += 1
     let moving = w.look.resolve(mut w.tree, now_ms)
-    w.edit.show(mut w.tree, mut fonts, scale)
+    if w.typed is .Some(n) { w.tree.mask(n) } else { w.edit.show(mut w.tree, mut fonts, scale) }
     w.tree.layout(mut fonts, bs.tree.Ctx { scale }, w.w.to_f32(), w.h.to_f32())
     if w.look.follow(mut w.tree, now_ms) { moving = true }
     w.settled = true

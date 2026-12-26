@@ -25,6 +25,7 @@ end)
 | [Red](red.md) | `network`, `bluetooth` |
 | [Programas](programas.md) | `apps`, `clipboard`, `notifications`, `tray` |
 | [Compositor](compositor.md) | `wm`, `windows`, `hypr` |
+| [Permisos](permisos.md) | `polkit` |
 
 ## Los que van por D-Bus
 
@@ -33,4 +34,5 @@ avisos, sin consultar cada tanto. Hay una sola conexión por bus. Si el bus se c
 se cierra, los campos vuelven a su valor vacío y se reintenta a 1, 2, 4… hasta 60 segundos.
 
 Los buses salen de `DBUS_SESSION_BUS_ADDRESS` y `DBUS_SYSTEM_BUS_ADDRESS`: para probar sin tocar los propios
-alcanza con apuntarlas a otro. `tests/dbus/run.sh` hace eso, con un programa falso por servicio.
+alcanza con apuntarlas a otro. `tests/dbus/run.sh` hace eso, con un programa falso por servicio. La de `polkit` tapa su ayudante
+adentro de un espacio de montaje propio: el sistema no se entera.

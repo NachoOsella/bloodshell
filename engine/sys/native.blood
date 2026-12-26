@@ -36,6 +36,7 @@ pub const EV_CLIPBOARD_SEND: u32 = 18
 pub const EV_CLIPBOARD_LOST: u32 = 19
 pub const EV_CAPTURE: u32 = 20
 pub const EV_WINDOWS: u32 = 21
+pub const EV_LOCK: u32 = 22
 
 @repr(C)
 @derive(Copy)
@@ -117,6 +118,10 @@ pub extern service Wl {
     fn grab_commit() = "bs_grab_commit";
     fn grab_end() = "bs_grab_end";
     fn outside(layer: i32) = "bs_outside";
+    fn lock() = "bs_lock";
+    /// Desbloquea la sesión. Lo llama solo `bs.app.App.lock_end`.
+    fn lock_end() = "bs_lock_end";
+    fn surf_lock(output: i32) -> u32 = "bs_surf_lock";
     fn capture(output: i32, path: [u8]) -> u32 = "bs_capture";
 }
 
@@ -149,6 +154,8 @@ pub extern service Sys {
     fn kill(pid: i32, sig: i32) -> i32 = "bs_kill";
     fn read(fd: i32, mut out: [u8]) -> i32 = "bs_read";
     fn write(fd: i32, src: [u8]) -> i32 = "bs_write";
+    /// `src` queda en ceros.
+    fn write_secret(fd: i32, mut src: [u8]) -> i32 = "bs_write_secret";
     fn close(fd: i32) = "bs_close";
     fn unix_connect(path: [u8]) -> i32 = "bs_unix_connect";
     fn unix_listen(path: [u8]) -> i32 = "bs_unix_listen";
@@ -161,10 +168,17 @@ pub extern service Sys {
     fn disk(path: [u8], mut out: [i64]) -> i32 = "bs_disk";
     fn page_size() -> i32 = "bs_page_size";
     fn uid() -> i32 = "bs_uid";
+    fn user_name(uid: u32, mut out: [u8]) -> i32 = "bs_user_name";
     fn net_watch() -> i32 = "bs_net_watch";
     fn net_drain(fd: i32) = "bs_net_drain";
     fn net_address(name: [u8], mut out: [u8]) -> i32 = "bs_net_address";
     fn setup() = "bs_process_setup";
+    // Ver `csrc/auth.c`. Los `secret_` devuelven cuántas letras quedan.
+    fn secret_type() -> i32 = "bs_secret_type";
+    fn secret_erase(all: i32) -> i32 = "bs_secret_erase";
+    fn secret_send(fd: i32) -> i32 = "bs_secret_send";
+    fn auth_ready() -> i32 = "bs_auth_ready";
+    fn auth_run(user: [u8]) -> i32 = "bs_auth_run";
     // Ver `csrc/clipboard.c`.
     fn clipboard_open() -> i32 = "bs_clipboard_open";
     fn clipboard_close() -> i32 = "bs_clipboard_close";

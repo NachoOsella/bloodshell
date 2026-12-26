@@ -9,9 +9,11 @@ pub struct Edit {
     pub caret: u64 = 0
     /// Todo el texto seleccionado: lo próximo que se escriba lo reemplaza.
     pub all: bool = false
-    /// Una contraseña no se copia.
-    pub secret: bool = false
     pub on: bs.tree.Handlers = bs.tree.Handlers {}
+    /// Es una contraseña: no se copia.
+    pub secret: bool = false
+    /// El texto lo pone Lua. Si no, una contraseña se borra al enviarla.
+    bound: bool = false
     /// Dónde se hizo clic, hasta que se sepa a qué letra corresponde.
     pub click_x: Option<f32> = .None
 }
@@ -24,8 +26,19 @@ pub fn Edit.focus(mut e: Edit, n: bs.tree.Node) {
     e.text = n.text.clone()
     e.caret = e.text.len()
     e.all = false
-    e.secret = n.password
     e.on = n.on
+    e.secret = n.password
+    e.bound = n.bound
+}
+/// Lo que se envía.
+pub fn Edit.take(mut e: Edit) -> str {
+    let text = e.text.clone()
+    if e.secret && !e.bound {
+        e.text = ""
+        e.caret = 0
+        e.all = false
+    }
+    text
 }
 pub fn Edit.click(mut e: Edit, x: f32) { e.click_x = .Some(x) }
 
@@ -38,6 +51,7 @@ pub fn Edit.sync(mut e: Edit, t: bs.tree.Tree) {
         if t.nodes[i].id == e.id {
             e.on = t.nodes[i].on
             e.secret = t.nodes[i].password
+            e.bound = t.nodes[i].bound
             if t.nodes[i].bound && t.nodes[i].text != e.text {
                 e.text = t.nodes[i].text.clone()
                 e.caret = e.text.len()
@@ -176,6 +190,12 @@ pub fn Edit.key(mut e: Edit, name: str, text: str, mods: i32) -> Outcome {
         "ctrl+c" => if e.all && !e.secret { .Copy(e.text.clone()) } else { .Ignored },
         _ => if text.len() > 0 && text.byte(0) >= 32 && text.byte(0) != 127 && mods & 14 == 0 && e.insert(text) { .Changed } else { .Ignored },
     }
+}
+
+test "una contraseña no se copia y se borra al enviarla" {
+    let e = Edit { id: 1, text: "abc", caret: 3, secret: true, all: true }
+    assert e.key("ctrl+c", "", 2) is .Ignored
+    assert e.take() == "abc" && e.text == "" && e.caret == 0
 }
 
 test "editar en el medio respeta los caracteres de varios bytes" {

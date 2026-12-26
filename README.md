@@ -38,7 +38,7 @@ cada commit. Necesita además `shellcheck`. Las pruebas integrales están en `te
 Sway sin pantalla:
 
 ```sh
-bench/lib/session.sh 1 bash tests/system/run.sh
+tests/todas.sh                 # o una sola: bench/lib/session.sh 1 bash tests/system/run.sh
 ```
 
 `engine/` tiene el motor, `vendor/lua` la máquina de Lua, `protocols/` los XML de Wayland y `bench/` el banco

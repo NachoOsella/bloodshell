@@ -7,8 +7,14 @@ priv fn keyboard_of(name: str) -> i32 { match name { "exclusive" => 1, "on_deman
 /// Lua pidió mostrar una ventana. La superficie se crea después, cuando se sabe cuánto mide.
 pub fn App.show(mut a: App, spec: lua.Value) needs { bs.native.Wl } {
     let id = bs.convert.field_text(spec, "window")
+    // Las de bloqueo las abre y las cierra el motor: la config solo dice qué muestran.
+    let locks = bs.convert.field_text(spec, "kind") == "lock"
     for w in mut a.windows {
         if w.id != id { continue }
+        if w.typed.is_some() {
+            w.stale = false
+            return
+        }
         // Vuelve a abrirse mientras se iba, o la config se recargó: sigue la misma superficie.
         let fresh = bs.window.Window.new(id, spec)
         w.stale = false
@@ -21,13 +27,14 @@ pub fn App.show(mut a: App, spec: lua.Value) needs { bs.native.Wl } {
         if w.surface != 0 && !w.popup { bs.native.Wl.surf_layer_apply(w.surface, layer_spec(a.outputs, w)) }
         return
     }
+    if locks { return }
     let w = bs.window.Window.new(id, spec)
     w.scale = a.scale_for(w.monitor)
     a.windows.push(w)
 }
 
 /// La escala que ya usa otra ventana en ese monitor evita medir dos veces.
-priv fn App.scale_for(a: App, monitor: str) -> i32 {
+pub fn App.scale_for(a: App, monitor: str) -> i32 {
     for w in a.windows { if w.monitor == monitor && w.surface != 0 { return w.scale } }
     for o in a.outputs { if o.name == monitor { return o.scale * 120 } }
     120
@@ -37,7 +44,12 @@ priv fn App.scale_for(a: App, monitor: str) -> i32 {
 pub fn App.hide(mut a: App, id: str) needs { bs.native.Wl, std.sys.Clock } {
     let now = std.sys.Clock.now().to_f64() / 1.0e6
     for w in mut a.windows {
-        if w.id == id {
+        // Sin vista de la config sigue bloqueada, con la del motor.
+        if w.id == id && w.typed.is_some() {
+            w.stale = false
+            w.set_root(a.lock.view())
+            w.plain = true
+        } else if w.id == id {
             w.closing = true
             w.leave_by = now + 600.0
             w.dirty = true
@@ -121,7 +133,9 @@ pub fn App.arrange(mut a: App, now_ms: f64) needs { bs.native.Wl, bs.native.Type
         let need = a.windows[i].prepare(mut a.rt.ctx, mut a.fonts, mut a.pictures, now_ms)
         match need {
             .Nothing => {},
-            .Open => if a.windows[i].popup {
+            .Open => if a.windows[i].typed.is_some() {
+                a.windows[i].surface = bs.native.Wl.surf_lock(a.output_id(a.windows[i].monitor))
+            } else if a.windows[i].popup {
                 let .Some((parent, spec)) = a.popup_spec(a.windows[i]) else { continue }
                 a.windows[i].surface = bs.native.Wl.surf_popup(parent, spec)
             } else {

@@ -71,3 +71,15 @@ Hyprland tiene su propio pedido (`hyprland-focus-grab`). En Sway y niri, mientra
 abierto, cada monitor lleva atrás una superficie de un píxel estirada en la capa de la barra, sin
 tapar las barras que apartan lugar. `xdg_popup.grab` haría lo mismo sin superficies, pero solo vale
 con un clic o una tecla recién recibidos, y un menú también se abre por IPC.
+
+## Con la pantalla bloqueada, Lua no ve la contraseña ni puede desbloquear
+
+El campo se dibuja donde diga la config, pero las teclas van del compositor a una página de memoria de C y
+de ahí a un proceso aparte que usa PAM. Lua recibe el estado y nada más, así que ningún error suyo puede
+filtrarla ni abrir la sesión. La contra: no se puede hacer un campo propio que reaccione a cada letra.
+
+El resultado es el código de salida de ese proceso y no un texto. La primera versión leía "SUCCESS" de la
+tubería, y cualquier programa de la misma persona podía escribirlo por `/proc/PID/fd` y desbloquear.
+
+Se usa el servicio `login` de PAM, que ya existe en todos lados: uno propio obligaría a instalar un archivo
+en `/etc`. Si falta algo para poder comprobar la contraseña no se bloquea, y se avisa: es peor quedar afuera.

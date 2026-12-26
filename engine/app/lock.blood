@@ -1,0 +1,251 @@
+/// Bloqueo de pantalla con ext-session-lock. Reglas que no se tocan:
+/// - la sesión se abre en un solo lugar, `App.lock_open`, y solo si el proceso que usa PAM terminó bien;
+/// - Lua dibuja y pide bloquear, nada más: no recibe la contraseña ni tiene cómo desbloquear;
+/// - si la vista de la config falla o falta, se ve la de acá, y escribir la contraseña anda siempre.
+namespace bs.app
+
+/// Archivos de PAM del servicio `login`. Sin ninguno PAM rechaza todo, y no habría cómo volver.
+priv const SERVICE: [str; 3] = ["/etc/pam.d/login", "/usr/lib/pam.d/login", "/usr/share/pam.d/login"]
+priv const ID: str = "!lock"
+
+pub struct Lock {
+    /// Se pidió bloquear y no se desbloqueó. Mientras, todas las teclas son de la contraseña.
+    pub on: bool
+    /// El compositor confirmó que tapó todo.
+    priv held: bool
+    /// PAM aceptó la contraseña. Lo pone en verdadero solo `App.lock_heard`.
+    priv passed: bool
+    priv talk: bs.talk.Talk
+    /// PAM espera una respuesta.
+    priv asking: bool
+    /// Se apretó Enter antes de que PAM preguntara: se manda cuando pregunte.
+    priv entered: bool
+    /// Ya se le contestó algo a este proceso.
+    priv tried: bool
+    priv checking: bool
+    priv typed: u64
+    priv prompt: str
+    priv error: str
+    priv info: str
+}
+pub fn Lock.new() -> Lock {
+    Lock { on: false, held: false, passed: false, talk: bs.talk.Talk.by_exit(.Lock), asking: false, entered: false, tried: false, checking: false, typed: 0, prompt: "", error: "", info: "" }
+}
+
+pub fn Lock.publish(k: Lock, mut news: bs.value.News) {
+    news.set("lock", [
+        ("active", .Bool(k.on)), ("locked", .Bool(k.held)), ("checking", .Bool(k.checking)),
+        ("prompt", bs.value.s(k.prompt)), ("error", bs.value.s(k.error)), ("info", bs.value.s(k.info)),
+    ])
+}
+
+/// La vista de la config sobre un fondo opaco: nada de lo que hay detrás se puede ver.
+priv fn opaque(root: lua.Value) -> lua.Value { bs.value.node([("t", bs.value.s("stack")), ("bg", bs.value.s("#000000"))], [root.clone()]) }
+
+/// Lo que se ve si la config no tiene nada que mostrar.
+pub fn Lock.view(k: Lock) -> lua.Value {
+    let status = if k.checking { "Comprobando..." } else if k.error.len() > 0 { k.error.clone() } else { k.info.clone() }
+    let field = bs.value.node([
+        ("t", bs.value.s("input")), ("w", .Num(280.0)), ("h", .Num(36.0)), ("grow", .Num(0.0)), ("pad_x", .Num(12.0)), ("radius", .Num(6.0)),
+        ("bg", bs.value.s("#282828")), ("color", bs.value.s("#ddc7a1")), ("placeholder", bs.value.s(if k.prompt.len() > 0 { k.prompt.clone() } else { "Contraseña" })),
+    ], [])
+    bs.value.node([
+        ("t", bs.value.s("col")), ("bg", bs.value.s("#000000")), ("align", bs.value.s("center")), ("justify", bs.value.s("center")), ("gap", .Num(12.0)),
+    ], [line("Sesión bloqueada", "#ddc7a1"), field, line(if status.len() > 0 { status } else { " " }, "#ea6962")])
+}
+
+/// Avisa a la config y pone al día la vista propia.
+priv fn App.lock_changed(mut a: App) {
+    a.lock.publish(mut a.news)
+    for w in mut a.windows { if w.plain { w.set_root(a.lock.view()) } }
+}
+priv fn App.lock_typed(mut a: App, letters: i32) {
+    a.lock.typed = std.num.max(letters, 0).to_u64()
+    for w in mut a.windows {
+        if w.typed.is_none() { continue }
+        w.typed = .Some(a.lock.typed)
+        w.dirty = true
+    }
+}
+
+/// Por qué no se puede bloquear. Se mira antes: quedar afuera es peor que no bloquear.
+priv fn App.lock_missing(a: App) -> str needs { bs.native.Wl, bs.native.Sys, std.sys.Fs } {
+    if a.outputs.len() == 0 { return "no hay ningún monitor" }
+    if bs.native.Wl.features() & 8 == 0 { return "al compositor le falta ext-session-lock-v1 o la escala fraccionaria" }
+    let found = false
+    for path in SERVICE { if std.sys.Fs.exists(path) ?? false { found = true } }
+    if !found { return "PAM no tiene el servicio login" }
+    let user = Vec.filled<u8>(256, 0)
+    if bs.native.Sys.user_name(bs.native.Sys.uid().to_u32(), mut user) == 0 { return "no se encontró el nombre del usuario" }
+    if bs.native.Sys.auth_ready() == 0 { return "no se pudo cargar libpam.so.0" }
+    ""
+}
+
+/// `session_lock()`.
+pub fn App.lock_start(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Fs, std.sys.Stdio, std.sys.Poll } {
+    if a.lock.on { return }
+    a.lock.info = ""
+    a.lock.error = a.lock_missing()
+    if a.lock.error.len() == 0 { a.lock_verify() }
+    if a.lock.error.len() > 0 {
+        log("no se bloqueó: ${a.lock.error}")
+        return a.lock_changed()
+    }
+    a.lock.on = true
+    a.lock.held = false
+    a.lock.passed = false
+    // La tecla que quedó apretada no es de la contraseña.
+    a.input.repeat = .None
+    a.lock_typed(bs.native.Sys.secret_erase(1))
+    bs.native.Wl.keyboard_enable()
+    bs.native.Wl.lock()
+    a.lock_windows()
+    a.lock_changed()
+}
+
+/// Una ventana por monitor, también para los que se conectan con la sesión bloqueada.
+pub fn App.lock_windows(mut a: App) needs { bs.native.Wl } {
+    if !a.lock.on { return }
+    for w in a.windows { if w.typed.is_some() && !a.outputs.any({ o => o.name == w.monitor }) { a.gone.push(w.id.clone()) } }
+    a.sweep()
+    for o in a.outputs {
+        let id = "$ID@${o.name}"
+        if a.windows.any({ w => w.id == id }) { continue }
+        let w = bs.window.Window.new(id, bs.value.obj([("name", bs.value.s("lock")), ("monitor", bs.value.s(o.name)), ("width", .Num(1.0)), ("height", .Num(1.0))]))
+        w.scale = a.scale_for(o.name)
+        w.typed = .Some(a.lock.typed)
+        w.plain = true
+        w.set_root(a.lock.view())
+        a.windows.push(w)
+    }
+}
+
+/// Se desconectó un monitor. Puede volver en la misma tanda de avisos: la ventana espera a `lock_windows`.
+pub fn App.lock_unplug(mut a: App, output: u32) needs { bs.native.Wl } {
+    for w in mut a.windows {
+        if w.typed.is_none() || w.surface == 0 || !a.outputs.any({ o => o.id == output && o.name == w.monitor }) { continue }
+        let old = w.surface
+        w.detach()
+        bs.native.Wl.surf_free(old)
+    }
+}
+
+/// Lanza el proceso que habla con PAM. La contraseña le va a llegar por una tubería.
+priv fn App.lock_verify(mut a: App) needs { bs.native.Sys, std.sys.Poll } {
+    a.lock.asking = false
+    a.lock.tried = false
+    a.lock.prompt = ""
+    if !a.lock.talk.spawn(mut a.poll, "/proc/self/exe\0verify-password\0") { a.lock.error = "no se pudo lanzar el verificador" }
+}
+
+pub fn App.lock_key(mut a: App, ev: bs.native.Event) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    a.input.repeat = .None
+    if ev.b == 0 { return }
+    if ev.a == BACKSPACE && a.input.rate > 0 {
+        a.input.repeat = .Some((ev, ""))
+        a.input.repeat_at = std.sys.Clock.now() + a.input.delay * 1_000_000
+    }
+    a.lock_press(ev)
+}
+
+priv const BACKSPACE: i32 = 0xff08
+priv const RETURN: i32 = 0xff0d
+priv const KP_ENTER: i32 = 0xff8d
+priv const ESCAPE: i32 = 0xff1b
+priv const KEY_U: i32 = 0x75
+
+pub fn App.lock_press(mut a: App, ev: bs.native.Event) needs { bs.native.Sys, std.sys.Poll } {
+    // Un verificador que terminó sin preguntar (una cuenta trabada, por ejemplo) se vuelve a lanzar con
+    // la primera tecla, no solo: si no, daría vueltas sin parar.
+    if !a.lock.talk.is_open() {
+        a.lock_verify()
+        a.lock_changed()
+    }
+    let plain = ev.c & 14 == 0
+    match ev.a {
+        RETURN | KP_ENTER => if a.lock.typed > 0 {
+            a.lock.entered = true
+            a.lock.checking = true
+            a.lock.error = ""
+            a.lock.info = ""
+            a.lock_send()
+            a.lock_changed()
+        },
+        BACKSPACE => a.lock_typed(bs.native.Sys.secret_erase(if plain { 0 } else { 1 })),
+        ESCAPE => a.lock_typed(bs.native.Sys.secret_erase(1)),
+        _ => if plain { a.lock_typed(bs.native.Sys.secret_type()) } else if ev.a == KEY_U && ev.c & 2 != 0 { a.lock_typed(bs.native.Sys.secret_erase(1)) },
+    }
+}
+
+/// Manda lo escrito si PAM ya preguntó. Si el proceso no está, su salida cerrada avisa sola.
+priv fn App.lock_send(mut a: App) needs { bs.native.Sys } {
+    if !a.lock.asking || !a.lock.entered { return }
+    a.lock.asking = false
+    a.lock.entered = false
+    a.lock.tried = true
+    a.lock.prompt = ""
+    let _ = a.lock.talk.send_secret()
+    a.lock_typed(0)
+}
+
+/// Habló el proceso que usa PAM.
+pub fn App.lock_heard(mut a: App, fd: i32) needs { bs.native.Wl, bs.native.Sys, std.sys.Poll } {
+    let said = a.lock.talk.ready(mut a.poll, fd)
+    if !a.lock.on || said.len() == 0 { return }
+    for s in said {
+        match s {
+            .Ask { text, .. } => {
+                a.lock.asking = true
+                a.lock.prompt = text.clone()
+                a.lock.checking = a.lock.entered
+                a.lock_send()
+            },
+            .Error(text) => a.lock.error = text.clone(),
+            .Info(text) => a.lock.info = text.clone(),
+            .Over(ok) => {
+                a.lock.asking = false
+                a.lock.passed = ok
+                if ok { return a.lock_open() }
+                a.lock.checking = false
+                if a.lock.error.len() == 0 { a.lock.error = if a.lock.tried { "Contraseña incorrecta" } else { "No se pudo comprobar la contraseña" } }
+                if a.lock.tried { a.lock_verify() } else {
+                    a.lock.entered = false
+                    a.lock_typed(bs.native.Sys.secret_erase(1))
+                }
+            },
+        }
+    }
+    a.lock_changed()
+}
+
+/// El compositor bloqueó la sesión, o avisa que este bloqueo no va más.
+pub fn App.lock_answer(mut a: App, held: bool) needs { bs.native.Wl, bs.native.Sys, std.sys.Stdio, std.sys.Poll } {
+    if !a.lock.on { return }
+    if held {
+        a.lock.held = true
+        a.lock_changed()
+        return a.lock_open()
+    }
+    a.lock.error = if a.lock.held { "el compositor terminó el bloqueo" } else { "el compositor no aceptó: puede haber otro programa bloqueando" }
+    log("bloqueo de pantalla: ${a.lock.error}")
+    a.lock_end()
+}
+
+/// El único camino a desbloquear. El protocolo no deja hacerlo antes de que el compositor confirme.
+priv fn App.lock_open(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Poll } {
+    if !a.lock.passed || !a.lock.held { return }
+    a.lock.error = ""
+    a.lock_end()
+}
+
+priv fn App.lock_end(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Poll } {
+    bs.native.Wl.lock_end()
+    let _ = bs.native.Sys.secret_erase(1)
+    a.lock.talk.close(mut a.poll)
+    let error = a.lock.error.clone()
+    a.lock = Lock { error, talk: std.mem.replace(mut a.lock.talk, bs.talk.Talk.by_exit(.Lock)), ..Lock.new() }
+    a.input.repeat = .None
+    for w in a.windows { if w.typed.is_some() { a.gone.push(w.id.clone()) } }
+    a.sweep()
+    a.lock_changed()
+}

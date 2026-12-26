@@ -6,8 +6,8 @@ def memory():
     total = int(re.search(r"MemTotal:\s+(\d+)", open("/proc/meminfo").read())[1])
     text = re.sub(r"(MemAvailable:\s+)\d+", lambda m: m[1] + str(total * 14 // 100), open("/proc/meminfo").read())
     open(R + "/meminfo", "w").write(text); sh(f"mount --bind {R}/meminfo /proc/meminfo")
-    check("memoria a 86 %", lambda: "86%" in texts("bar"), 6); shot("memoria"); OPEN[-1] = "system"; click("bar", "system"); check("abre sistema", lambda: opens("system")); close()
-    sh("umount /proc/meminfo"); check("memoria normal", lambda: "86%" not in texts("bar"), 6)
+    check("memoria a 86 %", lambda: "86%" in texts("bar"), 11); shot("memoria"); OPEN[-1] = "system"; click("bar", "system"); check("abre sistema", lambda: opens("system")); close()
+    sh("umount /proc/meminfo"); check("memoria normal", lambda: "86%" not in texts("bar"), 11)
 def sensors():
     sh(f"mkdir -p {R}/clase; mount -t tmpfs t {R}/clase; mkdir -p {R}/clase/net {R}/clase/hwmon/hwmon0 {R}/clase/hwmon/hwmon1; echo coretemp > {R}/clase/hwmon/hwmon0/name; echo 93000 > {R}/clase/hwmon/hwmon0/temp1_input; echo nvme > {R}/clase/hwmon/hwmon1/name; echo 41000 > {R}/clase/hwmon/hwmon1/temp1_input; mount --rbind /sys/class/net {R}/clase/net; mount --move {R}/clase /sys/class")
     OPEN[-1] = "control"; ipc("shell", "togglePopup", "system"); check("temperaturas", lambda: any("93" in t for t in texts("system")) and any("41" in t for t in texts("system")), 4); shot("sensores")

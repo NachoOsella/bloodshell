@@ -23,6 +23,8 @@ Para la primera barra: [empezar](empezar.md). Configs enteras: [`examples/`](../
 | [Red](api/red.md) | `network`, `bluetooth` |
 | [Programas](api/programas.md) | `apps`, `clipboard`, `notifications`, `tray` |
 | [Compositor](api/compositor.md) | `wm`, `windows`, `hypr` |
+| [Permisos](api/permisos.md) | `polkit`: la ventana que pide la contraseña de administrador |
+| [Bloqueo](api/bloqueo.md) | `lock_screen`, `session_lock` y `lock`. Experimental y apagado |
 
 `tools/docs.py` compara estas páginas con el motor y corre sus ejemplos: lo que figura existe, y lo que
 existe figura.

@@ -58,7 +58,7 @@ app = "".join(read(f"engine/app/{f}.blood") for f in ("window", "windows", "inpu
 specs = set(re.findall(r'\b(?:field\w*|size)\([\w.\[\]]*spec, "(\w+)"', app)) - {"window", "kind"}
 stack = lua[lua.index("function toast_stack"):lua.index("local PLAIN")]
 declared = lua[lua.index("local function sync_windows"):lua.index("-- vueltas")]
-specs |= set(re.findall(r"\bspec\.(\w+)", stack + declared)) - {"index"} | {"anchor"}
+specs |= set(re.findall(r"\bspec\.(\w+)", stack + declared)) - {"index", "kind"} | {"anchor"}
 compare("ventanas.md", listed(read("docs/api/ventanas.md")), specs)
 compare("ventanas.md", set(sections("ventanas")) - {"Propiedades de todas"}, {"window", "popup", "overlay", "toast_stack"})
 
@@ -102,10 +102,13 @@ for path in (root / "engine/svc").glob("*.blood"):
 # Los que no tienen valor inicial porque pueden faltar.
 real["audio"] |= {"sink", "source"}
 real["hypr"] |= {"submap"}
+real["polkit"] |= {"request"}
 found = {}
-for page in ("sistema", "sonido", "red", "programas", "compositor"):
+for page in ("sistema", "sonido", "red", "programas", "compositor", "permisos", "bloqueo"):
     for name, text in sections(page).items():
-        found[name] = text
+        # Las páginas de un solo servicio tienen además secciones de texto.
+        if page not in ("permisos", "bloqueo") or name in real:
+            found[name] = text
 compare("servicios", set(found), set(real))
 for name in set(found) & set(real):
     names = listed(found[name]) - {"on"}

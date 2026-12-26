@@ -11,5 +11,5 @@ done
 cc -O2 -std=c11 -I"$out" pixelwait.c "$out/wlr-screencopy.c" -lwayland-client -o "$out/pixelwait"
 cc -O2 -std=c11 -D_GNU_SOURCE -I"$out" input.c "$out/wlr-virtual-pointer.c" "$out/virtual-keyboard.c" -lwayland-client -lxkbcommon -o "$out/input"
 read -ra cflags <<< "$(pkg-config --cflags freetype2 harfbuzz)"
-cc -O2 -std=c11 -D_GNU_SOURCE "${cflags[@]}" ../min/floor.c ../../engine/csrc/gen/*.c \
+cc -O2 -std=c11 -D_GNU_SOURCE "${cflags[@]}" ../min/floor.c ../../engine/csrc/{capture,clipboard,windows}.c ../../engine/csrc/gen/*.c \
   -lwayland-client -lxkbcommon -lfreetype -lharfbuzz -lfontconfig -o "$out/floor"

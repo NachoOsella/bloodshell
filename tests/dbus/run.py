@@ -298,6 +298,111 @@ def rubbish(path):
     os.unlink(path)
 
 
+HELPER = """#!/usr/bin/env bash
+# Habla como polkit-agent-helper-1. Anota cómo lo llamaron para buscar ahí la contraseña.
+read -r cookie
+{ tr '\\0' ' ' < /proc/$$/cmdline; tr '\\0' ' ' < /proc/$PPID/cmdline; echo "$cookie"; } >> "$BS_LOG"
+[[ $cookie == rota ]] && exit 1
+if [[ $cookie == doble ]]; then echo 'PAM_PROMPT_ECHO_ON C\\303\\263digo: '; read -r _; fi
+echo 'PAM_TEXT_INFO Una l\\303\\255nea\\ny otra'
+echo 'PAM_PROMPT_ECHO_OFF Contrase\\303\\261a: '
+read -r word || exit 1
+if [[ $word == 'cl\\ave ñ' ]]; then echo SUCCESS; else echo 'PAM_ERROR_MSG No es esa'; echo FAILURE; fi
+"""
+
+
+def test_polkit():
+    if "BS_OWN_MOUNTS" not in os.environ:
+        global failures
+        failures += 1
+        return print("  MAL   hace falta unshare para poner un ayudante falso")
+    request = lambda: get("polkit", "request")
+    part = lambda *names: lambda: tuple((request() or {}).get(n) for n in names)
+    ended = lambda cookie: lambda: eval(fake(f"answers.get('{cookie}')"))
+    ipc("events")
+    # /run es de la prueba: este proceso está en su propio espacio de montaje.
+    sh("mount", "-t", "tmpfs", "prueba", "/run")
+    for real in "/usr/lib/polkit-1", "/usr/libexec", "/usr/lib/policykit-1", "/usr/libexec/polkit-1":
+        if os.path.exists(real + "/polkit-agent-helper-1"):
+            sh("mount", "--bind", "/dev/null", real + "/polkit-agent-helper-1")
+    fake("start_polkit()")
+    field("se registra cuando aparece polkit", "polkit", "available", True)
+    check("para la sesión gráfica", lambda: eval(fake("agents[-1][1:3]")), ("unix-session", "c7"))
+    field("sin pedidos", "polkit", "request", None)
+    fake("begin('nadie')")
+    check("sin ayudante contesta el error", ended("nadie"), "org.freedesktop.PolicyKit1.Error.Failed")
+    check("y avisa", lambda: "polkit-agent-helper-1" in ipc("events"), True)
+    os.makedirs("/run/wrappers/bin")
+    with open("/run/wrappers/bin/polkit-agent-helper-1", "w") as f:
+        f.write(HELPER)
+    os.chmod(f.name, 0o755)
+
+    fake("begin('una')")
+    check("pregunta", part("message", "action", "icon", "prompt", "echo", "info", "error"), ("Hace falta permiso", "org.x.montar", "drive", "Contraseña:", False, "Una línea\ny otra", ""))
+    check("por el usuario propio", part("user"), (sh("id", "-un"),))
+    fake("begin('dos')")
+    ipc("call", "polkit", "respond", "mala")
+    check("contraseña mala: vuelve a preguntar", part("error", "prompt"), ("No es esa", "Contraseña:"))
+    check("polkit sigue esperando", ended("una"), None)
+    for where in "stats", "inspect":
+        check(f"la contraseña no sale en {where}", lambda: "mala" in sh(BIN, where), False)
+    first = request()["id"]
+    ipc("call", "polkit", "respond", "cl\\ave ñ")
+    check("contraseña buena", ended("una"), "listo")
+    check("sigue el que esperaba, limpio", lambda: (request()["id"] > first, request()["error"], request()["prompt"]), (True, "", "Contraseña:"))
+    ipc("call", "polkit", "cancel")
+    check("cancelar", ended("dos"), "org.freedesktop.PolicyKit1.Error.Cancelled")
+    field("no queda nada", "polkit", "request", None)
+
+    for c in "tres", "cuatro", "cinco":
+        fake(f"begin('{c}')")
+    fake("cancel('cuatro')")
+    check("polkit cancela uno que esperaba", ended("cuatro"), "org.freedesktop.PolicyKit1.Error.Cancelled")
+    fake("cancel('tres')")
+    check("y el que se ve", ended("tres"), "org.freedesktop.PolicyKit1.Error.Cancelled")
+    ipc("call", "polkit", "respond", "x\ncl\\ave ñ")
+    check("un salto de línea no es otra respuesta", part("error"), ("No es esa",))
+    ipc("call", "polkit", "cancel")
+    fake("begin('doble')")
+    check("un segundo dato, a la vista", part("prompt", "echo"), ("Código:", True))
+    ipc("call", "polkit", "respond", "123")
+    check("después la contraseña", part("prompt", "echo"), ("Contraseña:", False))
+    ipc("call", "polkit", "respond", "cl\\ave ñ")
+    check("entra", ended("doble"), "listo")
+    fake("begin('rota')")
+    check("un ayudante roto no deja el pedido colgado", ended("rota"), "org.freedesktop.PolicyKit1.Error.Failed")
+    fake("begin('grupo', uids=())")
+    check("sin usuarios se rechaza", ended("grupo"), "org.freedesktop.PolicyKit1.Error.Failed")
+    fake("begin('ajeno', bus=system)")
+    check("solo le contesta a polkit", ended("ajeno"), "org.freedesktop.DBus.Error.AccessDenied")
+    check("la contraseña no va en ningún argumento", lambda: [w for w in ("mala", "ave") if w in open(f"{tmp}/ayudante").read()], [])
+    check("no quedan procesos", lambda: sh("pgrep", "-P", str(shell.pid), ok=False), "")
+
+    os.mkdir("/run/polkit")
+    server = socket.socket(socket.AF_UNIX)
+    server.bind("/run/polkit/agent-helper.socket")
+    server.listen()
+    server.settimeout(5)
+    fake("begin('enchufe')")
+    lines = server.accept()[0].makefile("rw")
+    check("por socket manda usuario y galleta", lambda: (lines.readline(), lines.readline()), (sh("id", "-un") + "\n", "enchufe\n"))
+    print("PAM_PROMPT_ECHO_OFF Clave: ", file=lines, flush=True)
+    check("pregunta igual", part("prompt"), ("Clave:",))
+    ipc("call", "polkit", "respond", "abc")
+    check("le llega", lines.readline, "abc\n")
+    print("SUCCESS", file=lines, flush=True)
+    check("entra", ended("enchufe"), "listo")
+    server.close()
+
+    fake("begin('corte')")
+    check("otro pedido", part("prompt"), ("Contraseña:",))
+    fake("polkit_bus.release_name(PK)")
+    field("si polkit se va, el pedido también", "polkit", "request", None)
+    field("y no está disponible", "polkit", "available", False)
+    fake("polkit_bus.request_name(PK)")
+    field("vuelve solo", "polkit", "available", True)
+
+
 def test_restart():
     """El bus se cae y vuelve: hay que reconectar sin reiniciar la barra."""
     global system_daemon
@@ -320,13 +425,15 @@ def start_fakes():
     fakes.stdout.readline()
 
 
-TESTS = [test_queue, test_battery, test_power, test_media, test_notifications, test_bluetooth, test_network, test_tray, test_weird, test_restart]
+TESTS = [test_queue, test_battery, test_power, test_media, test_notifications, test_bluetooth, test_network, test_tray, test_weird, test_polkit, test_restart]
 
 try:
     os.environ["DBUS_SYSTEM_BUS_ADDRESS"], system_daemon = bus("system")
     os.environ["DBUS_SESSION_BUS_ADDRESS"], session_daemon = bus("session")
     start_fakes()
     fake("start_rival()", "session")
+    os.environ.pop("XDG_SESSION_ID", None)
+    os.environ["BS_LOG"] = f"{tmp}/ayudante"
     shell = subprocess.Popen([BIN, "run", os.path.join(HERE, "config")])
     started.append(shell)
     wait(lambda: subprocess.run([BIN, "ipc", "call", "t", "events"], capture_output=True).returncode == 0, "arranque de bloodshell")

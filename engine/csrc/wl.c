@@ -14,6 +14,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 #include "gen/cursor-shape-v1.h"
+#include "gen/ext-session-lock-v1.h"
 #include "gen/fractional-scale-v1.h"
 #include "gen/hyprland-focus-grab-v1.h"
 #include "gen/idle-inhibit-unstable-v1.h"
@@ -79,6 +80,7 @@ typedef struct {
     struct wp_fractional_scale_v1 *frac;
     struct wl_callback *frame;
     struct zwp_idle_inhibitor_v1 *inhibit;
+    struct ext_session_lock_surface_v1 *lock;
     int32_t pw, ph;
 } Surface;
 typedef struct { struct wl_buffer *buf; uint32_t *px; size_t len; int32_t w, h; int busy; } Buffer;
@@ -100,6 +102,9 @@ static struct wp_cursor_shape_device_v1 *cursor_dev;
 static struct zwp_idle_inhibit_manager_v1 *inhibit_mgr;
 static struct hyprland_focus_grab_manager_v1 *grab_mgr;
 static struct hyprland_focus_grab_v1 *grab;
+static struct ext_session_lock_manager_v1 *lock_mgr;
+static struct ext_session_lock_v1 *lock;
+static int lock_held;  // el compositor confirmó el bloqueo
 static uint32_t pointer_serial, input_serial;
 uint32_t bs_buf_new(int32_t w, int32_t h);
 static Output outputs[MAX_OUTPUTS];
@@ -312,6 +317,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (IS(wp_fractional_scale_manager_v1)) frac_mgr = BIND(wp_fractional_scale_manager_v1, 1);
     else if (IS(wp_cursor_shape_manager_v1)) cursor_mgr = BIND(wp_cursor_shape_manager_v1, 1);
     else if (IS(zwp_idle_inhibit_manager_v1)) inhibit_mgr = BIND(zwp_idle_inhibit_manager_v1, 1);
+    else if (IS(ext_session_lock_manager_v1)) lock_mgr = BIND(ext_session_lock_manager_v1, 1);
     else if (IS(hyprland_focus_grab_manager_v1)) grab_mgr = BIND(hyprland_focus_grab_manager_v1, 1);
     else if (IS(wl_seat) && !seat) { seat = BIND(wl_seat, 8); wl_seat_add_listener(seat, &seat_listener, NULL); }
     else if (IS(wl_output)) {
@@ -382,7 +388,9 @@ void bs_shared_event(uint32_t kind, uint32_t id, int32_t a) { push(kind, id)->ev
 
 int32_t bs_wl_next(Event *out) {
     if (q_head == q_tail) return 0;
-    current = queue[q_head++ % QUEUE];
+    Slot *s = &queue[q_head++ % QUEUE];
+    current = *s;
+    explicit_bzero(s, sizeof *s);  // puede ser una letra de una contraseña
     *out = current.ev;
     return 1;
 }
@@ -393,8 +401,10 @@ int32_t bs_wl_text(uint8_t *out, size_t cap) {
     memcpy(out, current.text, n);
     return (int32_t)n;
 }
-// Bits: 1 grab de foco de Hyprland, 2 escala fraccionaria, 4 idle-inhibit.
-int32_t bs_wl_features(void) { return (grab_mgr ? 1 : 0) | (frac_mgr && viewporter ? 2 : 0) | (inhibit_mgr ? 4 : 0); }
+char *bs_shared_text(void) { return current.text; }
+// Bits: 1 grab de foco de Hyprland, 2 escala fraccionaria, 4 idle-inhibit, 8 bloqueo de sesión. Sin
+// viewporter no se bloquea: una superficie de otra medida corta la conexión y deja todo bloqueado.
+int32_t bs_wl_features(void) { return (grab_mgr ? 1 : 0) | (frac_mgr && viewporter ? 2 : 0) | (inhibit_mgr ? 4 : 0) | (lock_mgr && frac_mgr && viewporter ? 8 : 0); }
 
 // --- superficies ---
 static void frac_scale(void *d, struct wp_fractional_scale_v1 *f, uint32_t s) {
@@ -516,6 +526,42 @@ int bs_surf_popup_move(uint32_t id, const PopupSpec *p) {
     return 1;
 }
 
+// --- bloqueo de sesión ---
+static void lock_locked(void *d, struct ext_session_lock_v1 *l) {
+    lock_held = 1;
+    push(EV_LOCK, 0)->ev.a = 1;
+}
+static void lock_finished(void *d, struct ext_session_lock_v1 *l) { push(EV_LOCK, 0); }
+static const struct ext_session_lock_v1_listener lock_listener = {lock_locked, lock_finished};
+// Pide el bloqueo. La respuesta llega como EV_LOCK.
+void bs_lock(void) {
+    if (!lock_mgr || lock) return;
+    lock_held = 0;
+    lock = ext_session_lock_manager_v1_lock(lock_mgr);
+    ext_session_lock_v1_add_listener(lock, &lock_listener, NULL);
+}
+// Suelta el bloqueo: si estaba confirmado, esto DESBLOQUEA la sesión. Cuándo se puede es de Blood.
+void bs_lock_end(void) {
+    if (!lock) return;
+    if (lock_held) ext_session_lock_v1_unlock_and_destroy(lock); else ext_session_lock_v1_destroy(lock);
+    lock = NULL;
+}
+static void lock_configure(void *d, struct ext_session_lock_surface_v1 *l, uint32_t serial, uint32_t w, uint32_t h) {
+    ext_session_lock_surface_v1_ack_configure(l, serial);
+    Slot *e = push(EV_CONFIGURE, (uint32_t)(uintptr_t)d);
+    e->ev.a = (int32_t)w; e->ev.b = (int32_t)h;
+}
+static const struct ext_session_lock_surface_v1_listener lock_surface_listener = {lock_configure};
+// Una por monitor como mucho: dos en el mismo cortan la conexión.
+uint32_t bs_surf_lock(int32_t output) {
+    if (!lock || output <= 0 || output >= MAX_OUTPUTS || !outputs[output].out) return 0;
+    uint32_t id = surface_new();
+    if (!id) return 0;
+    surfaces[id].lock = ext_session_lock_v1_get_lock_surface(lock, surfaces[id].surf, outputs[output].out);
+    ext_session_lock_surface_v1_add_listener(surfaces[id].lock, &lock_surface_listener, (void *)(uintptr_t)id);
+    return id;
+}
+
 void bs_surf_free(uint32_t id) {
     Surface *s = &surfaces[id];
     if (!s->surf) return;
@@ -526,6 +572,7 @@ void bs_surf_free(uint32_t id) {
     if (s->popup) xdg_popup_destroy(s->popup);
     if (s->xdg) xdg_surface_destroy(s->xdg);
     if (s->layer) zwlr_layer_surface_v1_destroy(s->layer);
+    if (s->lock) ext_session_lock_surface_v1_destroy(s->lock);
     wl_surface_destroy(s->surf);
     memset(s, 0, sizeof *s);
 }
