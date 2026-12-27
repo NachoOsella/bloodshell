@@ -13,6 +13,8 @@ pub struct Picture {
     /// No other one ever has it. The same key can come back with other pixels, if the file changed.
     pub serial: u64 = 0
     priv used: bool = true
+    /// The animation it is a frame of, or 0.
+    priv film: u64 = 0
 }
 priv struct Raw { name: str, w: u32, h: u32, rgba: Vec<u8> }
 
@@ -26,12 +28,15 @@ pub struct Pictures {
     priv broken: Vec<u64>
     /// Those that are renewed: the key they are asked for with, and the one of the last copy.
     priv live: Vec<(u64, u64)>
+    priv films: Vec<Film>
+    /// Asked to play, but with nothing to play.
+    priv still: Vec<u64>
     priv made: u64
 }
 
-pub fn Pictures.new() -> Pictures { Pictures { ready: [], sizes: Map.new(), raw: [], broken: [], live: [], made: 0 } }
+pub fn Pictures.new() -> Pictures { Pictures { ready: [], sizes: Map.new(), raw: [], broken: [], live: [], films: [], still: [], made: 0 } }
 
-priv fn Pictures.add(mut p: Pictures, move pic: Picture) {
+pub fn Pictures.add(mut p: Pictures, move pic: Picture) {
     p.made += 1
     pic.serial = p.made
     p.ready.push(move pic)
@@ -225,9 +230,10 @@ pub fn Pictures.at(p: Pictures, i: u64) -> view Picture { p.ready[i] }
 
 /// Releases what no window shows. `used` are the keys that are still on screen.
 pub fn Pictures.keep(mut p: Pictures, used: Vec<u64>) {
+    if p.films.len() > 0 { p.keep_films(used) }
     let spare: u64 = 0
     for q in mut p.ready {
-        q.used = used.contains(q.key)
+        q.used = q.film != 0 || used.contains(q.key)
         if !q.used { spare += q.px.len() * 4 }
     }
     if spare > SPARE_BYTES { p.ready.retain { q => q.used } }
@@ -237,5 +243,6 @@ pub fn Pictures.bytes(p: Pictures) -> u64 {
     let n: u64 = 0
     for q in p.ready { n += q.px.len() * 4 }
     for r in p.raw { n += r.rgba.len() }
+    for f in p.films { n += f.bytes() }
     n
 }

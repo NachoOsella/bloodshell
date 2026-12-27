@@ -147,6 +147,8 @@ pub struct Node {
     pub src: str = ""
     pub image: u64 = 0
     pub cover: bool = false
+    /// If the image is animated, it moves.
+    pub play: bool = false
     /// Original measures of the image.
     pub nat_w: f32 = 0.0
     pub nat_h: f32 = 0.0

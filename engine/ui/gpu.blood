@@ -36,6 +36,8 @@ pub struct Painter {
     priv boxes: Vec<f32> = []
     /// The image that the pending boxes use, or 0.
     priv image: u32 = 0
+    /// The round corners that cut the pending boxes. Radius 0 is none.
+    priv mold: bs.scene.Mold = bs.scene.Mold { rect: bs.paint.Rect {}, radius: 0.0 }
     priv letters: Map<u64, Letter> = Map.new()
     priv images: Map<u64, Image> = Map.new()
     priv ramps: Map<u64, i32> = Map.new()
@@ -95,6 +97,14 @@ priv fn Painter.uses(mut p: Painter, image: u32) needs { bs.native.Wl } {
     if image == p.image { return }
     if p.image != 0 { p.send() }
     p.image = image
+}
+
+/// The mold is the same for a whole call, so nothing else pays for it: another one sends what is pending.
+priv fn Painter.cut(mut p: Painter, m: bs.scene.Mold) needs { bs.native.Wl } {
+    if m == p.mold { return }
+    p.send()
+    p.mold = m
+    bs.native.Wl.gpu_mold(m.rect.x, m.rect.y, m.rect.w, m.rect.h, m.radius)
 }
 
 @derive(Copy)
@@ -164,13 +174,18 @@ pub fn Painter.draw(mut p: Painter, items: [bs.scene.Item], mut fonts: bs.text.C
     for it in items {
         let q = it.area.intersect(it.clip).intersect(area)
         if q.is_empty() { continue }
+        // The CPU cuts what it draws, and what has more than one mold.
+        let apart = it.molds.len() > 1 || it.drawn_apart() && !(it.what is .BoxShadow)
+        p.cut(if it.molds.len() == 0 || apart { NO_MOLD } else { it.molds[0] })
         match it.what {
-            .BoxShadow => p.shadow(it, q),
-            _ => if it.drawn_apart() || it.what is .Text && it.style is .Some(s) && s.size > BIG * 64 { p.apart(it, mut fonts, pictures, q) } else { p.plain(it, mut fonts, pictures, q) },
+            .BoxShadow => if apart { p.apart(it, mut fonts, pictures, q) } else { p.shadow(it, q) },
+            _ => if apart || it.what is .Text && it.style is .Some(s) && s.size > BIG * 64 { p.apart(it, mut fonts, pictures, q) } else { p.plain(it, mut fonts, pictures, q) },
         }
     }
+    p.cut(NO_MOLD)
     p.send()
 }
+priv const NO_MOLD: bs.scene.Mold = bs.scene.Mold { rect: bs.paint.Rect {}, radius: 0.0 }
 
 priv fn Painter.plain(mut p: Painter, it: bs.scene.Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, q: bs.paint.Rect) needs { bs.native.Wl, bs.native.Type } {
     let none: [f32; 4] = [0.0, 0.0, 0.0, 0.0]

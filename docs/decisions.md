@@ -108,6 +108,29 @@ monitor has a one-pixel surface stretched behind it on the bar layer, without co
 `xdg_popup.grab` would do the same without surfaces, but it is only valid with a click or key just received, and a menu
 also opens through IPC.
 
+## Round corners cut only where they are
+
+`clip` with `radius` could draw everything inside on a layer and round it at the end, which is what Quickshell's
+`ClippingRectangle` does. Here each drawing keeps the corners it touches, almost always none. Only those squares, of the
+size of the radius, go through a layer; the rest is drawn as if there was no radius, and what does not touch a corner
+is not even compared differently. The card gets the corners as one more number of the call, and starts another call only
+when they change.
+
+## An animated GIF is decoded once, if it is small
+
+It is decoded as it plays, never all at once. If all its frames, at the size they are shown, fit in 4 MB, they are kept
+and the file is let go; if not, only one is kept and each turn decodes it again. In the container, at 25 frames per
+second and drawing on the CPU:
+
+| | CPU | Images in memory |
+| --- | --- | --- |
+| 20 frames of 128 by 128, shown at 64 | 0.3 % | 0.3 MB |
+| 20 frames of 128 by 128, as they are | 0.4 % | 1.3 MB |
+| 60 frames of 480 by 480, shown at 200 | 3.3 % | 1.5 MB |
+
+Each frame wakes up the program when it is its turn, and only if it was seen: with the window closed or covered, or with
+the image scrolled out of view, nothing wakes up.
+
 ## With the screen locked, Lua does not see the password or unlock
 
 The field is drawn wherever the config says, but the keys go from the compositor to a C memory page and from there to a

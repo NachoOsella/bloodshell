@@ -34,6 +34,11 @@ window {
       row { gap = 8,
         text { "step " .. s.step, size = 30, weight = 700 },
         row { w = 40 + s.step * 20, h = 20, bg = "#d8a657", radius = 10 },
+        -- Cut by round corners: once, twice, and what the card does not know how to draw.
+        row { w = 90, h = 40, radius = 20, clip = true, bg = "#504945", row { w = 40 + s.step * 7, h = 40, bg = "#7daea3", text { "over" } } },
+        row { w = 90, h = 44, radius = 14, clip = true, border = "#d4be98", border_width = 2, image { paths.runtime .. "/picture.ppm", w = 90, h = 44, fit = "cover" } },
+        row { w = 90, h = 40, radius = 12, clip = true, row { w = 60, h = 40, radius = 20, clip = true,
+          row { w = 60, h = 40, bg = { "#7daea3", "#d3869b" }, graph { points = { 0.1, 0.9, s.step / 10 }, w = 60, h = 40, color = "#1d2021", fill = "#1d202180" } } } },
         row { w = 40, h = 20, bg = s.step % 2 == 0 and "#ea6962" or "#a9b665" },
       },
     }

@@ -269,6 +269,7 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
         "hit_top" => n.hit_t = dim(v),
         "hit_bottom" => n.hit_b = dim(v),
         "src" => n.src = text(v),
+        "play" => n.play = truthy(v),
         "fit" => n.cover = text(v) == "cover",
         "fill" => n.fill = paint(mut n.effects, v, 3),
         "shadow" => if shadow(v) is .Some(s) { n.effects.push(.Shadow(s)) },

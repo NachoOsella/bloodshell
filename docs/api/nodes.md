@@ -65,7 +65,7 @@ col {
 | `blur` | `true`: the compositor blurs what is behind its box, following its `radius`. Works on Hyprland and niri, which decide how strong it is; on the others it does nothing. It goes with a translucent `bg`. |
 | `show` | `"hover"`: only visible with the pointer over it. `"idle"`: only without it. It always takes up its space. |
 | `opacity` | From 0 to 1, with everything inside it. |
-| `clip` | Does not let children draw outside. |
+| `clip` | Does not let children draw outside. With `radius`, the round corners cut them too, inside the border. |
 | `cursor` | `default`, `pointer`, `text`, `crosshair`, `grab`, `move`, `ew` or `ns`. |
 
 ## Animation

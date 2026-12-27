@@ -20,6 +20,7 @@ bloodshell config is Lua, and has what this engine draws and connects to.
 | `Greetd` | [`greetd`](api/greeter.md) |
 | `Process`, `FileView`, `Socket`, `SocketServer`, `IpcHandler` | [`spawn`, `exec`, `file`, `socket`, `socket_server`, `ipc`](api/basics.md) |
 | `PersistentProperties`, `JsonAdapter` | [`keep`, `persist`](api/state.md#what-survives) |
+| `ClippingRectangle` | `clip` and `radius` on any [node](api/nodes.md#look) |
 | `SystemClock`, `EasingCurve`, `ColorQuantizer` | `time`, `ease`, `image_colors` |
 | `IdleMonitor`, `IdleInhibitor`, `ShortcutInhibitor`, `GlobalShortcut` | `idle`, `idle_inhibit`, `inhibit_shortcuts`, `shortcut` |
 | `Hyprland`, `I3`, `WindowManager` | [`hypr`, `wm`](api/compositor.md): the same `wm` for Hyprland, Sway, niri and `ext-workspace-v1` |
@@ -47,7 +48,7 @@ Because it is part of Qt, and this engine does not have it:
 
 - **Shaders and effects on anything.** There are gradients, shadows, box blur and curves, but not `ShaderEffect`,
   `MultiEffect` or 3D.
-- **Video and animated images.** Of a GIF, only one frame is shown.
+- **Video**, and animated WebP. Animated GIFs do [play](api/widgets.md#image).
 - **Ready-made controls.** Qt Quick Controls has date pickers, tables and text areas; here the text field is a single
   line, and there is no input method (IME) for writing in Chinese or Japanese.
 - **Accessibility.** Screen readers cannot read the windows.

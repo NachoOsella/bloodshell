@@ -77,10 +77,15 @@ ratio.
 image { src = "/usr/share/pixmaps/debian-logo.png", w = 24, h = 24, radius = 4 }
 ```
 
+```lua
+image { src = "cat.gif", w = 64, h = 64, play = true }
+```
+
 | | |
 | --- | --- |
 | `src` | A path, a `file://` URL, or the `"mem:..."` that services provide. For an icon by name: `apps.icon("firefox")`. |
 | `fit` | `"cover"` fills the space and crops what is left over. Otherwise the whole image fits. |
+| `play` | `true`: an animated GIF moves, as many times as it says. Otherwise its first frame is shown. It costs nothing while it cannot be seen, and it can depend on the state: `play = ui.open`. |
 
 ## `preview`
 

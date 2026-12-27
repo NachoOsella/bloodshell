@@ -1,0 +1,250 @@
+/// Animated GIFs. Each frame is decoded when it is its turn. A short animation is decoded only once, and what
+/// stays is its frames at the size they are shown; a long one is decoded as it plays, and only one frame stays.
+namespace bs.pictures
+
+/// Up to where the frames of an animation are stored.
+priv const FILM_BYTES: u64 = 4 << 20
+/// More than these at once are leftovers of images that are no longer shown.
+priv const MAX_FILMS: u64 = 12
+
+pub struct Film {
+    /// The key a still image of this size would have.
+    priv key: u64
+    priv w: i32
+    priv h: i32
+    priv cover: bool
+    priv radius: i32
+    /// The file and where it goes. Empty once all the frames are stored.
+    priv data: Vec<u8>
+    priv reader: Option<image.GifReader>
+    /// How long each frame lasts, while they are stored.
+    priv delays: Vec<u32> = []
+    priv stored: bool = true
+    /// Which frame it is on, and its picture.
+    priv at: u64 = 0
+    priv now: u64 = 0
+    /// How many times it has to repeat, once known. `u32.MAX` is without end.
+    priv left: Option<u32> = .None
+    /// When the next frame goes, in milliseconds. 0 before the first one, and `f64.INFINITY` after the last.
+    priv due: f64 = 0.0
+    priv seen: f64 = 0.0
+}
+
+/// What browsers do with a GIF that asks to go faster than the screen.
+priv fn lasts(ms: u32) -> u32 { if ms <= 10 { 100 } else { ms } }
+
+/// The frame of an animation that goes now, and when the next one goes: 0 if there is no next one.
+/// What is not animated is shown as any image.
+pub fn Pictures.play(mut p: Pictures, src: str, w: i32, h: i32, cover: bool, radius: i32, now: f64) -> (u64, f64) needs { std.sys.Fs } {
+    if w <= 0 || h <= 0 || src.len() == 0 { return (0, 0.0) }
+    let base = key(src, w, h, cover, radius)
+    if p.still.contains(base) { return (p.ensure(src, w, h, cover, radius), 0.0) }
+    let f = Film { key: base, w, h, cover, radius, data: [], reader: .None }
+    if p.films.find_index({ f => f.key == base }) is .Some(i) {
+        if now < p.films[i].due {
+            p.films[i].seen = now
+            return p.films[i].shown()
+        }
+        f = p.films.swap_remove(i) ?? f
+    } else {
+        f.data = std.sys.Fs.read(path_of(src)) ?? []
+        f.reader = try image.gif_open(f.data, image.Caps.default())
+    }
+    f.seen = now
+    if !p.step(mut f, now) {
+        p.still.push(base)
+        return (p.ensure(src, w, h, cover, radius), 0.0)
+    }
+    let out = f.shown()
+    if p.films.len() >= MAX_FILMS {
+        let old: u64 = 0
+        for i in 0..p.films.len() { if p.films[i].seen < p.films[old].seen { old = i } }
+        p.drop_film(old)
+    }
+    p.films.push(f)
+    out
+}
+priv fn Film.shown(f: Film) -> (u64, f64) { (f.now, if f.due == f64.INFINITY { 0.0 } else { f.due }) }
+
+/// Goes to the next frame. False if there is not even one, or only one: it is not an animation.
+priv fn Pictures.step(mut p: Pictures, mut f: Film, now: f64) -> bool {
+    if f.data.len() == 0 && f.delays.len() > 0 {
+        // They are all stored.
+        if f.at + 1 >= f.delays.len() && !p.again(mut f) { return true }
+        f.at = if f.at + 1 >= f.delays.len() { 0 } else { f.at + 1 }
+        f.now = bs.text.hash_u64(f.key, f.at + 1)
+        f.wait(now, f.delays[f.at])
+        return true
+    }
+    let next = f.read()
+    if next is .None {
+        // The end, or a file that is cut short.
+        if f.at < 2 {
+            p.ready.retain { q => q.film != f.key }
+            return false
+        }
+        if f.left is .None { f.left = .Some(match f.loops() { .None => 0, .Some(n) => if n == 0 { u32.MAX } else { n } }) }
+        if !p.again(mut f) { return true }
+        if f.stored {
+            f.data = []
+            f.reader = .None
+            f.at = 0
+            f.now = bs.text.hash_u64(f.key, 1)
+            f.wait(now, f.delays[0])
+            return true
+        }
+        f.at = 0
+        f.reader = try image.gif_open(f.data, image.Caps.default())
+        next = f.read()
+    }
+    let .Some(ms) = next else {
+        f.due = f64.INFINITY
+        return true
+    }
+    let .Some(img) = f.small() else { return false }
+    f.at += 1
+    let made = bs.text.hash_u64(f.key, f.at)
+    if f.stored {
+        f.delays.push(ms)
+        if f.delays.len() * img.w.to_u64() * img.h.to_u64() * 4 > FILM_BYTES {
+            f.stored = false
+            f.delays = []
+        }
+    }
+    if !f.stored { p.ready.retain { q => q.film != f.key } }
+    let pic = pack(made, img, f.w, f.h, f.radius)
+    pic.film = f.key
+    p.add(pic)
+    f.now = made
+    f.wait(now, ms)
+    true
+}
+
+/// At the end of a turn: whether another one follows. If not, only the last frame stays.
+priv fn Pictures.again(mut p: Pictures, mut f: Film) -> bool {
+    let left = f.left ?? 0
+    if left > 0 {
+        if left != u32.MAX { f.left = .Some(left - 1) }
+        return true
+    }
+    f.due = f64.INFINITY
+    f.data = []
+    f.reader = .None
+    f.delays = []
+    p.ready.retain { q => q.film != f.key || q.key == f.now }
+    false
+}
+
+/// It does not try to catch up: a window that was covered goes on from where it was.
+priv fn Film.wait(mut f: Film, now: f64, ms: u32) {
+    let d = lasts(ms).to_f64()
+    f.due = if now - f.due > d { now + d } else { f.due + d }
+}
+
+priv fn Film.read(mut f: Film) -> Option<u32> {
+    let .Some(r) = std.mem.take(mut f.reader) else { return .None }
+    let got: Option<image.GifFrame> = image.gif_next(f.data, mut r) ?? .None
+    f.reader = .Some(r)
+    let .Some(g) = got else { return .None }
+    .Some(g.delay_ms)
+}
+priv fn Film.loops(f: Film) -> Option<u32> { if f.reader is .Some(r) { r.loop_count() } else { .None } }
+priv fn Film.small(f: Film) -> Option<image.Image> {
+    let .Some(r) = f.reader else { return .None }
+    let full = r.frame()
+    let (w, h) = fit(full.w.to_i32(), full.h.to_i32(), f.w, f.h, f.cover)
+    if full.w.to_i32() == w && full.h.to_i32() == h { return .Some(full.to_owned()) }
+    try image.resample(full, w.to_u32(), h.to_u32(), .Bilinear)
+}
+
+priv fn Pictures.drop_film(mut p: Pictures, i: u64) {
+    let key = p.films[i].key
+    p.films.retain { f => f.key != key }
+    p.ready.retain { q => q.film != key }
+}
+
+/// Lets go of the animations that no window shows.
+pub fn Pictures.keep_films(mut p: Pictures, used: Vec<u64>) {
+    let i: u64 = 0
+    while i < p.films.len() { if used.contains(p.films[i].now) { i += 1 } else { p.drop_film(i) } }
+}
+
+pub fn Film.bytes(f: Film) -> u64 { f.data.len() + (if f.reader is .Some(r) { r.frame().pixels.len() } else { 0 }) }
+
+/// A GIF of 2 by 1 with a frame per color, each one lasting `ms`. `turns` below 0 does not say how many times.
+priv fn sample(frames: [u8], ms: u8, turns: i32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(b"GIF89a")
+    out.push_bytes([2, 0, 1, 0, 0x81, 0, 0, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255])
+    if turns >= 0 {
+        out.push_bytes([0x21, 0xff, 11])
+        out.push_bytes(b"NETSCAPE2.0")
+        out.push_bytes([3, 1, turns.to_u8(), 0, 0])
+    }
+    for c in frames {
+        out.push_bytes([0x21, 0xf9, 4, 4, ms / 10, 0, 0, 0, 0x2c, 0, 0, 0, 0, 2, 0, 1, 0, 0, 2])
+        // Clear, the color twice and the end, in codes of 3 bits.
+        let bits = 4u32 | c.to_u32() << 3 | c.to_u32() << 6 | 5u32 << 9
+        out.push_bytes([2, (bits & 255).to_u8(), (bits >> 8).to_u8(), 0])
+    }
+    out.push(0x3b)
+    out
+}
+priv fn film(move data: Vec<u8>, w: i32, h: i32) -> Film {
+    let reader: Option<image.GifReader> = try image.gif_open(data, image.Caps.default())
+    Film { key: 77, w, h, cover: false, radius: 0, data, reader }
+}
+priv fn color(p: Pictures, f: Film) -> u32 { p.at(p.get(f.now) ?? 0).px[0] }
+
+test "an animation repeats without being decoded again" {
+    let p = Pictures.new()
+    let f = film(sample([1, 2, 3], 50, 0), 2, 1)
+    for turn in 0u64..3 {
+        for want in [0xffff0000u32, 0xff00ff00, 0xff0000ff] {
+            assert p.step(mut f, f.due)
+            assert color(p, f) == want
+        }
+        assert p.made == 3 && (f.data.len() == 0) == (turn > 0)
+    }
+    assert f.due == 450.0
+    // After a long time covered, it goes on with the next one and not with the ones it missed.
+    assert p.step(mut f, 9000.0)
+    assert f.due == 9050.0 && color(p, f) == 0xffff0000
+}
+
+test "one that is too large to store is decoded as it goes" {
+    let p = Pictures.new()
+    let f = film(sample([1, 2, 3], 50, 0), 1100, 550)
+    for want in [0xffff0000u32, 0xff00ff00, 0xff0000ff, 0xffff0000, 0xff00ff00] {
+        assert p.step(mut f, f.due)
+        assert color(p, f) == want
+    }
+    assert p.ready.len() == 1 && f.data.len() > 0
+}
+
+test "an animation stops when it says, and stays on its last frame" {
+    for turns in [-1i32, 2] {
+        let p = Pictures.new()
+        let f = film(sample([1, 2], 0, turns), 2, 1)
+        let n: u64 = 0
+        while f.due != f64.INFINITY && n < 50 {
+            assert p.step(mut f, f.due)
+            n += 1
+        }
+        // The last step is the one that finds out that there are no more.
+        assert n == (if turns < 0 { 3u64 } else { 7 })
+        assert color(p, f) == 0xff00ff00 && p.ready.len() == 1 && f.data.len() == 0
+    }
+}
+
+test "one frame is not an animation, and a file cut short plays what it has" {
+    let p = Pictures.new()
+    let one = film(sample([1], 50, 0), 2, 1)
+    assert p.step(mut one, 0.0) && !p.step(mut one, 50.0) && p.ready.len() == 0
+    let whole = sample([1, 2, 3], 50, 0)
+    let cut = film(whole.view_of()[0..whole.len() - 8].to_vec(), 2, 1)
+    for want in [0xffff0000u32, 0xff00ff00, 0xffff0000] {
+        assert p.step(mut cut, cut.due)
+        assert color(p, cut) == want
+    }
+}

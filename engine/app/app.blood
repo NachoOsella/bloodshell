@@ -545,7 +545,8 @@ priv fn App.sleep(a: App) -> Option<u64> needs { std.sys.Clock } {
     let first = std.num.min(a.reload_at ?? std.u64.MAX, a.input.deadline() ?? std.u64.MAX)
     first = std.num.min(first, a.hub.deadline() ?? std.u64.MAX)
     for t in a.timers { first = std.num.min(first, t.due) }
-    for w in a.windows { if w.resume_at > 0.0 { first = std.num.min(first, (w.resume_at * 1.0e6).to_u64() + 1000) } }
+    // One that is covered is not told about its last frame: until then there is nothing to wake up for.
+    for w in a.windows { if w.resume_at > 0.0 && !w.waiting { first = std.num.min(first, (w.resume_at * 1.0e6).to_u64() + 1000) } }
     first = std.num.min(first, std.num.min(a.next_step(), a.live_due()))
     for w in a.windows { if w.closing { first = std.num.min(first, (w.leave_by * 1.0e6).to_u64() + 1_000_000) } }
     if first == std.u64.MAX { return .None }

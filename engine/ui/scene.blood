@@ -5,6 +5,10 @@ namespace bs.scene
 @derive(Copy, Eq)
 pub enum What { Fill, Frame, Text, Image, Area, Line, Segment, Arc, Path, BoxShadow }
 
+/// A box with round corners that cuts what is drawn inside of it.
+@derive(Copy, Eq)
+pub struct Mold { pub rect: bs.paint.Rect, pub radius: f32 }
+
 pub struct Item {
     pub what: What
     pub rect: bs.paint.Rect
@@ -35,6 +39,8 @@ pub struct Item {
     /// The box that a `BoxShadow` leaves uncovered, and its radius.
     pub hole: bs.paint.Rect = bs.paint.Rect {}
     pub hole_radius: f32 = 0.0
+    /// Whose round corners it touches: almost always nobody's.
+    pub molds: Vec<Mold> = []
     pub hash: u64 = 0
 }
 
@@ -168,12 +174,43 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
         .Canvas => for s in n.shapes { emit_shape(s, mut fonts, scale, x, y, clip, opacity, mut out) },
         _ => {},
     }
-    let inside = if n.clip || n.kind is .Scroll { clip.intersect(rect) } else { clip }
+    let cuts = n.clip || n.kind is .Scroll
+    let mold = Mold { rect, radius: std.num.min(radius, std.num.min(rect.w, rect.h).to_f32() * 0.5) }
+    let round = cuts && mold.radius >= 0.5
+    if round && n.border_w > 0.0 && n.now_border >> 24 != 0 {
+        // What is inside does not cover the border.
+        let b = std.num.max((n.border_w * scale + 0.25).floor(), 1.0)
+        mold = Mold { rect: bs.effects.grow(rect, -b.to_i32()), radius: std.num.max(mold.radius - b, 0.0) }
+    }
+    let inside = if cuts { clip.intersect(mold.rect) } else { clip }
+    let from = out.len()
     let c = n.first
     while c != bs.tree.NONE {
         emit(t, mut fonts, scale, c, Up { clip: inside, opacity, dx, dy }, mut out)
         c = t.nodes[c.to_u64()].next
     }
+    if round && mold.radius >= 0.5 { for k in from..out.len() { cut(mut out[k], mold) } }
+}
+
+/// Cuts a drawing with a mold, only if it reaches one of its corners: the rest is up to `clip`.
+priv fn cut(mut it: Item, m: Mold) {
+    let seen = it.area.intersect(it.clip)
+    if !corners(m).any({ c => !c.intersect(seen).is_empty() }) { return }
+    it.molds.push(m)
+    let r = m.rect
+    for v in [r.x, r.y, r.w, r.h, (m.radius * 64.0).to_i32()] { it.hash = bs.text.hash_u64(it.hash, v.to_u64()) }
+}
+
+/// The four squares where a mold cuts. In a pill they touch, but they never overlap.
+priv fn corners(m: Mold) -> [bs.paint.Rect; 4] {
+    let r = m.rect
+    let b = m.radius.ceil().to_i32()
+    let x = std.num.max(r.right() - b, r.x + b)
+    let y = std.num.max(r.bottom() - b, r.y + b)
+    [
+        bs.paint.Rect { x: r.x, y: r.y, w: b, h: b }, bs.paint.Rect { x, y: r.y, w: r.right() - x, h: b },
+        bs.paint.Rect { x: r.x, y, w: b, h: r.bottom() - y }, bs.paint.Rect { x, y, w: r.right() - x, h: r.bottom() - y },
+    ]
 }
 
 priv fn emit_shape(s: bs.tree.Shape, mut fonts: bs.text.Cache, scale: f32, x: f32, y: f32, clip: bs.paint.Rect, opacity: f32, mut out: Vec<Item>) needs { bs.native.Type } {
@@ -452,7 +489,7 @@ priv fn replace(mut out: Vec<bs.paint.Rect>, old: [Item], new: [Item]) {
 /// Where a box that moved or changed size looks the same as before: its inside, or the hole of a frame.
 priv fn kept(a: Item, b: Item) -> bs.paint.Rect {
     let nothing = bs.paint.Rect {}
-    if a.what != b.what || a.color != b.color || a.radius != b.radius || a.border != b.border || a.layered() || b.layered() { return nothing }
+    if a.what != b.what || a.color != b.color || a.radius != b.radius || a.border != b.border || a.layered() || b.layered() || a.molds != b.molds { return nothing }
     if !(a.what is .Fill | .Frame) { return nothing }
     let edge = (a.radius + a.border).ceil().to_i32()
     bs.effects.grow(a.rect, -edge).intersect(bs.effects.grow(b.rect, -edge)).intersect(a.clip).intersect(b.clip)
@@ -517,13 +554,53 @@ pub fn draw(items: [Item], mut fonts: bs.text.Cache, pictures: bs.pictures.Pictu
     }
 }
 
-/// One drawing, with its effects.
+/// One drawing, with its effects, cut by its molds.
 pub fn draw_item(it: Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, mut cv: bs.paint.Canvas, clip: bs.paint.Rect) needs { bs.native.Type } {
+    if it.molds.len() == 0 || it.layered() && !(it.what is .BoxShadow) { draw_whole(it, mut fonts, pictures, mut cv, clip) } else { draw_cut(it, mut fonts, pictures, mut cv, clip.intersect(it.area), 0) }
+}
+
+/// Only the corners need a layer. What is between them is drawn directly, which costs the same as without molds.
+priv fn draw_cut(it: Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, mut cv: bs.paint.Canvas, q: bs.paint.Rect, k: u64) needs { bs.native.Type } {
+    if q.is_empty() { return }
+    if k >= it.molds.len() { return draw_whole(it, mut fonts, pictures, mut cv, q) }
+    let m = it.molds[k]
+    for c in corners(m) {
+        let part = c.intersect(q)
+        if part.is_empty() { continue }
+        let layer = bs.paint.Canvas.layer(part)
+        draw_whole(it, mut fonts, pictures, mut layer, part)
+        shave(mut layer, it.molds)
+        bs.paint.image(mut cv, part, layer.x, layer.y, layer.w, layer.h, layer.px, 255)
+    }
+    let r = m.rect
+    let b = m.radius.ceil().to_i32()
+    for rest in [bs.paint.Rect { x: r.x, y: r.y + b, w: r.w, h: r.h - b * 2 }, bs.paint.Rect { x: r.x + b, y: r.y, w: r.w - b * 2, h: b }, bs.paint.Rect { x: r.x + b, y: std.num.max(r.bottom() - b, r.y + b), w: r.w - b * 2, h: std.num.min(b, r.h - b) }] {
+        draw_cut(it, mut fonts, pictures, mut cv, rest.intersect(q), k + 1)
+    }
+}
+
+/// Takes away from a layer what falls out of the corners.
+priv fn shave(mut layer: bs.paint.Canvas, molds: [Mold]) {
+    for m in molds {
+        for c in corners(m) {
+            let q = c.intersect(layer.bounds())
+            for y in q.y..q.bottom() {
+                for x in q.x..q.right() {
+                    let at = ((y - layer.y) * layer.w + x - layer.x).to_u64()
+                    if layer.px[at] != 0 { layer.px[at] = bs.paint.scale(layer.px[at], bs.paint.round_cover(m.rect, m.radius, x, y)) }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_whole(it: Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, mut cv: bs.paint.Canvas, clip: bs.paint.Rect) needs { bs.native.Type } {
     if it.what is .BoxShadow {
         bs.effects.box_shadow(mut cv, clip, it.rect, it.radius, it.blur, it.hole, it.hole_radius, it.color)
     } else if it.layered() {
         let q = clip.intersect(it.area)
         let layer = effect(it, mut fonts, pictures, q)
+        shave(mut layer, it.molds)
         bs.paint.image(mut cv, q, layer.x, layer.y, layer.w, layer.h, layer.px, if it.gradient is .Some(_) && it.blur < 0.0 { it.color >> 24 } else { 255 })
     } else {
         plain(it, mut fonts, pictures, mut cv, clip, it.color)

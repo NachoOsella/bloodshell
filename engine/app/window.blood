@@ -64,7 +64,8 @@ pub struct Window {
     pub waiting: bool = false
     /// Frames in a row of an animation that did not change any pixel.
     still: u32 = 0
-    /// A very slow animation is not checked on every frame: the millisecond at which it is checked again, or 0.
+    /// The millisecond at which it is drawn again, or 0. A very slow animation is not checked on every frame, and an
+    /// animated image says when its next one goes.
     pub resume_at: f64 = 0.0
     /// A different size was requested: nothing is drawn until it arrives.
     pub resizing: bool = false
@@ -268,6 +269,8 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     w.settled = true
     let whole = bs.paint.Rect { w: cw, h: ch }
     w.shots.clear()
+    // The animated images, and when each one changes.
+    let films: Vec<(u64, f64)> = []
     for n in mut w.tree.nodes {
         // What is outside the view is not decoded.
         if n.src.len() == 0 || n.y + n.rh < 0.0 || n.y > w.h.to_f32() { continue }
@@ -278,6 +281,10 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
             let s = bs.app.Shot { src: n.src.clone(), w: std.num.max(r.w, 1), h: std.num.max(r.h, 1), cover: n.cover, radius }
             n.image = pictures.live(s.key())
             if !w.shots.contains(s) { w.shots.push(s) }
+        } else if n.play {
+            let frame = pictures.play(n.src, r.w, r.h, n.cover, radius, now_ms)
+            n.image = frame.0
+            if frame.1 > 0.0 { films.push(frame) }
         } else { n.image = pictures.ensure(n.src, r.w, r.h, n.cover, radius) }
     }
     let items = bs.scene.build(w.tree, mut fonts, scale, whole)
@@ -285,6 +292,8 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     if first && !painter.on { w.canvas = .Some(bs.paint.Canvas.new(cw, ch)) }
     let damage: Vec<bs.paint.Rect> = if first { [whole] } else { bs.scene.changes(w.items, items) }
     w.items = items
+    // The next one is woken up for only if it can be seen.
+    for f in films { if (w.resume_at == 0.0 || f.1 < w.resume_at) && w.items.any({ it => it.image == f.0 }) { w.resume_at = f.1 } }
     let blur = bs.scene.blurred(w.tree)
     let other = !blur.view_of().eq(w.blur.view_of())
     if other {
@@ -304,7 +313,8 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
         if !moving { return }
         w.still += 1
         if w.still > STILL && !w.closing {
-            w.resume_at = now_ms + std.num.min(16.0 * (w.still - STILL).to_f64(), 100.0)
+            let next = now_ms + std.num.min(16.0 * (w.still - STILL).to_f64(), 100.0)
+            w.resume_at = if w.resume_at > 0.0 { std.num.min(w.resume_at, next) } else { next }
             return
         }
     } else { w.still = if w.still > STILL { STILL } else { 0 } }

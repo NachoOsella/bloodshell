@@ -23,7 +23,7 @@
 #define GL_FUNCTIONS(X) \
     X(glGetString) X(glGetError) X(glCreateShader) X(glShaderSource) X(glCompileShader) X(glGetShaderiv) X(glGetShaderInfoLog) \
     X(glCreateProgram) X(glAttachShader) X(glLinkProgram) X(glGetProgramiv) X(glUseProgram) X(glDeleteShader) \
-    X(glGetUniformLocation) X(glUniform1i) X(glUniform2f) X(glGenBuffers) X(glBindBuffer) X(glBufferData) \
+    X(glGetUniformLocation) X(glUniform1i) X(glUniform1f) X(glUniform2f) X(glUniform4f) X(glGenBuffers) X(glBindBuffer) X(glBufferData) \
     X(glVertexAttribPointer) X(glEnableVertexAttribArray) X(glVertexAttribDivisor) X(glDrawArraysInstanced) \
     X(glGenTextures) X(glBindTexture) X(glActiveTexture) X(glTexParameteri) X(glTexImage2D) X(glTexSubImage2D) \
     X(glDeleteTextures) X(glPixelStorei) X(glEnable) X(glDisable) X(glBlendFunc) X(glClear) X(glClearColor) X(glScissor) \
@@ -46,7 +46,7 @@ static EGLContext context;
 static EGLConfig config;
 static int has_age, current_h;
 static GLuint program, vertices, atlas, ramps;
-static GLint u_size;
+static GLint u_size, u_mold, u_mold_radius;
 
 // How many numbers describe a box. The same order as `Batch.push` in `ui/gpu.blood`.
 #define FIELDS 28
@@ -77,6 +77,8 @@ static const char *const FRAGMENT =
     "precision highp int;\n"
     "uniform sampler2D u_atlas, u_image, u_ramps;\n"
     "uniform vec2 u_size;\n"
+    "uniform vec4 u_mold;\n"  // the box whose round corners cut everything in this call
+    "uniform float u_mold_radius;\n"  // 0 if there is none
     "flat in vec4 shape, color, what, more, span, turn;\n"
     "out vec4 result;\n"
     "float corner(vec2 p, float r) {\n"
@@ -127,6 +129,7 @@ static const char *const FRAGMENT =
     "    float t = turn.z > 0.0 ? (d.x * turn.x - d.y * turn.y) / turn.z + 0.5 : length(d / size * 2.0);\n"
     "    src = texelFetch(u_ramps, ivec2(int(clamp(t, 0.0, 1.0) * 255.0 + 0.5), int(turn.w)), 0).bgra;\n"
     "  }\n"
+    "  if (u_mold_radius > 0.0) cover *= box(at, u_mold, u_mold_radius, 0.0);\n"
     "  result = src * cover * what.w;\n"
     "}\n";
 
@@ -179,6 +182,8 @@ static int prepare(void) {
     program = made;
     p_glUseProgram(program);
     u_size = p_glGetUniformLocation(program, "u_size");
+    u_mold = p_glGetUniformLocation(program, "u_mold");
+    u_mold_radius = p_glGetUniformLocation(program, "u_mold_radius");
     p_glUniform1i(p_glGetUniformLocation(program, "u_atlas"), 0);
     p_glUniform1i(p_glGetUniformLocation(program, "u_image"), 1);
     p_glUniform1i(p_glGetUniformLocation(program, "u_ramps"), 2);
@@ -308,6 +313,12 @@ void bs_gpu_clear(int32_t x, int32_t y, int32_t w, int32_t h) {
     p_glScissor(x, current_h - y - h, w, h);
     p_glClear(GL_COLOR_BUFFER_BIT);
     p_glDisable(GL_SCISSOR_TEST);
+}
+
+// From here on everything is cut with the round corners of this box. Radius 0 cuts nothing.
+void bs_gpu_mold(int32_t x, int32_t y, int32_t w, int32_t h, float radius) {
+    p_glUniform4f(u_mold, (float)x, (float)y, (float)w, (float)h);
+    p_glUniform1f(u_mold_radius, radius);
 }
 
 void bs_gpu_draw(const float *boxes, size_t n, uint32_t image) {
