@@ -137,7 +137,7 @@ In 17 of the 288 comparisons of medians, each program with the ones of its group
 | System | Arch Linux, Linux 7.3.9-arch1-1 |
 | Compositor | Hyprland 0.57.2 built from branch v0.57.2 at commit 11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947 clean (VERSION: bump to 0.57.2). |
 | Quickshell | Quickshell 0.3.2 (revision , distributed by Arch Linux) |
-| bloodshell | 30688f0 |
+| bloodshell | f708f1f |
 | Dotfiles | 929caf7 |
 | Idle and changes per run | 60 s and 10 s |
 | Date | 2026-12-26 12:39 |
