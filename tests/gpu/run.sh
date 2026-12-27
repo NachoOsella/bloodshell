@@ -25,8 +25,24 @@ BLOODSHELL_ARGS=
 start "$root/tests/gpu" 1
 if [[ -n ${BENCH_GPU:-} ]]; then check "the card, unless told otherwise" "drawing: GPU, *" "$(drawing)"
 else check "the CPU if there is only a software driver" "drawing: CPU" "$(drawing)"; fi
-shot default
-check "the default draws the same" "same drawn" "$(apart cpu-0 default)"
+for n in 0 1 2 3 7; do
+  call step $n
+  shot "default-$n"
+  check "the default draws the same, step $n" "same drawn" "$(apart "cpu-$n" "default-$n")"
+done
+if [[ -n ${REQUIRE_DIRECT:-} ]]; then
+  check "small windows load no driver" "drawing: GPU, driver not loaded 0" "$(drawing) $(grep -c libEGL "/proc/$pid/maps")"
+  call large on
+  until_is "a large one does" "drawing: GPU, *images*" drawing
+  call large off
+  until_is "and it is closed with it" "drawing: GPU, driver not loaded" drawing
+  call large on
+  until_is "it loads again" "drawing: GPU, *images*" drawing
+  call large off
+  call step 3
+  shot again
+  check "and the rest is still there" "same drawn" "$(apart cpu-3 again)"
+fi
 stop
 
 BLOODSHELL_ARGS=--gpu
@@ -53,7 +69,7 @@ check "the first draw after dropping another surface" "same drawn" "$(apart cpu-
 stop
 
 export __EGL_VENDOR_LIBRARY_FILENAMES=/dev/null
-BLOODSHELL_ARGS=
+BLOODSHELL_ARGS=--gpu
 start "$root/tests/gpu"
 unset __EGL_VENDOR_LIBRARY_FILENAMES
 check "without a driver it says so" "*cannot draw with the graphics card*" "$(cat "$XDG_RUNTIME_DIR/bs.log")"
@@ -65,15 +81,28 @@ stop
 cat > "$XDG_RUNTIME_DIR/broken.c" <<'C'
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <errno.h>
+#include <linux/udmabuf.h>
+#include <stdarg.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 static unsigned (*real_error)(void);
 static unsigned error(void) { return access("/proc/self/cwd/reset", F_OK) == 0 ? 0x0507 : real_error(); }
+int ioctl(int fd, unsigned long what, ...) {
+    va_list rest;
+    va_start(rest, what);
+    void *arg = va_arg(rest, void *);
+    va_end(rest);
+    if (what == UDMABUF_CREATE) { errno = EINVAL; return -1; }
+    return (int)syscall(SYS_ioctl, fd, what, arg);
+}
 void *dlsym(void *lib, const char *name) {
     static void *(*real)(void *, const char *);
     if (!real) real = dlvsym(RTLD_NEXT, "dlsym", "GLIBC_2.34");
     if (!real) real = dlvsym(RTLD_NEXT, "dlsym", "GLIBC_2.2.5");
-    if (strcmp(name, "gbm_bo_create") == 0) return NULL;
+    if (!getenv("WITH_GBM") && strcmp(name, "gbm_bo_create") == 0) return NULL;
     void *f = real(lib, name);
     if (strcmp(name, "glGetError") != 0) return f;
     real_error = (unsigned (*)(void))f;
@@ -82,12 +111,20 @@ void *dlsym(void *lib, const char *name) {
 C
 cc -shared -fPIC -o "$XDG_RUNTIME_DIR/broken.so" "$XDG_RUNTIME_DIR/broken.c"
 cd "$XDG_RUNTIME_DIR" || exit
-BLOODSHELL_ARGS=--gpu
 export LD_PRELOAD=$XDG_RUNTIME_DIR/broken.so
+if [[ -n ${REQUIRE_DIRECT:-} ]]; then
+  BLOODSHELL_ARGS=
+  WITH_GBM=1 start "$root/tests/gpu" 1
+  check "without udmabuf the driver makes the buffer" "1 drawing: GPU, *images*" "$(direct) $(drawing)"
+  shot no-udmabuf
+  check "the same picture without udmabuf" "same drawn" "$(apart cpu-0 no-udmabuf)"
+  stop
+fi
+BLOODSHELL_ARGS=--gpu
 start "$root/tests/gpu" 1
 unset LD_PRELOAD
 check "it starts on the card" "drawing: GPU, *" "$(drawing)"
-check "without GBM the strip also uses GL" 0 "$(direct)"
+check "without udmabuf or GBM the strip also uses GL" 0 "$(direct)"
 shot no-gbm
 check "the same picture without GBM" "same drawn" "$(apart cpu-0 no-gbm)"
 touch reset

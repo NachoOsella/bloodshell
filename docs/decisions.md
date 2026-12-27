@@ -24,11 +24,11 @@ previous one. It costs one more buffer of memory per window.
 
 It was an option while the bar submitted OpenGL work for each small change. Since thin bars share
 [linear GPU buffers](#thin-bars-can-share-linear-gpu-buffers-with-the-compositor), the default bar takes 32 to 48% less
-GPU time, counting the compositor, than drawing into shared memory. It costs 34 MB more PSS and 20 ms of startup
-([measurements](benchmarks.md#the-new-default)), so `--cpu` never loads the driver. A driver that draws in software is
-discarded unless `--gpu` asks for it. To review: other cards, where these figures can change.
+GPU time, counting the compositor, than drawing into shared memory ([measurements](benchmarks.md#the-new-default)). It used to
+cost 34 MB more PSS and 20 ms of startup, until the driver was [loaded only when needed](#the-graphics-driver-is-loaded-only-when-a-window-needs-it).
+A driver that draws in software is discarded unless `--gpu` asks for it. To review: other cards, where these figures can change.
 
-`bloodshell run` loads OpenGL ES. The original [Intel Arc measurements](benchmarks.md#conclusion) showed
+The original [Intel Arc measurements](benchmarks.md#conclusion) showed
 idle memory going from 20.6 to 50.7 MB and startup from 50 to 83 ms. For large animated surfaces it saved
 12 to 20% of the CPU used by the shell and Hyprland together and increased GPU use.
 
@@ -37,7 +37,42 @@ If it covers the entire buffer, the compositor also gets the opaque region in su
 A rounded, clipped or translucent background still needs a clear wherever it leaves pixels uncovered.
 The EGL context, viewport and size uniform stay in place between draws on the same surface.
 
+## The graphics driver is loaded only when a window needs it
+
+At rest, Mesa and LLVM were 37 of the 57 MB of the everyday bar, which did not draw with them: they were there to allocate
+its buffers and in case a menu opened. Now:
+
+- **The buffers come from `/dev/udmabuf`**, which wraps ordinary memory as a dma-buf. No driver is needed in this process, and
+  the compositor's card reads them as before. If the device is missing or the import is refused, GBM allocates them.
+- **Menus, notifications and any window of up to 1,048,576 device pixels** are painted by the CPU into those buffers.
+- **OpenGL is for what the CPU would pay for all the time**: larger windows, the lock screen, and a window that repaints more than
+  4 million pixels per second for a while. Opening a menu stays below that limit.
+- **Two seconds after the last window closes** the driver is closed, if nothing uses it, and the memory that is only needed to
+  open something goes back to the system: the free heap, the list of fonts of fontconfig (it reads its cache again in 5 ms if a new font is
+  needed) and the pages of the font files. The driver's libraries stay mapped, about 3 MB: not all of them survive `dlclose`.
+
+Everyday bar in headless Sway at scale 1.25, on the Intel Arc machine:
+
+| | Before | After |
+| --- | ---: | ---: |
+| PSS at rest | 57.5 MB | 8.8 MB |
+| PSS after opening six menus | 57.8 MB | 9.4 MB |
+| Private memory at rest | 34.0 MB | 8.0 MB |
+| Startup | 63.9 ms | 48.8 ms |
+| Control center with a shortcut | 17.1 ms | 17.6 ms |
+| System menu with a shortcut | 17.2 ms | 17.3 ms |
+
+About 6.5 of those MB were font files that the kernel could already have taken back under pressure. The rest is memory that was
+really in use.
+
+**The cost is CPU while a menu fades in or out.** Opening and closing the control center twice a second without stopping, the bar goes from
+3.6% to 4.9% of a core, and the GPU, compositor included, from 1.05% to 0.67%. With a menu open and still there is no difference.
+Rows of one color are now mixed sixteen pixels at a time, which took a third of that extra CPU away. `--gpu` keeps the driver
+loaded and draws menus with it. To review: a card with its own memory, where the compositor reads these buffers over PCIe.
+
 ## Thin bars can share linear GPU buffers with the compositor
+
+This describes `--gpu`. By default the same buffers now serve [more windows](#the-graphics-driver-is-loaded-only-when-a-window-needs-it).
 
 Even a small hover animation can submit a GPU job every refresh. For simple layer surfaces with a short edge
 of at most 128 device pixels, an aspect ratio of at least 4:1 and at most 524,288 pixels, the CPU painter can
@@ -48,7 +83,7 @@ limit bounds the canvas and three buffers to 8 MiB of pixels before stride paddi
 Each buffer must be released by Wayland and its read fences must clear before the CPU writes to it.
 A failed allocation, import or synchronization triggers a full OpenGL repaint. A graph or canvas also moves
 the surface to OpenGL. It stays there until its buffers are replaced on resize, rescale or reopening.
-Popups, app windows and lock surfaces always use OpenGL in GPU mode.
+Popups, app windows and lock surfaces always use OpenGL with `--gpu`.
 
 To check buffer lifetime on a machine supporting the direct path, run
 `BENCH_GPU=1 bench/lib/session.sh 1.25 tests/open-close.sh 60 bar-monitor`.

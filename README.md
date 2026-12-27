@@ -29,7 +29,8 @@ bloodshell. The chart was measured when bloodshell drew with the CPU by default,
 OpenGL. The [benchmarks](docs/benchmarks.md) compare separately the ones that draw with the CPU and the ones that draw with
 the graphics card.
 
-With the current default, which draws with the graphics card, bloodshell takes 55 MB against 165 and starts in 65 ms against 239.
+With the current default, bloodshell takes 9 MB at rest against 165 and starts in 49 ms against 239. The graphics driver, which
+took most of the memory, is now loaded only for the windows that need it ([decisions](docs/decisions.md#the-graphics-driver-is-loaded-only-when-a-window-needs-it)).
 With 10 workspace changes per second it uses 1.9× less CPU, compositor included. That run used Sway: see the [current comparison](docs/benchmarks.md#current-default-against-quickshell).
 
 The control center, opened with a shortcut, now takes 17 ms against 69: one frame at 60 Hz. What changed is in
@@ -126,8 +127,8 @@ That window is [about 70 lines of Lua](examples/drawing/init.lua), without image
 
 - **One process and one loop.** Nothing is polled at intervals when the system can notify it. Without changes there is
   no frame.
-- **It draws with the graphics card** when there is one, with OpenGL ES, and paints narrow bars directly into buffers shared
-  with the compositor. Without a card, or with [`--cpu`](docs/getting-started.md#drawing-with-the-graphics-card), it uses the CPU
+- **It works with the graphics card** when there is one: bars and menus are painted into buffers that the compositor's
+  card reads directly, and large or constantly moving windows use OpenGL ES. Without a card, or with [`--cpu`](docs/getting-started.md#drawing-with-the-graphics-card), it uses the CPU
   and shared memory.
 - **Only what changed is repainted.** A new number costs the rectangle of that number, not the whole bar.
 - **Animations run at the monitor's refresh rate**, and when they finish, nothing is left awake.
@@ -139,7 +140,7 @@ Each choice, with what was measured to make it, is in [decisions](docs/decisions
 | | |
 | --- | --- |
 | `bloodshell run [folder]` | Runs the config. Without a folder, `~/.config/bloodshell`. |
-| `bloodshell run --cpu [folder]` | Draws with the CPU and never loads the graphics driver. It takes less memory and starts sooner. |
+| `bloodshell run --cpu [folder]` | Draws with the CPU into shared memory and never loads the graphics driver. |
 | `bloodshell check [folder]` | Tests the config without opening windows. |
 | `bloodshell reload` | Reads it again. |
 | `bloodshell ipc call <group> <function>` | Calls a function of the config, for example from a shortcut. `ipc list` shows them all. |

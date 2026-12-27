@@ -1,6 +1,6 @@
 -- One of each thing that can be drawn, and a few that change only their own piece of the window.
 defaults { font = "sans-serif", size = 16, color = "#d4be98" }
-local s = state { step = 0, photo = false }
+local s = state { step = 0, photo = false, large = false }
 local function box(t) t.w, t.h = t.w or 60, 40; return row(t) end
 window {
   name = "all", anchor = { "top", "left" }, width = 960, height = 400,
@@ -70,8 +70,15 @@ overlay {
 }
 ipc.on("t", "photo", function(on) s.photo = on == "on" end)
 
+-- Too many pixels for the CPU: it loads the driver.
+overlay {
+  name = "large", width = 1200, height = 900, visible = function() return s.large end,
+  view = function() return row { w_frac = 1, h_frac = 1, bg = "#282828", text { "large" } } end,
+}
+ipc.on("t", "large", function(on) s.large = on == "on" end)
+
 -- A non-aligned width exercises padded dma-buf strides. Several small updates
--- reuse buffers before adding a graph switches the same layer to OpenGL.
+-- reuse buffers before adding a graph, which with --gpu switches the same layer to OpenGL.
 window {
   name = "strip", width = 509, height = 35, anchor = { "bottom", "left" },
   view = function()

@@ -5,6 +5,33 @@ The [everyday bar](#everyday-bar) compares recent builds of bloodshell. The sepa
 
 ## Everyday bar
 
+### Memory without the driver
+
+On December 26, 2026 we compared `bloodshell run` without options at `1f88c6e` and after making it
+[load the graphics driver only when a window needs it](decisions.md#the-graphics-driver-is-loaded-only-when-a-window-needs-it).
+Three alternating rounds of four seconds in headless Sway at scale 1.25, on the machine of the next sections but without
+pinning the process to a core. The [raw samples](../bench/results/bar/2026-12-26-memory.jsonl) also have ten startups per build.
+
+Each cell shows before → after. All loads are percentages.
+
+| Activity | Bar GPU | Compositor GPU | Combined GPU | Bar CPU | Combined CPU | Frames |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idle | 0.000 → 0.000 | 0.000 → 0.000 | 0.000 → 0.000 | 0.033 → 0.064 | 0.033 → 0.064 | 0 → 0 |
+| Pointer | 0.000 → 0.000 | 0.525 → 0.535 | 0.525 → 0.535 | 1.028 → 1.014 | 4.035 → 4.356 | 110 → 110 |
+| Music | 0.000 → 0.000 | 0.019 → 0.019 | 0.019 → 0.019 | 0.176 → 0.124 | 0.309 → 0.245 | 6 → 6 |
+| 10 changes/s | 0.000 → 0.000 | 0.742 → 0.750 | 0.742 → 0.750 | 2.267 → 2.511 | 4.756 → 5.267 | 248 → 248 |
+| 60 changes/s | 0.000 → 0.000 | 0.726 → 0.731 | 0.726 → 0.731 | 6.890 → 6.233 | 9.416 → 8.467 | 248 → 248 |
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| Startup, ms | 63.9 | 48.8 |
+| Idle PSS, MB | 53.2 | 8.8 |
+| Idle GPU memory, MB | 5.4 | 0.0 |
+
+**Idle memory fell 83% and startup 24%.** GPU load stayed within 2%. The bar's CPU went up in one activity and down in others by
+similar amounts, which is how much it varies between rounds without pinning. The buffers of the bar, 0.6 MB, used to belong
+to the driver and did not appear in the PSS. Now they do.
+
 ### The new default
 
 On December 26, 2026 we compared what `bloodshell run` does without options, before and after making the graphics card
@@ -34,7 +61,7 @@ work in either build. The saving is in Sway, which no longer copies shared memor
 the median of every activity. At 10 changes/s the difference was 1%, and the bar alone used more CPU there and with the pointer.
 
 **The cost is memory and startup.** Loading the driver takes the bar from 18.0 to 52.3 MB of PSS and adds 20 ms to the
-startup. `bloodshell run --cpu` keeps the earlier behavior.
+startup. `bloodshell run --cpu` keeps the earlier behavior. That cost has since [gone away](#memory-without-the-driver).
 
 ### GPU load of the bar and compositor
 
@@ -249,7 +276,7 @@ Idle lasted 10 seconds and the rest 5. These are medians. CPU and GPU add the ba
 a [slow disk sensor](decisions.md#a-slow-sensor-does-not-hold-up-the-drawing), and then
 [Lua and what ran around it](decisions.md#opening-the-control-center-in-one-frame), both fixed after this run.
 Now twelve openings of each with a shortcut, alternating both programs, give a median of 17.1 ms against 68.8, and at worst
-33.0 against 97.5. Sway alone also used a little more CPU with bloodshell in four scenarios, at most 1.3× at 10 changes per second. The sum with the bar was
+33.0 against 97.5. The memory and the startup of bloodshell went down later to [8.8 MB and 48.8 ms](#memory-without-the-driver). Sway alone also used a little more CPU with bloodshell in four scenarios, at most 1.3× at 10 changes per second. The sum with the bar was
 lower with bloodshell in every scenario. Quickshell Vulkan, two monitors, long use and a real Hyprland were not measured here.
 The GPU columns add the medians of each process.
 

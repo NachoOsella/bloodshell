@@ -1,4 +1,4 @@
-// Drawing with OpenGL ES 3, unless `--cpu` is given. Blood decides what is drawn, where and in
+// Drawing with OpenGL ES 3, for the windows that need it. Blood decides what is drawn, where and in
 // which order; this turns a list of boxes into one instanced call per texture. The libraries are opened with
 // dlopen: a bar that draws on the CPU never loads a graphics driver.
 #ifndef _GNU_SOURCE
@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <wayland-client.h>
 #include <wayland-egl.h>
 
@@ -206,6 +207,28 @@ static int prepare(void) {
     return 0;
 }
 
+// A driver does not always survive dlclose, so its libraries stay. What was only read from them goes back to the
+// kernel, which brings it again if it is ever used. A mapping with a page of its own (relocations) is left alone.
+static void forget(void) {
+    FILE *f = fopen("/proc/self/smaps", "re");
+    if (!f) return;
+    char line[512], mode[5] = "";
+    unsigned long from = 0, to = 0, inode = 0, kb, own = 0;
+    while (fgets(line, sizeof line, f)) {
+        unsigned long a, b, i;
+        char m[5];
+        if (sscanf(line, "%lx-%lx %4s %*s %*s %lu", &a, &b, m, &i) == 4) {
+            from = a; to = b; inode = i; own = 0;
+            memcpy(mode, m, sizeof mode);
+        } else if (sscanf(line, "Private_Dirty: %lu", &kb) == 1 || sscanf(line, "Anonymous: %lu", &kb) == 1 || sscanf(line, "Swap: %lu", &kb) == 1) {
+            own += kb;
+        } else if (!strncmp(line, "VmFlags:", 8) && inode && !own && mode[0] == 'r' && mode[1] == '-' && mode[3] == 'p') {
+            madvise((void *)from, to - from, MADV_DONTNEED);
+        }
+    }
+    fclose(f);
+}
+
 void bs_gpu_close(void) {
     if (!display) return;
     bs_direct_close();
@@ -222,6 +245,7 @@ void bs_gpu_close(void) {
     context = NULL;
     display = NULL;
     program = 0;
+    forget();
 }
 
 static int fail(uint8_t *out, size_t n, const char *why) {

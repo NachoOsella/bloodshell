@@ -70,12 +70,18 @@ pub struct App {
     quit: bool
     /// The compositor closed the connection.
     lost: bool
+    /// When to give back the memory that opening a window took, or 0.
+    rest_at: u64
     /// Windows that can be freed now.
     gone: Vec<str>
 }
 
 priv const ERROR_WINDOW: str = "!error"
 priv const RELOAD_WAIT: u64 = 60_000_000
+/// A menu is often followed by another one, which uses the same memory.
+priv const REST_WAIT: u64 = 2_000_000_000
+/// In `rest_at`: that wait starts now.
+pub const SOON: u64 = 1
 
 pub fn log(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("bloodshell: $line") }
 
@@ -471,6 +477,12 @@ priv fn App.draw(mut a: App) needs { bs.native.Wl, bs.native.Type, std.sys.Clock
     let expired: Vec<u32> = []
     for w in mut a.windows {
         w.draw(mut a.fonts, mut a.pictures, mut a.painter, now)
+        if w.stuck {
+            w.stuck = false
+            if a.painter.wanted && !a.painter.on { a.painter.load() }
+            w.draw(mut a.fonts, mut a.pictures, mut a.painter, now)
+            a.again = true
+        }
         expired.append_copy(w.look.expired)
         w.look.expired.clear()
         if w.closing && (!w.dirty && !w.waiting || now > w.leave_by) { a.gone.push(w.id.clone()) }
@@ -485,6 +497,17 @@ priv fn App.draw(mut a: App) needs { bs.native.Wl, bs.native.Type, std.sys.Clock
     }
 }
 
+/// Nothing opened or closed in a while: what only that needed goes back to the system, the driver included.
+priv fn App.rest(mut a: App) needs { bs.native.Wl, bs.native.Type, std.sys.Clock } {
+    if a.rest_at == 0 { return }
+    let now = std.sys.Clock.now()
+    if a.rest_at == SOON { a.rest_at = now + REST_WAIT }
+    if now < a.rest_at { return }
+    a.rest_at = 0
+    if a.painter.on && !a.painter.eager && bs.native.Wl.direct_driver() == 0 && !a.windows.any({ w => w.on_card() }) { a.painter.close() }
+    bs.native.Type.rest()
+}
+
 /// The graphics card stopped answering: everything is drawn again on the CPU.
 priv fn App.leave_card(mut a: App) needs { bs.native.Wl, std.sys.Stdio } {
     log("the graphics card stopped working: drawing on the CPU")
@@ -494,19 +517,25 @@ priv fn App.leave_card(mut a: App) needs { bs.native.Wl, std.sys.Stdio } {
         w.waiting = false
     }
     a.painter.close()
+    a.painter.wanted = false
     a.again = true
 }
 
-/// What draws: the graphics card if there is a real one, or what `--gpu` or `--cpu` asked for.
+/// What draws: the graphics card if there is a real one, loading its driver only for the windows that need it, or what
+/// `--gpu` or `--cpu` asked for.
 pub enum Drawing { Auto, Gpu, Cpu }
 
-/// Without a usable card the bar works the same, on the CPU. `force` accepts a driver that draws in software.
-priv fn App.open_card(mut a: App, force: bool) needs { bs.native.Wl, std.sys.Stdio } {
-    let text = a.painter.open()
-    if !a.painter.on { log("cannot draw with the graphics card, drawing on the CPU: $text") } else if a.painter.is_software() {
-        if force { log("there is no driver for the graphics card ($text): without --gpu it is faster") } else {
+/// Without a usable card the bar works the same, on the CPU. `--gpu` accepts a driver that draws in software.
+priv fn bs.gpu.Painter.load(mut p: bs.gpu.Painter) needs { bs.native.Wl, std.sys.Stdio } {
+    let text = p.open()
+    if !p.on {
+        log("cannot draw with the graphics card, drawing on the CPU: $text")
+        p.wanted = false
+    } else if p.is_software() {
+        if p.eager { log("there is no driver for the graphics card ($text): without --gpu it is faster") } else {
             log("there is no driver for the graphics card ($text): drawing on the CPU")
-            a.painter.close()
+            p.close()
+            p.wanted = false
         }
     }
 }
@@ -554,6 +583,7 @@ priv fn App.sleep(a: App) -> Option<u64> needs { std.sys.Clock } {
     let first = std.num.min(a.reload_at ?? std.u64.MAX, a.input.deadline() ?? std.u64.MAX)
     first = std.num.min(first, a.hub.deadline() ?? std.u64.MAX)
     for t in a.timers { first = std.num.min(first, t.due) }
+    if a.rest_at != 0 { first = std.num.min(first, a.rest_at) }
     for w in a.windows { if w.resume_at > 0.0 { first = std.num.min(first, (w.resume_at * 1.0e6).to_u64() + 1000) } }
     first = std.num.min(first, std.num.min(a.next_step(), a.live_due()))
     for w in a.windows { if w.closing { first = std.num.min(first, (w.leave_by * 1.0e6).to_u64() + 1_000_000) } }
@@ -603,11 +633,15 @@ pub fn run(dir: str, drawing: Drawing) -> u8 needs { bs.native.Wl, bs.native.Typ
     let a = App {
         rt: bs.runtime.Runtime.new("monospace")?, config, poll, ipc, fonts: bs.text.Cache.new(), windows: [], outputs: [],
         pictures: bs.pictures.Pictures.new(), hub: bs.hub.Hub.new(), procs: bs.procs.Procs.new(), files: bs.files.Files.new(), news: bs.value.News.new(),
-        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, painter: bs.gpu.Painter.new(), grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], sockets: bs.sockets.Sockets.new(), insist: false, awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, lost: false, gone: [],
+        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, painter: bs.gpu.Painter.new(), grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], sockets: bs.sockets.Sockets.new(), insist: false, awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, lost: false, rest_at: SOON, gone: [],
     }
     match drawing {
-        .Auto => a.open_card(false),
-        .Gpu => a.open_card(true),
+        .Auto => a.painter.wanted = true,
+        .Gpu => {
+            a.painter.wanted = true
+            a.painter.eager = true
+            a.painter.load()
+        },
         .Cpu => {},
     }
     // A broken config at startup does not close the program: it shows the error and waits for a fix.
@@ -648,6 +682,7 @@ pub fn run(dir: str, drawing: Drawing) -> u8 needs { bs.native.Wl, bs.native.Typ
         if sent > 0 { a.again = true }
         // Collecting takes about as long as opening a menu: it waits until what changed is on its way to the screen,
         // and until a new window shows its first frame.
+        a.rest()
         a.rt.tidy(a.windows.any({ w => w.surface != 0 && w.stats.frames == 0 }))
         let nap: Option<u64> = if a.again { .Some(0) } else { a.sleep() }
         a.again = false

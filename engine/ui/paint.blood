@@ -128,13 +128,36 @@ priv fn span(mut row: [u32], src: u32) {
     // What is behind is almost always flat: the mix is computed again only when the color changes.
     let seen: u32 = 0
     let mix = over(src, seen)
-    for p in mut row {
-        if p != seen {
-            seen = p
-            mix = over(src, p)
+    let i = 0u64
+    let n = row.len()
+    while i < n {
+        // Sixteen at a time while they are all the same, which the processor compares and fills at once.
+        while i + 16 <= n {
+            let other: u32 = 0
+            for k in 0..16u64 { other |= row[i + k] ^ seen }
+            if other != 0 { break }
+            for k in 0..16u64 { row[i + k] = mix }
+            i += 16
         }
-        p = mix
+        // Up to the next stretch: what differs, one by one.
+        let to = std.num.min(i + 16, n)
+        while i < to {
+            if row[i] != seen {
+                seen = row[i]
+                mix = over(src, seen)
+            }
+            row[i] = mix
+            i += 1
+        }
     }
+}
+
+test "a row mixes the same in stretches as pixel by pixel" {
+    let row: Vec<u32> = []
+    for i in 0..203u64 { row.push(if i % 41 < 30 { 0xff101820 } else { 0x01020304 * (i % 50).to_u32() }) }
+    let want = row.map { p => over(0x40203040, p) }
+    span(mut row, 0x40203040)
+    assert row.view_of().eq(want.view_of())
 }
 
 @inline
