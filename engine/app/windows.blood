@@ -65,6 +65,7 @@ pub fn App.hide(mut a: App, id: str) needs { bs.native.Wl, std.sys.Clock } {
 pub fn App.sweep(mut a: App) needs { bs.native.Wl } {
     if a.gone.len() == 0 { return }
     let gone = std.mem.replace(mut a.gone, [])
+    a.rest_at = SOON
     // A menu may hang from another one: the deepest goes first. One left without a parent opens again if it
     // comes back.
     let menus: Vec<(u64, u64)> = []

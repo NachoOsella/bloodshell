@@ -58,6 +58,12 @@ pub struct Window {
     carded: bool = false
     /// A CPU canvas feeding linear GPU buffers instead of submitting a GL job for each patch.
     pub direct: bool = false
+    /// It cannot be drawn until the driver is loaded.
+    pub stuck: bool = false
+    /// Pixels painted lately on the CPU, when they were counted, and whether they were too many.
+    heat: f64 = 0.0
+    heated: f64 = 0.0
+    hot: bool = false
     past: Vec<Vec<bs.paint.Rect>> = []
     buffers: Vec<Buffer> = []
     /// The tree changed: it has to be converted again.
@@ -159,6 +165,8 @@ pub fn Window.detach(mut w: Window) needs { bs.native.Wl } {
     w.blur = []
     w.solid = []
     w.shots = []
+    w.heat = 0.0
+    w.hot = false
     w.surface = 0
     w.w = 0
     w.h = 0
@@ -172,6 +180,9 @@ pub fn Window.sieve(w: Window) -> bool { bs.convert.field_text(w.spec, "click_th
 
 /// Adds the images this window has on screen.
 pub fn Window.uses(w: Window, mut out: Vec<u64>) { for it in w.items { if it.image != 0 { out.push(it.image) } } }
+
+/// Whether it needs the driver to stay loaded.
+pub fn Window.on_card(w: Window) -> bool { w.carded }
 
 /// What its pixels take in memory. On the card they belong to the driver, which does not say.
 pub fn Window.bytes(w: Window) -> u64 {
@@ -262,18 +273,30 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     let scale = w.factor()
     let cw = device(w.w, w.scale)
     let ch = device(w.h, w.scale)
-    if painter.on && !w.carded && (!w.laid || w.canvas.is_none()) {
-        if w.strip(cw, ch) { w.direct = true }
+    if painter.wanted && !w.carded && (!w.laid || w.canvas.is_none() || w.hot) {
+        if if painter.eager { w.strip(cw, ch) } else { w.light(cw, ch) } { w.direct = true }
         else if w.direct { w.drop_canvas() }
     }
     let slot = 0u64
-    if !painter.on || w.direct {
-        // With all slots in use EV_RELEASE will wake us. A failed import uses EGL instead.
-        if w.free_buffer(cw, ch) is .Some(i) { slot = i }
-        else if w.direct && w.buffers.len() < MAX_BUFFERS { w.drop_canvas() }
-        else { return }
+    if !painter.wanted || w.direct {
+        let found = w.free_buffer(cw, ch)
+        if found is .None && w.direct && w.buffers.len() < MAX_BUFFERS {
+            // There is no such buffer here. The driver may know how to make one.
+            if painter.wanted && !painter.on {
+                w.stuck = true
+                return
+            }
+            w.drop_canvas()
+            if !painter.wanted { found = w.free_buffer(cw, ch) }
+        }
+        // With all slots in use EV_RELEASE will wake us.
+        if found is .Some(i) { slot = i } else if w.direct || !painter.wanted { return }
     }
-    let gl = painter.on && !w.direct
+    let gl = painter.wanted && !w.direct
+    if gl && !painter.on {
+        w.stuck = true
+        return
+    }
     w.dirty = false
     w.resume_at = 0.0
     let moving = w.look.resolve(mut w.tree, now_ms)
@@ -352,16 +375,59 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     if gl {
         w.send_card(mut fonts, pictures, mut painter, damage, whole)
     } else if !w.send_shared(mut fonts, pictures, damage, slot) {
+        // The card is still reading that buffer.
         w.drop_canvas()
-        w.send_card(mut fonts, pictures, mut painter, [whole], whole)
+        if painter.on { w.send_card(mut fonts, pictures, mut painter, [whole], whole) } else {
+            w.canvas = .Some(bs.paint.Canvas.new(cw, ch))
+            w.direct = true
+            let sent = if w.free_buffer(cw, ch) is .Some(i) { w.send_shared(mut fonts, pictures, [whole], i) } else { false }
+            if !sent {
+                w.drop_canvas()
+                w.stuck = true
+                w.dirty = true
+                return
+            }
+        }
     }
+    if w.direct && !painter.eager { w.warm(damage, now_ms) }
     w.waiting = true
     w.stats.frames += 1
     // With something moving, the compositor's notice triggers the next frame.
     w.dirty = moving
 }
 
-/// Keep large animated panels on GL. Cap the memory needed by a strip's canvas and buffers.
+/// Up to this many device pixels the CPU paints into a buffer that the card reads.
+priv const LIGHT: i64 = 1048576
+/// What a window can keep painting per millisecond without the driver, and how much more in one go: a menu that opens
+/// or closes stays well below it, and an animation of a large panel passes it in under a second.
+priv const COOLS: f64 = 4000.0
+priv const HOT: f64 = 12.0e6
+
+/// Loading OpenGL takes more memory than everything else together, so a window gets it only if it is large or never
+/// stops painting a lot.
+priv fn Window.light(w: Window, cw: i32, ch: i32) -> bool { !w.hot && !w.typed.is_some() && cw.to_i64() * ch.to_i64() <= LIGHT }
+
+/// Adds what was just painted. Past the limit, the next frame goes to the card.
+priv fn Window.warm(mut w: Window, damage: [bs.paint.Rect], now_ms: f64) {
+    w.heat = std.num.max(w.heat - (now_ms - w.heated) * COOLS, 0.0)
+    w.heated = now_ms
+    for r in damage { w.heat += r.area().to_f64() }
+    if w.heat > HOT { w.hot = true }
+}
+
+test "a window that opens stays off the driver and one that never stops goes to it" {
+    let w = Window.new("menu", .Nil)
+    let whole = bs.paint.Rect { w: 525, h: 770 }
+    for i in 0..15u64 { w.warm([whole], 1000.0 + i.to_f64() * 16.0) }
+    assert w.light(525, 770) && !w.light(1920, 1200)
+    for i in 15..60u64 { w.warm([whole], 1000.0 + i.to_f64() * 16.0) }
+    assert !w.light(525, 770)
+    let bar = Window.new("bar", .Nil)
+    for i in 0..600u64 { bar.warm([bs.paint.Rect { w: 1920, h: 30 }], 1000.0 + i.to_f64() * 16.0) }
+    assert bar.light(1920, 38)
+}
+
+/// With `--gpu`, keep every large panel on GL. Cap the memory needed by a strip's canvas and buffers.
 priv fn Window.strip(w: Window, cw: i32, ch: i32) -> bool {
     if w.popup || w.app || w.typed.is_some() { return false }
     let short = std.num.min(cw, ch)

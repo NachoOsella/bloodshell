@@ -148,6 +148,8 @@ pub extern service Wl {
     fn live_read(id: u32, mut out: [u8]) = "bs_live_read";
     fn live_close(id: u32) = "bs_live_close";
     fn buf_new(w: i32, h: i32) -> u32 = "bs_buf_new";
+    /// Whether those buffers come from the graphics driver.
+    fn direct_driver() -> i32 = "bs_direct_driver";
     fn buf_direct(w: i32, h: i32) -> u32 = "bs_buf_direct";
     fn buf_sync(id: u32, end: i32) -> i32 = "bs_buf_sync";
     fn buf_busy(id: u32) -> i32 = "bs_buf_busy";
@@ -168,6 +170,8 @@ pub extern service Wl {
 
 pub extern service Type {
     fn font_open(family: [u8], weight: i32, italic: i32, cp: u32) -> i32 = "bs_font_open";
+    /// Gives back the memory that is not needed until something new is drawn.
+    fn rest() = "bs_rest";
     fn font_metrics(font: i32, size: i32, mut m: Metrics) -> i32 = "bs_font_metrics";
     fn font_has(font: i32, cp: u32) -> i32 = "bs_font_has";
     fn shape(font: i32, size: i32, text: [u8], tnum: i32, mut out: [i32]) -> i32 = "bs_shape";

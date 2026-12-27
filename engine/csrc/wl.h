@@ -11,6 +11,7 @@ typedef struct { int fd; void *px; size_t len; uint32_t stride; } Direct;
 const char *bs_gpu_node(void);
 struct wl_buffer *bs_direct_new(struct wl_registry *registry, uint32_t name, int w, int h, Direct *out);
 void bs_direct_close(void);
+int bs_direct_driver(void);
 int bs_direct_sync(int fd, int end);
 // Output by its number in the event queue, with its current transform.
 struct wl_output *bs_shared_output(int32_t id, int32_t *transform);

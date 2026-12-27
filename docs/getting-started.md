@@ -86,22 +86,26 @@ From here, it's a good idea to copy something from `examples/` and change it, wi
 
 ## Drawing with the graphics card
 
-`bloodshell run` uses OpenGL ES 3 when there is a graphics card with a driver. On supported systems the CPU paints small changes to narrow bars
-and copies the affected rectangles into GPU buffers that the compositor can sample directly. This reduces GPU
-work while keeping the same update rate. Each such window has a `direct:` line in `bloodshell stats`.
-Larger windows, graphs and canvases continue to use OpenGL ES.
+When there is a graphics card, the CPU paints what changed in bars, menus and notifications and copies those rectangles into
+buffers that the compositor's card reads directly. This reduces GPU work while keeping the same update rate. Each such
+window has a `direct:` line in `bloodshell stats`.
 
-The direct path needs `gbm.h` at build time (provided by `mesa` on Arch, `libgbm-dev` on Debian), `libgbm.so.1`
-at runtime and a compositor accepting linear ARGB8888 dma-bufs. If any of those is missing, the bar uses
-OpenGL ES. No config changes are needed.
+Windows of more than 1,048,576 device pixels, the lock screen and whatever never stops repainting a large area use OpenGL ES 3.
+The driver is loaded for the first of them and closed two seconds after the last one.
+Until then `bloodshell stats` says `driver not loaded`, and bloodshell takes about 9 MB with an everyday bar.
+
+The buffers need a compositor that accepts linear ARGB8888 dma-bufs and access to `/dev/udmabuf`, which systemd gives to whoever
+is sitting at the machine. Without that access they are requested from the driver, which stays loaded: that needs `gbm.h` when
+building (`mesa` on Arch, `libgbm-dev` on Debian) and `libgbm.so.1`. If that fails too, everything uses OpenGL ES.
+No config changes are needed.
 
 If there is no usable driver, it only works in software, or it stops working while the bar runs, bloodshell says so and
 goes on drawing on the CPU. `bloodshell stats` tells which one is in use.
 
 | | |
 | --- | --- |
-| `bloodshell run --cpu` | Never loads the driver, which takes far more memory than bloodshell itself and adds to the startup. |
-| `bloodshell run --gpu` | Uses the driver even if it draws in software. For testing. |
+| `bloodshell run --cpu` | Uses shared memory and never loads the driver. |
+| `bloodshell run --gpu` | Loads the driver at startup and draws everything except narrow bars with it, even if it works in software. It uses less CPU in menu animations and about 50 MB more. |
 
 ## Shortcuts
 

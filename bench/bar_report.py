@@ -32,7 +32,7 @@ def gpu_bar(meta, rows):
             readings = []
             for r in sample:
                 cards = [r["card"], r["compositor_card"]]
-                if "drawing: CPU" in r["driver"] and cards[0] == {"closed": 0}:
+                if ("drawing: CPU" in r["driver"] or "not loaded" in r["driver"]) and cards[0] == {"closed": 0}:
                     cards[0] = {"none": 0.0}  # it never opened the card
                 if any(not card or not card.keys() - {"closed"} or card.get("closed") for card in cards):
                     sys.exit(f"missing or incomplete DRM counters for {build} {key}")

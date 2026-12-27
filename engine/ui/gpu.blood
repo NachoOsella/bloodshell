@@ -1,4 +1,4 @@
-/// Drawing with the graphics card, unless `--cpu` is given. It takes the same draw list as the CPU and the same
+/// Drawing with the graphics card, for the windows that need it. It takes the same draw list as the CPU and the same
 /// rectangles, and gives the same picture. What the shader does not know (free-form paths, turned text,
 /// the shadow of a drawing) the CPU draws once and it is kept as an image.
 namespace bs.gpu
@@ -27,7 +27,11 @@ priv struct Letter { x: i32, y: i32, w: i32, h: i32, left: i32, top: i32, image:
 priv struct Image { id: u32, bytes: u64, seen: u64 }
 
 pub struct Painter {
-    /// Whether windows are drawn here.
+    /// The card is to be used. Its driver is loaded only when a window needs it.
+    pub wanted: bool = false
+    /// `--gpu`: loaded from the start, and it draws everything but thin bars.
+    pub eager: bool = false
+    /// The driver is loaded and draws.
     pub on: bool = false
     /// The driver stopped working: windows go back to the CPU.
     pub broken: bool = false
@@ -61,7 +65,7 @@ pub fn Painter.open(mut p: Painter) -> str needs { bs.native.Wl } {
 
 pub fn Painter.close(mut p: Painter) needs { bs.native.Wl } {
     bs.native.Wl.gpu_close()
-    p = Painter {}
+    p = Painter { wanted: p.wanted, eager: p.eager }
 }
 
 /// The driver draws with the CPU too: there is no card, or it has no driver.

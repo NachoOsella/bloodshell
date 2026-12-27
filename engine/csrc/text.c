@@ -1,5 +1,8 @@
 // Thin layer over fontconfig, FreeType and HarfBuzz: open a font, shape a line and
 // rasterize a glyph. The caches, the memory limits and the layout live in Blood.
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_ADVANCES_H
@@ -10,14 +13,16 @@
 #include <hb.h>
 #include <dlfcn.h>
 #include <stdint.h>
+#include <malloc.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 
 // The three libraries are opened with dlopen the first time a font is needed. Linked in, they brought fourteen more
 // along, and `bloodshell ipc`, which a keyboard shortcut runs and never draws, spent most of its time loading them.
 #define FONTCONFIG(X) \
     X(FcCharSetAddChar) X(FcCharSetCreate) X(FcCharSetDestroy) X(FcCharSetHasChar) X(FcConfigSubstitute) \
-    X(FcDefaultSubstitute) X(FcFontMatch) X(FcPatternAddBool) X(FcPatternAddCharSet) X(FcPatternAddInteger) \
+    X(FcDefaultSubstitute) X(FcFini) X(FcFontMatch) X(FcPatternAddBool) X(FcPatternAddCharSet) X(FcPatternAddInteger) \
     X(FcPatternAddString) X(FcPatternCreate) X(FcPatternDestroy) X(FcPatternGetBool) X(FcPatternGetCharSet) \
     X(FcPatternGetInteger) X(FcPatternGetString) X(FcWeightFromOpenType)
 #define FREETYPE(X) \
@@ -52,6 +57,7 @@ missing:
 #define FcCharSetHasChar p_FcCharSetHasChar
 #define FcConfigSubstitute p_FcConfigSubstitute
 #define FcDefaultSubstitute p_FcDefaultSubstitute
+#define FcFini p_FcFini
 #define FcFontMatch p_FcFontMatch
 #define FcPatternAddBool p_FcPatternAddBool
 #define FcPatternAddCharSet p_FcPatternAddCharSet
@@ -165,6 +171,18 @@ static int set_size(Font *f, int32_t size) {
     f->size = size;
     if (f->hb) hb_ft_font_changed(f->hb);
     return 0;
+}
+
+// Gives back what is only needed to look for a font or to draw a letter for the first time, and then every free page.
+// fontconfig reads its cache again, in about 5 ms, if another font is ever needed; the kernel still has the files.
+void bs_rest(void) {
+    if (ft) FcFini();
+    for (int i = 0; i < MAX_FONTS; i++) {
+        FT_Stream s = fonts[i].face ? fonts[i].face->stream : NULL;
+        // Without `read`, the whole file is mapped at `base`, read only.
+        if (s && s->base && !s->read) madvise((void *)s->base, s->size, MADV_DONTNEED);
+    }
+    malloc_trim(0);
 }
 
 typedef struct { int32_t ascent, descent, height; } Metrics;  // 26.6

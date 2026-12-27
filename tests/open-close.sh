@@ -41,10 +41,11 @@ once() {
 [[ $kind == monitor || $kind == bar-monitor ]] && times=$((times < 60 ? times : 60))
 half=$((times / 2))
 for ((i = 0; i < half; i++)); do once; done
-sleep 1.5; before=$(memory) fd=$(fds)
+# Two seconds after the last window closes, bloodshell gives back what it does not need, the graphics driver included.
+sleep 3; before=$(memory) fd=$(fds)
 if [[ $kind == bar-monitor ]]; then "$bs" stats | grep '^direct: bar@'; fi
 for ((i = half; i < times; i++)); do once; done
-sleep 1.5; after=$(memory)
+sleep 3; after=$(memory)
 echo "$kind x$times: $before -> $after KB private, $fd -> $(fds) descriptors, $(windows) windows"
 if (( after - before > 400 || $(fds) != fd || $(windows) != 1 )); then echo "  FAIL"; exit 1; fi
 kill -0 $pid
