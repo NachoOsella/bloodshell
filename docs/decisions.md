@@ -20,6 +20,26 @@ Drawing goes to a canvas in shared memory, and from there only the rectangles th
 into it. Reading from shared memory to blend transparencies would force redrawing, in each buffer, what changed in the
 previous one. It costs one more buffer of memory per window.
 
+## Pixels are mixed by whole rows
+
+Mixing a row used to look for repeated colors to save work. Doing the same operations on every pixel, without a single
+condition, lets the compiler do eight at a time, and it is faster even where everything was the same color. The result
+is identical bit by bit, and a test compares it with mixing one by one. Letters are still drawn pixel by pixel: they are
+so narrow that doing them eight at a time was slower.
+
+## What is large goes back to the system
+
+Blood's runtime raises the size from which `malloc` asks the system for a block of its own to 32 MB. A screenshot takes
+9 MB, so it went to the heap, and when it was freed it stayed there under whatever came later. bloodshell lowers the
+limit to 1 MB after starting (`bs_large_apart`). After using the region tool, its own memory goes from 34 to about 10 MB,
+and opening menus costs the same.
+
+## What was tried and did not help
+
+Measured in the container and left out: `--lto=thin` and `--lto=full` (between 0 and 4 % less CPU, within the noise, and
+two to three times the build time), expanding the stack functions of Lua in place (1 %), computing the corners by rows
+(nothing) and drawing letters eight pixels at a time (worse).
+
 ## Drawing with the graphics card is an option, not the default
 
 `bloodshell run --gpu` draws the same list with OpenGL ES, and nothing of it is loaded without the flag. On an
@@ -73,6 +93,11 @@ measured with `bench/run` on the machine with the Intel Arc.
 The 0.0.23 package does not record which line each instruction is on, and without that a config error cannot say where
 it happened. The copy adds lines and file names to errors, and makes `error(message, level)` respect the level. The
 changes are listed in `vendor/lua/README.md`. The original package can be used again once Blood includes these changes.
+
+The copy is also faster. Calls and returns built a list of values to throw it away at once, each step of `pairs` was a
+whole call, and every access to a table hashed its key with SipHash. A table key is already a number inside the machine,
+so one multiplication with a random key is enough; the texts still use SipHash. With ten changes a second, the shell
+executes a quarter fewer instructions, counting also the copies it no longer makes of the views.
 
 ## A new config does not inherit the previous `state`
 

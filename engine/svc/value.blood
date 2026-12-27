@@ -61,6 +61,29 @@ pub fn items(v: lua.Value) -> Vec<lua.Value> {
     out
 }
 
+/// The same from a value nobody else needs: nothing is copied.
+pub fn into_items(move v: lua.Value) -> Vec<lua.Value> {
+    let i: f64 = 0.0
+    let sorted = true
+    if v is .Table(entries) {
+        for e in entries {
+            i += 1.0
+            if !(e.key is .Num(k) && k == i) { sorted = false }
+        }
+    }
+    if !sorted { return items(v) }
+    let out: Vec<lua.Value> = []
+    if v is .Table(entries) { for e in move entries { out.push(e.value) } }
+    out
+}
+test "the items are the same with and without a copy" {
+    let a = list([s("x"), .Num(2.0)])
+    assert into_items(a.clone()) == items(a)
+    let holes: lua.Value = .Table([lua.Entry { key: .Num(2.0), value: s("b") }, lua.Entry { key: s("n"), value: s("c") }, lua.Entry { key: .Num(1.0), value: s("a") }])
+    assert into_items(holes.clone()) == items(holes) && items(holes).len() == 2
+    assert into_items(.Nil).len() == 0
+}
+
 /// What a service changed in this round. It is handed to Lua all at once.
 pub struct News {
     pub values: Vec<(str, Vec<(str, lua.Value)>)>

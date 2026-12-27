@@ -6,7 +6,10 @@ the file and line. Local changes:
 
 - each instruction keeps its line (`Proto.lines`), and each function records which file it came from;
 - `Vm.eval_named(src, name)`: errors start with `name:line: `;
-- `error(message, level)` respects the level.
+- `error(message, level)` respects the level;
+- calls and returns move the values on the stack without a list in between, and `pairs`, `ipairs` and `type` do not go
+  through a call;
+- the keys of a table are scattered with one keyed multiplication. Texts still use SipHash when they are interned.
 
 The rest is the original. Its documentation follows below.
 

@@ -606,6 +606,7 @@ pub fn run(dir: str, gpu: bool) -> u8 needs { bs.native.Wl, bs.native.Type, bs.n
         bs.runtime.Runtime.new("monospace")?
     } }
     a.watch_config()
+    bs.native.Sys.large_apart()
     let _ = bs.native.Wl.pump()
     if crashed > 0 {
         log("it crashed, and it is open again")

@@ -5,6 +5,9 @@
 #endif
 #include <errno.h>
 #include <fcntl.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <pwd.h>
 #include <signal.h>
 #include <spawn.h>
@@ -21,6 +24,8 @@
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#define LARGE (1 << 20)
 
 extern char **environ;
 
@@ -198,3 +203,12 @@ int32_t bs_user_name(uint32_t uid, uint8_t *out, size_t cap) {
     return (int32_t)strlen(pw.pw_name);
 }
 void bs_process_setup(void) { signal(SIGPIPE, SIG_IGN); }
+
+// Pictures and canvases go back to the system as soon as they are freed. Blood raises this limit to 32 MB with its
+// first large allocation, and then they would stay on the heap, under whatever was allocated later: call it after that.
+void bs_large_apart(void) {
+#ifdef __GLIBC__
+    mallopt(M_MMAP_THRESHOLD, LARGE);
+    mallopt(M_TRIM_THRESHOLD, LARGE);
+#endif
+}

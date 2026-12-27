@@ -2891,3 +2891,38 @@ test "errors name the file and line they started at" {
     assert third.starts_with("x.lua:3: ")
     }
 }
+
+test "the shortcuts for calls, returns, pairs, ipairs and type give what the long way gives" {
+    let script = ""
+    for line in [
+        "local out = {}",
+        "local function add(...) local n = select('#', ...) for i = 1, n do out[#out + 1] = tostring((select(i, ...))) end end",
+        "local function two(a, b) return a, b end",
+        "local function tail(...) return two(...) end",
+        "local function rest(a, ...) return ... end",
+        "local function none() end",
+        "add(two(1)) add(two(1, 2, 3)) add(tail()) add(tail(4, 5, 6)) add(rest(1, 2, nil)) add((two(7, 8))) add(none())",
+        "local a, b, c = two(9, 10) add(a, b, c)",
+        "local held = {} for i = 1, 3 do local function keep() i = i + 1 return i end held[i] = keep end add(held[1](), held[1](), held[2]())",
+        "for i, v in ipairs({ 'x', 'y', nil, 'z' }) do add(i, v) end",
+        "for i, v, more in ipairs({ 'w' }) do add(more) end",
+        "for i in ipairs({ 5, 6 }) do add(i) end",
+        "local t = { 1, 2, k = 3 } for k, v in pairs(t) do t[k] = nil add(k, v) end add(next(t))",
+        "for k, v in next, { 11 } do add(k, v) end",
+        "add(type(nil), type(true), type(1), type('s'), type(t), type(type), type(add), type(1, 2))",
+        "local name = type(1) add(name == 'number', pcall(type), (pcall(ipairs)))",
+        "add(pcall(function() for _ in next, {}, 'gone' do end end))",
+        "return table.concat(out, ' ')",
+    ] { script.push("$line\n") }
+    let wanted = "1 nil 1 2 nil nil 4 5 2 nil 7 9 10 nil 2 3 3 1 x 2 y nil 1 2 1 1 2 2 k 3 nil 1 11 nil boolean number string table function function number"
+    assert eval(script)? == Value.from_str("$wanted true false false false invalid key to 'next'")
+}
+
+test "the names of the types survive a collection" {
+    let vm = Vm.new()?
+    let ask = compile("local t = {} for i = 1, 50 do t[i] = 'text' .. i end return type(1) .. type(t) .. type('')")?
+    for _ in 0..3 {
+        assert vm.run(ask)? == Value.from_str("numbertablestring")
+        let _ = vm.collect()
+    }
+}

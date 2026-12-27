@@ -598,12 +598,28 @@ priv fn default_hash_key() -> std.crypto.SipKey {
     sip_key_from_words(0x243f_6a88_85a3_08d3u64, 0x1319_8a2e_0370_7344u64)
 }
 
+/// The keys of an epoch. Texts, which can come from anywhere, are hashed with SipHash when they are interned.
+/// Table keys are already a word: one keyed multiplication scatters them, and there are many more of them.
+@derive(Copy)
+struct HashKey { sip: std.crypto.SipKey, a: u64, b: u64 }
+@inline
+fn HashKey.hash13(k: HashKey, bs: [u8]) -> u64 { k.sip.hash13(bs) }
+@inline
+fn HashKey.word(k: HashKey, tag: u64, v: u64) -> u64 {
+    let p: std.u64.Wide = std.u64.mul_wide(v ^ k.a ^ (tag << 48), k.b)
+    p.lo ^ p.hi
+}
+
 /// Derive the active epoch hash key from the stored root key and `epoch` without discarding root
 /// entropy on GC rekeying.
-priv fn derive_epoch_key(root: std.crypto.SipKey, epoch: u64) -> std.crypto.SipKey {
+priv fn derive_epoch_key(root: std.crypto.SipKey, epoch: u64) -> HashKey {
     let k0: u64 = hash_tagged_u64(root, 0x10, epoch)
     let k1: u64 = hash_tagged_u64(root, 0x20, epoch)
-    sip_key_from_words(k0, k1)
+    HashKey {
+        sip: sip_key_from_words(k0, k1),
+        a: hash_tagged_u64(root, 0x30, epoch),
+        b: hash_tagged_u64(root, 0x40, epoch) | 1,
+    }
 }
 
 priv fn hash_tagged_u64(sip: std.crypto.SipKey, tag: u8, v: u64) -> u64 {
@@ -632,16 +648,17 @@ priv fn module_tag(m: BuiltinModule) -> u64 {
     }
 }
 
-priv fn hash_key(sip: std.crypto.SipKey, k: Key) -> u64 {
+@inline
+priv fn hash_key(sip: HashKey, k: Key) -> u64 {
     match k {
-        .Bool(x) => hash_tagged_u64(sip, 1, if x { 1 } else { 0 }),
-        .Num(x) => hash_tagged_u64(sip, 2, x),
-        .Str(x) => hash_tagged_u64(sip, 3, x.to_u64()),
-        .Table(x) => hash_tagged_u64(sip, 4, x.to_u64()),
-        .Closure(x) => hash_tagged_u64(sip, 5, x.to_u64()),
+        .Bool(x) => sip.word(1, if x { 1 } else { 0 }),
+        .Num(x) => sip.word(2, x),
+        .Str(x) => sip.word(3, x.to_u64()),
+        .Table(x) => sip.word(4, x.to_u64()),
+        .Closure(x) => sip.word(5, x.to_u64()),
         .Native(n) => {
             let (m, leaf) = native_info(n)
-            hash_tagged_u64(sip, 6, sip.hash13(leaf) ^ (module_tag(m) << 56))
+            sip.word(6, sip.hash13(leaf) ^ (module_tag(m) << 56))
         },
     }
 }
@@ -851,10 +868,12 @@ priv fn budget_release_mem(mut b: Budget, bytes: u64) {
     b.mem_bytes = if b.mem_bytes >= bytes { b.mem_bytes - bytes } else { 0 }
 }
 
+@cold
+priv fn too_many_steps() -> LuaErr { limit_err("script exceeded maximum execution steps") }
+
+@inline
 priv fn budget_charge_steps(mut b: Budget, n: u64) fails { LuaErr } {
-    if n > b.max_steps || b.steps > b.max_steps - n {
-        fail limit_err("script exceeded maximum execution steps")
-    }
+    if n > b.max_steps || b.steps > b.max_steps - n { fail too_many_steps() }
     b.steps += n
 }
 
@@ -957,7 +976,7 @@ priv fn rehash_strings(mut vm: VmState, cap: u64, mode: MeterMode) -> bool {
     }
     let buckets: Vec<u32> = alloc_empty_buckets(cap)
     let mask: u64 = cap - 1
-    let sip: std.crypto.SipKey = vm.hash_key
+    let sip: HashKey = vm.hash_key
     for i in 0..entry_count {
         let extra_scan = vm.strings[i].len() / STEP_BYTES_STRIDE
         if extra_scan > 0 && !budget_try_steps(mut vm.budget, extra_scan, mode) { return false }
@@ -1232,7 +1251,7 @@ priv fn new_table(mut vm: VmState) -> u32 fails { LuaErr } {
 /// `tbl` if the step limit runs out.
 priv fn rehash_table(
     mut tbl: Table,
-    sip: std.crypto.SipKey,
+    sip: HashKey,
     cap: u64,
     mut b: Budget,
     mode: MeterMode,
@@ -1283,7 +1302,7 @@ priv fn rehash_table(
 
 priv fn Table.find_slot(
     tbl: Table,
-    sip: std.crypto.SipKey,
+    sip: HashKey,
     key: Key,
     mut b: Budget,
 ) -> Option<u64> fails { LuaErr } {
@@ -1308,7 +1327,7 @@ priv fn Table.find_slot(
 
 priv fn Table.rawget_key(
     tbl: Table,
-    sip: std.crypto.SipKey,
+    sip: HashKey,
     key: Key,
     mut b: Budget,
 ) -> Val fails { LuaErr } {
@@ -1320,7 +1339,7 @@ priv fn Table.rawget_key(
 
 priv fn Table.has_int_key(
     tbl: Table,
-    sip: std.crypto.SipKey,
+    sip: HashKey,
     i: u64,
     mut b: Budget,
 ) -> bool fails { LuaErr } {
@@ -1349,7 +1368,7 @@ priv fn Table.note_len_delete(mut tbl: Table, key: Key) {
 
 priv fn Table.rawset_key(
     mut tbl: Table,
-    sip: std.crypto.SipKey,
+    sip: HashKey,
     key: Key,
     val: Val,
     mut b: Budget,

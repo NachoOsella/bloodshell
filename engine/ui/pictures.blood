@@ -106,11 +106,10 @@ priv fn ppm(data: [u8]) -> Option<(u32, u32, u64)> {
 priv fn from_ppm(rgb: [u8], w: u32, h: u32) -> image.Image {
     let n = w.to_u64() * h.to_u64()
     let pixels = Vec.filled<u8>(n * 4, 255)
-    for i in 0..n {
-        pixels[i * 4] = rgb[i * 3]
-        pixels[i * 4 + 1] = rgb[i * 3 + 1]
-        pixels[i * 4 + 2] = rgb[i * 3 + 2]
-    }
+    let out = pixels.slice_mut(0, n * 4)
+    // Four bytes at a time: the one that is left over belongs to the next pixel, and the last one has none.
+    for i in 0..n - 1 { std.bytes.store_u32_le_slice(mut out, i * 4, std.bytes.load_u32_le(rgb, i * 3) | 0xff00_0000) }
+    for k in 0u64..3 { out[n * 4 - 4 + k] = rgb[n * 3 - 3 + k] }
     image.Image { w, h, pixels }
 }
 test "a PPM that is cut short or badly written is not drawn" {
@@ -118,6 +117,11 @@ test "a PPM that is cut short or badly written is not drawn" {
     assert ppm(good) == .Some((2, 1, 11))
     assert ppm(good[0..16]) == .None
     assert ppm("P6 9999999 1 255 a") == .None
+    let img = from_ppm(good[11..17], 2, 1)
+    assert img.pixels.view_of() == [97u8, 98, 99, 255, 100, 101, 102, 255]
+    assert pack(1, img, 2, 1, 0).px.view_of() == [0xff61_6263u32, 0xff64_6566]
+    let clear = image.Image { w: 1, h: 1, pixels: [200u8, 100, 50, 128] }
+    assert pack(1, clear, 3, 1, 0).px.view_of() == [0u32, bs.paint.premul(0x80c8_6432), 0]
 }
 
 /// Gets the image ready to draw. Returns its key, or 0 if it could not be read.
@@ -210,13 +214,13 @@ priv fn pack(key: u64, img: image.Image, w: i32, h: i32, radius: i32) -> Picture
     let ih = img.h.to_i32()
     let ox = (w - iw) / 2
     let oy = (h - ih) / 2
+    let from = std.num.max(ox, 0)
+    let n = std.num.max(std.num.min(ox + iw, w) - from, 0).to_u64()
     for y in std.num.max(oy, 0)..std.num.min(oy + ih, h) {
-        for x in std.num.max(ox, 0)..std.num.min(ox + iw, w) {
-            let at = (((y - oy) * iw + (x - ox)) * 4).to_u64()
-            let a = img.pixels[at + 3].to_u32()
-            let c = (a << 24) | (img.pixels[at].to_u32() << 16) | (img.pixels[at + 1].to_u32() << 8) | img.pixels[at + 2].to_u32()
-            px[(y * w + x).to_u64()] = bs.paint.premul(c)
-        }
+        let at = (((y - oy) * iw + (from - ox)) * 4).to_u64()
+        let to = (y * w + from).to_u64()
+        let row = px.slice_mut(to, to + n)
+        bs.paint.premul_row(mut row, img.pixels.view_of()[at..at + n * 4])
     }
     if radius > 0 { bs.paint.round_corners(mut px, w, h, radius.to_f32()) }
     Picture { key, w, h, px }

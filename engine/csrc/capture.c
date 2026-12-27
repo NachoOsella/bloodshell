@@ -92,11 +92,11 @@ static int save(Job *j) {
     size_t size = (size_t)w * (size_t)h * 3;
     uint8_t *out = malloc(size), *p = out;
     if (!out) return 0;
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            const uint8_t *s = point(j, w, h, x, y);
-            *p++ = s[red]; *p++ = s[1]; *p++ = s[2 - red];
-        }
+    ptrdiff_t right = w > 1 ? point(j, w, h, 1, 0) - point(j, w, h, 0, 0) : 0;
+    for (int y = 0; y < h; y++) {
+        const uint8_t *s = point(j, w, h, 0, y);
+        for (int x = 0; x < w; x++, s += right, p += 3) { p[0] = s[red]; p[1] = s[1]; p[2] = s[2 - red]; }
+    }
     FILE *f = fopen(j->path, "wbe");
     int ok = f && fprintf(f, "P6\n%d %d\n255\n", w, h) > 0 && fwrite(out, 1, size, f) == size;
     if (f && fclose(f) != 0) ok = 0;

@@ -84,6 +84,17 @@ pub fn premul(c: u32) -> u32 {
     if a == 255 { c } else { (scale(c, a) & 0x00ff_ffff) | (a << 24) }
 }
 
+/// The same for a row of loose red, green, blue and alpha.
+@overflow(wrap)
+pub fn premul_row(mut dst: [u32], rgba: [u8]) {
+    let n = std.num.min(dst.len(), rgba.len() / 4)
+    for i in 0..n {
+        let v = std.bytes.load_u32_le(rgba, i * 4)
+        let c = (v & 0xff00) | ((v & 0xff) << 16) | ((v >> 16) & 0xff)
+        dst[i] = (scale(c, v >> 24) & 0x00ff_ffff) | (v & 0xff00_0000)
+    }
+}
+
 /// Mixes two ARGB colors; `t` goes from 0 to 1.
 pub fn mix(a: u32, b: u32, t: f64) -> u32 {
     let k = std.num.clamp(t, 0.0, 1.0)
@@ -120,21 +131,15 @@ pub fn fill(mut c: Canvas, clip: Rect, r: Rect, color: u32) {
 }
 
 @overflow(wrap)
+@overflow(wrap)
 priv fn span(mut row: [u32], src: u32) {
-    if src >> 24 == 255 {
+    let left = 255 - (src >> 24)
+    if left == 0 {
         row.fill(src)
         return
     }
-    // What is behind is almost always flat: the mix is computed again only when the color changes.
-    let seen: u32 = 0
-    let mix = over(src, seen)
-    for p in mut row {
-        if p != seen {
-            seen = p
-            mix = over(src, p)
-        }
-        p = mix
-    }
+    // Nothing to decide on each pixel, so the compiler does eight at a time.
+    for p in mut row { p = src + scale(p, left) }
 }
 
 @inline
@@ -244,12 +249,25 @@ pub fn mask(mut c: Canvas, clip: Rect, x: i32, y: i32, w: i32, h: i32, bits: [u8
 pub fn image(mut c: Canvas, clip: Rect, x: i32, y: i32, w: i32, h: i32, px: [u32], alpha: u32) {
     let q = (Rect { x, y, w, h }).intersect(clip).intersect(c.bounds())
     if q.is_empty() { return }
+    let n = q.w.to_u64()
     for row in q.y..q.bottom() {
-        for col in q.x..q.right() {
-            let s = px[((row - y) * w + (col - x)).to_u64()]
-            let at = c.at(col, row)
-            c.px[at] = over(if alpha >= 255 { s } else { scale(s, alpha) }, c.px[at])
-        }
+        let from = ((row - y) * w + (q.x - x)).to_u64()
+        let at = c.at(q.x, row)
+        let dst = c.px.slice_mut(at, at + n)
+        lay(mut dst, px[from..from + n], alpha)
+    }
+}
+/// A row on top of another of the same length, without deciding anything on each pixel.
+@overflow(wrap)
+priv fn lay(mut dst: [u32], src: [u32], alpha: u32) {
+    let n = std.num.min(dst.len(), src.len())
+    if alpha >= 255 {
+        for i in 0..n { dst[i] = src[i] + scale(dst[i], 255 - (src[i] >> 24)) }
+        return
+    }
+    for i in 0..n {
+        let s = scale(src[i], alpha)
+        dst[i] = s + scale(dst[i], 255 - (s >> 24))
     }
 }
 
@@ -355,6 +373,28 @@ test "mixing a half-transparent color gives the average" {
     fill(mut c, c.bounds(), c.bounds(), 0xff000000)
     fill(mut c, c.bounds(), c.bounds(), 0x80ffffff)
     assert c.px[0] == 0xff808080
+}
+
+test "a whole row gives the same as pixel by pixel" {
+    let behind: Vec<u32> = []
+    let above: Vec<u32> = []
+    // 19 is not a multiple of what is done at a time.
+    for i in 0u32..19 {
+        behind.push(premul((i * 14) << 24 | (i * 0x0b_1f07) & 0x00ff_ffff))
+        above.push(premul((255 - i * 14) << 24 | (i * 0x1d_0511) & 0x00ff_ffff))
+    }
+    for src in [0u32, 0x0100_0001, 0x8040_2010, 0xfe10_80fe, 0xff12_3456] {
+        let row = behind.clone()
+        let all = row.slice_mut(0, 19)
+        span(mut all, src)
+        for i in 0u64..19 { assert row[i] == over(src, behind[i]) }
+    }
+    for alpha in [0u32, 1, 128, 254, 255] {
+        let row = behind.clone()
+        let all = row.slice_mut(0, 19)
+        lay(mut all, above, alpha)
+        for i in 0u64..19 { assert row[i] == over(if alpha >= 255 { above[i] } else { scale(above[i], alpha) }, behind[i]) }
+    }
 }
 
 test "drawing in parts gives the same as drawing whole" {

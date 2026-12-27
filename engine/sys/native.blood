@@ -216,6 +216,8 @@ pub extern service Sys {
     fn net_drain(fd: i32) = "bs_net_drain";
     fn net_address(name: [u8], mut out: [u8]) -> i32 = "bs_net_address";
     fn setup() = "bs_process_setup";
+    /// What is large leaves no hole in the heap when it is freed.
+    fn large_apart() = "bs_large_apart";
     fn crash_guard() -> i32 = "bs_crash_guard";
     fn crash_child(n: i32) -> i32 = "bs_crash_child";
     fn pidfd(pid: i32) -> i32 = "bs_pidfd";
