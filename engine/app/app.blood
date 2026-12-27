@@ -181,6 +181,7 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
     match bs.convert.field_text(e, "op") {
         "show" => a.show(e),
         "hide" => a.hide(bs.convert.field_text(e, "window")),
+        "fade" => a.fade(bs.convert.field_text(e, "window"), bs.convert.field_num(e, "to", 1.0)),
         "app" => a.app_ask(e),
         "timer" => {
             let ns = (std.num.max(bs.convert.field_num(e, "ms", 0.0), 1.0).to_f64() * 1.0e6).to_u64()
@@ -577,6 +578,7 @@ priv fn App.wake(mut a: App, w: bs.poll.Wake) needs { bs.native.Wl, bs.native.Sy
 /// Runs until the compositor closes the connection.
 pub fn run(dir: str, gpu: bool) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Poll } fails { lua.Error, std.sys.IoError } {
     bs.native.Sys.setup()
+    let crashed = bs.native.Sys.crash_guard()
     let .Some(config) = bs.config.read(dir) else {
         log("could not read $dir/init.lua")
         return 1
@@ -605,6 +607,10 @@ pub fn run(dir: str, gpu: bool) -> u8 needs { bs.native.Wl, bs.native.Type, bs.n
     } }
     a.watch_config()
     let _ = bs.native.Wl.pump()
+    if crashed > 0 {
+        log("it crashed, and it is open again")
+        a.hub.adopt(mut a.poll)
+    }
     while !a.quit && !a.lost {
         let ev = bs.native.Event {}
         while bs.native.Wl.next(mut ev) != 0 { a.event(ev) }
@@ -612,6 +618,11 @@ pub fn run(dir: str, gpu: bool) -> u8 needs { bs.native.Wl, bs.native.Type, bs.n
             a.outputs_changed = false
             a.lock_windows()
             let _ = a.call("__monitors", [monitors(a.outputs)])
+            // The compositor kept the session locked, but with nowhere to type the password.
+            if crashed == 2 && a.outputs.len() > 0 {
+                crashed = 0
+                a.lock_start()
+            }
         }
         if a.reload_at is .Some(at) && std.sys.Clock.now() >= at {
             a.reload_at = .None

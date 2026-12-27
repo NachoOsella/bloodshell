@@ -65,7 +65,9 @@ program is already locking.
 ## If bloodshell crashes
 
 **The session stays locked.** The protocol requires it, on purpose: a program that crashes must not become a way
-in. Restarting bloodshell does not open it either. To get out, log in with your user on another TTY and:
+in. bloodshell [opens again by itself](../getting-started.md#if-it-crashes) and locks again, with an empty password
+field: where the compositor accepts that, type it as usual. If it crashed twice in 10 seconds, or if the compositor
+rejects the new one, log in with your user on another TTY and:
 
 - **Sway** accepts another locker in place of the one that died. Using the number from
   `ls $XDG_RUNTIME_DIR/wayland-*`: `WAYLAND_DISPLAY=wayland-1 swaylock`, and unlock there. bloodshell also works: if

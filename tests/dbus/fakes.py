@@ -212,14 +212,20 @@ class Gadget(Obj):
         self.put(BZ + ".Device1", "Connected", False)
 
 
+def plug(name, alias, address="00:1B", gadgets=(("77_77", "Mouse"),)):
+    path = "/org/bluez/" + name
+    out = Adapter(system, path, {BZ + ".Adapter1": {"Address": address, "Powered": True, "Discovering": False, "Discoverable": False, "Pairable": True, "Alias": alias}}, bluez)
+    for mac, name in gadgets:
+        address = mac.replace("_", ":")
+        props = {"Address": address, "Alias": name or address.replace(":", "-"), "Paired": False, "Connected": False, "Trusted": False, "Blocked": False, "Icon": "audio-headset", "Adapter": dbus.ObjectPath(path)}
+        Gadget(system, path + "/dev_" + mac, {BZ + ".Device1": props}, bluez)
+    return out
+
+
 def start_bluez():
     global bluez, adapter
     bluez = Manager(system)
-    adapter = Adapter(system, "/org/bluez/hci0", {BZ + ".Adapter1": {"Powered": True, "Discovering": False, "Discoverable": False, "Pairable": True, "Alias": "laptop"}}, bluez)
-    for mac, name in (("AA_BB", "Auris"), ("11_22", "")):
-        address = mac.replace("_", ":")
-        props = {"Address": address, "Alias": name or address.replace(":", "-"), "Paired": False, "Connected": False, "Trusted": False, "Blocked": False, "Icon": "audio-headset", "Adapter": dbus.ObjectPath("/org/bluez/hci0")}
-        Gadget(system, "/org/bluez/hci0/dev_" + mac, {BZ + ".Device1": props}, bluez)
+    adapter = plug("hci0", "laptop", "00:1A", (("AA_BB", "Auris"), ("11_22", "")))
     system.request_name(BZ)
 
 

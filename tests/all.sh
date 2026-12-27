@@ -11,6 +11,7 @@ one() {
     open-close) tests/open-close.sh "${ROUNDS:-200}" ;;
     preview-turned) bench/lib/session.sh 1 bash tests/preview/turned.sh ;;
     preview-hyprland) FAKE=1 bench/lib/session.sh 1 bash tests/preview/run.sh ;;
+    session-alpha) NO_FADE=1 bench/lib/session.sh 1 bash tests/session/run.sh ;;
     wm-hyprland) bench/lib/session.sh 1 bash tests/wm/hyprland.sh ;;
     wm-hyprland-classic) HYPR_CLASSIC=1 bench/lib/session.sh 1 bash tests/wm/hyprland.sh ;;
     *) bench/lib/session.sh 1 bash tests/"$1"/run.sh ;;
@@ -21,6 +22,6 @@ one() {
 }
 export -f one
 rc=0
-printf '%s\n' open-close dbus lock system audio apps animated clipboard windows wm wm-hyprland wm-hyprland-classic popups placement app-window session lua greeter gpu preview preview-hyprland preview-turned brightness keyboard | xargs -P4 -I{} bash -c 'one {}' || rc=1
+printf '%s\n' open-close dbus lock system audio apps activation animated crash clipboard windows wm wm-hyprland wm-hyprland-classic popups placement app-window session session-alpha lua greeter gpu preview preview-hyprland preview-turned brightness keyboard | xargs -P4 -I{} bash -c 'one {}' || rc=1
 if [[ $# -gt 0 ]]; then tests/config/run.sh "$1" || rc=1; fi
 exit $rc

@@ -12,6 +12,7 @@ changes.
 | `visible` | `function(monitor)` or a fixed value. Without it, it is always in view. |
 | `each` | `"monitor"`: one per monitor. |
 | `monitor` | Or the name of one. Without `each` or `monitor` it goes on the first one. |
+| `opacity` | From 0 to 1, or `function(monitor)`, which is followed like the view. The compositor fades the whole window and nothing is drawn again, so it is the cheap way to fade a large one. Works with `hyprland-surface-v1`, which fades its `blur` too, or `alpha-modifier-v1`; without them it does nothing. |
 | `width`, `height` | In logical pixels, or `function(monitor)`, which is checked when it opens. A missing one is measured from the content. |
 
 ## `window`

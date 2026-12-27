@@ -284,6 +284,8 @@ pub fn Tray.call(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, method: s
     match method {
         "activate" | "secondary" | "context_menu" => {
             to.member = match method { "activate" => "Activate", "secondary" => "SecondaryActivate", _ => "ContextMenu" }
+            let permit = bs.session.permit()
+            if permit.len() > 0 { b.tell(mut l, bs.dbus.To { member: "ProvideXdgActivationToken", ..to.clone() }, [bs.dbus.s(permit)]) }
             b.tell(mut l, to, [bs.dbus.i(int(args, 1)), bs.dbus.i(int(args, 2))])
         },
         // A scroll step is 120, and downward it is negative.

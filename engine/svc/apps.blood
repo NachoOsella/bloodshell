@@ -152,23 +152,40 @@ pub fn Apps.launch(mut a: Apps, mut l: bs.poll.Loop, id: str, action: str, mut n
             exec = ""
             for x in app.actions { if x.id == action { exec = x.exec.clone() } }
         }
+        // Without it, some compositors open the window behind.
+        let permit = bs.session.permit()
         let line = ""
         for x in bs.desktop.argv(app, exec, f.1) { line = "$line$x\0" }
         if line.len() == 0 { break }
         if app.dir.len() > 0 { line = "env\0-C\0${app.dir}\0$line" }
         if !app.terminal {
-            if a.run(mut l, line) { return }
+            if a.run(mut l, line, permit) { return }
             break
         }
-        if std.sys.Env.var("TERMINAL") is .Some(t) { if t.len() > 0 && a.run(mut l, "$t\0-e\0$line") { return } }
-        for t in TERMINALS { if a.run(mut l, if t == "xdg-terminal-exec" { "$t\0$line" } else { "$t\0-e\0$line" }) { return } }
+        if std.sys.Env.var("TERMINAL") is .Some(t) { if t.len() > 0 && a.run(mut l, "$t\0-e\0$line", permit) { return } }
+        for t in TERMINALS { if a.run(mut l, if t == "xdg-terminal-exec" { "$t\0$line" } else { "$t\0-e\0$line" }, permit) { return } }
         break
     }
     news.emit("apps", "error", [bs.value.s(id)])
 }
 
-priv fn Apps.run(mut a: Apps, mut l: bs.poll.Loop, argv: str) -> bool needs { bs.native.Sys, std.sys.Poll } {
+/// After a crash, the programs that were opened before are still children of this process.
+pub fn Apps.adopt(mut a: Apps, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    let n: i32 = 0
+    while true {
+        let pid = bs.native.Sys.crash_child(n)
+        if pid <= 0 { return }
+        n += 1
+        let child = bs.native.Child { pid, pidfd: bs.native.Sys.pidfd(pid) }
+        if child.pidfd < 0 { continue }
+        l.watch(child.pidfd, .Apps, CHILD)
+        a.children.push(child)
+    }
+}
+
+priv fn Apps.run(mut a: Apps, mut l: bs.poll.Loop, argv: str, permit: str) -> bool needs { bs.native.Sys, std.sys.Poll } {
     let child = bs.native.Child {}
+    if permit.len() > 0 { bs.native.Sys.spawn_with("XDG_ACTIVATION_TOKEN=$permit") }
     if bs.native.Sys.spawn(argv, 0, mut child) < 0 { return false }
     a.children.push(child)
     l.watch(child.pidfd, .Apps, CHILD)

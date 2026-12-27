@@ -136,6 +136,7 @@ pub extern service Wl {
     fn surf_opaque(id: u32, w: i32, h: i32) = "bs_surf_opaque";
     fn surf_blur(id: u32, boxes: [i32]) = "bs_surf_blur";
     fn surf_input(id: u32, boxes: [i32]) = "bs_surf_input";
+    fn surf_opacity(id: u32, v: f64) = "bs_surf_opacity";
     fn surf_shortcuts(id: u32, on: i32) = "bs_surf_shortcuts";
     fn surf_commit(id: u32, buffer: u32) = "bs_surf_commit";
     fn surf_inhibit(id: u32, on: i32) = "bs_surf_inhibit";
@@ -190,6 +191,8 @@ pub const WANT_ERR: i32 = 4
 
 pub extern service Sys {
     fn spawn(argv: [u8], want: i32, mut out: Child) -> i32 = "bs_spawn";
+    fn spawn_with(text: [u8]) = "bs_spawn_with";
+    fn permit(mut out: [u8]) -> i32 = "bs_permit";
     fn reap(pid: i32) -> i32 = "bs_reap";
     fn kill(pid: i32, sig: i32) -> i32 = "bs_kill";
     fn read(fd: i32, mut out: [u8]) -> i32 = "bs_read";
@@ -213,6 +216,9 @@ pub extern service Sys {
     fn net_drain(fd: i32) = "bs_net_drain";
     fn net_address(name: [u8], mut out: [u8]) -> i32 = "bs_net_address";
     fn setup() = "bs_process_setup";
+    fn crash_guard() -> i32 = "bs_crash_guard";
+    fn crash_child(n: i32) -> i32 = "bs_crash_child";
+    fn pidfd(pid: i32) -> i32 = "bs_pidfd";
     // See `csrc/auth.c`. The `secret_` functions return how many letters are left.
     fn secret_type() -> i32 = "bs_secret_type";
     fn secret_erase(all: i32) -> i32 = "bs_secret_erase";

@@ -47,7 +47,7 @@ priv struct Note {
 pub struct Notes { priv list: Vec<Note>, priv next: u32, priv owned: bool, priv images: u32, priv extra: Vec<str> }
 pub fn Notes.new() -> Notes { Notes { list: [], next: 1, owned: false, images: 0, extra: [] } }
 
-priv const INTROSPECT: str = "<node><interface name=\"org.freedesktop.Notifications\"><method name=\"Notify\"><arg type=\"s\" direction=\"in\"/><arg type=\"u\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"as\" direction=\"in\"/><arg type=\"a{sv}\" direction=\"in\"/><arg type=\"i\" direction=\"in\"/><arg type=\"u\" direction=\"out\"/></method><method name=\"CloseNotification\"><arg type=\"u\" direction=\"in\"/></method><method name=\"GetCapabilities\"><arg type=\"as\" direction=\"out\"/></method><method name=\"GetServerInformation\"><arg type=\"s\" direction=\"out\"/><arg type=\"s\" direction=\"out\"/><arg type=\"s\" direction=\"out\"/><arg type=\"s\" direction=\"out\"/></method><signal name=\"NotificationClosed\"><arg type=\"u\"/><arg type=\"u\"/></signal><signal name=\"ActionInvoked\"><arg type=\"u\"/><arg type=\"s\"/></signal><signal name=\"NotificationReplied\"><arg type=\"u\"/><arg type=\"s\"/></signal></interface></node>"
+priv const INTROSPECT: str = "<node><interface name=\"org.freedesktop.Notifications\"><method name=\"Notify\"><arg type=\"s\" direction=\"in\"/><arg type=\"u\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"as\" direction=\"in\"/><arg type=\"a{sv}\" direction=\"in\"/><arg type=\"i\" direction=\"in\"/><arg type=\"u\" direction=\"out\"/></method><method name=\"CloseNotification\"><arg type=\"u\" direction=\"in\"/></method><method name=\"GetCapabilities\"><arg type=\"as\" direction=\"out\"/></method><method name=\"GetServerInformation\"><arg type=\"s\" direction=\"out\"/><arg type=\"s\" direction=\"out\"/><arg type=\"s\" direction=\"out\"/><arg type=\"s\" direction=\"out\"/></method><signal name=\"NotificationClosed\"><arg type=\"u\"/><arg type=\"u\"/></signal><signal name=\"ActivationToken\"><arg type=\"u\"/><arg type=\"s\"/></signal><signal name=\"ActionInvoked\"><arg type=\"u\"/><arg type=\"s\"/></signal><signal name=\"NotificationReplied\"><arg type=\"u\"/><arg type=\"s\"/></signal></interface></node>"
 
 /// If another program already serves the notifications, we stay in line for the name, without taking it away.
 pub fn Notes.up(mut x: Notes, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
@@ -195,6 +195,8 @@ pub fn Notes.call(mut x: Notes, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, method:
             let .Some(at) = x.list.find_index({ n => n.id == id }) else { return }
             let action = bs.convert.text_at(args, 1)
             if !x.list[at].actions.any({ a => a.0 == action }) { return }
+            let permit = bs.session.permit()
+            if permit.len() > 0 { b.signal(mut l, bs.dbus.To { dest: "", path: PATH, iface: NAME, member: "ActivationToken" }, [bs.dbus.u(id), bs.dbus.s(permit)]) }
             b.signal(mut l, bs.dbus.To { dest: "", path: PATH, iface: NAME, member: "ActionInvoked" }, [bs.dbus.u(id), bs.dbus.s(action)])
             if !x.list[at].resident { x.close(mut b, mut l, id, DISMISSED, mut news) }
         },

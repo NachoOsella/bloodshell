@@ -20,10 +20,11 @@ bloodshell config is Lua, and has what this engine draws and connects to.
 | `Greetd` | [`greetd`](api/greeter.md) |
 | `Process`, `FileView`, `Socket`, `SocketServer`, `IpcHandler` | [`spawn`, `exec`, `file`, `socket`, `socket_server`, `ipc`](api/basics.md) |
 | `PersistentProperties`, `JsonAdapter` | [`keep`, `persist`](api/state.md#what-survives) |
+| `HyprlandWindow` | [`opacity`](api/windows.md#properties-of-all-of-them) of a window, also with `alpha-modifier-v1` |
 | `ClippingRectangle` | `clip` and `radius` on any [node](api/nodes.md#look) |
 | `SystemClock`, `EasingCurve`, `ColorQuantizer` | `time`, `ease`, `image_colors` |
 | `IdleMonitor`, `IdleInhibitor`, `ShortcutInhibitor`, `GlobalShortcut` | `idle`, `idle_inhibit`, `inhibit_shortcuts`, `shortcut` |
-| `Hyprland`, `I3`, `WindowManager` | [`hypr`, `wm`](api/compositor.md): the same `wm` for Hyprland, Sway, niri and `ext-workspace-v1` |
+| `Hyprland`, `I3`, `WindowManager` | [`hypr`, `sway`, `wm`](api/compositor.md): the same `wm` for Hyprland, Sway, niri and `ext-workspace-v1` |
 | `ToplevelManager` | [`windows`](api/compositor.md#windows) |
 | `Pipewire`, with `PwNodePeakMonitor` and its links | [`audio`](api/sound.md#audio) |
 | `Mpris`, `Bluetooth`, `UPower`, `PowerProfiles` | [`media`](api/sound.md#media), [`bluetooth`](api/network.md#bluetooth), [`battery`, `power`](api/system.md#battery) |
@@ -40,6 +41,8 @@ bloodshell config is Lua, and has what this engine draws and connects to.
   if the card stops working the CPU takes over.
 - **An error stays where it happened.** A view that fails, or that never ends, leaves the others running, and Lua cannot
   block the drawing for longer than its limit.
+- **After a crash** both open again by themselves. If the session was locked, this one also locks again, so there is
+  somewhere to type the password.
 - **`toast_stack`**, `list` with thousands of rows, and `bar_layout`, already made.
 
 ## What is missing here
@@ -59,13 +62,7 @@ And what Quickshell connects to and this does not:
 
 - **PAM on its own.** `PamContext` serves for any question. Here PAM is only behind the lock screen, in a separate
   process, so that the password never reaches the config.
-- **NetworkManager profiles.** They are not read or edited, except to change a password. Nor is there the speed of the cable.
-- **Several Bluetooth adapters.** Only one is used.
-- **Sway's events as they come.** `wm` covers workspaces, monitors and the active window; for the rest,
-  `swaymsg -t subscribe` with `spawn`. In Hyprland they are there: `hypr.on`.
-- **The opacity of the window for Hyprland** (`HyprlandWindow`). `opacity` is per node.
-- **Coming back after a crash.** Quickshell opens again by itself and saves a report. Here it is up to
-  whoever starts it.
+- **NetworkManager profiles.** They are not read or edited, except to change a password.
 
 ## What to think about before choosing
 

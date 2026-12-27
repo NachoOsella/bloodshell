@@ -24,6 +24,7 @@ pub fn App.show(mut a: App, spec: lua.Value) needs { bs.native.Wl } {
         w.want_h = fresh.want_h
         w.rebuild = true
         w.touch()
+        w.fade(fresh.opacity)
         if w.app {
             bs.native.Wl.surf_app_text(w.surface, 0, bs.convert.field_text(spec, "title"))
         } else if w.surface != 0 && !w.popup { bs.native.Wl.surf_layer_apply(w.surface, layer_spec(a.outputs, w)) }
@@ -33,6 +34,11 @@ pub fn App.show(mut a: App, spec: lua.Value) needs { bs.native.Wl } {
     let w = bs.window.Window.new(id, spec)
     w.scale = a.scale_for(w.monitor)
     a.windows.push(w)
+}
+
+/// `opacity` of a window: the compositor does it, and here nothing is painted again.
+pub fn App.fade(mut a: App, id: str, to: f32) needs { bs.native.Wl } {
+    for w in mut a.windows { if w.id == id && w.typed.is_none() { w.fade(to) } }
 }
 
 /// The scale another window already uses on that monitor avoids measuring twice.

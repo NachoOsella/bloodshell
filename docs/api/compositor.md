@@ -83,3 +83,25 @@ button { text = hypr.window.title, on_click = function() hypr.dispatch("togglefl
 | `dispatch(command)` | Like `hyprctl dispatch`: `"togglefloating"`, or with the config in Lua `"hl.dsp.focus({workspace = 3})"`. |
 | `query(request, f)` | Sends the request as is to the socket (`"j/clients"`) and calls `f(text)`. |
 | `on(event, f)` | Any event from [socket 2](https://wiki.hypr.land/IPC/), by its name: `f(data)`. |
+
+## `sway`
+
+Sway only, for what `wm` does not cover. It has its own connection, open only while something here is used, and Sway
+is asked only for the events that are listened to.
+
+```lua
+sway.on("input", function(e) print(e.change, e.input.xkb_active_layout_name) end)
+```
+
+```lua
+row { sway.mode ~= "default" and text { sway.mode } }
+```
+
+| | |
+| --- | --- |
+| `available` | It is running and answered. |
+| `mode` | The mode of its keys: `"default"`, or the one that a `mode` command entered. |
+| `command(text, f)` | What `swaymsg` takes. `f` is optional, and gets the results: `{ success, error }` for each command. |
+| `query(request, f, text)` | Asks and calls `f(answer)`, already as a table: `"get_tree"`, `"get_inputs"`, `"get_outputs"` and the rest of what `swaymsg -t` knows. `text` is only for the ones that need it, like `"send_tick"`. |
+| `on(event, f)` | `f(data)`, as a table: `"workspace"`, `"output"`, `"mode"`, `"window"`, `"binding"`, `"input"`, `"tick"`, `"shutdown"`, `"barconfig_update"` or `"bar_state_update"`. What each one brings is in `man 7 sway-ipc`. |
+| `on("error", f)` | `f(message)`: it was asked for something that Sway does not have. |

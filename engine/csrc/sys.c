@@ -32,6 +32,24 @@ static void close_pair(int p[2]) { for (int i = 0; i < 2; i++) if (p[i] >= 0) cl
 
 // `argv` holds the arguments separated by NUL. What is not requested goes to /dev/null, except stderr,
 // which is inherited. The child gets its own session so it can outlive the bar if needed.
+// What the next program has in its environment besides ours, as NAME=value.
+static char *extra;
+void bs_spawn_with(const uint8_t *text, size_t n) {
+    free(extra);
+    extra = n ? strndup((const char *)text, n) : NULL;
+}
+// Our environment with `extra` in it, in memory that has to be freed.
+static char **surroundings(void) {
+    size_t n = 0, k = 0, name = strcspn(extra, "=") + 1;
+    while (environ[n]) n++;
+    char **out = malloc((n + 2) * sizeof *out);
+    if (!out) return NULL;
+    for (size_t i = 0; i < n; i++) if (strncmp(environ[i], extra, name)) out[k++] = environ[i];
+    out[k++] = extra;
+    out[k] = NULL;
+    return out;
+}
+
 int32_t bs_spawn(const uint8_t *argv, size_t len, int32_t want, Child *out) {
     char *copy = malloc(len + 1);
     char *args[256];
@@ -61,7 +79,10 @@ int32_t bs_spawn(const uint8_t *argv, size_t len, int32_t want, Child *out) {
         posix_spawnattr_setsigmask(&at, &none);
         posix_spawnattr_setsigdefault(&at, &dfl);
         posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
-        rc = posix_spawnp(&pid, args[0], &fa, &at, args, environ);
+        char **around = extra ? surroundings() : NULL;
+        rc = posix_spawnp(&pid, args[0], &fa, &at, args, around ? around : environ);
+        free(around);
+        bs_spawn_with(NULL, 0);
         posix_spawn_file_actions_destroy(&fa);
         posix_spawnattr_destroy(&at);
     }
@@ -81,6 +102,7 @@ int32_t bs_spawn(const uint8_t *argv, size_t len, int32_t want, Child *out) {
 }
 
 // Exit code, 128 + signal if it was killed, or -1 if it is still running.
+int32_t bs_pidfd(int32_t pid) { return (int32_t)syscall(SYS_pidfd_open, pid, 0); }
 int32_t bs_reap(int32_t pid) {
     int st;
     pid_t r = waitpid(pid, &st, WNOHANG);

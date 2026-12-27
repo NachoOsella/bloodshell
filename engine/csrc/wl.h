@@ -7,6 +7,8 @@ struct wl_display *bs_shared_display(void);
 struct wl_seat *bs_shared_seat(void);
 struct wl_shm *bs_shared_shm(void);
 struct wl_surface *bs_shared_surface(uint32_t id);
+// The last click or key, if it was just now, and the surface it was on (NULL if it closed). 0 if there is none.
+uint32_t bs_shared_input(struct wl_surface **on);
 // Output by its number in the event queue, with its current transform.
 struct wl_output *bs_shared_output(int32_t id, int32_t *transform);
 const char *bs_shared_output_name(struct wl_output *out);

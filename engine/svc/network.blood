@@ -25,9 +25,10 @@ pub struct Network {
     priv secret: (str, str)
     priv fd: i32
     priv wired: str
+    priv speed: f64
     priv nm: bs.nm.Nm
 }
-pub fn Network.new() -> Network { Network { store: bs.dbus.Store.new(), owner: "", seen: [], asking: false, again: false, busy: false, secret: ("", ""), fd: -1, wired: "", nm: bs.nm.Nm.new() } }
+pub fn Network.new() -> Network { Network { store: bs.dbus.Store.new(), owner: "", seen: [], asking: false, again: false, busy: false, secret: ("", ""), fd: -1, wired: "", speed: 0.0, nm: bs.nm.Nm.new() } }
 
 pub fn Network.reset(mut x: Network) {
     x.forget_iwd()
@@ -48,6 +49,7 @@ pub fn Network.start(mut x: Network, mut l: bs.poll.Loop, mut news: bs.value.New
     x.fd = bs.native.Sys.net_watch()
     if x.fd >= 0 { l.watch(x.fd, .Links, 0) }
     x.wired = bs.links.wired()
+    x.speed = bs.links.speed(x.wired)
     x.publish(mut news)
 }
 pub fn Network.stop(mut x: Network, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
@@ -59,6 +61,7 @@ pub fn Network.stop(mut x: Network, mut l: bs.poll.Loop) needs { bs.native.Sys, 
 pub fn Network.changed(mut x: Network, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Fs } {
     bs.native.Sys.net_drain(x.fd)
     x.wired = bs.links.wired()
+    x.speed = bs.links.speed(x.wired)
     x.publish(mut news)
 }
 
@@ -260,7 +263,7 @@ pub fn Network.publish(x: Network, mut news: bs.value.News) needs { bs.native.Sy
 priv fn Network.place(x: Network, card: str, mut news: bs.value.News) needs { bs.native.Sys } {
     let name = if x.wired.len() > 0 { x.wired.clone() } else { card.clone() }
     news.set("network", [
-        ("wired_connected", .Bool(x.wired.len() > 0)), ("interface", bs.value.s(name)), ("address", bs.value.s(if name.len() > 0 { bs.links.address(name) } else { "" })),
+        ("wired_connected", .Bool(x.wired.len() > 0)), ("speed", .Num(x.speed)), ("interface", bs.value.s(name)), ("address", bs.value.s(if name.len() > 0 { bs.links.address(name) } else { "" })),
         ("connectivity", bs.value.s(x.nm.connectivity())),
     ])
 }

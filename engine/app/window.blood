@@ -45,6 +45,8 @@ pub struct Window {
     pub look: bs.look.State = bs.look.State.new()
     pub edit: bs.edit.Edit = bs.edit.Edit {}
     items: Vec<bs.scene.Item> = []
+    /// How opaque the compositor draws it. It is not part of the picture: changing it paints nothing.
+    pub opacity: f32 = 1.0
     /// What the compositor was asked to blur behind it.
     blur: Vec<i32> = []
     /// The live pictures it shows.
@@ -98,7 +100,7 @@ priv fn size(spec: lua.Value, name: str) -> f32 {
 pub fn Window.new(id: str, spec: lua.Value) -> Window {
     Window {
         id: id.clone(), spec: spec.clone(), monitor: bs.convert.field_text(spec, "monitor"), popup: bs.convert.field_text(spec, "kind") == "popup", app: bs.convert.field_text(spec, "kind") == "app",
-        want_w: size(spec, "width"), want_h: size(spec, "height"), dirty: true,
+        want_w: size(spec, "width"), want_h: size(spec, "height"), opacity: bs.convert.field_num(spec, "opacity", 1.0), dirty: true,
     }
 }
 /// Readable name: "bar@eDP-1".
@@ -247,6 +249,15 @@ priv fn Window.spans(w: Window, edges: i32) -> bool { !w.popup && bs.convert.anc
 /// A fade does not stay still for more than three frames; a progress bar stays still for almost all of them.
 priv const STILL: u32 = 3
 
+/// Before the first frame, it goes along with it.
+pub fn Window.fade(mut w: Window, to: f32) needs { bs.native.Wl } {
+    if w.opacity == to { return }
+    w.opacity = to
+    if w.surface == 0 || w.canvas.is_none() && !w.carded { return }
+    bs.native.Wl.surf_opacity(w.surface, to.to_f64())
+    bs.native.Wl.surf_commit(w.surface, 0)
+}
+
 /// Draws what changed and hands it over. Does nothing if nothing visible changed.
 pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pictures.Pictures, mut painter: bs.gpu.Painter, now_ms: f64) needs { bs.native.Wl, bs.native.Type, std.sys.Fs } {
     if w.surface == 0 || w.w <= 0 || w.h <= 0 || w.waiting || w.resizing || !w.dirty || !w.has_root { return }
@@ -318,7 +329,10 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
             return
         }
     } else { w.still = if w.still > STILL { STILL } else { 0 } }
-    if first { bs.native.Wl.surf_dest(w.surface, w.w, w.h) }
+    if first {
+        bs.native.Wl.surf_dest(w.surface, w.w, w.h)
+        if w.opacity < 1.0 { bs.native.Wl.surf_opacity(w.surface, w.opacity.to_f64()) }
+    }
     if painter.on { w.send_card(mut fonts, pictures, mut painter, damage, whole) } else { w.send_shared(mut fonts, pictures, damage, slot) }
     w.waiting = true
     w.stats.frames += 1

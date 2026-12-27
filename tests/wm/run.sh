@@ -22,6 +22,22 @@ call go 1
 until_is "go back" "sway 1\*v2@HEADLESS-1 2v0@HEADLESS-2 | two:*" call all
 call focus 2
 until_is "go by id to another monitor" "HEADLESS-1=1 HEADLESS-2=2*" call monitors
+call heard > /dev/null
+swaymsg -q -t send_tick 'one thing'
+until_is "Sway's events, as they come" "tick:one thing" call heard
+open three "Title three" 'sleep 0.3'
+sleep 1
+check "each one that is listened to" "*new:three*close:three*" "$(call heard)"
+call query get_version; call query send_tick again; call query nothing; call order "nop"; call order "not a command"
+sleep 0.3
+check "questions, orders and their answers" "get_version:* tick:again send_tick:true Sway has no request called nothing nop:true not a command:false" "$(call heard)"
+swaymsg -q 'mode "resize" bindsym Escape mode default'
+swaymsg -q 'mode "resize"'
+call keys true
+until_is "the mode of the keys, from when somebody looks" "true resize" call mode
+swaymsg -q 'mode "default"'
+until_is "and when it changes" "true default" call mode
+call keys false
 swaymsg -q '[app_id="one"] urgent enable'
 until_is "asks for attention" "* 1v!2@*" call all
 call show false

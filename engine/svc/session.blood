@@ -1,0 +1,9 @@
+/// What the compositor gives so that other programs can do something in the session.
+namespace bs.session
+
+/// A permission to take the focus, for the program that is going to need it. "" if nobody has just clicked or typed.
+pub fn permit() -> str needs { bs.native.Sys } {
+    let buf: [u8; 256] = [0u8; 256]
+    let n = bs.native.Sys.permit(mut buf)
+    std.text.from_utf8_lossy(buf[0..n.to_u64()])
+}

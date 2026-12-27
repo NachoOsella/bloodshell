@@ -84,6 +84,13 @@ From here, it's a good idea to copy something from `examples/` and change it, wi
 | Sway | `exec bloodshell run` |
 | niri | `spawn-at-startup "bloodshell" "run"` |
 
+## If it crashes
+
+It opens again by itself, with the same process number, and says so in its output after the report of what happened.
+The config starts over: only what is in [`persist`](api/state.md#what-survives) is still there. The programs that were
+opened from it go on. If it had been open for less than 10 seconds it ends instead, so that it does not go on crashing
+forever.
+
 ## Drawing with the graphics card
 
 `bloodshell run --gpu` draws with OpenGL ES 3 instead of the CPU. The config does not change and the picture is the

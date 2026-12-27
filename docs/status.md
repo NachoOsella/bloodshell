@@ -21,7 +21,9 @@ Everything was tested in a container without a graphics card, with headless Sway
 - **Real hardware:** the lid and battery, a Bluetooth headset, Wi-Fi with iwd or NetworkManager, panel brightness and Spotify.
 - **Permissions and lock:** the polkit agent and the lock screen with Arch's PAM. The lock is off by default, and the config still uses hyprlock.
 - **`--gpu` on a graphics card:** only against Mesa's software driver, where the whole config gives the same picture as on the CPU.
-- **Global shortcuts, previews of windows and the list of windows of Hyprland:** only against imitations of it.
+- **Global shortcuts, previews of windows, the list of windows and the `opacity` of a window in Hyprland:** only against imitations of it.
+- **Coming back after a crash with the session locked:** on Sway. Hyprland only accepts it with `misc:allow_session_lock_restore`.
+- **Several Bluetooth adapters and the speed of the cable:** with a fake BlueZ and in the container.
 - **The login screen:** with greetd's `fakegreet`, not with a real login.
 - **Suspend and resume**, and a full day of use.
 

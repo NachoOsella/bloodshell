@@ -23,7 +23,7 @@ end)
 | [Sound](sound.md) | `audio`, `media` |
 | [Network](network.md) | `network`, `bluetooth` |
 | [Programs](programs.md) | `apps`, `clipboard`, `notifications`, `tray` |
-| [Compositor](compositor.md) | `wm`, `windows`, `hypr` |
+| [Compositor](compositor.md) | `wm`, `windows`, `hypr`, `sway` |
 | [Permissions](permissions.md) | `polkit` |
 
 ## Services on D-Bus

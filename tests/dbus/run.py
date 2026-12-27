@@ -217,6 +217,15 @@ def test_bluetooth():
     field("scanning", "bluetooth", "discovering", True)
     ipc("call", "bluetooth", "forget", dull)
     check("forgotten", lambda: sorted(devices()), ["Auris"])
+    fake("plug('hci1', 'dongle')")
+    field("another adapter", "bluetooth", "adapters", lambda v: [(a["name"], a["used"], a["address"]) for a in v] == [("laptop", True, "00:1A"), ("dongle", False, "00:1B")])
+    dongle = get("bluetooth", "adapters")[1]["id"]
+    ipc("call", "bluetooth", "use", dongle)
+    check("the chosen one is the one that counts", lambda: (get("bluetooth", "name"), sorted(devices())), ("dongle", ["Mouse"]))
+    ipc("call", "bluetooth", "set_enabled", "?false")
+    check("and the one that is changed", lambda: [a["enabled"] for a in get("bluetooth", "adapters")], [True, False])
+    fake("bluez.children['/org/bluez/hci1'].gone()")
+    field("unplugged, it goes back to the first one", "bluetooth", "name", "laptop")
     ipc("call", "bluetooth", "set_enabled", "?false")
     field("off", "bluetooth", "enabled", False)
 

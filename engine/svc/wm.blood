@@ -49,6 +49,11 @@ priv fn detect() -> (Kind, str) needs { std.sys.Env } {
 }
 
 pub fn on_hyprland() -> bool needs { std.sys.Env } { detect().0 == Kind.Hyprland }
+/// Sway's socket, or "" if it is another compositor.
+pub fn sway_path() -> str needs { std.sys.Env } {
+    let (kind, path) = detect()
+    if kind == Kind.Sway { path } else { "" }
+}
 
 pub fn Wm.start(mut w: Wm, mut l: bs.poll.Loop, hypr: [(str, lua.Value)], mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
     if w.kind == Kind.None { w.connect(mut l) }

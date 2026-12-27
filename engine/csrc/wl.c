@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon-compose.h>
@@ -18,8 +19,10 @@
 #include "gen/ext-session-lock-v1.h"
 #include "gen/fractional-scale-v1.h"
 #include "gen/hyprland-focus-grab-v1.h"
+#include "gen/hyprland-surface-v1.h"
 #include "gen/idle-inhibit-unstable-v1.h"
 #include "gen/viewporter.h"
+#include "gen/alpha-modifier-v1.h"
 #include "gen/ext-background-effect-v1.h"
 #include "gen/wlr-layer-shell-unstable-v1.h"
 #include "gen/keyboard-shortcuts-inhibit-unstable-v1.h"
@@ -96,6 +99,8 @@ typedef struct {
     struct wl_callback *frame;
     struct zwp_idle_inhibitor_v1 *inhibit;
     struct ext_background_effect_surface_v1 *effect;
+    struct hyprland_surface_v1 *fade;
+    struct wp_alpha_modifier_surface_v1 *alpha;
     struct ext_session_lock_surface_v1 *lock;
     int32_t pw, ph;
 } Surface;
@@ -120,6 +125,7 @@ static struct wp_cursor_shape_device_v1 *cursor_dev;
 static struct zwp_idle_inhibit_manager_v1 *inhibit_mgr;
 static struct hyprland_focus_grab_manager_v1 *grab_mgr;
 static struct ext_background_effect_manager_v1 *effect_mgr;
+static uint32_t fade_name, alpha_name;  // of the globals: they are bound with the first window that asks for it
 static struct hyprland_focus_grab_v1 *grab;
 static struct ext_session_lock_manager_v1 *lock_mgr;
 static struct ext_session_lock_v1 *lock;
@@ -133,6 +139,12 @@ static struct xkb_context *xkb;
 static struct xkb_keymap *keymap;
 static struct xkb_state *xkb_state;
 static struct xkb_compose_state *compose;
+
+// Where the pointer and the keyboard are, and where and when the last click or key was.
+static uint32_t pointer_on, keyboard_on, input_on;
+static time_t input_at;
+static time_t seconds(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec; }
+static void touched(uint32_t serial, uint32_t on) { input_serial = serial; input_on = on; input_at = seconds(); }
 
 static uint32_t surface_id(struct wl_surface *s) {
     if (!s) return 0;
@@ -247,7 +259,8 @@ static void p_enter(void *d, struct wl_pointer *p, uint32_t serial, struct wl_su
     over_outside = 0;
     for (int i = 1; i < MAX_OUTPUTS; i++) if (s && outside[i].surf == s) over_outside = 1;
     if (over_outside && cursor_dev) wp_cursor_shape_device_v1_set_shape(cursor_dev, serial, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
-    Slot *e = push(EV_POINTER_ENTER, surface_id(s));
+    pointer_on = surface_id(s);
+    Slot *e = push(EV_POINTER_ENTER, pointer_on);
     e->ev.x = wl_fixed_to_double(x); e->ev.y = wl_fixed_to_double(y);
 }
 static void p_leave(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) { push(EV_POINTER_LEAVE, surface_id(s)); }
@@ -257,7 +270,7 @@ static void p_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl
     e->ev.x = wl_fixed_to_double(x); e->ev.y = wl_fixed_to_double(y);
 }
 static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t, uint32_t b, uint32_t st) {
-    input_serial = serial;
+    touched(serial, pointer_on);
     if (over_outside && st == WL_POINTER_BUTTON_STATE_PRESSED) push(EV_GRAB_CLEARED, 0);
     Slot *e = push(EV_BUTTON, 0);
     e->ev.a = (int32_t)b; e->ev.b = st == WL_POINTER_BUTTON_STATE_PRESSED;
@@ -301,7 +314,8 @@ static void k_keymap(void *d, struct wl_keyboard *k, uint32_t fmt, int32_t fd, u
 }
 static void k_enter(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s, struct wl_array *a) {
     if (compose) xkb_compose_state_reset(compose);
-    push(EV_KEY_FOCUS, surface_id(s))->ev.b = 1;
+    keyboard_on = surface_id(s);
+    push(EV_KEY_FOCUS, keyboard_on)->ev.b = 1;
 }
 static void k_leave(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) { push(EV_KEY_FOCUS, surface_id(s)); }
 // Dead keys («´» then «a») and Compose. The table is loaded with the first one: it weighs about 1 MB and
@@ -335,7 +349,7 @@ static int compose_key(xkb_keysym_t *sym, char *text, size_t cap) {
     }
 }
 static void k_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t t, uint32_t key, uint32_t st) {
-    input_serial = serial;
+    touched(serial, keyboard_on);
     if (!xkb_state) return;
     xkb_keysym_t sym = xkb_state_key_get_one_sym(xkb_state, key + 8);
     char text[sizeof(((Slot *)0)->text)] = "";
@@ -408,6 +422,8 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (IS(ext_session_lock_manager_v1)) lock_mgr = BIND(ext_session_lock_manager_v1, 1);
     else if (IS(hyprland_focus_grab_manager_v1)) grab_mgr = BIND(hyprland_focus_grab_manager_v1, 1);
     else if (IS(ext_background_effect_manager_v1)) { effect_mgr = BIND(ext_background_effect_manager_v1, 1); ext_background_effect_manager_v1_add_listener(effect_mgr, &effect_listener, NULL); }
+    else if (IS(hyprland_surface_manager_v1)) fade_name = name;
+    else if (IS(wp_alpha_modifier_v1)) alpha_name = name;
     else if (IS(wl_seat) && !seat) { seat = BIND(wl_seat, 8); wl_seat_add_listener(seat, &seat_listener, NULL); }
     else if (IS(wl_output)) {
         for (int i = 1; i < MAX_OUTPUTS; i++) if (!outputs[i].out) {
@@ -471,6 +487,11 @@ void bs_wl_close(void) { if (dpy) wl_display_disconnect(dpy); dpy = NULL; }
 struct wl_display *bs_shared_display(void) { return dpy; }
 struct wl_seat *bs_shared_seat(void) { return seat; }
 struct wl_surface *bs_shared_surface(uint32_t id) { return id < MAX_SURFACES ? surfaces[id].surf : NULL; }
+uint32_t bs_shared_input(struct wl_surface **on) {
+    if (!input_serial || seconds() - input_at > 5) return 0;
+    *on = input_on ? surfaces[input_on].surf : NULL;
+    return input_serial;
+}
 struct wl_shm *bs_shared_shm(void) { return shm; }
 struct wl_output *bs_shared_output(int32_t id, int32_t *transform) {
     if (id <= 0 || id >= MAX_OUTPUTS) return NULL;
@@ -690,6 +711,7 @@ void bs_lock(void) {
     ext_session_lock_v1_add_listener(lock, &lock_listener, NULL);
 }
 // Releases the lock: if it was confirmed, this UNLOCKS the session. When that may happen is up to Blood.
+int bs_locked(void) { return lock != NULL; }
 void bs_lock_end(void) {
     if (!lock) return;
     if (lock_held) ext_session_lock_v1_unlock_and_destroy(lock); else ext_session_lock_v1_destroy(lock);
@@ -719,6 +741,8 @@ void bs_surf_free(uint32_t id) {
     if (s->frac) wp_fractional_scale_v1_destroy(s->frac);
     if (s->viewport) wp_viewport_destroy(s->viewport);
     if (s->effect) ext_background_effect_surface_v1_destroy(s->effect);
+    if (s->fade) hyprland_surface_v1_destroy(s->fade);
+    if (s->alpha) wp_alpha_modifier_surface_v1_destroy(s->alpha);
     if (s->shortcuts) zwp_keyboard_shortcuts_inhibitor_v1_destroy(s->shortcuts);
     if (s->popup) xdg_popup_destroy(s->popup);
     if (s->border) zxdg_toplevel_decoration_v1_destroy(s->border);
@@ -770,6 +794,24 @@ void bs_surf_blur(uint32_t id, const int32_t *boxes, uint64_t n) {
     struct wl_region *r = region(boxes, n);
     ext_background_effect_surface_v1_set_blur_region(s->effect, r);
     wl_region_destroy(r);
+}
+// How opaque the compositor draws the whole surface, from the next commit on: nothing is painted again. Hyprland's own
+// protocol goes first, because it also fades what it blurs behind. Without any of them it does nothing.
+void bs_surf_opacity(uint32_t id, double v) {
+    static struct hyprland_surface_manager_v1 *fades;
+    static struct wp_alpha_modifier_v1 *alphas;
+    Surface *s = &surfaces[id];
+    if (!s->surf) return;
+    v = v >= 0 ? v < 1 ? v : 1 : 0;
+    if (fade_name) {
+        if (!fades) fades = wl_registry_bind(registry, fade_name, &hyprland_surface_manager_v1_interface, 1);
+        if (!s->fade) s->fade = hyprland_surface_manager_v1_get_hyprland_surface(fades, s->surf);
+        hyprland_surface_v1_set_opacity(s->fade, wl_fixed_from_double(v));
+    } else if (alpha_name) {
+        if (!alphas) alphas = wl_registry_bind(registry, alpha_name, &wp_alpha_modifier_v1_interface, 1);
+        if (!s->alpha) s->alpha = wp_alpha_modifier_v1_get_surface(alphas, s->surf);
+        wp_alpha_modifier_surface_v1_set_multiplier(s->alpha, (uint32_t)(v * UINT32_MAX));
+    }
 }
 // While this surface has the keyboard, the compositor's own shortcuts reach it like any other key.
 void bs_surf_shortcuts(uint32_t id, int32_t on) {

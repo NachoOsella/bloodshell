@@ -22,6 +22,7 @@ row {
 | `state` | `connected`, `connecting`, `disconnecting`, `disconnected`, and with iwd also `roaming`. |
 | `connectivity` | What NetworkManager found on the other side: `full`, `portal` if there is a page to accept first, `limited` or `none`. Without it, `unknown`. |
 | `interface`, `address` | Interface in use (wired first) and its IPv4. |
+| `speed` | What the cable goes at, in megabits per second. 0 without a cable, or if the card does not say. |
 | `networks` | `{ path, name, type, known, connected, strength }`, from strongest to weakest signal. `type` is `psk`, `open`, `8021x` or `wep`. |
 | `busy`, `scanning` | A request is in progress; it is scanning. |
 | `down`, `up`, `down_history`, `up_history`, `gateway` | Bits per second of the interface traffic leaves through, the last 30 readings, and the gateway. |
@@ -57,6 +58,7 @@ window {
 | --- | --- |
 | `available`, `enabled`, `discovering` | There is an adapter, it is on, and it is scanning. |
 | `name`, `discoverable`, `pairable` | What the others call this computer, whether they can see it, and whether they can ask to pair. |
+| `adapters`, `use(id)` | If there are several: `{ id, name, address, enabled, used }`. Everything else here is about the one in use, which is the first one until `use` chooses another. |
 | `devices` | `{ id, name, address, icon, paired, connected, trusted, blocked, pairing, busy, battery }`. `name` is `""` if the device did not say what it is called, and `battery` is missing if it does not report it. |
 | `set_enabled(on)`, `scan(on)`, `set_discoverable(on)`, `set_pairable(on)` | |
 | `connect(id)`, `disconnect(id)`, `pair(id)`, `cancel_pair(id)`, `forget(id)` | |

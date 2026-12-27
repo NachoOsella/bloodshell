@@ -641,6 +641,7 @@ local function sync_windows()
   for id, w in pairs(shown) do
     if not want[id] then
       kill(w.gate); kill(w.view)
+      if w.fade then kill(w.fade) end
       shown[id] = nil
       effect { op = "hide", window = id }
     end
@@ -662,6 +663,11 @@ local function sync_windows()
         return v == nil or (v and true or false)
       end)
       s.view = new_owner(function() return s.spec.view(s.monitor) end)
+      -- Apart from the view: the compositor does it, and there is nothing to draw again.
+      if type(s.spec.opacity) == "function" then
+        s.fade = new_owner(function() return tonumber(s.spec.opacity(s.monitor)) or 1 end)
+        s.fade.window = s
+      end
       s.gate.window, s.view.window = s, s
       shown[id] = s
       mark(s.gate)
@@ -711,15 +717,28 @@ function __flush()
         local open = attempt(o, s.id)
         if open and not s.open then
           s.open = true
-          effect(open_spec(s))
+          local e = open_spec(s)
+          if s.fade then
+            s.opacity = attempt(s.fade, s.id) or 1
+            e.opacity = s.opacity
+          end
+          effect(e)
           mark(s.view)
         elseif not open and s.open then
           s.open = false
           kill(s.view)
           s.view.dead = nil
+          if s.fade then kill(s.fade); s.fade.dead = nil end
           s.view.ids = {}
           s.view.parts = {}
           effect { op = "hide", window = s.id }
+        end
+      elseif o.window and o.window.fade == o and not o.dead and o.window.open then
+        local s = o.window
+        local to = attempt(o, s.id)
+        if to and to ~= s.opacity then
+          s.opacity = to
+          effect { op = "fade", window = s.id, to = to }
         end
       end
     end
@@ -1207,6 +1226,16 @@ end
 hypr = group("hypr", { windows = { windows = {} } }, { "dispatch", "query" },
   { available = false, lua = false, monitors = {}, workspaces = {}, window = {}, urgent = {}, focused_monitor = "", active_workspace = 0 })
 
+-- Sway only. Its events come as Sway sends them, and it is asked only for the ones somebody listens to.
+sway = group("sway", { mode = { mode = "default" } }, { "command", "query" }, { available = false })
+do
+  local on = methods_of.sway.on
+  methods_of.sway.on = function(event, f)
+    if event ~= "error" then effect { op = "call", service = "sway", method = "listen", args = { event } } end
+    on(event, f)
+  end
+end
+
 system = group("system", {
   cpu = { cpu = 0, cores = {}, cpu_history = {} },
   load = { load = { 0, 0, 0 } },
@@ -1304,8 +1333,8 @@ end
 
 notifications = service("notifications", { "dismiss", "expire", "invoke", "reply", "support" }, { available = false, list = {} })
 bluetooth = service("bluetooth", { "set_enabled", "scan", "connect", "disconnect", "pair", "forget", "cancel_pair",
-  "set_trusted", "set_blocked", "rename", "set_discoverable", "set_pairable" },
-  { available = false, enabled = false, discovering = false, discoverable = false, pairable = false, name = "", devices = {} })
+  "set_trusted", "set_blocked", "rename", "set_discoverable", "set_pairable", "use" },
+  { adapters = {}, available = false, enabled = false, discovering = false, discoverable = false, pairable = false, name = "", devices = {} })
 tray = service("tray", { "activate", "secondary", "context_menu", "scroll", "open_menu", "open_submenu", "menu_click", "close_menu" },
   { items = {}, menus = {} })
 
@@ -1317,7 +1346,7 @@ services.polkit.optional = "request"
 network = group("network", { traffic = { down = 0, up = 0, down_history = {}, up_history = {}, gateway = "" } },
   { "set_enabled", "scan", "connect", "disconnect", "forget" },
   { available = false, enabled = false, wifi_connected = false, wired_connected = false, ssid = "", strength = 0, interface = "",
-    address = "", networks = {}, busy = false, scanning = false, state = "", connectivity = "unknown" })
+    address = "", speed = 0, networks = {}, busy = false, scanning = false, state = "", connectivity = "unknown" })
 clipboard = service("clipboard", { "copy", "read" }, { text = "" })
 -- What text fields use.
 function __paste() clipboard.read(function(text) if text ~= "" then effect { op = "insert", text = text } end end) end

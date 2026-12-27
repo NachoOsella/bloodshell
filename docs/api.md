@@ -23,7 +23,7 @@ For the first bar: [getting started](getting-started.md). Full configs: [`exampl
 | [Sound](api/sound.md) | `audio`, `media` |
 | [Network](api/network.md) | `network`, `bluetooth` |
 | [Programs](api/programs.md) | `apps`, `clipboard`, `notifications`, `tray` |
-| [Compositor](api/compositor.md) | `wm`, `windows`, `hypr` |
+| [Compositor](api/compositor.md) | `wm`, `windows`, `hypr`, `sway` |
 | [Permissions](api/permissions.md) | `polkit`: the window that asks for the administrator password |
 | [Screen lock](api/lock.md) | `lock_screen`, `session_lock` and `lock`. Experimental and off |
 | [Login screen](api/greeter.md) | `greetd`: the user, the password and the session to start |

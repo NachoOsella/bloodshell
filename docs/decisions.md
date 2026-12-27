@@ -131,6 +131,29 @@ second and drawing on the CPU:
 Each frame wakes up the program when it is its turn, and only if it was seen: with the window closed or covered, or with
 the image scrolled out of view, nothing wakes up.
 
+## The opacity of a window is the compositor's
+
+`opacity` on a node paints it again on every step. On a window it is one number sent to the compositor, and only the
+function that gives it runs: not the view, nor the layout, nor the drawing. Fading a window of 800 by 600 on every
+frame, in the container and on the CPU: 5.8 % with the node, 0.9 % with the window, and one frame drawn in all.
+
+## The permission to take the focus is waited for
+
+A program that opens needs its token in the environment from the start, so the request cannot be answered later without
+keeping the launch waiting. It is asked for with a queue of its own and waited for: Sway answers in 0.1 ms. If a
+compositor takes more than 50 ms, the program opens without it. Nothing is asked if nobody has clicked or typed in the
+last 5 seconds: the compositor would refuse it.
+
+## After a crash, the process replaces itself
+
+Another process watching would take memory all the time to be useful almost never. Here there is only a signal handler:
+it closes everything, lets a copy of itself write the report, and calls `execve` on its own binary. It is the same
+process for whoever started it, and the programs it had opened are still its children. Blood does not use signals for its
+own errors, like an index out of range: it calls `_exit(101)`, so the binary has its own `_exit`.
+
+If the session was locked, the new one locks again. It only ever locks: what the old one knew, even a password half
+typed, is erased first.
+
 ## With the screen locked, Lua does not see the password or unlock
 
 The field is drawn wherever the config says, but the keys go from the compositor to a C memory page and from there to a

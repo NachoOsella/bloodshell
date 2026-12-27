@@ -19,7 +19,7 @@ window {
 | | |
 | --- | --- |
 | `list` | `{ id, name, generic, comment, icon, exec, terminal, keywords, class, categories, actions }`, in alphabetical order and in the system language. `class` is the class of its windows, if it declares one. |
-| `launch(id, action)` | Opens it, or one of its `actions`, which are `{ id, name, icon }`: a private window, a new note. Terminal programs use `$TERMINAL` or the first one it finds. |
+| `launch(id, action)` | Opens it, or one of its `actions`, which are `{ id, name, icon }`: a private window, a new note. Terminal programs use `$TERMINAL` or the first one it finds. After a click or a key, the program gets a permission to take the focus (`XDG_ACTIVATION_TOKEN`). |
 | `icon(name)` | The icon path, or `nil`. It answers right away. A full path works too. |
 | `find(name)` | The program of a window or a notification: compares id, class, name and command. `nil` if there is none. |
 | `on("error", f)` | `f(id)`: that one could not be opened. |
@@ -65,7 +65,7 @@ window {
 | `list` | From newest to oldest, 300 at most. |
 | `dismiss(id)` | Closes it because the user chose to. |
 | `expire(id)` | Closes it because it expired. The engine does not expire it by itself: that is up to the config. |
-| `invoke(id, action)` | Tells the program, and closes it unless it is `resident`. |
+| `invoke(id, action)` | Tells the program, and closes it unless it is `resident`. After a click or a key, it also gets a permission to bring its window to the front. |
 | `on("added", f)`, `on("updated", f)` | `f(notification)`: one arrived, or a program replaced one. |
 | `on("closed", f)` | `f(id, why)`, with `why` `"dismissed"`, `"expired"`, or `"closed"` by the program. |
 | `reply(id, text)` | Answers a message, if `can_reply`. Closes it unless it is `resident`. |
@@ -117,7 +117,7 @@ window {
 | --- | --- |
 | `items` | `{ id, name, title, tooltip, icon, pixmap, status, menu, only_menu }`. |
 | `menus` | The requested menus, by the icon's `id`. |
-| `activate(id, x, y)`, `secondary(id, x, y)`, `context_menu(id, x, y)` | Left, middle and right clicks. |
+| `activate(id, x, y)`, `secondary(id, x, y)`, `context_menu(id, x, y)` | Left, middle and right clicks. The program also gets the permission to bring its window to the front. |
 | `scroll(id, steps)` | Positive is down. |
 | `open_menu(id)`, `close_menu(id)` | Requests the menu and leaves it in `tray.menus[id]`, kept up to date until it closes. |
 | `menu_click(id, item)` | Selects the item, using its `id`. |

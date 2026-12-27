@@ -3,7 +3,8 @@
 passes everything on untouched, except what goes to the invented objects.
 
     hyprland.py SOCKET CONTROL   the socket our program connects to, and the one that takes orders:
-                                 `list` answers with the shortcuts registered, `press NAME` and `release NAME`.
+                                 `list` answers with the shortcuts registered, `press NAME` and `release NAME`. `opacity`
+                                 answers with the ones the windows asked for that a commit made good.
 
 Windows are copied with a color of its own on the top half and another one on the bottom half, delivered upside down,
 as a card would.
@@ -13,7 +14,10 @@ import array, mmap, os, select, socket, struct, sys, time
 
 KEYS = "hyprland_global_shortcuts_manager_v1"
 EXPORT = "hyprland_toplevel_export_manager_v1"
-FAKES = {60001: (KEYS, 1), 60002: (EXPORT, 2)}
+FADE, ALPHA = "hyprland_surface_manager_v1", "wp_alpha_modifier_v1"
+FAKES = {60001: (KEYS, 1), 60002: (EXPORT, 2), 60003: (FADE, 2), 60004: (ALPHA, 1)}
+if os.environ.get("NO_FADE"):
+    del FAKES[60003]
 SIZE = (320, 320)
 
 real = os.path.join(os.environ["XDG_RUNTIME_DIR"], os.environ["WAYLAND_DISPLAY"])
@@ -46,6 +50,7 @@ class Link:
         # A graphics driver looks at the globals on its own, so there can be more than one registry.
         self.ours, self.names, self.hidden, self.registries = {}, {}, set(), set()
         self.shms, self.pools, self.buffers, self.fds, self.later, self.copies = set(), {}, {}, [], [], 0
+        self.wanted, self.surfaces, self.faded = {}, {}, []
 
     def take(self, obj, kind):
         # The real compositor expects every number in order: a `sync` uses this one up over there.
@@ -73,12 +78,25 @@ class Link:
             new = struct.unpack_from("I", body)[0]
             self.client.sendall(message(new, 0, 0, *SIZE, SIZE[0] * 4) + message(new, 6))
             return self.take(new, "frame")
+        elif (self.ours.get(obj), op) in ((FADE, 0), (ALPHA, 1)):
+            new, surface = struct.unpack("II", body)
+            assert surface not in self.surfaces.values(), "already constructed: it would close the connection"
+            self.surfaces[new] = surface
+            return self.take(new, self.ours[obj] + " surface")
+        elif (self.ours.get(obj), op) in ((FADE + " surface", 0), (ALPHA + " surface", 1)):
+            value = struct.unpack("I", body)[0] / (256 if op == 0 else 0xFFFFFFFF)
+            assert 0 <= value <= 1, "out_of_range: it would close the connection"
+            self.wanted[self.surfaces[obj]] = value
+            return b""
+        elif obj in self.wanted and op == 6:
+            self.faded.append(self.wanted.pop(obj))
         elif self.ours.get(obj) == "frame" and op == 0:
             buffer, now = struct.unpack("II", body)
             self.later.append((time.monotonic() + (0 if now else 1), obj, buffer))
             return b""
         elif obj in self.ours:
             self.later = [x for x in self.later if x[1] != obj]
+            self.surfaces.pop(obj, None)
             self.names = {n: v for n, v in self.names.items() if v[0] != obj}
             del self.ours[obj]
             self.client.sendall(message(1, 1, obj))
@@ -154,6 +172,8 @@ while True:
                 for link in links:
                     if what == "list":
                         c.sendall("".join(f"{v[1]}:{n} {v[2]}\n" for n, v in sorted(link.names.items())).encode())
+                    elif what == "opacity":
+                        c.sendall("".join(f"{v:.2f} " for v in link.faded).encode())
                     elif name in link.names:
                         link.client.sendall(message(link.names[name][0], 0 if what == "press" else 1, 0, 0, 0))
         elif ends[s] in links and not ends[s].pump(s):

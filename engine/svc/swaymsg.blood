@@ -1,0 +1,152 @@
+/// What only Sway has: its events as they come, its answers, and the mode of its keys. It has its own connection,
+/// open while something here is used; Sway is asked only for the events that somebody listens to.
+namespace bs.swaymsg
+
+priv const MODE: u32 = 0x8000_0002
+priv const GET_MODE: u32 = 12
+/// The answer is for this service and not for a function of Lua.
+priv const OWN: u32 = 4294967295
+
+/// The events, in the order of their numbers. The last ones start at 20.
+priv const EVENTS: [str; 8] = ["workspace", "output", "mode", "window", "barconfig_update", "binding", "shutdown", "tick"]
+priv const LATE: [str; 2] = ["bar_state_update", "input"]
+priv const REQUESTS: [(str, u32); 12] = [
+    ("get_workspaces", 1), ("get_outputs", 3), ("get_tree", 4), ("get_marks", 5), ("get_bar_config", 6), ("get_version", 7),
+    ("get_binding_modes", 8), ("get_config", 9), ("send_tick", 10), ("get_binding_state", 12), ("get_inputs", 100), ("get_seats", 101),
+]
+
+priv fn event_name(kind: u32) -> str {
+    let n = (kind & 0x7fff_ffff).to_u64()
+    if n < 8 { EVENTS[n].clone() } else if n >= 20 && n < 22 { LATE[n - 20].clone() } else { "" }
+}
+priv fn known(name: str) -> bool { EVENTS.any({ e => e == name }) || LATE.any({ e => e == name }) }
+
+pub struct Sway {
+    priv stream: bs.poll.Stream
+    priv on: bool
+    /// Somebody reads the mode of the keys.
+    priv mode: bool
+    priv listened: Vec<str>
+    /// The functions that wait for an answer. Sway answers in order.
+    priv asks: Vec<u32>
+}
+pub fn Sway.new() -> Sway { Sway { stream: bs.poll.Stream.new(-1), on: false, mode: false, listened: [], asks: [] } }
+
+priv fn Sway.send(mut x: Sway, kind: u32, body: str, handler: u32) needs { bs.native.Sys } {
+    if x.stream.fd < 0 { return }
+    x.stream.queue(bs.sway.message(kind, body))
+    x.asks.push(handler)
+    let _ = x.stream.push()
+}
+priv fn Sway.subscribe(mut x: Sway, names: [str]) needs { bs.native.Sys } {
+    if names.len() == 0 { return }
+    let list = ""
+    for n in names { list.push("${if list.len() > 0 { "," } else { "" }}\"$n\"") }
+    x.send(bs.sway.SUBSCRIBE, "[$list]", OWN)
+}
+
+/// Opens the connection, if this is Sway.
+priv fn Sway.open(mut x: Sway, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
+    if x.stream.fd >= 0 { return }
+    let path = bs.wm.sway_path()
+    if path.len() == 0 { return }
+    let fd = bs.native.Sys.unix_connect(path)
+    if fd < 0 { return }
+    x.stream = bs.poll.Stream.new(fd)
+    l.watch(fd, .Sway, 0)
+    let names = x.listened.clone()
+    if x.mode && !names.contains("mode") { names.push("mode") }
+    x.subscribe(names)
+    if x.mode { x.send(GET_MODE, "", OWN) }
+}
+/// With nothing on and nothing left to answer, it closes.
+priv fn Sway.rest(mut x: Sway, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    if x.stream.fd < 0 || x.on || x.mode || x.asks.len() > 0 { return }
+    x.close(mut l)
+}
+priv fn Sway.close(mut x: Sway, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    l.forget(x.stream.fd)
+    bs.native.Sys.close(x.stream.fd)
+    x.stream = bs.poll.Stream.new(-1)
+    x.asks = []
+}
+
+pub fn Sway.set(mut x: Sway, mut l: bs.poll.Loop, on: bool, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
+    x.on = on
+    if on {
+        x.open(mut l)
+        x.publish(mut news)
+    } else { x.rest(mut l) }
+}
+pub fn Sway.set_mode(mut x: Sway, mut l: bs.poll.Loop, on: bool) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
+    let fresh = on && !x.mode && x.stream.fd >= 0
+    x.mode = on
+    if !on { return x.rest(mut l) }
+    if fresh {
+        if !x.listened.contains("mode") { x.subscribe(["mode"]) }
+        x.send(GET_MODE, "", OWN)
+    } else if x.stream.fd < 0 { x.open(mut l) } else { x.send(GET_MODE, "", OWN) }
+}
+pub fn Sway.publish(x: Sway, mut news: bs.value.News) { news.set("sway", [("available", .Bool(x.stream.fd >= 0))]) }
+
+/// The new config says again what it listens to.
+pub fn Sway.renew(mut x: Sway) { x.listened = [] }
+
+pub fn Sway.call(mut x: Sway, mut l: bs.poll.Loop, method: str, args: [lua.Value], mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
+    let what = bs.convert.text_at(args, 0)
+    let handler = bs.convert.num_at(args, 1).to_u32()
+    match method {
+        "listen" => {
+            if !known(what) { return news.emit("sway", "error", [bs.value.s("Sway has no event called $what")]) }
+            if x.listened.contains(what) { return }
+            if x.stream.fd >= 0 { x.subscribe([what.clone()]) }
+            x.listened.push(what)
+        },
+        "command" => {
+            x.open(mut l)
+            x.send(bs.sway.RUN, what, handler)
+        },
+        "query" => {
+            let kind: Option<u32> = .None
+            for r in REQUESTS { if r.0 == what { kind = .Some(r.1) } }
+            let .Some(k) = kind else { return news.emit("sway", "error", [bs.value.s("Sway has no request called $what")]) }
+            x.open(mut l)
+            x.send(k, bs.convert.text_at(args, 2), handler)
+        },
+        _ => {},
+    }
+}
+
+pub fn Sway.ready(mut x: Sway, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    if x.stream.fd < 0 { return }
+    let alive = x.stream.fill()
+    for m in bs.sway.messages(mut x.stream.input) {
+        if m.0 < bs.sway.EVENTS {
+            if x.asks.len() == 0 { continue }
+            let to = x.asks[0]
+            x.asks.drop_front(1)
+            if to == OWN {
+                if m.0 == GET_MODE { x.mode_is(bs.convert.field_text(bs.value.parse(m.1), "name"), mut news) }
+            } else if to != 0 { news.call(to, [bs.value.parse(m.1)]) }
+            continue
+        }
+        let name = event_name(m.0)
+        let heard = x.listened.contains(name)
+        // What nobody listens to is not even read.
+        if !heard && !(x.mode && m.0 == MODE) { continue }
+        let data = bs.value.parse(m.1)
+        if x.mode && m.0 == MODE { x.mode_is(bs.convert.field_text(data, "change"), mut news) }
+        if heard { news.emit("sway", name, [data]) }
+    }
+    if !alive {
+        x.close(mut l)
+        return x.publish(mut news)
+    }
+    x.rest(mut l)
+}
+priv fn Sway.mode_is(x: Sway, name: str, mut news: bs.value.News) { if name.len() > 0 { news.set("sway.mode", [("mode", bs.value.s(name))]) } }
+
+test "the events are told apart by their number" {
+    assert event_name(MODE) == "mode" && event_name(0x8000_0007) == "tick" && event_name(0x8000_0015) == "input" && event_name(0x8000_000a) == ""
+    assert known("bar_state_update") && !known("error")
+}

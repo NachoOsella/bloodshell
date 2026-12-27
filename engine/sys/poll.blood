@@ -25,9 +25,10 @@ pub enum Owner {
     Lock
     Socket
     SocketDoor
+    Sway
 }
 
-priv const OWNERS: [Owner; 21] = [.Wayland, .Ipc, .IpcClient, .Files, .Clock, .Proc, .Hypr, .HyprAsk, .SystemBus, .SessionBus, .System, .Brightness, .Audio, .Apps, .Links, .Clipboard, .Wm, .Polkit, .Lock, .Socket, .SocketDoor]
+priv const OWNERS: [Owner; 22] = [.Wayland, .Ipc, .IpcClient, .Files, .Clock, .Proc, .Hypr, .HyprAsk, .SystemBus, .SessionBus, .System, .Brightness, .Audio, .Apps, .Links, .Clipboard, .Wm, .Polkit, .Lock, .Socket, .SocketDoor, .Sway]
 
 priv fn code(o: Owner) -> u64 {
     for i in 0..OWNERS.len() { if OWNERS[i] == o { return i } }

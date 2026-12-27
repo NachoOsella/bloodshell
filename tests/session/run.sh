@@ -21,6 +21,17 @@ sed -i 's/Opens the menu/Opens it/; s/name = "other"/name = "third"/' "$XDG_RUNT
 until_is "a reload changes them without repeating any" $'bloodshell:menu Opens it\nbloodshell:third third' order list
 order press third
 until_is "and they work" "*other" call log
+check "a window that does not ask for it has no opacity" "" "$(order opacity)"
+call veil true
+until_is "opens with its opacity" "0.50 " order opacity
+drawn() { "$bs" stats | awk '$1 ~ /^veil@/ { print $2 }'; }
+before=$(drawn)
+for v in 0.25 0.25 7 0; do call fade "$v"; done
+until_is "changes it, once each and never out of range" "0.50 0.25 1.00 0.00 " order opacity
+check "without drawing the window again" "$before" "$(drawn)"
+call veil false; sleep 0.2; call fade 0.75; call veil true
+until_is "closed it is forgotten, and it opens with the new one" "0.50 0.25 1.00 0.00 0.75 " order opacity
+call veil false
 if [[ -x $root/build/bench/input ]]; then
   coproc IN { WAYLAND_DISPLAY=$real "$root/build/bench/input"; }
   input() { echo "$*" >&"${IN[1]}"; read -r _ <&"${IN[0]}"; }
