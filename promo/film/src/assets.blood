@@ -1,0 +1,12 @@
+/// Written by film/assets.py: the size of every picture and movie, in points.
+namespace bloodshot.promo
+
+priv const BAR: [str; 18] = ["neon", "pills", "glass", "island", "sunset", "brutal", "paper", "crimson", "pixel", "dock", "powerline", "metro", "nord", "split", "player", "mono", "sketch", "tty"]
+priv const BAR_H: [f32; 18] = [42.0, 40.0, 46.0, 64.0, 38.0, 40.0, 38.0, 36.0, 38.0, 96.0, 32.0, 40.0, 34.0, 50.0, 38.0, 34.0, 44.0, 32.0]
+priv const NOTE: [str; 14] = ["message", "brutal", "crimson", "music", "call", "update", "calendar", "neon", "shot", "paper", "battery", "pixel", "tty", "sketch"]
+priv const NOTE_H: [f32; 14] = [98.0, 129.0, 84.0, 82.0, 74.0, 70.0, 80.0, 68.0, 172.0, 87.0, 72.0, 62.0, 90.0, 92.0]
+priv const NOTE_LIVE: [u64; 14] = [0, 0, 22, 21, 18, 19, 0, 0, 0, 0, 0, 0, 20, 0]
+priv const LIVE: [str; 5] = ["call", "update", "tty", "music", "crimson"]
+priv const WIDGET: [str; 29] = ["analog", "battery", "battery_bars", "calendar", "cpu", "digital", "disk", "drop", "equalizer", "focus", "gauge", "moon", "network", "notes", "password", "pet", "photo", "player", "pomo_tabs", "pulse", "quote", "rings", "sliders", "space", "stock", "tasks", "toggles", "weather", "year"]
+priv const WIDGET_W: [f32; 29] = [150.0, 150.0, 312.0, 312.0, 150.0, 150.0, 150.0, 150.0, 312.0, 150.0, 150.0, 150.0, 312.0, 150.0, 312.0, 150.0, 312.0, 312.0, 312.0, 312.0, 312.0, 150.0, 150.0, 150.0, 312.0, 312.0, 312.0, 312.0, 312.0]
+priv const WIDGET_H: [f32; 29] = [150.0, 150.0, 150.0, 312.0, 150.0, 150.0, 150.0, 150.0, 150.0, 150.0, 150.0, 150.0, 150.0, 150.0, 150.0, 150.0, 312.0, 312.0, 150.0, 150.0, 150.0, 150.0, 150.0, 150.0, 150.0, 150.0, 150.0, 150.0, 150.0]

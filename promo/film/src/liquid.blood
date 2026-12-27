@@ -1,0 +1,237 @@
+/// The blood itself: one 2.5D liquid kernel. A signed field (drop, balls, sheet, pool, wordmark,
+/// ring) is smooth-merged, turned into a height, and lit like a thick glossy fluid.
+namespace bloodshot.promo
+
+pub const LIQUID_MSL: str = "
+inline float lq_h1(float n) { return fract(sin(n * 127.1f) * 43758.5453f); }
+inline float lq_h2(float2 p) { return fract(sin(dot(p, float2(127.1f, 311.7f))) * 43758.5453f); }
+inline float lq_noise(float2 p) {
+    float2 i = floor(p); float2 f = p - i;
+    float2 w = f * f * f * (f * (f * 6.0f - 15.0f) + 10.0f);
+    float a = lq_h2(i); float b = lq_h2(i + float2(1.0f, 0.0f));
+    float c = lq_h2(i + float2(0.0f, 1.0f)); float d = lq_h2(i + float2(1.0f, 1.0f));
+    return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+}
+inline float lq_n1(float x) {
+    float i = floor(x); float f = x - i; f = f * f * (3.0f - 2.0f * f);
+    return mix(lq_h1(i), lq_h1(i + 1.0f), f);
+}
+inline float lq_smin(float a, float b, float k) {
+    float h = max(k - abs(a - b), 0.0f) / k;
+    return min(a, b) - h * h * k * 0.25f;
+}
+// Uneven fingers hanging from an advancing edge, with round ends: how far the flow has got at x.
+inline float lq_edge(float x, float seed, float amp, float t) {
+    float u = x / 58.0f + seed * 7.31f;
+    float broad = (lq_n1(u * 0.55f + t * 0.10f) * 0.6f + lq_n1(u * 0.19f + 3.0f) * 0.6f) * amp * 0.5f;
+    float i = floor(u); float best = 0.0f;
+    for (int j = -1; j <= 1; j++) {
+        float id = i + float(j);
+        float r = lq_h1(id + seed * 13.7f);
+        float c = id + 0.5f + (lq_h1(id + 5.5f) - 0.5f) * 0.6f;
+        float w = 0.24f + 0.26f * lq_h1(id + 9.1f);
+        float q = (u - c) / w;
+        float f = max(1.0f - q * q, 0.0f);
+        // Steep sides and a round tip, over a wide root.
+        best += r * r * (0.80f * f * f * (3.0f - 2.0f * f) + 0.35f * exp(-q * q * 0.7f));
+    }
+    return broad + amp * best;
+}
+struct LqIn { float4 a; float4 b; float4 c; float4 d; float t; };
+// Params: 0 drop.x 1 drop.y 2 drop.r 3 stretch | 4 sheet head 5 sheet tail 6 direction 7 finger length
+// 8 ball gain 9 ball spread | 10 wordmark melt (<0 off, 1 whole) 11 scale 12 center y | 13 ring radius 14 pool 15 swell
+inline float lq_field(float2 p, LqIn u, float word) {
+    float t = u.t;
+    float d = 1.0e4f;
+    float2 wob = float2(lq_noise(p * 0.011f + float2(t * 0.35f, 1.7f)), lq_noise(p * 0.011f + float2(4.1f, t * 0.31f))) - 0.5f;
+    if (u.a.z > 0.0f) {
+        float2 q = p - float2(u.a.x, u.a.y);
+        float st = max(u.a.w, 0.2f);
+        // A tail above, a round belly below.
+        float low = smoothstep(-u.a.z, u.a.z * 0.6f, q.y);
+        float up = 1.0f / mix(st, 0.72f + 0.28f * st, low);
+        float over = max(-q.y / (u.a.z * st), 0.0f);
+        float taper = 1.0f + over * over * 1.1f * clamp(st - 1.0f, 0.0f, 1.0f);
+        float m = length(float2(q.x * taper, q.y * up)); d = (m * m - u.a.z * u.a.z) / (2.0f * u.a.z);
+    }
+    if (u.b.x > -0.5f) {
+        float2 q = p; float len = 540.0f; float dir = u.b.z;
+        if (dir > 2.5f) { q = float2(p.y, 960.0f - p.x); len = 960.0f; }
+        else if (dir > 1.5f) { q = float2(p.y, p.x); len = 960.0f; }
+        else if (dir > 0.5f) { q = float2(p.x, 540.0f - p.y); }
+        float amp = u.b.w;
+        float head = u.b.x * (len + amp * 1.5f + 80.0f) - amp * 1.4f - 40.0f + lq_edge(q.x + wob.x * 14.0f, 1.0f + dir, amp, t);
+        float tail = u.b.y * (len + amp * 1.5f + 120.0f) - amp * 1.4f - 80.0f + lq_edge(q.x + wob.x * 14.0f, 4.0f + dir, amp, t) ;
+        float s = max(q.y - head, u.b.y <= 0.0f ? -1.0e3f : tail - q.y) * 0.62f;
+        d = lq_smin(d, s, 26.0f);
+    }
+    if (u.c.x > 0.0f) {
+        float spread = u.c.y;
+        for (int i = 0; i < 11; i++) {
+            float fi = float(i);
+            float a = fi * 2.39996f + t * (0.35f + 0.45f * lq_h1(fi + 2.0f)) * (lq_h1(fi) > 0.5f ? 1.0f : -1.0f);
+            float r = spread * (0.35f + 0.65f * lq_h1(fi + 11.0f));
+            float2 c = float2(480.0f + cos(a) * r * 1.65f, 270.0f + sin(a * 1.13f + fi) * r * 0.85f);
+            float br = (13.0f + 34.0f * lq_h1(fi + 21.0f)) * u.c.x;
+            float2 m = p - c + wob * 10.0f; d = lq_smin(d, (dot(m, m) - br * br) / (2.0f * br), 34.0f);
+        }
+    }
+    if (u.d.y > 0.0f) {
+        float2 q = p - float2(u.a.x, u.a.y);
+        q.y *= 1.9f;
+        float a = atan2(q.y, q.x);
+        float lump = 0.5f + 0.5f * sin(a * 5.0f + sin(a * 3.0f + 1.0f) * 1.3f); lump = lump * lump * lump;
+        float fine = 0.5f + 0.5f * sin(a * 13.0f + sin(a * 4.0f) * 2.0f); fine = fine * fine;
+        float rr = u.d.y * (0.72f + 0.42f * lump + 0.12f * fine);
+        float m = length(q);
+        rr = mix(u.d.y * 0.92f, rr, smoothstep(0.15f, 0.75f, m / u.d.y));
+        d = lq_smin(d, (m * m - rr * rr) / (2.0f * rr), 22.0f);
+    }
+    if (u.d.z > 0.0f) {
+        float lvl = 540.0f - u.d.z * 640.0f + 46.0f;
+        float w = sin(p.x * 0.012f + t * 2.1f) * 9.0f + sin(p.x * 0.027f - t * 2.9f) * 5.0f + (lq_noise(float2(p.x * 0.02f, t * 0.8f)) - 0.5f) * 18.0f;
+        d = lq_smin(d, lvl + w - p.y, 34.0f);
+    }
+    if (u.c.z >= 0.0f) {
+        float melt = 1.0f - clamp(u.c.z, 0.0f, 1.0f);
+        d = d < 200.0f ? lq_smin(d, word, 3.0f + 30.0f * melt) : word;
+    }
+    return d;
+}
+inline float lq_height(float2 p, float d, float bev, float swell, float t) {
+    float e = clamp(-d / bev, 0.0f, 1.0f);
+    float dome = sqrt(max(1.0f - (1.0f - e) * (1.0f - e), 0.0f)) * bev;
+    float2 q = p * 0.0052f;
+    float2 w = float2(lq_noise(q + float2(t * 0.11f, 0.0f)), lq_noise(q + float2(5.2f, t * 0.13f)));
+    float s = lq_noise(q * 1.5f + w * 2.6f + float2(0.0f, -t * 0.09f));
+    s += 0.32f * lq_noise(q * 3.6f + w * 3.1f);
+    return dome + s * swell * e;
+}
+inline float lq_box(float2 p, float2 c, float2 h, float soft) {
+    float2 q = abs(p - c) - h;
+    return 1.0f - smoothstep(-soft, soft, max(q.x, q.y));
+}
+kernel void liquid_pass(
+    device uchar4 *img [[buffer(0)]],
+    constant BmCustomUni &u [[buffer(1)]],
+    texture2d<float> tex [[texture(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    if (gid.x >= u.rw || gid.y >= u.rh) return;
+    uint gx = u.x0 + gid.x; uint gy = u.y0 + gid.y;
+    if (gx >= u.w || gy >= u.h) return;
+    float2 p = (float2(float(gx), float(gy)) + 0.5f) / u.scale;
+    // The wordmark is read here, at the pixel and at its two neighbours, for the slope.
+    float w0 = 1.0e4f; float w1 = 1.0e4f; float w2 = 1.0e4f; float e = 1.1f; float3 relief = float3(0.0f);
+    if (u.params[10] >= 0.0f) {
+        float melt = 1.0f - clamp(u.params[10], 0.0f, 1.0f); float scale = u.params[11];
+        for (int k = 0; k < 3; k++) {
+            float2 a = p + float2(k == 1 ? e : 0.0f, k == 2 ? e : 0.0f);
+            float2 wob = float2(lq_noise(a * 0.011f + float2(u.time_s * 0.35f, 1.7f)), lq_noise(a * 0.011f + float2(4.1f, u.time_s * 0.31f))) - 0.5f;
+            float2 q = a + wob * (90.0f * melt) + float2(0.0f, -1.0f) * melt * 60.0f * lq_n1(a.x * 0.05f);
+            q = (q - float2(480.0f, u.params[12])) / scale + float2(480.0f, 270.0f) - 0.5f;
+            q = clamp(q, float2(0.0f), float2(958.0f, 538.0f));
+            float2 i = floor(q); float2 f = q - i;
+            uint bx = uint(i.x); uint by = uint(i.y);
+            float2 s00 = tex.read(uint2(bx, by)).rg; float2 s10 = tex.read(uint2(bx + 1u, by)).rg;
+            float2 s01 = tex.read(uint2(bx, by + 1u)).rg; float2 s11 = tex.read(uint2(bx + 1u, by + 1u)).rg;
+            float4 v = float4(s00.x + s00.y / 256.0f, s10.x + s10.y / 256.0f, s01.x + s01.y / 256.0f, s11.x + s11.y / 256.0f) * (65280.0f / 65535.0f);
+            float l = (mix(mix(v.x, v.y, f.x), mix(v.z, v.w, f.x), f.y) * 2.0f - 1.0f) * 48.0f * scale;
+            l = l - melt * 9.0f * (1.0f - melt) + max(melt - 0.55f, 0.0f) * 70.0f;
+            float2 g00 = tex.read(uint2(bx, by + 540u)).rg; float2 g10 = tex.read(uint2(bx + 1u, by + 540u)).rg;
+            float2 g01 = tex.read(uint2(bx, min(by + 541u, 1079u))).rg; float2 g11 = tex.read(uint2(bx + 1u, min(by + 541u, 1079u))).rg;
+            float4 g = float4(g00.x + g00.y / 256.0f, g10.x + g10.y / 256.0f, g01.x + g01.y / 256.0f, g11.x + g11.y / 256.0f) * (65280.0f / 65535.0f);
+            float rel = mix(mix(g.x, g.y, f.x), mix(g.z, g.w, f.x), f.y) * 16.0f * scale;
+            if (k == 0) { relief.x = rel; } else if (k == 1) { relief.y = rel; } else { relief.z = rel; }
+            if (k == 0) { w0 = l; } else if (k == 1) { w1 = l; } else { w2 = l; }
+        }
+    }
+    LqIn L;
+    L.a = float4(u.params[0], u.params[1], u.params[2], u.params[3]); L.b = float4(u.params[4], u.params[5], u.params[6], u.params[7]);
+    L.c = float4(u.params[8], u.params[9], u.params[10], u.params[11]); L.d = float4(u.params[12], u.params[13], u.params[14], u.params[15]);
+    L.t = u.time_s;
+    float d = lq_field(p, L, w0);
+    if (d > 40.0f) return;
+    uint idx = gy * u.stride + gx;
+    float dx = lq_field(p + float2(e, 0.0f), L, w1); float dy = lq_field(p + float2(0.0f, e), L, w2);
+    // Fingers have steep sides: turn the field into a distance before using it as one.
+    float slope = max(length(float2(dx - d, dy - d)) / e, 1.0f);
+    slope = mix(slope, 1.0f, smoothstep(0.0f, 130.0f, -d));
+    float dn = d / slope;
+    float shadow = 0.0f;
+    float cov = clamp(0.5f - dn * u.scale, 0.0f, 1.0f);
+    float3 col = float3(0.0f);
+    if (dn > 0.0f) shadow = exp(-dn / 10.0f) * 0.6f;
+    if (cov > 0.0f) {
+        float t = u.time_s;
+        float word = u.params[10] >= 0.0f ? clamp((u.params[10] - 0.35f) / 0.5f, 0.0f, 1.0f) : 0.0f;
+        float bev = 27.0f;
+        float swell = u.params[15] * mix(1.0f, 0.05f, word);
+        float h0 = lq_height(p, dn, bev, swell, t);
+        float hx = lq_height(p + float2(e, 0.0f), dx / slope, bev, swell, t);
+        float hy = lq_height(p + float2(0.0f, e), dy / slope, bev, swell, t);
+        h0 = mix(h0, relief.x, word); hx = mix(hx, relief.y, word); hy = mix(hy, relief.z, word);
+        float3 n = normalize(float3(-(hx - h0) / e, -(hy - h0) / e, mix(0.72f, 0.80f, word)));
+        float3 r = float3(2.0f * n.z * n.x, 2.0f * n.z * n.y, 2.0f * n.z * n.z - 1.0f);
+        // Studio: a long key above, a strip to the right, a low red kicker, black everywhere else.
+        float2 s = r.xy / (1.25f + r.z);
+        float key = lq_box(s, float2(-0.10f, -0.50f), float2(0.44f, 0.070f), 0.030f);
+        float key2 = lq_box(s, float2(-0.30f, -0.30f), float2(0.10f, 0.018f), 0.020f);
+        float strip = lq_box(s, float2(0.55f, 0.04f), float2(0.028f, 0.30f), 0.022f);
+        float fill = smoothstep(0.05f, -0.95f, s.y);
+        float fres = 0.04f + 0.96f * pow(1.0f - clamp(n.z, 0.0f, 1.0f), 5.0f);
+        float thick = clamp(h0 / mix(bev + swell * 0.7f, 9.0f * u.params[11], word), 0.0f, 1.0f);
+        float lam = clamp(dot(n, normalize(float3(-0.30f, -0.66f, 0.62f))), 0.0f, 1.0f);
+        // Light goes in at the top and comes out red at the thin edge below.
+        float through = pow(clamp(dot(n.xy, float2(0.42f, 0.90f)), 0.0f, 1.0f), 1.5f);
+        float3 body = mix(float3(0.50f, 0.002f, 0.012f), float3(0.050f, 0.0f, 0.003f), pow(thick, 0.75f)) * (0.22f + 0.90f * lam);
+        body += float3(0.34f, 0.001f, 0.008f) * lam * lam * mix(0.55f, 1.25f, word);
+        body += float3(0.62f, 0.006f, 0.018f) * through * (1.0f - thick * 0.75f) * 0.85f;
+        body *= mix(1.0f, 1.7f, word);
+        col = body;
+        col += float3(1.0f, 0.93f, 0.90f) * (key * (0.62f + fres) + key2 * 0.35f + strip * (0.30f + fres));
+        col += float3(0.80f, 0.05f, 0.07f) * fill * (0.05f + 0.6f * fres);
+        col = col / (1.0f + 0.12f * max(col.x, max(col.y, col.z)));
+    }
+    float a = clamp(cov + shadow * (1.0f - cov), 0.0f, 1.0f) * clamp(u.alpha, 0.0f, 1.0f);
+    if (a <= 0.002f) return;
+    // Premultiplied over whatever the layer already holds.
+    float3 c = bm_to_srgb(col) * cov * clamp(u.alpha, 0.0f, 1.0f);
+    uchar4 o = img[idx];
+    float3 dst = float3(float(o.z), float(o.y), float(o.x)) / 255.0f; float da = float(o.w) / 255.0f;
+    float g = (bm_ign(float2(float(gx), float(gy))) - 0.5f) / 255.0f;
+    float3 f = clamp(c + dst * (1.0f - a) + g * a, 0.0f, 1.0f);
+    float fa = clamp(a + da * (1.0f - a), 0.0f, 1.0f);
+    img[idx] = uchar4(uchar(f.z * 255.0f + 0.5f), uchar(f.y * 255.0f + 0.5f), uchar(f.x * 255.0f + 0.5f), uchar(fa * 255.0f + 0.5f));
+}
+"
+
+/// What the blood is doing on one frame. Everything is off by default.
+@derive(Copy)
+pub struct Liquid {
+    pub drop_x: f32 = 480.0
+    pub drop_y: f32 = 270.0
+    pub drop_r: f32 = 0.0
+    pub stretch: f32 = 1.0
+    /// A sheet that crosses the frame: its front, and the edge it leaves behind.
+    pub head: f32 = -1.0
+    pub tail: f32 = 0.0
+    /// 0 down, 1 up, 2 right, 3 left.
+    pub dir: f32 = 0.0
+    pub fingers: f32 = 150.0
+    pub balls: f32 = 0.0
+    pub spread: f32 = 200.0
+    /// The wordmark: below 0 is none, 0 is a puddle, 1 is sharp.
+    pub word: f32 = -1.0
+    pub word_scale: f32 = 1.0
+    pub word_y: f32 = 270.0
+    pub ring: f32 = 0.0
+    pub pool: f32 = 0.0
+    pub swell: f32 = 34.0
+}
+
+pub fn Liquid.pack(l: Liquid) -> bloodshot.gpu.CustomParams {
+    bloodshot.gpu.CustomParams.zero()
+        .vec4(0, l.drop_x, l.drop_y, l.drop_r, l.stretch).vec4(4, l.head, l.tail, l.dir, l.fingers)
+        .vec4(8, l.balls, l.spread, l.word, l.word_scale).vec4(12, l.word_y, l.ring, l.pool, l.swell)
+}

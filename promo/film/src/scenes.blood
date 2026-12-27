@@ -1,0 +1,376 @@
+/// The eight scenes. `b` is the beat of the film; every scene is a function of it and nothing else.
+namespace bloodshot.promo
+
+// The order of the pictures in `main`: 1 to 4 are the grounds, then the notifications and the widgets.
+priv const GROUND: u32 = 1u32
+priv const FLESH: u32 = 2u32
+priv const PAGE: u32 = 3u32
+priv const GRID: u32 = 4u32
+priv const NOTES: u32 = 5u32
+priv const WIDGETS: u32 = 19u32
+// And of the movies: the bars, five notifications, and these.
+priv const HEROES: u64 = 23
+priv const BOARD: u64 = 24
+priv const DESKS: u64 = 25
+priv const STUDIO: u64 = 26
+priv const MENUS: u64 = 27
+
+priv fn hex(n: u32) -> ui.Color { ui.Color.from_rgb(n, 1.0) }
+
+// 0 to 16: a drop falls on a silent line of type.
+priv fn pulse(r: Promo, b: f32, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    stage.image(GROUND, FULL, win(b, 3.9, 3.0))
+    title(r, mut stage, mut v, "yours", "YOUR DESKTOP", b, Line { size: 150.0, y: 236.0, on: 0.4, off: 3.62, each: 0.06, ink: hex(0x7d6f6eu32) })
+    // A trace that has nothing to show, until the blood arrives.
+    if b > 4.0 && b < 9.0 {
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: 1.0 - win(b, 7.6, 0.6) })
+        let x1 = 960.0 * snap(b, 4.1, 3.0)
+        let _ = bloodshot.draw_panel_spec(mut v, "flat", ui.Rect.new(0.0, 424.0, x1, 1.6), bloodshot.PanelSpec { fill: RED })
+        stage.layer_end(v)
+    }
+    title(r, mut stage, mut v, "has", "HAS NO PULSE.", b, Line { size: 150.0, y: 236.0, on: 4.05, off: 7.3, each: 0.03 })
+    if b > 9.6 && b < 16.0 {
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+        small(r, mut stage, mut v, "tag", "Desktop shells for Wayland, written in Lua.", 480.0, 372.0, 17.0, BONE, snap(b, 10.0, 1.2), false)
+        stage.layer_end(v)
+    }
+}
+
+// 16 to 24: a bar on each beat. The last one arrives over the others.
+priv const HERO_BG: [u32; 8] = [0x14052eu32, 0x3b2f63u32, 0x3c3faeu32, 0x0e6e57u32, 0xf0703au32, 0xff6bb5u32, 0xf3eadbu32, 0x160509u32]
+priv const HERO_INK: [u32; 8] = [0x22e6ffu32, 0xcba6f7u32, 0xffffffu32, 0xb9f27cu32, 0x2a0a10u32, 0x000000u32, 0xd9583bu32, 0xdc1f3au32]
+priv const HERO_NAME: [str; 8] = ["NEON", "PILLS", "GLASS", "ISLAND", "SUNSET", "BRUTAL", "PAPER", "CRIMSON"]
+priv fn bars(r: Promo, t: u64, b: f32, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let now = std.num.min<u64>((b - 16.0).to_u64(), 7)
+    let prev = if now == 0 { 0x0a0607u32 } else { HERO_BG[now - 1] }
+    let on = 16.0 + now.to_f32()
+    let _ = bloodshot.draw_panel_spec(mut v, "ground", FULL, bloodshot.PanelSpec { fill: hex(prev) })
+    let w = 960.0 * snap(b, on, 0.42)
+    let left = if now % 2 == 0 { 0.0 } else { 960.0 - w }
+    if w > 0.5 { let _ = bloodshot.draw_panel_spec(mut v, "wipe", ui.Rect.new(left, 0.0, w, 540.0), bloodshot.PanelSpec { fill: hex(HERO_BG[now]) }) }
+    title(r, mut stage, mut v, "style", HERO_NAME[now], b, Line { size: 236.0, y: 388.0, on, off: on + 0.80, each: 0.02, ink: hex(HERO_INK[now]) })
+    for k in 0..now + 1 {
+        let start = 16.0 + k.to_f32()
+        // How many have arrived after it.
+        let past: f32 = 0.0
+        for j in k + 1..now + 1 { past += snap(b, 16.0 + j.to_f32(), 0.5) }
+        if past > 3.9 { continue }
+        let come = snap(b, start, 0.5)
+        let side: f32 = if k % 2 == 0 { 1.0 } else { -1.0 }
+        let s = (1.0 + 0.32 * (1.0 - come)) * (1.0 - 0.045 * past)
+        let h = BAR_H[k]
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform {
+            sx: s * 0.94, sy: s * 0.94, anchor_x: 480.0, anchor_y: 270.0, tx: side * 700.0 * (1.0 - come), ty: -34.0 - past * 62.0
+            rotate_deg: side * 7.0 * (1.0 - come), opacity: ui.clamp01(1.25 - past * 0.32)
+        })
+        stage.video(r.plates[k], t - at_beat(16.0), ui.Rect.new(0.0, 270.0 - h * 0.5, 960.0, h), 1.0)
+        stage.layer_end(v)
+    }
+}
+
+// 24 to 32: all of them, on a wall.
+priv fn wall(r: Promo, t: u64, b: f32, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    stage.image(GROUND, FULL, 1.0)
+    let u = win(b, 24.0, 8.0)
+    let fall = snap(b, 24.0, 2.0)
+    let c = Lens { turn: lerp(-0.52, -0.20, bloodshot.smoother(u)), lean: lerp(0.95, 0.62, bloodshot.smoother(u)), zoom: lerp(1.9, 0.96, fall), y: 160.0 + 1050.0 * (0.35 * fall + 0.65 * u), x: lerp(150.0, -60.0, u) }
+    for i in 0..34 {
+        let k = i % 18
+        let h = BAR_H[k]
+        let y = i.to_f32() * 74.0 - h * 0.5
+        let run: f32 = if i % 2 == 0 { 1.0 } else { -1.0 }
+        let x = -480.0 + run * (230.0 - 460.0 * u)
+        let a = see(c, x, y)
+        let z = see(c, x + 960.0, y + h)
+        if std.num.max<f32>(a.y, z.y) < -500.0 || std.num.min<f32>(a.y, z.y) > 1560.0 { continue }
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+        stage.video(r.plates[k], t - at_beat(16.0), ui.Rect.new(0.0, 0.0, 960.0, h), 1.0)
+        lay(mut stage, c, ui.Rect.new(0.0, 0.0, 960.0, h), ui.Rect.new(x, y, 960.0, h))
+        stage.layer_end(v)
+    }
+    slab(r, mut stage, mut v, "any", "ANY BAR.", b, Line { x: 48.0, left: true, y: 424.0, size: 150.0, on: 27.0, off: 40.0 }, RED)
+}
+
+// 32 to 40: four widgets, close. The word behind goes by.
+priv const CLOSE_BG: [u32; 4] = [0x2b2d8fu32, 0xdc1f3au32, 0x0d3f9eu32, 0x04050du32]
+priv const CLOSE_INK: [u32; 4] = [0x5a5de0u32, 0x9c1027u32, 0x3b82f6u32, 0x232a55u32]
+priv const CLOSE_NAME: [str; 4] = ["MUSIC MUSIC MUSIC", "PULSE PULSE PULSE", "WEATHER WEATHER", "CANVAS CANVAS"]
+priv fn close(r: Promo, t: u64, b: f32, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let k = std.num.min<u64>(((b - 32.0) * 0.5).to_u64(), 3)
+    let on = 32.0 + 2.0 * k.to_f32()
+    let _ = bloodshot.draw_panel_spec(mut v, "ground", FULL, bloodshot.PanelSpec { fill: hex(CLOSE_BG[k]) })
+    let side: f32 = if k % 2 == 0 { -1.0 } else { 1.0 }
+    let u = win(b, on, 2.0)
+    let size: f32 = 420.0
+    let w = r.anton.advance(CLOSE_NAME[k], size)
+    // The layer moves and not the text, which would go from pixel to pixel.
+    let slide = side * (260.0 * (1.0 - snap(b, on, 0.8)) + 130.0 - 260.0 * u)
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { tx: slide })
+    stage.bleed_begin(v)
+    r.anton.draw_text(mut v, mut stage, "behind", CLOSE_NAME[k], 480.0 - w * 0.5, 270.0 - size * (RISE + CAP * 0.5), size, hex(CLOSE_INK[k]), 0.0, 0)
+    stage.bleed_end(v)
+    stage.layer_end(v)
+    let come = snap(b, on, 0.6)
+    let go = leave(b, on + 1.66, 0.36)
+    let s = lerp(0.52, 0.94, come) + 0.06 * u + 0.9 * go
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { sx: s, sy: s, anchor_x: 480.0, anchor_y: 270.0, rotate_deg: -side * 11.0 * (1.0 - come) + side * 1.2 * u, opacity: 1.0 - go, blur_px: 22.0 * go })
+    stage.video(r.plates[HEROES], t - at_beat(32.0), FULL, 1.0)
+    stage.layer_end(v)
+}
+
+// 40 to 48: twenty-nine at once.
+priv fn board(r: Promo, t: u64, b: f32, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    stage.image(GROUND, FULL, 1.0)
+    let back = bloodshot.smoother(win(b, 40.0, 4.6))
+    let z = lerp(1.75, 0.60, back) - 0.012 * (b - 40.0)
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { rotate_deg: lerp(-13.0, -4.0, back) + 0.5 * (b - 40.0), anchor_x: 480.0, anchor_y: 270.0 })
+    stage.video(r.plates[BOARD], t - at_beat(40.0), ui.Rect.new(480.0 - 804.0 * z, 270.0 - 399.0 * z - 34.0 * back, 1608.0 * z, 798.0 * z), 1.0)
+    stage.layer_end(v)
+    slab(r, mut stage, mut v, "any", "ANY WIDGET.", b, Line { x: 48.0, left: true, y: 454.0, size: 112.0, on: 44.0, off: 60.0 }, RED)
+}
+
+// 48 to 56: fourteen notifications, two on each beat.
+priv const PILE: [f32; 3] = [172.0, 480.0, 788.0]
+priv fn notes(r: Promo, t: u64, b: f32, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    stage.image(FLESH, FULL, 1.0)
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { rotate_deg: -5.0, anchor_x: 480.0, anchor_y: 270.0 })
+    stage.bleed_begin(v)
+    for i in 0..5 {
+        let run: f32 = if i % 2 == 0 { 1.0 } else { -1.0 }
+        r.anton.draw_text(mut v, mut stage, "ping$i", "PING PING PING PING PING PING", -260.0 + run * 26.0 * (b - 52.0), -70.0 + 142.0 * i.to_f32() - 150.0 * RISE, 150.0, ui.Color.srgb(150u8, 12u8, 34u8, 0.55), 0.0, 0)
+    }
+    stage.bleed_end(v)
+    stage.layer_end(v)
+    let fill: [f32; 3] = [44.0, 70.0, 30.0]
+    let s: f32 = 0.80
+    for i in 0..14 {
+        // Each one goes to the shortest column.
+        let c: u64 = 0
+        for j in 1..3 { if fill[j] < fill[c] - 1.0 { c = j } }
+        let h = NOTE_H[i] * s
+        let y = fill[c] + h * 0.5
+        fill[c] = fill[c] + h + 17.0
+        let on = 48.5 + i.to_f32() * 0.40
+        if b < on { continue }
+        let come = snap(b, on, 0.55)
+        let land = 1.0 - (1.0 - win(b, on, 0.55)) * std.f32.cos(win(b, on, 0.55) * 9.0)
+        let drop = std.num.max<f32>(0.0, b - 55.0 - chance(i, 1.0) * 0.35)
+        let tilt = (chance(i, 2.0) - 0.5) * 7.0
+        let side: f32 = if chance(i, 3.0) > 0.5 { 1.0 } else { -1.0 }
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform {
+            sx: s * lerp(2.1, 1.0, land), sy: s * lerp(2.1, 1.0, land), anchor_x: 180.0, anchor_y: NOTE_H[i] * 0.5
+            tx: PILE[c] - 180.0 + side * 260.0 * (1.0 - come), ty: y - NOTE_H[i] * 0.5 + 700.0 * drop * drop + 90.0 * (1.0 - come)
+            rotate_deg: tilt + side * 24.0 * (1.0 - come) + side * 40.0 * drop, opacity: win(b, on, 0.12)
+        })
+        let at = ui.Rect.new(0.0, 0.0, 360.0, NOTE_H[i])
+        if NOTE_LIVE[i] > 0 { stage.video(r.plates[NOTE_LIVE[i]], t - at_beat(on), at, 1.0) } else { stage.image(NOTES + i.to_u32(), at, 1.0) }
+        stage.layer_end(v)
+    }
+    slab(r, mut stage, mut v, "any", "ANY ALERT.", b, Line { x: 48.0, left: true, y: 452.0, size: 118.0, on: 52.0, off: 55.2 }, INK)
+}
+
+// 56 to 64: whole desktops, and then all of them.
+priv const DESK: [u64; 5] = [0, 2, 3, 5, 1]
+priv fn desks(r: Promo, t: u64, b: f32, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let _ = bloodshot.draw_panel_spec(mut v, "ground", FULL, bloodshot.PanelSpec { fill: INK })
+    if b >= 61.0 {
+        let back = bloodshot.smoother(win(b, 61.0, 1.5))
+        // One desktop of the grid takes a third of its width.
+        let z = lerp(3.064, 0.985, back) - 0.02 * win(b, 62.5, 2.0)
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform { rotate_deg: -5.0 * back * (1.0 - 0.6 * win(b, 62.0, 2.0)), anchor_x: 480.0, anchor_y: 270.0 })
+        stage.image(GRID, ui.Rect.new(480.0 - 480.0 * z, 270.0 - 270.0 * z, 960.0 * z, 540.0 * z), 1.0)
+        stage.layer_end(v)
+        slab(r, mut stage, mut v, "any", "ANY STYLE.", b, Line { size: 170.0, on: 62.0, off: 90.0 }, RED)
+        return
+    }
+    let k = std.num.min<u64>((b - 56.0).to_u64(), 4)
+    let on = 56.0 + k.to_f32()
+    let come = snap(b, on, 0.62)
+    for j in 0..2 {
+        if j == 0 && (k == 0 || come > 0.999) { continue }
+        let n = if j == 0 { k - 1 } else { k }
+        // Down, from the right, up, from the left.
+        let dx: f32 = if k % 4 == 1 { 1.0 } else if k % 4 == 3 { -1.0 } else { 0.0 }
+        let dy: f32 = if k % 4 == 0 { 1.0 } else if k % 4 == 2 { -1.0 } else { 0.0 }
+        let far = if j == 0 { -0.35 * come } else { 1.0 - come }
+        let s = if j == 0 { 1.0 - 0.16 * come } else { 1.0 }
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform { sx: s, sy: s, anchor_x: 480.0, anchor_y: 270.0, tx: dx * far * 960.0, ty: dy * far * 540.0, opacity: if j == 0 { 1.0 - 0.5 * come } else { 1.0 } })
+        let since = b - 56.0 - n.to_f32()
+        stage.video(r.plates[DESKS], at_beat(DESK[n].to_f32() * 1.5 + std.num.min<f32>(since, 1.47)), FULL, 1.0)
+        stage.layer_end(v)
+    }
+}
+
+// 64 to 80: the editor. What is on its right is what bloodshell drew with that code.
+priv fn studio(r: Promo, t: u64, b: f32, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    stage.image(PAGE, FULL, 1.0)
+    let punch = 0.018 * (hit(b, 68.0, 0.8) + hit(b, 72.0, 0.8) + hit(b, 74.0, 0.8) + hit(b, 76.0, 0.8))
+    let s = 0.97 + 0.03 * win(b, 64.0, 16.0) + punch
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { sx: s, sy: s, anchor_x: 480.0, anchor_y: 270.0 })
+    stage.video(r.plates[STUDIO], t - at_beat(64.0), FULL, 1.0)
+    stage.layer_end(v)
+    let l = Line { x: 760.0, y: 444.0, size: 76.0, ink: INK, each: 0.03 }
+    title(r, mut stage, mut v, "a", "WRITE LUA.", b, Line { on: 65.0, off: 67.6, ..l })
+    title(r, mut stage, mut v, "b", "SAVE.", b, Line { on: 68.0, off: 71.6, ink: RED, size: 104.0, ..l })
+    title(r, mut stage, mut v, "c", "SEE IT.", b, Line { on: 72.0, off: 75.6, size: 104.0, ..l })
+    title(r, mut stage, mut v, "d", "NO RESTART.", b, Line { on: 76.0, off: 90.0, ink: RED, ..l })
+    title(r, mut stage, mut v, "e", "LIVE RELOAD", b, Line { on: 64.6, off: 90.0, y: 118.0, size: 50.0, ..l })
+}
+
+// 80 to 96: three numbers against the other one.
+priv fn race(r: Promo, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, key: str, b: f32, on: f32, off: f32, ours: f32, theirs: f32, unit: str, digits: u64) {
+    if b < on || b > off + 0.5 { return }
+    let gone = 1.0 - win(b, off, 0.4)
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: gone })
+    for i in 0..2 {
+        let y = 396.0 + 42.0 * i.to_f32()
+        let start = on + 0.25 * i.to_f32()
+        let grow = if i == 0 { snap(b, start, 0.7) } else { bloodshot.smoother(win(b, start, 1.3)) }
+        let value = if i == 0 { ours } else { theirs }
+        let w = std.num.max<f32>(4.0, 560.0 * value / theirs * grow)
+        let ink = if i == 0 { BONE } else { hex(0x8f7a78u32) }
+        small(r, mut stage, mut v, "${key}n$i", if i == 0 { "bloodshell" } else { "Quickshell" }, 84.0, y, 17.0, ink, snap(b, start, 0.6), true)
+        let _ = bloodshot.draw_panel_spec(mut v, "${key}p$i", ui.Rect.new(214.0, y - 1.0, w, 24.0), bloodshot.PanelSpec { fill: if i == 0 { RED } else { hex(0x4a3b3cu32) }, radius: 3.0 })
+        let shown = value * grow
+        let tenth = (shown * 10.0 + 0.5).to_u64()
+        let text = if digits == 1 && value < 100.0 { "${tenth / 10}.${tenth % 10}$unit" } else { "${(shown + 0.5).to_u64()}$unit" }
+        small(r, mut stage, mut v, "${key}v$i", text, 214.0 + w + 14.0, y, 17.0, ink, snap(b, start, 0.6), true)
+    }
+    stage.layer_end(v)
+}
+priv fn numbers(r: Promo, b: f32, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    stage.image(GROUND, FULL, 1.0)
+    let head = Line { y: 58.0, size: 44.0, ink: hex(0xb9a5a2u32), each: 0.02 }
+    title(r, mut stage, mut v, "a", "MEMORY AT REST", b, Line { on: 81.0, off: 87.5, ..head })
+    race(r, mut stage, mut v, "ra", b, 83.0, 87.5, 8.8, 165.0, " MB", 1)
+    title(r, mut stage, mut v, "b", "TIME TO START", b, Line { on: 88.0, off: 91.5, ..head })
+    title(r, mut stage, mut v, "bn", "49 MS", b, Line { on: 88.0, off: 91.5, size: 280.0, y: 232.0 })
+    race(r, mut stage, mut v, "rb", b, 88.6, 91.5, 49.0, 239.0, " ms", 0)
+    title(r, mut stage, mut v, "c", "CPU WITH MUSIC PLAYING", b, Line { on: 92.0, off: 95.5, ..head })
+    title(r, mut stage, mut v, "cn", "0.3%", b, Line { on: 92.0, off: 95.5, size: 280.0, y: 232.0, ink: RED })
+    race(r, mut stage, mut v, "rc", b, 92.6, 95.5, 0.3, 7.6, "%", 1)
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+    small(r, mut stage, mut v, "foot", "Same config on the same Intel Arc. Method and data: docs/benchmarks.md", 480.0, 500.0, 12.0, hex(0x9a8684u32), snap(b, 83.0, 1.0) * (1.0 - win(b, 95.5, 0.4)), false)
+    stage.layer_end(v)
+}
+
+// 96 to 104: what opens over the desktop, one on each beat.
+priv const MENU_NAME: [str; 8] = ["LAUNCHER", "CONTROL", "LOCK", "MIXER", "POWER", "SYMBOLS", "WINDOWS", "VOLUME"]
+priv const MENU_BG: [u32; 8] = [0xdc1f3au32, 0xb9f27cu32, 0x0a0607u32, 0x1f2f55u32, 0xf4ece6u32, 0xffe600u32, 0x2b0710u32, 0xdc1f3au32]
+priv const MENU_INK: [u32; 8] = [0x8c0f24u32, 0x7fb545u32, 0x0a0607u32, 0x3d5fa8u32, 0xdc1f3au32, 0xd9b400u32, 0x7a1226u32, 0x160509u32]
+priv fn menus(r: Promo, t: u64, b: f32, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let k = std.num.min<u64>((b - 96.0).to_u64(), 7)
+    let on = 96.0 + k.to_f32()
+    let _ = bloodshot.draw_panel_spec(mut v, "ground", FULL, bloodshot.PanelSpec { fill: hex(MENU_BG[k]) })
+    let size = 94000.0 / r.anton.advance(MENU_NAME[k], 100.0)
+    let side: f32 = if k % 2 == 0 { 1.0 } else { -1.0 }
+    let u = win(b, on, 1.0)
+    let come = snap(b, on, 0.5)
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { sx: 1.25 - 0.15 * u, sy: 1.25 - 0.15 * u, anchor_x: 480.0, anchor_y: 270.0 })
+    stage.bleed_begin(v)
+    r.anton.draw_text(mut v, mut stage, "behind", MENU_NAME[k], 10.0 - side * 120.0 * (1.0 - come), 270.0 - size * (RISE + CAP * 0.5), size, hex(MENU_INK[k]), 0.0, 0)
+    stage.bleed_end(v)
+    stage.layer_end(v)
+    let full = k == 2
+    let s = if full { lerp(1.22, 1.0, come) } else { lerp(0.66, 0.93, come) + 0.05 * u }
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { sx: s, sy: s, anchor_x: 480.0, anchor_y: 270.0, rotate_deg: if full { 0.0 } else { side * 9.0 * (1.0 - come) - side * 1.0 * u } })
+    stage.video(r.plates[MENUS], t - at_beat(96.0), FULL, 1.0)
+    stage.layer_end(v)
+}
+
+// 104 to 112: through all of it.
+priv fn tunnel(r: Promo, b: f32, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    stage.image(GROUND, FULL, 1.0)
+    let run = 520.0 * (b - 104.0) + 34.0 * (b - 104.0) * (b - 104.0)
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { rotate_deg: 2.2 * (b - 108.0), anchor_x: 480.0, anchor_y: 270.0 })
+    // The far ones first. They are given in order of depth, so it is a matter of where to start.
+    let count: u64 = 43
+    let span: f32 = 2600.0
+    let step = span / count.to_f32()
+    let first = (run / step).to_u64()
+    for q in 0..count {
+        let n = first + count - q
+        let z = n.to_f32() * step - run + 40.0
+        if z < 60.0 { continue }
+        let i = (n * 17) % 43
+        let f = 560.0 / z
+        let a = n.to_f32() * 2.39996
+        let far = 270.0 + 150.0 * chance(n, 4.0)
+        let slot = if i < 29 { WIDGETS + i.to_u32() } else { NOTES + (i - 29).to_u32() }
+        let w: f32 = if i < 29 { WIDGET_W[i] } else { 360.0 }
+        let h: f32 = if i < 29 { WIDGET_H[i] } else { NOTE_H[i - 29] }
+        let s = f * 0.82
+        let x = 480.0 + std.f32.cos(a) * far * 1.5 * f
+        let y = 270.0 + std.f32.sin(a) * far * f
+        stage.image(slot, ui.Rect.new(x - w * s * 0.5, y - h * s * 0.5, w * s, h * s), win(span - z, 0.0, 500.0) * win(z, 60.0, 110.0))
+    }
+    stage.layer_end(v)
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+    let _ = bloodshot.draw_panel_spec(mut v, "dim", FULL, bloodshot.PanelSpec { fill: alpha(INK, 0.42) })
+    stage.layer_end(v)
+    title(r, mut stage, mut v, "hypr", "HYPRLAND", b, Line { size: 190.0, on: 104.1, off: 105.6, each: 0.02 })
+    title(r, mut stage, mut v, "sway", "SWAY", b, Line { size: 230.0, on: 106.0, off: 107.5, each: 0.03 })
+    title(r, mut stage, mut v, "niri", "NIRI", b, Line { size: 230.0, on: 108.0, off: 109.5, each: 0.03 })
+    slab(r, mut stage, mut v, "one", "ONE PROCESS.", b, Line { size: 150.0, on: 110.0, off: 120.0 }, RED)
+}
+
+// 112 to 128: the name, and where to find it.
+priv fn end(r: Promo, b: f32, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    stage.image(GROUND, FULL, 1.0 - win(b, 126.6, 1.2))
+    let out = 1.0 - win(b, 126.4, 1.0)
+    title(r, mut stage, mut v, "give", "GIVE YOUR DESKTOP A PULSE.", b, Line { size: 62.0, y: 366.0, on: 117.0, off: 126.4, each: 0.025 })
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: out })
+    small(r, mut stage, mut v, "url", "github.com/NachoOsella/bloodshell", 480.0, 414.0, 19.0, BONE, snap(b, 119.0, 1.0), false)
+    small(r, mut stage, mut v, "lic", "Open source. MIT.", 480.0, 446.0, 13.0, hex(0xa89492u32), snap(b, 120.0, 1.0), false)
+    stage.layer_end(v)
+}
+
+/// What the blood does on each beat. It goes over everything: it is what cuts from one scene to the next.
+priv fn blood(b: f32) -> Liquid {
+    let none = Liquid {}
+    if b < 4.0 {
+        // It gathers on the upper edge, hangs, and falls.
+        let hang = bloodshot.smoother(win(b, 0.8, 2.4))
+        let fall = win(b, 3.1, 0.9)
+        return Liquid { drop_r: 8.0 + 24.0 * hang, drop_y: -34.0 + 78.0 * hang + 380.0 * fall * fall, stretch: 1.1 + 0.55 * hang + 0.7 * fall, ..none }
+    }
+    if b < 7.2 {
+        let u = win(b, 4.0, 1.3)
+        let o = 1.0 - (1.0 - u) * (1.0 - u) * (1.0 - u)
+        // What splashed is pulled back in before the name.
+        let back = bloodshot.smoother(win(b, 5.3, 1.9))
+        return Liquid { ring: if back < 0.98 { (40.0 + 130.0 * o) * (1.0 - back) } else { 0.0 }, drop_y: 424.0 - 154.0 * back, balls: 0.6 * o * (1.0 - 0.1 * back), spread: 90.0 + 270.0 * o - 250.0 * back, ..none }
+    }
+    if b < 16.0 {
+        let w = bloodshot.smoother(win(b, 7.2, 2.6))
+        let beat = hit(b, 8.0, 1.0) + hit(b, 10.0, 1.0) + hit(b, 12.0, 1.0) + hit(b, 14.0, 1.0)
+        let head = if b > 13.2 { 1.25 * bloodshot.ease_at(bloodshot.Ease.CubicIn, win(b, 13.2, 2.7)) } else { -1.0 }
+        return Liquid { word: w, word_scale: 1.0 + 0.05 * beat, balls: 0.55 * (1.0 - win(b, 7.2, 1.8)), spread: 110.0 + 260.0 * win(b, 7.2, 1.8), head, ..none }
+    }
+    // A sheet that closes on a beat and opens after it.
+    let at: [f32; 3] = [32.0, 48.0, 64.0]
+    let way: [f32; 3] = [2.0, 1.0, 3.0]
+    if b < 18.2 { return Liquid { head: 1.3, tail: 1.25 * bloodshot.ease_at(bloodshot.Ease.QuadInOut, win(b, 15.7, 2.0)), ..none } }
+    for i in 0..3 {
+        if b > at[i] - 1.1 && b < at[i] + 1.2 {
+            return Liquid { head: 1.25 * bloodshot.ease_at(bloodshot.Ease.CubicIn, win(b, at[i] - 1.1, 1.15)), tail: 1.25 * bloodshot.ease_at(bloodshot.Ease.QuadOut, win(b, at[i] - 0.05, 1.2)), dir: way[i], ..none }
+        }
+    }
+    if b > 78.4 && b < 82.0 {
+        return Liquid { head: 1.3 * bloodshot.ease_at(bloodshot.Ease.QuadInOut, win(b, 78.5, 1.6)), tail: 1.25 * bloodshot.ease_at(bloodshot.Ease.QuadInOut, win(b, 79.8, 1.8)), ..none }
+    }
+    if b > 110.6 && b < 115.2 {
+        return Liquid { head: 1.3 * bloodshot.ease_at(bloodshot.Ease.CubicIn, win(b, 110.6, 1.4)), tail: 1.25 * bloodshot.ease_at(bloodshot.Ease.QuadInOut, win(b, 112.3, 2.2)), dir: 1.0, word: if b > 113.1 { bloodshot.smoother(win(b, 113.1, 2.8)) } else { -1.0 }, word_y: 220.0, ..none }
+    }
+    if b >= 115.2 {
+        let beat = hit(b, 116.0, 1.0) + hit(b, 118.0, 1.0) + hit(b, 120.0, 1.0) + hit(b, 122.0, 1.0) + hit(b, 124.0, 1.0)
+        let melt = win(b, 125.4, 2.0)
+        let fall = win(b, 124.4, 1.5)
+        return Liquid {
+            word: bloodshot.smoother(win(b, 113.1, 2.8)) * (1.0 - melt), word_scale: 1.0 + 0.045 * beat, word_y: 220.0
+            drop_r: if b > 124.4 && fall < 1.0 { 11.0 } else { 0.0 }, drop_x: 720.0, drop_y: 270.0 + 330.0 * fall * fall, stretch: 1.6, pool: 0.13 * bloodshot.smoother(win(b, 116.5, 6.0)), ..none
+        }
+    }
+    none
+}
+priv fn dry(l: Liquid) -> bool { l.drop_r <= 0.0 && l.head < 0.0 && l.balls <= 0.0 && l.word < 0.0 && l.ring <= 0.0 && l.pool <= 0.0 }

@@ -1,0 +1,117 @@
+/// bloodshell in sixty seconds: the launch film. Everything on screen that looks like a desktop was drawn by
+/// bloodshell itself (`promo/plates.py`); this puts it in motion, and adds the type and the blood.
+namespace bloodshot.promo
+
+/// Where plates.py and film/assets.py leave what the film uses.
+priv const HERE: str = "target/bloodshell/"
+
+impl bloodshot.Painter for Promo {
+    fn draw(r: Promo, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let t = sample.t_ns
+        let b = bloodshot.secs(t) / BEAT
+        let root_st = v.style(ui.Style { bg: .Some(ui.Color.srgb(8u8, 4u8, 5u8, 1.0)) })
+        v.stack("root", ui.Box { style: root_st, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            if b < 16.0 { pulse(r, b, mut stage, mut v) }
+            else if b < 24.0 { bars(r, t, b, mut stage, mut v) }
+            else if b < 32.0 { wall(r, t, b, mut stage, mut v) }
+            else if b < 40.0 { close(r, t, b, mut stage, mut v) }
+            else if b < 48.0 { board(r, t, b, mut stage, mut v) }
+            else if b < 56.0 { notes(r, t, b, mut stage, mut v) }
+            else if b < 64.0 { desks(r, t, b, mut stage, mut v) }
+            else if b < 80.0 { studio(r, t, b, mut stage, mut v) }
+            else if b < 96.0 { numbers(r, b, mut stage, mut v) }
+            else if b < 104.0 { menus(r, t, b, mut stage, mut v) }
+            else if b < 112.0 { tunnel(r, b, mut stage, mut v) }
+            else { end(r, b, mut stage, mut v) }
+            if b > 80.4 && b < 88.2 {
+                let beat = hit(b, 82.0, 1.0) + hit(b, 84.0, 1.0) + hit(b, 86.0, 1.0)
+                let l = Liquid { word: bloodshot.smoother(win(b, 80.4, 2.4)) * (1.0 - win(b, 87.3, 0.9)), word_y: 236.0, word_scale: 0.90 + 0.03 * beat }
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+                stage.shader(FULL, r.number.stamp(l.pack()), bloodshot.secs(t), 1.0)
+                stage.layer_end(v)
+            }
+            let l = blood(b)
+            // The name is lit as metal type and the sheet as a liquid: together, each needs its own pass.
+            let both = l.word >= 0.0 && (l.head >= 0.0 || l.pool > 0.0)
+            if !dry(l) {
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+                stage.shader(FULL, r.blood.stamp((if both { Liquid { head: -1.0, pool: 0.0, ..l } } else { l }).pack()), bloodshot.secs(t), 1.0)
+                stage.layer_end(v)
+            }
+            if both {
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+                stage.shader(FULL, r.blood.stamp(Liquid { head: l.head, tail: l.tail, dir: l.dir, pool: l.pool, swell: 14.0 }.pack()), bloodshot.secs(t), 1.0)
+                stage.layer_end(v)
+            }
+        }
+    }
+}
+
+priv fn face(path: str, slot: u8) -> bloodshot.FaceTable needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let _ = bloodshot.register_font_file(path, slot)
+    bloodshot.FaceTable.measure(slot) ?? fail bloodshot.err(bloodshot.ErrorKind.Io, "cannot read the font $path")
+}
+
+priv fn build(move plates: Vec<bloodshot.VideoPlate>) -> bloodshot.Scene<Promo> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    let seq = bloodshot.Seq.new()
+    let marks: [str; 12] = ["pulse", "logo", "bars", "wall", "widgets", "board", "alerts", "desktops", "reload", "numbers", "menus", "tunnel"]
+    let beats: [u64; 12] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 104]
+    let grid = bloodshot.BeatGrid.new(128.0)
+    for i in 0..12 { seq.seek(grid.beat_ns(beats[i])); let _ = seq.beat(marks[i]) }
+    seq.seek(grid.beat_ns(112)); let _ = seq.beat("end")
+    seq.seek(grid.beat_ns(128))
+    let shaders = bloodshot.gpu.ShaderTable {}
+    let blood = shaders.add(bloodshot.gpu.CustomShaderSpec { id: 0u32, name: "liquid", entry: "liquid_pass", msl: LIQUID_MSL.clone(), data_map: "${HERE}logo.png" })?
+    let number = shaders.add(bloodshot.gpu.CustomShaderSpec { id: 1u32, name: "number", entry: "liquid_pass", msl: LIQUID_MSL.clone(), data_map: "${HERE}mb.png" })?
+    let images: Vec<bloodshot.ImageSpec> = []
+    let grounds: [str; 4] = ["bg_dark", "bg_red", "bg_bone", "grid"]
+    for i in 0..4 { images.push(bloodshot.ImageSpec { slot: GROUND + i.to_u32(), path: "$HERE${grounds[i]}.png" }) }
+    for i in 0..14 { images.push(bloodshot.ImageSpec { slot: NOTES + i.to_u32(), path: "${HERE}notices_${NOTE[i]}.png" }) }
+    for i in 0..29 { images.push(bloodshot.ImageSpec { slot: WIDGETS + i.to_u32(), path: "${HERE}widgets_${WIDGET[i]}.png" }) }
+    let cuts: Vec<u64> = []
+    for n in 17..24 { cuts.push(grid.beat_ns(n)) }
+    let hard: [u64; 12] = [24, 32, 34, 36, 38, 40, 48, 56, 61, 64, 80, 104]
+    for n in hard { cuts.push(grid.beat_ns(n)) }
+    for n in 96..104 { cuts.push(grid.beat_ns(n)) }
+    cuts.push(grid.beat_ns(112))
+    let mono = "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Medium.ttf"
+    bloodshot.Scene<Promo> {
+        title: "bloodshell", duration_ns: bloodshot.ms(60000), tl: seq.compile_timeline()?, spec: bloodshot.CanvasSpec.hd1080p60()
+        rig: Promo { blood, number, plates, anton: face("${HERE}Anton.ttf", ANTON)?, mono: face(mono, MONO)? }
+        fonts: [bloodshot.FontSpec { slot: ANTON, spec: "${HERE}Anton.ttf" }, bloodshot.FontSpec { slot: MONO, spec: mono }]
+        images: move images, shaders: move shaders, cuts: move cuts
+        audio: if std.sys.Fs.exists("${HERE}mix.wav") ?? false { [bloodshot.AudioClip.single("${HERE}mix.wav")] } else { [] }
+    }
+}
+
+priv fn open(mut sources: Vec<bloodshot.VideoSource>) -> Vec<bloodshot.VideoPlate> needs { bloodshot.Host } fails { bloodshot.Error } {
+    let names: Vec<str> = []
+    for n in BAR { names.push("bar_$n") }
+    for n in LIVE { names.push("note_$n") }
+    let rest: [str; 5] = ["heroes", "board", "desks", "studio", "menus"]
+    for n in rest { names.push(n.clone()) }
+    let plates: Vec<bloodshot.VideoPlate> = []
+    for n in names {
+        let source = bloodshot.VideoSource.open("$HERE$n.mov")?
+        plates.push(source.plate())
+        sources.push_linear(move source)
+    }
+    plates
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        let args = std.os.args()
+        let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+        let sources: Vec<bloodshot.VideoSource> = Vec.new_linear<bloodshot.VideoSource>()
+        let code = try {
+            params.apply_cli_overrides()?
+            match params.finish()? {
+                .Some(opts) => bloodshot.run_scene_cli(build(open(mut sources)?)?, opts)
+                .None => 0u8
+            }
+        } catch { e => { std.sys.Stdio.eprintln("promo: ${e.detail}"); 1u8 } }
+        for source in move sources { source.close() }
+        code
+    }
+}

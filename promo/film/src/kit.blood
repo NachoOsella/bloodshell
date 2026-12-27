@@ -1,0 +1,128 @@
+/// What every scene uses: the beat, the big type, and planes in perspective.
+namespace bloodshot.promo
+
+/// The film is cut to 128 beats a minute: 128 beats, sixty seconds.
+priv const BEAT: f32 = 0.46875
+priv const ANTON: u8 = 16u8
+priv const MONO: u8 = 17u8
+priv const RED: ui.Color = ui.Color.srgb(220u8, 31u8, 58u8, 1.0)
+priv const BONE: ui.Color = ui.Color.srgb(244u8, 236u8, 230u8, 1.0)
+priv const INK: ui.Color = ui.Color.srgb(12u8, 6u8, 8u8, 1.0)
+/// The capitals of Anton, and where they start in the box of a line, over the size.
+priv const CAP: f32 = 0.86
+priv const RISE: f32 = 0.179
+priv const FULL: ui.Rect = ui.Rect.new(0.0, 0.0, 960.0, 540.0)
+
+pub struct Promo {
+    pub blood: bloodshot.gpu.ShaderId
+    pub number: bloodshot.gpu.ShaderId
+    pub plates: Vec<bloodshot.VideoPlate>
+    pub anton: bloodshot.FaceTable
+    pub mono: bloodshot.FaceTable
+}
+
+priv fn win(b: f32, from: f32, len: f32) -> f32 { ui.clamp01((b - from) / len) }
+priv fn snap(b: f32, from: f32, len: f32) -> f32 { bloodshot.ease_at(bloodshot.Ease.snap(), win(b, from, len)) }
+priv fn whip(b: f32, from: f32, len: f32) -> f32 { bloodshot.ease_at(bloodshot.Ease.whip(), win(b, from, len)) }
+priv fn leave(b: f32, from: f32, len: f32) -> f32 { bloodshot.ease_at(bloodshot.Ease.exit(), win(b, from, len)) }
+priv fn lerp(a: f32, c: f32, u: f32) -> f32 { a + (c - a) * u }
+/// One at the instant of the hit, then nothing.
+priv fn hit(b: f32, at: f32, len: f32) -> f32 {
+    if b < at { return 0.0 }
+    let w = 1.0 - win(b, at, len)
+    w * w * w
+}
+priv fn at_beat(b: f32) -> u64 { if b <= 0.0 { 0 } else { (b.to_f64() * 0.46875 * 1000000000.0).to_u64() } }
+priv fn chance(i: u64, salt: f32) -> f32 {
+    let x = std.f32.sin(i.to_f32() * 12.9898 + salt * 78.233) * 43758.547
+    x - x.floor()
+}
+priv fn alpha(c: ui.Color, a: f32) -> ui.Color { ui.Color { a: c.a * ui.clamp01(a), ..c } }
+
+/// How the letters of a line come and go: each rises from behind an edge and leaves over the top.
+@derive(Copy)
+priv struct Line {
+    /// The middle of the line, and of its capitals.
+    x: f32 = 480.0
+    y: f32 = 270.0
+    size: f32 = 150.0
+    ink: ui.Color = BONE
+    on: f32 = 0.0
+    off: f32 = 999.0
+    /// Beats between one letter and the next.
+    each: f32 = 0.045
+    left: bool = false
+}
+
+/// A line of Anton, in a layer of its own.
+priv fn title(r: Promo, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, key: str, text: str, b: f32, l: Line) {
+    let last = text.len.to_f32() * l.each * 0.5
+    if b < l.on || b > l.off + 0.45 + last { return }
+    let w = r.anton.advance(text, l.size)
+    let x0 = if l.left { l.x } else { l.x - w * 0.5 }
+    let cap = l.size * CAP
+    let top = l.y - cap * 0.5
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+    stage.bleed_begin(v)
+    for i in 0..text.len {
+        if text.byte(i) == ' ' { continue }
+        let k = i.to_f32() * l.each
+        let up = 1.0 - snap(b, l.on + k, 0.55)
+        let away = leave(b, l.off + k * 0.5, 0.4)
+        let dy = (up - away) * cap * 1.25
+        r.anton.draw_text(mut v, mut stage, "${key}$i", text[i..i + 1], x0 + r.anton.edge(text, i, l.size), top - l.size * RISE + dy, l.size, l.ink, 0.0, 0)
+    }
+    stage.bleed_end(v)
+    if b < l.on + 0.55 + text.len.to_f32() * l.each || b > l.off {
+        stage.layer_effect(bloodshot.gpu.LayerEffect.mask(bloodshot.gpu.Mask {
+            shape: bloodshot.gpu.MaskShape.RoundedBox, center_x_px: (x0 + w * 0.5) * 2.0, center_y_px: l.y * 2.0
+            half_width_px: w + 40.0, half_height_px: cap + 6.0
+        }))
+    }
+    stage.layer_end(v)
+}
+
+/// The line on a slab of colour, which opens first.
+priv fn slab(r: Promo, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, key: str, text: str, b: f32, l: Line, fill: ui.Color) {
+    if b < l.on || b > l.off + 0.5 { return }
+    let w = r.anton.advance(text, l.size) + l.size * 0.36
+    let h = l.size * CAP * 1.36
+    let open = snap(b, l.on, 0.5)
+    let shut = leave(b, l.off + 0.1, 0.4)
+    let x0 = if l.left { l.x } else { l.x - w * 0.5 }
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform {})
+    let ww = w * (open - shut)
+    if ww > 1.0 {
+        let _ = bloodshot.draw_panel_spec(mut v, "${key}_s", ui.Rect.new(x0 + w * shut, l.y - h * 0.5, ww, h), bloodshot.PanelSpec { fill })
+    }
+    stage.layer_end(v)
+    title(r, mut stage, mut v, key, text, b, Line { x: x0 + l.size * 0.18, left: true, on: l.on + 0.12, ..l })
+}
+
+/// Small type. `up` is how much of it has arrived.
+priv fn small(r: Promo, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>, key: str, text: str, x: f32, y: f32, size: f32, ink: ui.Color, up: f32, left: bool) {
+    if up <= 0.01 { return }
+    let w = r.mono.advance(text, size)
+    r.mono.draw_text(mut v, mut stage, key, text, if left { x } else { x - w * 0.5 }, y + (1.0 - up) * 14.0, size, alpha(ink, up), 0.0, 0)
+}
+
+/// A camera over a flat world. The world turns by `turn` and then leans back by `lean`, in radians.
+@derive(Copy)
+priv struct Lens { turn: f32 = 0.0, lean: f32 = 0.0, zoom: f32 = 1.0, x: f32 = 0.0, y: f32 = 0.0, far: f32 = 900.0 }
+
+/// Where a point of the world falls, in pixels.
+priv fn see(c: Lens, x: f32, y: f32) -> ui.canvas.Pt {
+    let px = (x - c.x) * c.zoom
+    let py = (y - c.y) * c.zoom
+    let cx = px * std.f32.cos(c.turn) - py * std.f32.sin(c.turn)
+    let cy = px * std.f32.sin(c.turn) + py * std.f32.cos(c.turn)
+    let z = c.far - cy * std.f32.sin(c.lean)
+    let k = c.far / std.num.max<f32>(z, 60.0)
+    ui.canvas.Pt { x: (480.0 + cx * k) * 2.0, y: (270.0 + cy * std.f32.cos(c.lean) * k) * 2.0 }
+}
+
+/// Lays what the open layer has drawn at `src` (points) on the world at `at`.
+priv fn lay(mut stage: bloodshot.Stage, c: Lens, src: ui.Rect, at: ui.Rect) {
+    let corners: [ui.canvas.Pt; 4] = [see(c, at.x, at.y), see(c, at.right(), at.y), see(c, at.right(), at.bottom()), see(c, at.x, at.bottom())]
+    stage.layer_effect(bloodshot.gpu.LayerEffect.corner_pin(ui.Rect.new(src.x * 2.0, src.y * 2.0, src.w * 2.0, src.h * 2.0), corners))
+}
