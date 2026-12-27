@@ -32,8 +32,12 @@ pub struct State {
     /// `on_expire` of the countdowns that finished.
     pub expired: Vec<u32>
     priv round: u64
+    /// The only animation, if it is a linear progress fill.
+    priv progress: u32 = bs.tree.NONE
     /// An animation changed a width: the tree has to be laid out again. Whoever does it turns this off.
     pub reshaped: bool
+    /// Stays set across measurement and drawing until the window builds a new draw list.
+    pub rebuild_scene: bool = true
     /// Nodes under the pointer, from the deepest to the root.
     pub hover: Vec<u64>
     /// Node pressed, or 0.
@@ -96,6 +100,7 @@ priv fn lerp(a: f32, b: f32, k: f64) -> f32 { a + (b - a) * k.to_f32() }
 
 /// A transparent color takes the tone of the other, so that appearing does not pass through black.
 priv fn blend(a: u32, b: u32, k: f64) -> u32 {
+    if a == b { return a }
     let x = if a >> 24 == 0 { b & 0x00ff_ffff } else { a }
     let y = if b >> 24 == 0 { a & 0x00ff_ffff } else { b }
     if k >= 1.0 { b } else { bs.paint.mix(x, y, std.num.max(k, 0.0)) }
@@ -105,18 +110,22 @@ priv fn blend(a: u32, b: u32, k: f64) -> u32 {
 pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
     s.round += 1
     s.wake = 0.0
+    s.progress = bs.tree.NONE
     let moving = false
     // A text inside a button is highlighted with the button: what counts is the box that takes clicks.
-    let hot: Vec<bool> = Vec.with_capacity(t.nodes.len())
-    for i in 0..t.nodes.len() {
+    let hot: Vec<bool> = []
+    let count = if s.hover.len() == 0 { 0u64 } else { t.nodes.len() }
+    hot.reserve(count)
+    for i in 0..count {
         let mine = s.hover.contains(t.nodes[i].id)
         let up = t.nodes[i].parent
         let passive = up != bs.tree.NONE && !t.nodes[i].on.any_pointer() && t.nodes[i].hover_bg == 0
         hot.push(mine || passive && hot[up.to_u64()])
     }
+    let fills: Vec<u64> = []
     let at: u64 = 0
     for n in mut t.nodes {
-        let over = hot[at]
+        let over = count > 0 && hot[at]
         at += 1
         let bg = n.bg
         if n.hover_bg != 0 && over { bg = n.hover_bg }
@@ -150,6 +159,10 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
                     dx: lerp(track.from.dx, goal.dx, e),
                     dy: lerp(track.from.dy, goal.dy, e),
                 }
+                s.progress = if !moving && n.ease is .Linear && track.from.frac >= 0.0 && goal.frac >= 0.0 &&
+                    track.from.frac <= 1.0 && goal.frac <= 1.0 && (Values { frac: goal.frac, ..track.from }) == goal {
+                    (at - 1).to_u32()
+                } else { bs.tree.NONE }
                 moving = true
             }
             track.now = v
@@ -166,25 +179,42 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
                 c.over = true
                 if n.on.expire != 0 { s.expired.push(n.on.expire) }
             }
-            if left > 0.0 && !over { moving = true }
+            if left > 0.0 && !over {
+                moving = true
+                s.progress = bs.tree.NONE
+            }
             v.frac = std.num.max(left, 0.0).to_f32() * (if n.w_frac >= 0.0 { n.w_frac } else { 1.0 })
             s.counts.insert(n.id, c)
         }
-        if n.now_w != v.w || n.now_frac != v.frac { s.reshaped = true }
+        // An image is painted again for each color: it goes straight to the last one.
+        if n.kind is .Image { v.fg = fg }
+        let opacity = if n.show is .Hover && !over || n.show is .Idle && over { 0.0 } else { v.opacity }
+        // Background color can be patched in place unless its fill appears or disappears.
+        // A slide also changes position after layout, in follow().
+        if n.now_fg != v.fg || n.now_border != v.border || n.now_opacity != opacity ||
+            n.now_dx != v.dx || n.now_dy != v.dy || n.slide > 0.0 || (n.now_bg >> 24 == 0) != (v.bg >> 24 == 0) {
+            s.rebuild_scene = true
+        }
+        if n.now_w != v.w { s.reshaped = true }
+        if n.now_frac != v.frac { fills.push(at - 1) }
         n.now_w = v.w
         n.now_frac = v.frac
         n.now_bg = v.bg
         n.now_fg = v.fg
         n.now_border = v.border
-        n.now_opacity = if n.show is .Hover && !over || n.show is .Idle && over { 0.0 } else { v.opacity }
+        n.now_opacity = opacity
         n.now_dx = v.dx
         n.now_dy = v.dy
-        // An image is painted again for each color: it goes straight to the last one.
-        if n.kind is .Image { n.now_fg = fg }
         if n.effects.len() > 0 && n.now_opacity > 0.0 {
             let next = sway(mut n, now_ms)
+            // What it turns does not show in the fields that were just compared.
+            if next > 0.0 { s.rebuild_scene = true }
             if next > 0.0 && (s.wake == 0.0 || next < s.wake) { s.wake = next }
         }
+    }
+    for i in fills {
+        s.rebuild_scene = true
+        if !t.refill(i) { s.reshaped = true }
     }
     // What is no longer in the tree is forgotten: if it comes back, it enters again.
     let round = s.round
@@ -249,11 +279,55 @@ pub fn State.follow(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
         }
         p.seen = round
         n.now_dy += (p.from - n.y) * (1.0 - e).to_f32()
-        if e < 1.0 { moving = true }
+        if e < 1.0 {
+            moving = true
+            s.progress = bs.tree.NONE
+        }
         s.spots.insert(n.id, p)
     }
     s.spots.retain { _k, p => p.seen == round }
     moving
+}
+
+/// With a linear fill the right edge moves at constant speed. Sleep until its rounded device
+/// coordinate changes, or until the end of the animation. Input or new data still wakes the window.
+pub fn State.next_pixel(s: State, t: bs.tree.Tree, scale: f32, now_ms: f64) -> f64 {
+    if s.progress == bs.tree.NONE { return 0.0 }
+    let n = t.nodes[s.progress.to_u64()]
+    if !(n.kind is .Row | .Col) || n.first != bs.tree.NONE || n.parent == bs.tree.NONE ||
+        n.live() || n.blur || n.effects.len() != 0 || n.countdown > 0.0 { return 0.0 }
+    let parent = t.nodes[n.parent.to_u64()]
+    if !(parent.kind is .Stack) || (n.self_align ?? parent.align) is .End { return 0.0 }
+    let up = s.progress
+    while up != bs.tree.NONE {
+        if t.nodes[up.to_u64()].now_dx != 0.0 { return 0.0 }
+        up = t.nodes[up.to_u64()].parent
+    }
+    let .Some(track) = s.tracks.get_view(n.id) else { return 0.0 }
+    let end = track.start + n.animate.to_f64()
+    let room = parent.rw - parent.pad_l - parent.pad_r
+    let speed = (track.to.frac - track.from.frac) * room * scale
+    if room <= 0.0 || speed == 0.0 { return 0.0 }
+    let edge = (n.x + n.rw) * scale
+    let next = (edge + 0.5).floor() + (if speed > 0.0 { 0.5f32 } else { -0.5f32 })
+    std.num.min(end, now_ms + ((next - edge) / speed).to_f64() * n.animate.to_f64() + 0.1)
+}
+
+test "a linear progress fill can sleep until its next pixel unless something else moves" {
+    let t = bs.tree.Tree.new()
+    let root = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { kind: .Stack, rw: 80.0, animate: 100.0 })
+    let _ = t.add(root, bs.tree.NONE, bs.tree.Node { w_frac: 0.25, animate: 1000.0, ease: .Linear })
+    let s = State.new()
+    let _ = s.resolve(mut t, 0.0)
+    t.nodes[1].w_frac = 0.26
+    assert s.resolve(mut t, 10.0)
+    let due = s.next_pixel(t, 1.25, 10.0)
+    assert due > 510.0 && due < 511.0
+    assert s.resolve(mut t, due)
+    assert s.next_pixel(t, 1.25, due) == 1010.0
+    t.nodes[0].bg = 0xff224466
+    assert s.resolve(mut t, 600.0)
+    assert s.next_pixel(t, 1.25, 600.0) == 0.0
 }
 
 test "a color change animates and ends at the requested value" {
@@ -261,13 +335,32 @@ test "a color change animates and ends at the requested value" {
     let _ = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { bg: 0xff000000, animate: 100.0 })
     let s = State.new()
     assert !s.resolve(mut t, 0.0)
+    s.rebuild_scene = false
     t.nodes[0].bg = 0xffffffff
     assert s.resolve(mut t, 10.0)
     assert t.nodes[0].now_bg == 0xff000000
     assert s.resolve(mut t, 60.0)
     assert t.nodes[0].now_bg != 0xff000000 && t.nodes[0].now_bg != 0xffffffff && !s.reshaped
     assert !s.resolve(mut t, 110.0)
-    assert t.nodes[0].now_bg == 0xffffffff
+    assert t.nodes[0].now_bg == 0xffffffff && !s.rebuild_scene
+    t.nodes[0].bg = 0
+    assert s.resolve(mut t, 120.0)
+    assert !s.resolve(mut t, 220.0) && s.rebuild_scene
+}
+
+test "the progress of a leaf in a stack leaves the rest of the layout alone" {
+    let t = bs.tree.Tree.new()
+    let root = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { kind: .Stack, x: 10.0, rw: 120.0, pad_l: 5.0, pad_r: 15.0 })
+    let _ = t.add(root, bs.tree.NONE, bs.tree.Node { w_frac: 0.25, self_align: .Some(.End) })
+    let s = State.new()
+    let _ = s.resolve(mut t, 0.0)
+    s.reshaped = false
+    t.nodes[1].w_frac = 0.75
+    let _ = s.resolve(mut t, 1.0)
+    assert !s.reshaped && t.nodes[1].x == 40.0 && t.nodes[1].rw == 75.0
+    t.nodes[1].w_frac = -1.0
+    let _ = s.resolve(mut t, 2.0)
+    assert s.reshaped
 }
 
 test "a countdown stops under the pointer and reports only once" {

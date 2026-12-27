@@ -19,7 +19,8 @@ cannot be used in two places in the tree.
 Reading from shared memory to blend is slow, so drawing goes to memory of our own and is then copied to the buffer of
 the window. Each window used to have a whole canvas for that. Now there is one sheet of 128 KB for all of them, and what
 changed is drawn on it in bands. What a buffer is missing from previous frames is copied from the last buffer, which is
-always whole. A band never cuts what is made on a layer of its own (turned or blurred), because each piece would make it
+always whole. The buffers that the compositor's card reads directly are filled the same way; the ones that the driver allocates
+are slow to read, so there what is missing is drawn again. A band never cuts what is made on a layer of its own (turned or blurred), because each piece would make it
 again. A test compares drawing in bands with drawing whole.
 
 ## The background is written, not mixed
@@ -45,7 +46,7 @@ and opening menus costs the same.
 
 Two seconds after starting, reloading or closing a menu, bloodshell collects Lua's garbage, leaves its lists with the
 room they use, frees the spare buffers, closes the font files (what was drawn stays, and the next new text opens only its
-own), and returns the free pages of the heap and of the stack. It does it once each time. The
+own) and fontconfig's list of fonts (reading its cache again takes 5 ms), and returns the free pages of the heap and of the stack. It does it once each time. The
 text of the config is not kept either: a number is enough to know if it changed.
 
 Together with the way Lua keeps its functions, below, the pages of its own that the reference config writes, in the
@@ -68,16 +69,137 @@ entries is searched one by one, without the index that finds a key in a large on
 
 ## What was tried and did not help
 
-Measured in the container and left out: `--lto=thin` and `--lto=full` (between 0 and 4 % less CPU, within the noise, and
-two to three times the build time), expanding the stack functions of Lua in place (1 %), computing the corners by rows
-(nothing) and drawing letters eight pixels at a time (worse).
+Measured in the container and left out: expanding the stack functions of Lua in place (1 %), computing the corners by rows
+(nothing) and drawing letters eight pixels at a time (worse). `--lto=full` was here too, within the noise. With the Lua machine
+of now it takes 4 to 7 % off the CPU and makes the program smaller, so it is on, for over twice the build time.
 
-## Drawing with the graphics card is an option, not the default
+## Drawing with the graphics card is the default
 
-`bloodshell run --gpu` draws the same list with OpenGL ES, and nothing of it is loaded without the flag. On an
-Intel Arc, idle memory goes from 20.6 to 50.7 MB and startup from 50 to 83 ms. With small changes it saves no CPU. With large
-animated surfaces it takes 12 to 20% off the bar and Hyprland together, and the card works more:
-[the numbers](benchmarks.md#conclusion).
+It was an option while the bar submitted OpenGL work for each small change. Since thin bars share
+[linear GPU buffers](#thin-bars-can-share-linear-gpu-buffers-with-the-compositor), the default bar takes 32 to 48% less
+GPU time, counting the compositor, than drawing into shared memory ([measurements](benchmarks.md#the-new-default)). It used to
+cost 34 MB more PSS and 20 ms of startup, until the driver was [loaded only when needed](#the-graphics-driver-is-loaded-only-when-a-window-needs-it).
+A driver that draws in software is discarded unless `--gpu` asks for it. Without a card it is not even loaded: finding out that
+way took 35 ms of startup and 10 MB in the container. To review: other cards, where these figures can change.
+
+The original [Intel Arc measurements](benchmarks.md#conclusion) showed
+idle memory going from 20.6 to 50.7 MB and startup from 50 to 83 ms. For large animated surfaces it saved
+12 to 20% of the CPU used by the shell and Hyprland together and increased GPU use.
+
+When the first draw is an opaque rectangle covering the damage, both painters can skip clearing it.
+If it covers the entire buffer, the compositor also gets the opaque region in surface coordinates.
+A rounded, clipped or translucent background still needs a clear wherever it leaves pixels uncovered.
+The EGL context, viewport and size uniform stay in place between draws on the same surface.
+
+## The graphics driver is loaded only when a window needs it
+
+At rest, Mesa and LLVM were 37 of the 57 MB of the everyday bar, which did not draw with them: they were there to allocate
+its buffers and in case a menu opened. Now:
+
+- **The buffers come from `/dev/udmabuf`**, which wraps ordinary memory as a dma-buf. No driver is needed in this process, and
+  the compositor's card reads them as before. If the device is missing or the import is refused, GBM allocates them.
+- **Menus, notifications and any window of up to 1,048,576 device pixels** are painted by the CPU into those buffers.
+- **OpenGL is for what the CPU would pay for all the time**: larger windows, the lock screen, and a window that repaints more than
+  4 million pixels per second for a while. Opening a menu stays below that limit.
+- **Two seconds after the last window closes** the driver is closed, if nothing uses it, together with
+  [the rest of what is not used at rest](#at-rest-it-gives-back-what-it-is-not-using). The driver's libraries stay mapped, about 3 MB: not all of them survive `dlclose`.
+
+Everyday bar in headless Sway at scale 1.25, on the Intel Arc machine:
+
+| | Before | After |
+| --- | ---: | ---: |
+| PSS at rest | 57.5 MB | 8.8 MB |
+| PSS after opening six menus | 57.8 MB | 9.4 MB |
+| Private memory at rest | 34.0 MB | 8.0 MB |
+| Startup | 63.9 ms | 48.8 ms |
+| Control center with a shortcut | 17.1 ms | 17.6 ms |
+| System menu with a shortcut | 17.2 ms | 17.3 ms |
+
+About 6.5 of those MB were font files that the kernel could already have taken back under pressure. The rest is memory that was
+really in use.
+
+**The cost is CPU while a menu fades in or out.** Opening and closing the control center twice a second without stopping, the bar goes from
+3.6% to 4.9% of a core, and the GPU, compositor included, from 1.05% to 0.67%. With a menu open and still there is no difference.
+[Mixing whole rows](#pixels-are-mixed-by-whole-rows) took a third of that extra CPU away. `--gpu` keeps the driver
+loaded and draws menus with it. To review: a card with its own memory, where the compositor reads these buffers over PCIe.
+
+## Thin bars can share linear GPU buffers with the compositor
+
+This describes `--gpu`. By default the same buffers now serve [more windows](#the-graphics-driver-is-loaded-only-when-a-window-needs-it).
+
+Even a small hover animation can submit a GPU job every refresh. For simple layer surfaces with a short edge
+of at most 128 device pixels, an aspect ratio of at least 4:1 and at most 524,288 pixels, the CPU painter can
+copy just the stale rectangles into a linear dma-buf. The compositor reads that buffer as a texture. The size
+limit bounds the three buffers to 6 MiB of pixels before stride padding. See the
+[everyday bar measurements](benchmarks.md#everyday-bar) for the cost on both sides.
+
+Each buffer must be released by Wayland and its read fences must clear before the CPU writes to it.
+A failed allocation, import or synchronization triggers a full OpenGL repaint. A graph or canvas also moves
+the surface to OpenGL. It stays there until its buffers are replaced on resize, rescale or reopening.
+Popups, app windows and lock surfaces always use OpenGL with `--gpu`.
+
+To check buffer lifetime on a machine supporting the direct path, run
+`BENCH_GPU=1 bench/lib/session.sh 1.25 tests/open-close.sh 60 bar-monitor`.
+The separate `monitor` test also opens GL popups. Its descriptor count varied between samples on both
+the old and new builds on Intel Arc, so it cannot isolate changes in the bar's own buffers.
+
+## A slow sensor does not hold up the drawing
+
+Reading the temperature of an NVMe drive asks the drive, and if it is saving power the read sleeps for about 48 ms. The
+control center and the system menu turn on the sensors when they open, so the only thread lost three frames there, and
+again every two seconds while they stayed open. That file is now read in a short-lived thread that answers through a pipe.
+Until it arrives, the previous temperature stays. The other sensors take 1 ms together: a menu that opens again first shows
+what they said last time, and reads them when the drive answers or on the next second. `/proc/PID/stat` of every process is
+read in slices of 1 ms, starting 60 ms after the menu asks for the list.
+
+With 2 seconds between openings, so the drive goes back to sleep, eight openings with a shortcut on the Intel Arc machine:
+
+| | Median, before → after | Worst, before → after |
+| --- | ---: | ---: |
+| Control center | 41.5 → 33.4 ms | 128 → 49.4 ms |
+| System | 41.4 → 33.3 ms | 86.1 → 34.4 ms |
+
+## Opening the control center in one frame
+
+What was left missed a frame at 60 Hz. After a couple of seconds idle the processor is at its lowest clock with cold caches,
+and the same Lua that takes 0.6 ms in a loop takes between 4 and 9. So what counts is how many instructions there are, and what
+happens before the window reaches the compositor:
+
+- **The Lua machine** builds the menu in 0.26 ms instead of 0.63 in a loop, and 1.5 instead of 3.6 after a rest. Tables of up
+  to eight entries have no hash index, calls use the arguments where they already are, and `pairs`, `type` and the like do not
+  go through vectors. The [list of changes](../vendor/lua/README.md) is with the copy. Building with `--lto full` is part of it.
+- **`bloodshell ipc`**, which is what a shortcut runs, starts in 3.8 ms instead of 8. It loaded FreeType, HarfBuzz, fontconfig and
+  what they bring, without drawing anything. Now they are opened with `dlopen` when the first font is needed.
+- **Garbage collection** ran just before sending the new window, 1 to 3 ms cold. Now it goes after drawing, and waits until a new
+  window has shown its first frame.
+- **The new window is sent before drawing the others.** The compositor's answer used to arrive 3 ms later, and now 0.5.
+
+With 1.5 seconds between openings, with a shortcut, on the same machine:
+
+| | Median, before → after | Openings in one frame, before → after |
+| --- | ---: | ---: |
+| Control center | 33.5 → 17.2 ms | 4 of 24 → 22 of 24 |
+| System | 33.2 → 17.2 ms | 4 of 12 → 10 of 12 |
+
+The ones that still take two frames are nearly always the first and the third since the bar started: the graphics driver takes 11
+to 12 ms with what it draws for the first time.
+
+## Graphs with `--gpu`
+
+A moving graph used to build two images on the CPU and upload them every frame. Now each pair of samples describes
+a strip of the line or its fill. The shader draws those strips with the other shapes. When only one sample changes,
+both painters repaint just the neighboring segments.
+
+For a 960×360 graph with 120 changing samples and a gradient, CPU time per frame went from 7.62 to 0.83 ms.
+The process kept the GPU busy 1.29% of the time, down from 3.37%, and its resident GPU memory went from 63.8 to
+15.9 MiB. Both builds delivered 247 frames in four seconds. These are medians of five runs per build, alternating
+with `830db31`, on an Intel Arc in headless Sway at scale 1.25. The everyday bar showed little change in GPU use.
+
+To compare two release binaries with the same graph, save the first as `build/before` and run the following after building the second.
+
+```sh
+BENCH_GPU=1 bench/lib/session.sh 1.25 python3 bench/graph.py build/before build/bloodshell
+```
 
 ## A box that moves repaints only its edge
 
@@ -93,6 +215,18 @@ twice per frame although only colors were moving, every blended pixel was a func
 walked every value of every service to know which ones were still being read. Now an animation says whether it changed a
 size, a row of one color is mixed once, each service counts its readers, and what Hyprland answers is compared in Blood
 before going to Lua. That leaves 466 million, 23% less. The captures of the whole config are the same as before.
+
+## The everyday bar between updates
+
+The compositor sets the width of an edge-to-edge bar with a fixed height. Measuring that width again only repeated
+work. When the pointer changes a background, the window keeps its draw list and updates the affected fills with
+their inherited opacity. A fill appearing or disappearing, a different text color or a change in geometry still
+rebuilds the list.
+
+A progress fill in a stack can change width independently of the label above it. Only the rounded end moves once
+the fill is wide enough for both corners. When a passive fill moving linearly is the only animation, the window
+can sleep until the next device pixel changes. A new event wakes it immediately. The
+[everyday bar measurements](benchmarks.md#everyday-bar) include both drawing backends.
 
 ## Effects are drawn on a layer the size of what is repainted
 
@@ -123,8 +257,11 @@ measured with `bench/run` on the machine with the Intel Arc.
 ## `pkg/lua` is copied into `vendor/lua`
 
 The 0.0.23 package does not record which line each instruction is on, and without that a config error cannot say where
-it happened. The copy adds lines and file names to errors, and makes `error(message, level)` respect the level. The
-changes are listed in `vendor/lua/README.md`. The original package can be used again once Blood includes these changes.
+it happened. The copy adds lines and file names to errors, and makes `error(message, level)` respect the level. It also
+avoids repeated lookups on insertion and compares plain component properties and service values inside the VM.
+The prelude falls back to Lua for metatables or deep nesting. It identifies a component by its function and slot
+so garbage collection can move the function without invalidating the component.
+The changes are listed in [the vendored package](../vendor/lua/README.md).
 
 The copy is also faster. Calls and returns built a list of values to throw it away at once, each step of `pairs` was a
 whole call, and every access to a table hashed its key with SipHash. A table key is already a number inside the machine,

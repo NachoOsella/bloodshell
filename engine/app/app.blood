@@ -173,9 +173,9 @@ priv fn App.deliver(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Std
     for i in move news.images {
         if move i.1 is .Some(px) { a.pictures.put(i.0, px.w, px.h, move px.rgba) } else { a.pictures.drop_raw(i.0) }
     }
-    for v in news.values { let _ = a.call("__set_service", [bs.value.s(v.0), bs.value.obj(v.1.clone())]) }
+    for v in move news.values { let _ = a.call("__set_service", [bs.value.s(v.0), bs.value.obj(move v.1)]) }
     for e in news.events { let _ = a.call("__event", e.1) }
-    for c in news.calls { a.dispatch(c.0, c.1.clone()) }
+    for c in move news.calls { a.dispatch(c.0, move c.1) }
 }
 
 priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
@@ -312,7 +312,6 @@ priv fn App.flush(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock
         if a.news.is_empty() { break }
     }
     for p in std.mem.replace(mut a.rt.ctx.problems, []) { log(p) }
-    a.rt.tidy()
 }
 
 /// Ends the program. With the session locked it stays: without it nobody could unlock.
@@ -472,9 +471,17 @@ priv fn App.draw(mut a: App) needs { bs.native.Wl, bs.native.Type, std.sys.Clock
     let now = std.sys.Clock.now().to_f64() / 1.0e6
     for w in mut a.windows { if w.resume_at > 0.0 && now >= w.resume_at { w.dirty = true } }
     a.arrange(now)
+    // A window that was just created goes out now: the compositor answers it while the others are drawn.
+    let _ = bs.native.Wl.flush()
     let expired: Vec<u32> = []
     for w in mut a.windows {
         w.draw(mut a.fonts, mut a.pictures, mut a.painter, mut a.sheet, now)
+        if w.stuck {
+            w.stuck = false
+            if a.painter.wanted && !a.painter.on { a.painter.load() }
+            w.draw(mut a.fonts, mut a.pictures, mut a.painter, mut a.sheet, now)
+            a.again = true
+        }
         expired.append_copy(w.look.expired)
         w.look.expired.clear()
         if w.closing && (!w.dirty && !w.waiting || now > w.leave_by) { a.gone.push(w.id.clone()) }
@@ -499,13 +506,31 @@ priv fn App.leave_card(mut a: App) needs { bs.native.Wl, std.sys.Stdio } {
         w.waiting = false
     }
     a.painter.close()
+    a.painter.wanted = false
     a.again = true
 }
 
-/// Asked for with `--gpu`. Without a usable card the bar works the same, on the CPU.
-priv fn App.open_card(mut a: App) needs { bs.native.Wl, std.sys.Stdio } {
-    let text = a.painter.open()
-    if !a.painter.on { log("cannot draw with the graphics card, drawing on the CPU: $text") } else if a.painter.is_software() { log("there is no driver for the graphics card ($text): without --gpu it is faster") }
+/// What draws: the graphics card if there is a real one, loading its driver only for the windows that need it, or what
+/// `--gpu` or `--cpu` asked for.
+@derive(Copy)
+pub enum Drawing { Auto, Gpu, Cpu }
+
+/// Loading the driver only to find out that it works in software takes 35 ms and 10 MB: without a card it is not tried.
+priv fn has_card() -> bool needs { std.sys.Fs } { (std.sys.Fs.list("/dev/dri") ?? []).any({ e => e.name.starts_with("renderD") }) }
+
+/// Without a usable card the bar works the same, on the CPU. `--gpu` accepts a driver that draws in software.
+priv fn bs.gpu.Painter.load(mut p: bs.gpu.Painter) needs { bs.native.Wl, std.sys.Stdio } {
+    let text = p.open()
+    if !p.on {
+        log("cannot draw with the graphics card, drawing on the CPU: $text")
+        p.wanted = false
+    } else if p.is_software() {
+        if p.eager { log("there is no driver for the graphics card ($text): without --gpu it is faster") } else {
+            log("there is no driver for the graphics card ($text): drawing on the CPU")
+            p.close()
+            p.wanted = false
+        }
+    }
 }
 
 priv fn App.run_timers(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
@@ -549,11 +574,13 @@ priv fn App.run_tweens(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.
 /// Something large ended: a menu, or loading the config.
 priv fn App.rest_soon(mut a: App) needs { std.sys.Clock } { a.rest_at = .Some(std.sys.Clock.now() + REST_WAIT) }
 
-/// Gives back to the system what is free, once, some time after the last large thing.
+/// Gives back to the system what is free, once, some time after the last large thing. The graphics driver too, if
+/// nothing draws with it.
 priv fn App.rest(mut a: App) needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.Clock } {
     let .Some(at) = a.rest_at else { return }
     if std.sys.Clock.now() < at { return }
     a.rest_at = .None
+    if a.painter.on && !a.painter.eager && bs.native.Wl.direct_driver() == 0 && !a.windows.any({ w => w.on_card() }) { a.painter.close() }
     a.rt.trim()
     for w in mut a.windows { w.slim() }
     a.sheet = bs.paint.Canvas { w: 0, h: 0, px: [] }
@@ -597,7 +624,7 @@ priv fn App.wake(mut a: App, w: bs.poll.Wake) needs { bs.native.Wl, bs.native.Sy
 }
 
 /// Runs until the compositor closes the connection.
-pub fn run(dir: str, gpu: bool) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Poll } fails { lua.Error, std.sys.IoError } {
+pub fn run(dir: str, drawing: Drawing) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Poll } fails { lua.Error, std.sys.IoError } {
     bs.native.Sys.setup()
     let crashed = bs.native.Sys.crash_guard()
     let .Some(config) = bs.config.read(dir) else {
@@ -627,7 +654,15 @@ pub fn run(dir: str, gpu: bool) -> u8 needs { bs.native.Wl, bs.native.Type, bs.n
         pictures: bs.pictures.Pictures.new(), hub: bs.hub.Hub.new(), procs: bs.procs.Procs.new(), files: bs.files.Files.new(), news: bs.value.News.new(),
         watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, painter: bs.gpu.Painter.new(), grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], sockets: bs.sockets.Sockets.new(), insist: false, awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, lost: false, gone: [], sheet: bs.paint.Canvas { w: 0, h: 0, px: [] }, rest_at: .None,
     }
-    if gpu { a.open_card() }
+    match drawing {
+        .Auto => a.painter.wanted = has_card(),
+        .Gpu => {
+            a.painter.wanted = true
+            a.painter.eager = true
+            a.painter.load()
+        },
+        .Cpu => {},
+    }
     if broken.len() > 0 { a.report(broken) }
     a.watch_config()
     bs.native.Sys.large_apart()
@@ -668,10 +703,13 @@ pub fn run(dir: str, gpu: bool) -> u8 needs { bs.native.Wl, bs.native.Type, bs.n
         }
         a.sync_grab()
         a.sync_live()
-        a.rest()
         let sent = bs.native.Wl.flush()
         if sent < 0 { break }
         if sent > 0 { a.again = true }
+        // Collecting takes about as long as opening a menu: it waits until what changed is on its way to the screen,
+        // and until a new window shows its first frame.
+        a.rest()
+        a.rt.tidy(a.windows.any({ w => w.surface != 0 && w.stats.frames == 0 }))
         let nap: Option<u64> = if a.again { .Some(0) } else { a.sleep() }
         a.again = false
         for w in a.poll.wait(nap)? { a.wake(w) }

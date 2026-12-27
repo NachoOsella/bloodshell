@@ -16,6 +16,8 @@ read -r count share _ <<< "$(call get processes)"
 one=$((100 / $(nproc)))
 check "processes: one takes a whole core ($count, $share%)" "1" "$((count > 5 && share > one * 7 / 10 && share <= one * 12 / 10))"
 "$bs" stats | grep services
+# The temperature of an NVMe drive arrives later than the rest, because reading it blocks.
+if grep -qsx nvme /sys/class/hwmon/hwmon*/name; then until_is "temperature of the drive" "[1-9]*" call get drive; fi
 call top
 until_is "memory per program" "*:*" call get top
 call detail 0

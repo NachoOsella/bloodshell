@@ -176,8 +176,7 @@ priv fn put(mut w: bs.window.Window, at: bs.paint.Rect, mut fonts: bs.text.Cache
         n.slide = 0.0
     }
     w.touch()
-    let films: Vec<(u64, f64)> = []
-    let _ = w.compose(mut fonts, mut pictures, mut films, 0.0)
+    let _ = w.compose(mut fonts, mut pictures, 0.0)
 }
 
 /// Where the compositor puts a window that sticks to some edges.
@@ -356,8 +355,7 @@ pub fn Stage.picture(mut s: Stage, o: Options) -> Option<image.Image> needs { st
     }
     for i in s.order() {
         if o.window.len() > 0 && name_of(s.windows[i]) != o.window { continue }
-        let films: Vec<(u64, f64)> = []
-        let (items, _) = s.windows[i].compose(mut s.fonts, mut s.pictures, mut films, 0.0)
+        let items = s.windows[i].compose(mut s.fonts, mut s.pictures, 0.0)
         let w = s.windows[i]
         let at = bs.scene.to_device(s.places[i].x.to_f32(), s.places[i].y.to_f32(), w.w.to_f32(), w.h.to_f32(), k)
         let own = bs.paint.Canvas.new(std.num.max(at.w, 1), std.num.max(at.h, 1))

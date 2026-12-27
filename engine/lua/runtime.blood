@@ -95,8 +95,10 @@ pub fn Runtime.bytes(r: Runtime) -> u64 { r.vm.memory() }
 pub fn Runtime.printed(mut r: Runtime) -> Vec<str> { r.vm.take_output() }
 
 /// Collects garbage between turns: every so many calls, or earlier if it already takes half of what is in use.
-pub fn Runtime.tidy(mut r: Runtime) {
-    if r.calls >= 256 || r.vm.memory() > r.live + r.live / 2 + 262_144 { r.collect() }
+/// `busy` puts it off, up to eight times that.
+pub fn Runtime.tidy(mut r: Runtime, busy: bool) {
+    let slack: u64 = if busy { 8 } else { 1 }
+    if r.calls >= 256 * slack || r.vm.memory() > r.live + (r.live / 2 + 262_144) * slack { r.collect() }
 }
 pub fn Runtime.collect(mut r: Runtime) {
     r.calls = 0

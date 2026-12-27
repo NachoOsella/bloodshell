@@ -6,14 +6,21 @@ the file and line. Local changes:
 
 - each instruction has its line, kept as stretches (`Proto.lines`), and each function records which file it came from;
 - `Vm.eval_named(src, name)`: errors start with `name:line: `;
-- `error(message, level)` respects the level;
-- calls and returns move the values on the stack without a list in between, and `pairs`, `ipairs` and `type` do not go
-  through a call;
-- the code, constants, captures and lines of all the functions are in four lists (`Span`), not in four lists per
-  function; an instruction takes 8 bytes, not 12;
-- a table with up to 8 entries has no buckets: they are looked at one by one;
-- `Vm.trim()`: a collection that also leaves every list with the room it uses;
-- the keys of a table are scattered with one keyed multiplication. Texts still use SipHash when they are interned.
+- `error(message, level)` respects the level.
+- Plain table writes skip the check for an old value when no metatable exists. Insertion reuses the
+  first empty bucket found by the lookup, probing again if the table is rebuilt.
+- Table keys are hashed with one keyed multiplication instead of SipHash; strings keep SipHash when they are interned.
+  A table with up to eight entries has no buckets and is searched in order, which counts as one step.
+- The names of metamethods and types are interned first in each VM and never collected (`NAMES`), so looking up a
+  metamethod does not hash its name.
+- Calls and returns move values on the stack instead of through vectors, and `type`, `pairs`, `ipairs`, `next` and
+  `rawget` do not allocate. `next` remembers where the last entry was. The interpreter loop keeps the frame in locals.
+- The prelude captures and removes the private `__next_function`, a `next` that skips what is not a function.
+- It does the same with the private `__same_fields` builtin. It compares plain tables within
+  the VM step budget and returns control to Lua for metatables or deep nesting.
+- The code, constants, captures and lines of all the functions are in four lists (`Span`), not in four lists per
+  function, and an instruction takes 8 bytes, not 12.
+- `Vm.trim()`: a collection that also leaves every list with the room it uses.
 
 The rest is the original. Its documentation follows below.
 

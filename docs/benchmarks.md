@@ -1,7 +1,298 @@
 # Benchmarks
 
-Quickshell vs. bloodshell with the same content, on the same machine, alternating the order. There are two comparisons,
-one for each way of drawing, and they are not mixed.
+The [everyday bar](#everyday-bar) compares recent builds of bloodshell. The separate
+[Quickshell comparison](#quickshell-comparison) below starts with the current default. The longer one after it uses bloodshell at `f708f1f` inside Hyprland.
+
+## Everyday bar
+
+### Memory without the driver
+
+On December 26, 2026 we compared `bloodshell run` without options at `aaa04f3` and after making it
+[load the graphics driver only when a window needs it](decisions.md#the-graphics-driver-is-loaded-only-when-a-window-needs-it).
+Three alternating rounds of four seconds in headless Sway at scale 1.25, on the machine of the next sections but without
+pinning the process to a core. The [raw samples](../bench/results/bar/2026-12-26-memory.jsonl) also have ten startups per build.
+
+Each cell shows before → after. All loads are percentages.
+
+| Activity | Bar GPU | Compositor GPU | Combined GPU | Bar CPU | Combined CPU | Frames |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idle | 0.000 → 0.000 | 0.000 → 0.000 | 0.000 → 0.000 | 0.033 → 0.064 | 0.033 → 0.064 | 0 → 0 |
+| Pointer | 0.000 → 0.000 | 0.525 → 0.535 | 0.525 → 0.535 | 1.028 → 1.014 | 4.035 → 4.356 | 110 → 110 |
+| Music | 0.000 → 0.000 | 0.019 → 0.019 | 0.019 → 0.019 | 0.176 → 0.124 | 0.309 → 0.245 | 6 → 6 |
+| 10 changes/s | 0.000 → 0.000 | 0.742 → 0.750 | 0.742 → 0.750 | 2.267 → 2.511 | 4.756 → 5.267 | 248 → 248 |
+| 60 changes/s | 0.000 → 0.000 | 0.726 → 0.731 | 0.726 → 0.731 | 6.890 → 6.233 | 9.416 → 8.467 | 248 → 248 |
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| Startup, ms | 63.9 | 48.8 |
+| Idle PSS, MB | 53.2 | 8.8 |
+| Idle GPU memory, MB | 5.4 | 0.0 |
+
+**Idle memory fell 83% and startup 24%.** GPU load stayed within 2%. The bar's CPU went up in one activity and down in others by
+similar amounts, which is how much it varies between rounds without pinning. The buffers of the bar, 0.6 MB, used to belong
+to the driver and did not appear in the PSS. Now they do.
+
+### The new default
+
+On December 26, 2026 we compared what `bloodshell run` does without options, before and after making the graphics card
+the default. Before is `38393b3`, which drew with the CPU into shared memory. After paints the bar on the CPU into
+buffers that the compositor's GPU reads directly. The method, machine and columns are those of the
+[next section](#gpu-load-of-the-bar-and-compositor): three alternating rounds of three seconds.
+The [raw samples](../bench/results/bar/2026-12-26-default.jsonl) also have ten startups per build.
+
+Each cell shows before → after. All loads are percentages.
+
+| Activity | Bar GPU | Compositor GPU | Combined GPU | Bar CPU | Combined CPU | Frames |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idle | 0.000 → 0.000 | 0.000 → 0.000 | 0.000 → 0.000 | 0.039 → 0.025 | 0.039 → 0.025 | 0 → 0 |
+| Pointer | 0.000 → 0.000 | 0.991 → 0.675 | 0.991 → 0.675 | 1.472 → 1.821 | 5.820 → 5.659 | 108 → 106 |
+| Music | 0.000 → 0.000 | 0.027 → 0.016 | 0.027 → 0.016 | 0.151 → 0.130 | 0.280 → 0.222 | 4 → 4 |
+| 10 changes/s | 0.000 → 0.000 | 1.378 → 0.728 | 1.378 → 0.728 | 2.669 → 2.848 | 6.331 → 6.263 | 186 → 185 |
+| 60 changes/s | 0.000 → 0.000 | 1.387 → 0.720 | 1.387 → 0.720 | 6.973 → 6.198 | 9.852 → 8.495 | 186 → 187 |
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| Startup, ms | 48.4 | 68.6 |
+| Idle PSS, MB | 18.0 | 52.3 |
+| Idle GPU memory, MB | 0.0 | 5.4 |
+
+**Combined GPU load fell 32% with the pointer, 41% with music and 47 to 48% with workspace changes.** The bar did no GPU
+work in either build. The saving is in Sway, which no longer copies shared memory to the card. Combined CPU was lower in
+the median of every activity. At 10 changes/s the difference was 1%, and the bar alone used more CPU there and with the pointer.
+
+**The cost is memory and startup.** Loading the driver takes the bar from 18.0 to 52.3 MB of PSS and adds 20 ms to the
+startup. `bloodshell run --cpu` keeps the earlier behavior. That cost has since [gone away](#memory-without-the-driver).
+
+### GPU load of the bar and compositor
+
+On December 26, 2026 we rotated three `--gpu` builds through the same five activities.
+The reference is `a412145`, the previous build is `cf451e9` and the new renderer is `cd7a291`.
+Each binary ran once in each position. The [raw samples](../bench/results/bar/2026-12-26-direct.jsonl)
+include the driver, buffer path, memory, frame counts and DRM counters for both processes.
+
+The new build [paints the bar on the CPU](decisions.md#thin-bars-can-share-linear-gpu-buffers-with-the-compositor)
+and shares linear dma-bufs with Sway. This avoids submitting a separate GL job for each small update.
+The GPU still composites the bar. The combined columns sum the two readings **within each sample**
+before taking the median. GPU figures sum DRM engine busy percentages, a measure of work attributed
+to these clients. They do not measure watts or whole-device utilization. CPU is a percentage of one core.
+
+Each cell shows reference → before → after. All loads are percentages.
+
+| Activity | Bar GPU | Compositor GPU | Combined GPU | Bar CPU | Combined CPU | Frames |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idle | 0.000 → 0.000 → 0.000 | 0.000 → 0.000 → 0.000 | 0.000 → 0.000 → 0.000 | 0.041 → 0.051 → 0.031 | 0.041 → 0.051 → 0.031 | 0 → 0 → 0 |
+| Pointer | 0.412 → 0.426 → 0.000 | 0.656 → 0.668 → 0.678 | 1.068 → 1.094 → 0.678 | 2.053 → 2.281 → 1.668 | 6.304 → 6.579 → 5.487 | 109 → 107 → 107 |
+| Music | 0.016 → 0.016 → 0.000 | 0.015 → 0.016 → 0.020 | 0.030 → 0.032 → 0.020 | 0.180 → 0.171 → 0.160 | 0.271 → 0.256 → 0.277 | 4 → 4 → 5 |
+| 10 changes/s | 0.747 → 0.761 → 0.000 | 0.682 → 0.712 → 0.726 | 1.430 → 1.473 → 0.726 | 4.838 → 3.322 → 2.819 | 7.087 → 6.169 → 6.352 | 187 → 186 → 184 |
+| 60 changes/s | 0.768 → 0.755 → 0.000 | 0.686 → 0.690 → 0.709 | 1.454 → 1.444 → 0.709 | 9.803 → 6.649 → 7.339 | 11.417 → 8.851 → 10.101 | 188 → 188 → 186 |
+
+**Combined GPU load fell in all four active scenarios** against both earlier versions. Compared with
+`cf451e9`, the median fell by about 51% at both workspace rates and 38% for pointer movement and music.
+The absolute difference during playback was small (0.012 percentage points). All builds stayed idle
+without repainting. The new renderer used direct buffers in all 15 samples.
+
+The tradeoff was higher CPU use in some scenarios. At 60 workspace changes/s the bar and compositor
+together rose from 8.85% to 10.10% of one core. At 10 changes/s they rose from 6.17% to 6.35%.
+The new build submitted two fewer frames in three seconds at both rates. The frame scheduler and
+animation durations are unchanged. The pointer test used less CPU and submitted the same number of frames.
+
+Each sample lasted three seconds after warmup. The shell and its children ran on core 2 of an Intel Core
+Ultra 9 288V with Intel Arc graphics. Headless Sway 1.12 used GLES2 at 1920×1200 and scale 1.25.
+DotFiles-V4 at `929caf7` ran against [simulated services and workspace events](../bench/world).
+These results apply to the bar. Windows that still use GL and other drivers can behave differently.
+
+### Workspace changes with GPU drawing
+
+On December 26, 2026 we compared `a412145` → `4eac8e6` on an Intel Core Ultra 9 288V with Intel Arc graphics.
+The bar ran the full DotFiles-V4 config at `929caf7` under headless Sway 1.12, GLES2, 1920×1200, scale 1.25.
+The [test desktop](../bench/world) simulated Hyprland workspace events, devices and playback.
+These figures measure changes in the bar, excluding window movement and desktop effects.
+
+**With `--gpu`, workspace changes used 12% less CPU at 10 changes/s and 16% less at 60 changes/s.**
+Both builds submitted a median of 188 frames in three seconds at each rate. Including Sway, median CPU use
+went from 4.40% to 4.08% of one core at 10 changes/s and from 9.05% to 8.11% at 60.
+GPU busy time fell by 0.018 percentage points at 60 changes/s but rose by 0.025 at 10 and 0.029 during
+pointer movement. CPU drawing also used less CPU for both workspace rates, slightly more for pointer and music.
+Short samples of light activity are sensitive to service updates and clock ticks.
+
+Each cell shows the median **before → after** over three alternating rounds of three seconds after warmup.
+CPU includes the shell and its children pinned to core 2. GPU busy time comes from the shell's DRM clients.
+The [raw samples](../bench/results/bar/2026-12-26-workspaces.jsonl) include Sway separately. Frames count
+Wayland submissions. Pixels include repairs to older GPU buffers. The pointer moved 60 times per second.
+
+**GPU drawing**
+
+| Activity | CPU, % of one core | GPU busy, % | Layouts | Frames | Pixels repainted |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 0.052 → 0.033 | 0.000 → 0.000 | 1 → 0 | 0 → 0 | 0 → 0 |
+| Pointer | 1.413 → 1.180 | 0.408 → 0.437 | 0 → 0 | 106 → 108 | 586,520 → 590,116 |
+| Music | 0.178 → 0.167 | 0.016 → 0.016 | 3 → 3 | 4 → 4 | 3,080 → 3,080 |
+| 10 changes/s | 2.876 → 2.528 | 0.759 → 0.784 | 33 → 33 | 188 → 188 | 573,604 → 569,572 |
+| 60 changes/s | 7.417 → 6.248 | 0.776 → 0.758 | 186 → 185 | 188 → 188 | 697,490 → 699,814 |
+
+**CPU drawing**
+
+| Activity | CPU, % of one core | Layouts | Frames | Pixels repainted |
+| --- | ---: | ---: | ---: | ---: |
+| Idle | 0.024 → 0.023 | 0 → 0 | 0 → 0 | 0 → 0 |
+| Pointer | 0.862 → 0.892 | 1 → 0 | 107 → 107 | 382,624 → 382,624 |
+| Music | 0.114 → 0.130 | 3 → 3 | 4 → 6 | 560 → 560 |
+| 10 changes/s | 2.377 → 2.036 | 33 → 31 | 189 → 188 | 504,520 → 501,324 |
+| 60 changes/s | 6.463 → 5.787 | 185 → 187 | 188 → 189 | 484,386 → 487,582 |
+
+A [separate run](../bench/results/bar/2026-12-26-perf.jsonl) counted user-space CPU instructions with
+`perf stat` on the shell and its threads. The first two rows give the median count per submitted frame
+over three rounds. The last row measures the time from a simulated workspace switch to the first visible
+pixel change in the indicator, including compositor scheduling and capture. It uses 20 isolated switches per
+build in the first round. It does not time the full animation. Frame counters bracket the `perf` process,
+so launching and stopping it can add a frame to the denominator. The new build used about 18% fewer
+instructions per frame at both rates. The indicator still took about 33 ms to change.
+
+| GPU drawing | Before | After |
+| --- | ---: | ---: |
+| 10 changes/s | 618,197 instructions/frame | 507,761 instructions/frame |
+| 60 changes/s | 3,084,827 instructions/frame | 2,514,344 instructions/frame |
+| Visible change | 32.60 ms | 32.55 ms |
+
+### Earlier bar comparison
+
+On December 26, 2026 we compared `830db31` → `6f99b9f` with the full Lua configuration from DotFiles-V4 at `929caf7`.
+Both ran on the same Intel Core Ultra 9 288V with Intel Arc graphics. Headless Sway 1.12 used GLES2 at 1920×1200,
+scale 1.25. The [test desktop](../bench/world) provided the same devices, player and simulated Hyprland workspaces.
+
+**Playback showed the clearest improvement.** CPU time fell 55% with GPU drawing and 62% with CPU drawing.
+With `--gpu`, the bar woke about 5 times a second instead of 16 while playing. Both builds submitted four frames
+in the median sample. Idle samples had no repaints.
+
+**The gains depend on the workload.** During pointer movement the CPU renderer used 21% less CPU. The GPU renderer
+avoided 72 layouts but repainted more pixels, with little change in CPU or GPU time. At 10 workspace changes per
+second with `--gpu`, median CPU use rose from 3.53% to 3.81% of a core. Individual samples overlapped. At 60 changes
+per second, GPU busy time fell by about 5%.
+
+Each cell shows the median **before → after**, three runs per build, alternating the order. Each sample lasted three
+seconds after warmup. CPU includes the shell and its children on core 2. GPU busy time comes from the shell's DRM
+clients. The [raw data](../bench/results/bar/2026-12-26-arc-sway.jsonl) also include the compositor separately.
+Frames count submissions to Wayland. Pixels count what the renderer repainted, including repairs to older GPU buffers.
+The pointer traverses the bar at 60 positions per second. The last two rows stress workspace changes.
+
+**GPU drawing**
+
+| Activity | CPU, % of one core | GPU busy, % | Layouts | Frames | Pixels repainted |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 0.038 → 0.027 | 0.000 → 0.000 | 0 → 1 | 0 → 0 | 0 → 0 |
+| Pointer | 1.944 → 1.962 | 0.417 → 0.415 | 72 → 0 | 108 → 109 | 450,960 → 596,524 |
+| Music | 0.406 → 0.181 | 0.016 → 0.016 | 46 → 3 | 4 → 4 | 10,472 → 3,080 |
+| 10 changes/s | 3.525 → 3.811 | 0.775 → 0.754 | 33 → 32 | 187 → 188 | 571,028 → 571,548 |
+| 60 changes/s | 7.723 → 7.642 | 0.812 → 0.771 | 183 → 185 | 188 → 187 | 711,590 → 687,334 |
+
+**CPU drawing**
+
+| Activity | CPU, % of one core | Layouts | Frames | Pixels repainted |
+| --- | ---: | ---: | ---: | ---: |
+| Idle | 0.029 → 0.022 | 0 → 0 | 0 → 0 | 0 → 0 |
+| Pointer | 1.600 → 1.262 | 71 → 1 | 106 → 107 | 379,964 → 386,460 |
+| Music | 0.336 → 0.128 | 47 → 3 | 4 → 5 | 10,472 → 560 |
+| 10 changes/s | 2.627 → 2.407 | 33 → 33 | 186 → 187 | 500,236 → 501,916 |
+| 60 changes/s | 6.653 → 6.158 | 186 → 187 | 189 → 189 | 489,060 → 492,420 |
+
+The pointer sample starts with the first sweep after launch. In a [follow-up](../bench/results/bar/2026-12-26-hover.csv)
+we kept the GPU bar open for three sweeps per launch, moving the pointer away for half a second between sweeps.
+The extra pixels occurred on the first sweep. The next two repainted 447,020–452,932 pixels on the new build
+and 451,616–456,344 on the old one. Before the first sweep the new build had submitted two frames and the old
+one 13–14. These counters include buffer repairs. A clock tick or a service update can dominate a short idle sample.
+
+For a separate test of large scrolling graphs, see [graph rendering](decisions.md#graphs-with---gpu).
+
+### Repeat the bar comparison
+
+Save a release build of the earlier revision as `build/before`. From the newer revision run the following with
+the dependencies below, Sway and Python 3.11 or later. Omit `--core 2` to let the scheduler choose the CPU.
+
+```sh
+tools/build.sh
+bench/lib/build.sh
+BENCH_GPU=1 bench/lib/session.sh 1.25 bench/world/run.sh python3 bench/bar.py \
+  ~/DotFiles-V4 build/before build/bloodshell --core 2 --seconds 3 > build/bar.jsonl
+python3 bench/bar_report.py build/bar.jsonl
+```
+
+To compare what each build does without options, with startup and memory, add `--defaults`:
+
+```sh
+BENCH_GPU=1 bench/lib/session.sh 1.25 bench/world/run.sh python3 bench/bar.py \
+  ~/DotFiles-V4 build/before build/bloodshell --core 2 --seconds 3 --defaults > build/defaults.jsonl
+python3 bench/bar_report.py build/defaults.jsonl
+```
+
+To include compositor GPU load, run the GPU mode on its own. Omit `--reference build/reference`
+for a two-build comparison. Check the `direct` field in the JSON to see which path the bar used.
+
+```sh
+BENCH_GPU=1 bench/lib/session.sh 1.25 bench/world/run.sh python3 bench/bar.py \
+  ~/DotFiles-V4 build/before build/bloodshell --reference build/reference --gpu-only --core 2 --seconds 3 > build/direct.jsonl
+python3 bench/bar_report.py build/direct.jsonl
+```
+
+To collect the separate workspace measurements, install `perf` and Pillow and use a CPU on which the
+current user can count instructions. The same report command accepts all four output formats.
+
+```sh
+BENCH_GPU=1 bench/lib/session.sh 1.25 bench/world/run.sh python3 bench/bar.py \
+  ~/DotFiles-V4 build/before build/bloodshell --core 2 --seconds 3 --workspace-perf > build/perf.jsonl
+python3 bench/bar_report.py build/perf.jsonl
+```
+
+## Quickshell comparison
+
+### Current default against Quickshell
+
+On December 26, 2026 we compared both as they come: bloodshell at `00d6014`, which now draws with the graphics card, and
+Quickshell 0.3.2 with OpenGL, its default. Same DotFiles-V4 at `929caf7`, same Intel Arc, in headless Sway 1.12 with GLES2,
+1920×1200, scale 1.25. Three rounds alternating the order, with 5 startups and one run of each scenario per round.
+Idle lasted 10 seconds and the rest 5. These are medians. CPU and GPU add the bar and the compositor.
+
+| | bloodshell | Quickshell | bloodshell uses |
+| --- | ---: | ---: | ---: |
+| Memory at rest (PSS) | 55.0 MB | 165 MB | 3.0× less |
+| Startup | 65.1 ms | 239 ms | 3.7× less |
+| From a workspace change to the bar | 33.3 ms | 41.4 ms | 1.2× less |
+| Open a menu with click | 17.1 ms | 65.7 ms | 3.8× less |
+| Open the control center with click | 83.9 ms | 70.2 ms | **1.2× more** |
+
+| Scenario | CPU, bloodshell | CPU, Quickshell | GPU, bloodshell | GPU, Quickshell |
+| --- | ---: | ---: | ---: | ---: |
+| Idle | 0.05% | 0.81% | 0.00% | 0.10% |
+| 10 changes per second | 5.85% | 10.9% | 0.73% | 2.50% |
+| 60 changes per second | 10.3% | 13.7% | 0.73% | 2.33% |
+| Music | 0.32% | 7.58% | 0.02% | 2.69% |
+| Pointer along the bar | 3.93% | 9.31% | 0.52% | 1.94% |
+| Changing the volume | 4.44% | 8.09% | 0.40% | 1.89% |
+| Clicking in the calculator | 6.46% | 13.7% | 1.74% | 3.45% |
+| Scrolling the clipboard | 5.06% | 12.3% | 1.25% | 3.82% |
+| Marking a region of the screen | 9.30% | 14.3% | 2.10% | 10.16% |
+| 20 notifications in a row | 4.69% | 11.1% | 1.26% | 2.13% |
+
+**Quickshell opened the control center sooner,** with a click and with a shortcut, although the runs overlap. Most of that was
+a [slow disk sensor](decisions.md#a-slow-sensor-does-not-hold-up-the-drawing), and then
+[Lua and what ran around it](decisions.md#opening-the-control-center-in-one-frame), both fixed after this run.
+Now twelve openings of each with a shortcut, alternating both programs, give a median of 17.1 ms against 68.8, and at worst
+33.0 against 97.5. The memory and the startup of bloodshell went down later to [8.8 MB and 48.8 ms](#memory-without-the-driver). Sway alone also used a little more CPU with bloodshell in four scenarios, at most 1.3× at 10 changes per second. The sum with the bar was
+lower with bloodshell in every scenario. Quickshell Vulkan, two monitors, long use and a real Hyprland were not measured here.
+The GPU columns add the medians of each process.
+
+The [raw data](../bench/results/2026-12-26-default-sway.jsonl) produce the full tables with
+`python3 bench/report.py bench/results/2026-12-26-default-sway.jsonl`. To repeat a round:
+
+```sh
+bench/run --dots ~/DotFiles-V4 --quick --card --scale 1.25 --only startup --only life \
+  --program bloodshell-gpu --program quickshell-gl --out build/round.jsonl
+```
+
+### Earlier comparison, inside Hyprland
+
+These measurements use bloodshell at `f708f1f`, before thin bars shared GPU buffers, when it drew with the CPU by default.
+
+Both programs show the same content on the same machine, alternating the order. Each drawing backend has its own comparison.
 
 <!-- summary -->
 > [!IMPORTANT]
@@ -48,8 +339,8 @@ devices: it never opens the sound card of the machine.
 from beginning to end; the monitor that is measured has no screen. The workspaces and the windows that the bars show are
 still the invented ones. Without `--hyprland` it uses Sway (`sway` is needed), which draws in software unless `--card` is given.
 
-`--card` and `--hyprland` are about how the **compositor** draws. They are not the `--gpu` of `bloodshell run`, which is about
-how bloodshell draws.
+`--card` and `--hyprland` are about how the **compositor** draws. They are not the `--gpu` and `--cpu` of `bloodshell run`, which are
+about how bloodshell draws.
 
 ## What is compared
 
@@ -59,11 +350,11 @@ draw in the same way:
 
 | Comparison | bloodshell | Against |
 | --- | --- | --- |
-| Drawing with the CPU | `bloodshell`, the default | Quickshell software: `QT_QUICK_BACKEND=software`, Qt draws with the CPU and does not load the graphics driver |
-| Drawing with the graphics card | `bloodshell --gpu`, OpenGL ES | Quickshell OpenGL, its default, and Quickshell Vulkan (`QSG_RHI_BACKEND=vulkan`), each one separately |
+| Drawing with the CPU | `bloodshell`, the default at `f708f1f` and now `--cpu` | Quickshell software: `QT_QUICK_BACKEND=software`, Qt draws with the CPU and does not load the graphics driver |
+| Drawing with the graphics card | `bloodshell --gpu`, OpenGL ES, now the default | Quickshell OpenGL, its default, and Quickshell Vulkan (`QSG_RHI_BACKEND=vulkan`), each one separately |
 
 Each comparison has its own goals, tables and charts, and the scales 1.25 and 1 go apart. There is no overall winner.
-At the end there is a short table with what each one does when installed, bloodshell with the CPU against Quickshell with
+At the end there is a short table with what each one does when installed at `f708f1f`, bloodshell with the CPU against Quickshell with
 OpenGL: it mixes the two ways of drawing, and that is why it is apart.
 
 In all of them the compositor draws with the graphics card. Before the tables goes everything where bloodshell loses.
@@ -414,7 +705,7 @@ Not measured.
 
 ## Without touching anything
 
-What each one does when installed: bloodshell draws with the CPU and Quickshell with OpenGL. It is not a comparison of engines that work in the same way.
+What each one does when installed at `f708f1f`: bloodshell drew with the CPU and Quickshell with OpenGL. It is not a comparison of engines that work in the same way.
 
 | Scale | Measure | bloodshell | Quickshell OpenGL | bloodshell uses |
 | --- | --- | --- | --- | --- |
@@ -471,4 +762,5 @@ At scale 1.25, in medians, inside Hyprland on an Intel Arc. "CPU of both" is the
      11.3%) and 20% off scrolling, in every run, and 20% off notifications, where the runs touch. In exchange the card works more, 6.8% of the time against 6.1%
      marking a region, and there are 73.6 MB instead of 48.2. Which one spends less battery was not measured.
 
-   For a bar of every day, the default is still the CPU.
+   At `f708f1f` the CPU was the default for a bar of every day. Thin bars have since stopped submitting OpenGL work, and
+   [the default is now the card](#the-new-default).

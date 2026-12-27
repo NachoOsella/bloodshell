@@ -41,6 +41,9 @@ pub struct Item {
     pub hole_radius: f32 = 0.0
     /// Whose round corners it touches: almost always nobody's.
     pub molds: Vec<Mold> = []
+    /// Only for a node's own solid background. Its ancestors may reduce the opacity.
+    pub background: u32 = bs.tree.NONE
+    pub opacity: f32 = 1.0
     pub hash: u64 = 0
 }
 
@@ -52,7 +55,7 @@ priv fn Item.margin(it: Item) -> i32 {
 priv fn Item.layered(it: Item) -> bool { it.gradient is .Some(_) || it.turn != 0.0 || it.blur >= 0.0 }
 
 /// The card does not know how to draw it: it draws it as an image that the CPU makes.
-pub fn Item.drawn_apart(it: Item) -> bool { it.turn != 0.0 || it.blur >= 0.0 || it.what is .Area | .Line | .Path }
+pub fn Item.drawn_apart(it: Item) -> bool { it.turn != 0.0 || it.blur >= 0.0 || it.what is .Path }
 
 priv fn px(v: f32, scale: f32) -> i32 { (v * scale + 0.5).floor().to_i32() }
 
@@ -99,7 +102,12 @@ priv fn seal(mut it: Item) {
             for c in g.colors { h = bs.text.hash_u64(h, c.to_u64()) }
         }
     }
-    for p in it.points { h = bs.text.hash_u64(h, (p * 16.0).to_i64().to_u64()) }
+    // Graph heights are fractions of the graph, so even a change smaller than 1/16 can move many pixels.
+    if it.what is .Area | .Line {
+        for p in it.points { h = bs.text.hash_u64(h, p.to_bits().to_u64()) }
+    } else {
+        for p in it.points { h = bs.text.hash_u64(h, (p * 16.0).to_i64().to_u64()) }
+    }
     it.hash = h
 }
 
@@ -150,7 +158,7 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
         push(mut out, Item { what: .Fill, rect: all, clip: own, color: fade(0xffffffff, opacity), radius, gradient: .Some(g), span: rect })
     }
     if n.now_bg >> 24 != 0 {
-        push(mut out, Item { what: .Fill, rect: all, clip: own, color: fade(n.now_bg, opacity), radius })
+        push(mut out, Item { what: .Fill, rect: all, clip: own, color: fade(n.now_bg, opacity), radius, background: i, opacity })
     }
     if n.border_w > 0.0 && n.now_border >> 24 != 0 {
         let b = std.num.max((n.border_w * scale + 0.25).floor(), 1.0)
@@ -524,6 +532,20 @@ priv fn emit_input(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner:
     }
 }
 
+/// When only backgrounds fade, the layout, stacking order and all other items stay in place.
+pub fn recolor(mut items: Vec<Item>, t: bs.tree.Tree) -> Vec<bs.paint.Rect> {
+    let out: Vec<bs.paint.Rect> = []
+    for it in mut items {
+        if it.background == bs.tree.NONE { continue }
+        let color = fade(t.nodes[it.background.to_u64()].now_bg, it.opacity)
+        if color == it.color { continue }
+        it.color = color
+        seal(mut it)
+        mark(mut out, it)
+    }
+    out
+}
+
 /// Rectangles that must be repainted to go from `old` to `new`.
 pub fn changes(old: [Item], new: [Item]) -> Vec<bs.paint.Rect> {
     let out: Vec<bs.paint.Rect> = []
@@ -546,19 +568,17 @@ pub fn changes(old: [Item], new: [Item]) -> Vec<bs.paint.Rect> {
         k -= 1
         place.insert(new[k].hash, k)
     }
-    let gone: Vec<Item> = []
+    let start = a
     while a < a_end {
         let hit = place.get_cloned(old[a].hash) ?? 0
         if hit >= b && hit < b_end && new[hit].hash == old[a].hash {
-            replace(mut out, gone, new[b..hit])
-            gone.clear()
+            replace(mut out, old[start..a], new[b..hit])
+            start = a + 1
             b = hit + 1
-        } else {
-            gone.push(old[a].clone())
         }
         a += 1
     }
-    replace(mut out, gone, new[b..b_end])
+    replace(mut out, old[start..a_end], new[b..b_end])
     out
 }
 
@@ -568,6 +588,14 @@ priv fn replace(mut out: Vec<bs.paint.Rect>, old: [Item], new: [Item]) {
     for i in 0..both {
         let a = old[i]
         let b = new[i]
+        if a.what is .Area | .Line && graph_change(a, b) is .Some(r) {
+            add(mut out, r)
+            continue
+        }
+        if a.what is .Fill && fill_edge(a, b) is .Some(r) {
+            add(mut out, r)
+            continue
+        }
         let same = kept(a, b)
         if same.area() < 4096 {
             mark(mut out, a)
@@ -579,6 +607,45 @@ priv fn replace(mut out: Vec<bs.paint.Rect>, old: [Item], new: [Item]) {
     }
     for i in both..old.len() { mark(mut out, old[i]) }
     for i in both..new.len() { mark(mut out, new[i]) }
+}
+
+/// A progress fill often moves by a single pixel. Keep the stationary rounded end and the
+/// flat middle. When the fill is narrow its radius depends on its width, so both ends change.
+priv fn fill_edge(a: Item, b: Item) -> Option<bs.paint.Rect> {
+    if !(b.what is .Fill) || a.color != b.color || a.radius != b.radius || a.clip != b.clip ||
+        a.layered() || b.layered() || a.molds != b.molds || a.rect.y != b.rect.y || a.rect.h != b.rect.h { return .None }
+    let edge = std.num.max(a.radius.ceil().to_i32(), 0)
+    if std.num.min(a.rect.w, b.rect.w) / 2 < edge { return .None }
+    let r = a.rect.join(b.rect)
+    if a.rect.x == b.rect.x {
+        let start = std.num.min(a.rect.right(), b.rect.right()) - edge
+        r.w = r.right() - start
+        r.x = start
+    } else if a.rect.right() == b.rect.right() {
+        r.w = std.num.max(a.rect.x, b.rect.x) - r.x + edge
+    } else { return .None }
+    .Some(r.intersect(a.clip))
+}
+
+/// Only the segments on either side of a changed sample can look different. Include a column
+/// at each end for rounding and for the last point, which belongs to the last segment.
+priv fn graph_change(a: Item, b: Item) -> Option<bs.paint.Rect> {
+    let n = a.points.len()
+    if n < 2 || n != b.points.len() || a.what != b.what || a.rect != b.rect || a.clip != b.clip ||
+        a.color != b.color || a.border != b.border || a.molds != b.molds || a.drawn_apart() || b.drawn_apart() { return .None }
+    if a.gradient is .Some(g) {
+        let .Some(h) = b.gradient else { return .None }
+        if g.angle != h.angle || g.radial != h.radial || a.span != b.span || !g.colors.view_of().eq(h.colors.view_of()) { return .None }
+    } else if b.gradient.is_some() { return .None }
+    let first: u64 = 0
+    let end = n
+    while first < n && a.points[first] == b.points[first] { first += 1 }
+    while end > first && a.points[end - 1] == b.points[end - 1] { end -= 1 }
+    let step = bs.paint.curve_step(a.rect, n)
+    let x = a.rect.x + ((first.to_f32() - 1.0) * step).floor().to_i32()
+    let right = a.rect.x + (end.to_f32() * step).ceil().to_i32() + 1
+    let strip = bs.paint.Rect { x, w: right - x, ..a.rect }
+    .Some(strip.intersect(a.rect).intersect(a.clip))
 }
 
 /// Where a box that moved or changed size looks the same as before: its inside, or the hole of a frame.
@@ -641,7 +708,7 @@ pub fn add(mut out: Vec<bs.paint.Rect>, r: bs.paint.Rect) {
 }
 
 /// Where a plain box covers every pixel whole: the rows its round corners do not reach.
-priv fn covered(it: Item) -> bs.paint.Rect {
+priv fn solid_part(it: Item) -> bs.paint.Rect {
     if !(it.what is .Fill) || it.layered() || it.molds.len() > 0 { return bs.paint.Rect {} }
     let band = if it.radius < 0.5 { 0 } else { it.radius.ceil().to_i32() }
     (bs.paint.Rect { y: it.rect.y + band, h: it.rect.h - band * 2, ..it.rect }).intersect(it.clip)
@@ -656,7 +723,7 @@ priv fn bottom_of(items: [Item], area: bs.paint.Rect) -> u64 {
         let it = items[k]
         if it.area.intersect(it.clip).intersect(area).is_empty() { continue }
         first = k
-        if it.color >> 24 == 255 && covered(it).contains(area) { return k }
+        if it.color >> 24 == 255 && solid_part(it).contains(area) { return k }
     }
     first
 }
@@ -680,10 +747,19 @@ pub fn band_end(items: [Item], r: bs.paint.Rect, y: i32, rows: i32) -> i32 {
     std.num.min(end, r.bottom())
 }
 
+/// The first draw replaces every pixel in the damaged area. A translucent or rounded
+/// background, a gradient and a clipped fill still need the previous pixels cleared.
+pub fn covered(items: [Item], area: bs.paint.Rect) -> bool {
+    if items.len() == 0 { return false }
+    let it = items[0]
+    it.what is .Fill && it.color >> 24 == 255 && it.radius == 0.0 && !it.layered() && it.molds.len() == 0 &&
+        it.rect.contains(area) && it.clip.contains(area)
+}
+
 /// Draws again everything that touches `area`.
 pub fn draw(items: [Item], mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, mut cv: bs.paint.Canvas, area: bs.paint.Rect) needs { bs.native.Type } {
     let from = bottom_of(items, area)
-    let base = if from < items.len() { covered(items[from]).intersect(area) } else { bs.paint.Rect {} }
+    let base = if from < items.len() { solid_part(items[from]).intersect(area) } else { bs.paint.Rect {} }
     if base.is_empty() { bs.paint.clear(mut cv, area) } else {
         // The background is written, not cleared first and mixed later.
         let it = items[from]
@@ -822,6 +898,62 @@ test "changing a color marks only that place" {
     assert c.len() == 1 && c[0] == (bs.paint.Rect { x: 20, y: 0, w: 10, h: 10 })
 }
 
+test "a fading background keeps its inherited opacity and only damages its own box" {
+    let t = bs.tree.Tree.new()
+    let _ = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { now_bg: 0xff445566 })
+    let items: Vec<Item> = [box(0, 0xff112233), box(20, 0x80112233)]
+    items[1].background = 0
+    items[1].opacity = 0.5
+    let damage = recolor(mut items, t)
+    assert damage.len() == 1 && damage[0] == items[1].rect
+    assert items[0].color == 0xff112233 && items[1].color == 0x80445566
+    assert items[1].hash == box(20, 0x80445566).hash
+    assert recolor(mut items, t).len() == 0
+}
+
+test "progress repaints the moving cap, including when right aligned or changing radius" {
+    let whole = bs.paint.Rect { w: 200, h: 30 }
+    for right in [true, false] {
+        let old: Vec<Item> = []
+        let seen = bs.paint.Canvas.new(200, 30)
+        for width in [1i32, 8, 16, 120, 121, 120, 7, 1] {
+            let new: Vec<Item> = []
+            let r = bs.paint.Rect { x: if right { 200 - width } else { 0 }, w: width, h: 30 }
+            push(mut new, Item { what: .Fill, rect: r, radius: 7.5, color: 0x8022aaff, clip: whole })
+            let damage = changes(old, new)
+            if width == 121 { assert damage.len() == 1 && damage[0].w == 9 }
+            for area in damage { boxes(new, mut seen, area) }
+            let want = bs.paint.Canvas.new(200, 30)
+            boxes(new, mut want, whole)
+            assert seen.px.view_of().eq(want.px.view_of())
+            old = move new
+        }
+    }
+}
+
+test "a change smaller than 1/16 in a graph repaints only the neighboring segments" {
+    let r = bs.paint.Rect { w: 901, h: 80 }
+    let a = Item { what: .Line, rect: r, clip: r, points: Vec.filled<f32>(91, 0.5), border: 1.5, color: 0xff112233 }
+    seal(mut a)
+    for i in [0u64, 41, 90] {
+        let b = a.clone()
+        b.points[i] = 0.54
+        seal(mut b)
+        let rects = changes([a.clone()], [b.clone()])
+        assert rects.len() == 1 && rects[0].w <= 21
+        let partial = bs.paint.Canvas.new(r.w, r.h)
+        let whole = bs.paint.Canvas.new(r.w, r.h)
+        bs.paint.curve(mut partial, r, r, a.points, a.border, a.color)
+        bs.paint.clear(mut partial, rects[0])
+        bs.paint.curve(mut partial, rects[0], r, b.points, b.border, b.color)
+        bs.paint.curve(mut whole, r, r, b.points, b.border, b.color)
+        assert partial.px.view_of().eq(whole.px.view_of())
+        b.color = 0xff112244
+        seal(mut b)
+        assert changes([a.clone()], [b])[0] == r
+    }
+}
+
 test "reversing the drawing order also counts as a change" {
     let a = [box(0, 0xff111111), box(5, 0xff222222)]
     let b = [box(5, 0xff222222), box(0, 0xff111111)]
@@ -872,4 +1004,22 @@ priv fn boxes(items: [Item], mut cv: bs.paint.Canvas, area: bs.paint.Rect) {
         let clip = it.clip.intersect(area)
         bs.paint.round(mut cv, clip, it.rect, it.radius, it.border, it.color)
     }
+}
+
+test "only an opaque background covering the requested area can replace a clear" {
+    let it = box(0, 0xff334455)
+    let area = it.rect
+    assert covered([it.clone()], area)
+    assert !covered([], area)
+    it.radius = 1.0
+    assert !covered([it.clone()], area)
+    it.radius = 0.0
+    it.color = 0xfe334455
+    assert !covered([it.clone()], area)
+    it.color = 0xff334455
+    it.clip.w = 5
+    assert !covered([it.clone()], area)
+    assert covered([it.clone()], bs.paint.Rect { w: 5, h: 10 })
+    it.gradient = .Some(bs.effects.Gradient { colors: [0x00ff0000, 0xffff0000] })
+    assert !covered([it.clone()], bs.paint.Rect { w: 5, h: 10 })
 }

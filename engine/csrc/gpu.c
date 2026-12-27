@@ -1,4 +1,4 @@
-// Drawing with OpenGL ES 3, only when it is asked for with `--gpu`. Blood decides what is drawn, where and in
+// Drawing with OpenGL ES 3, for the windows that need it. Blood decides what is drawn, where and in
 // which order; this turns a list of boxes into one instanced call per texture. The libraries are opened with
 // dlopen: a bar that draws on the CPU never loads a graphics driver.
 #ifndef _GNU_SOURCE
@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <wayland-client.h>
 #include <wayland-egl.h>
 
@@ -41,6 +42,7 @@ static PFNEGLSWAPBUFFERSWITHDAMAGEKHRPROC p_swap_damage;
 typedef struct { struct wl_egl_window *win; EGLSurface surf; int32_t w, h; } Target;
 #define MAX_TARGETS 64  // as many as surfaces in wl.c
 static Target targets[MAX_TARGETS];
+static Target *current;
 static EGLDisplay display;
 static EGLContext context;
 static EGLConfig config;
@@ -115,13 +117,18 @@ static const char *const FRAGMENT =
     "  } else if (kind == 4) {\n"  // straight line
     "    vec2 p = at - more.xy, d = more.zw - more.xy;\n"
     "    cover = clamp(what.z * 0.5 - length(p - d * clamp(dot(p, d) / max(dot(d, d), 0.0001), 0.0, 1.0)) + 0.5, 0.0, 1.0);\n"
-    "  } else {\n"  // arc
+    "  } else if (kind == 5) {\n"  // arc
     "    vec2 d = at - more.xy;\n"
     "    cover = clamp(what.z * 0.5 - abs(length(d) - more.z) + 0.5, 0.0, 1.0);\n"
     "    float from = more.w, to = what.y;\n"
     "    float a = atan(d.x, -d.y) / 6.2831853;\n"
     "    a = (a < 0.0 ? a + 1.0 : a) * 100.0;\n"
     "    if (!(a >= from && a <= to || a - 100.0 >= from && a - 100.0 <= to || a + 100.0 <= to)) cover = 0.0;\n"
+    "  } else {\n"  // graph: vertical coverage of the line or the fill below it, as in paint.curve
+    "    float t = min((floor(at.x) - shape.x) / more.z - more.w, 1.0);\n"
+    "    float mid = shape.y + what.z * 0.5 + max(shape.w - what.z, 0.0) * (1.0 - (more.x + more.y * t));\n"
+    "    float low = what.z > 0.0 ? mid + what.y : shape.y + shape.w;\n"
+    "    cover = clamp(min(at.y + 0.5, low) - max(at.y - 0.5, mid - what.y), 0.0, 1.0);\n"
     "  }\n"
     "  if (turn.w >= 0.0) {\n"
     "    vec2 size = max(span.zw, vec2(1.0));\n"
@@ -205,8 +212,31 @@ static int prepare(void) {
     return 0;
 }
 
+// A driver does not always survive dlclose, so its libraries stay. What was only read from them goes back to the
+// kernel, which brings it again if it is ever used. A mapping with a page of its own (relocations) is left alone.
+static void forget(void) {
+    FILE *f = fopen("/proc/self/smaps", "re");
+    if (!f) return;
+    char line[512], mode[5] = "";
+    unsigned long from = 0, to = 0, inode = 0, kb, own = 0;
+    while (fgets(line, sizeof line, f)) {
+        unsigned long a, b, i;
+        char m[5];
+        if (sscanf(line, "%lx-%lx %4s %*s %*s %lu", &a, &b, m, &i) == 4) {
+            from = a; to = b; inode = i; own = 0;
+            memcpy(mode, m, sizeof mode);
+        } else if (sscanf(line, "Private_Dirty: %lu", &kb) == 1 || sscanf(line, "Anonymous: %lu", &kb) == 1 || sscanf(line, "Swap: %lu", &kb) == 1) {
+            own += kb;
+        } else if (!strncmp(line, "VmFlags:", 8) && inode && !own && mode[0] == 'r' && mode[1] == '-' && mode[3] == 'p') {
+            madvise((void *)from, to - from, MADV_DONTNEED);
+        }
+    }
+    fclose(f);
+}
+
 void bs_gpu_close(void) {
     if (!display) return;
+    bs_direct_close();
     for (int i = 0; i < MAX_TARGETS; i++) if (targets[i].win) {
         p_eglDestroySurface(display, targets[i].surf);
         p_wl_egl_window_destroy(targets[i].win);
@@ -216,9 +246,11 @@ void bs_gpu_close(void) {
     if (context) p_eglDestroyContext(display, context);
     p_eglTerminate(display);
     p_eglReleaseThread();
+    current = NULL;
     context = NULL;
     display = NULL;
     program = 0;
+    forget();
 }
 
 static int fail(uint8_t *out, size_t n, const char *why) {
@@ -274,9 +306,23 @@ int32_t bs_gpu_open(uint8_t *out, size_t n) {
     return say(out, n, name ? name : "unknown");
 }
 
+// Allocate buffers on the same render node EGL selected, including on multi-GPU systems.
+const char *bs_gpu_node(void) {
+    if (!display) return NULL;
+    PFNEGLQUERYDISPLAYATTRIBEXTPROC query = (PFNEGLQUERYDISPLAYATTRIBEXTPROC)p_eglGetProcAddress("eglQueryDisplayAttribEXT");
+    PFNEGLQUERYDEVICESTRINGEXTPROC string = (PFNEGLQUERYDEVICESTRINGEXTPROC)p_eglGetProcAddress("eglQueryDeviceStringEXT");
+    EGLAttrib dev;
+    if (!query || !string || !query(display, EGL_DEVICE_EXT, &dev)) return NULL;
+    const char *ext = string((EGLDeviceEXT)dev, EGL_EXTENSIONS);
+    return ext && strstr(ext, "EGL_EXT_device_drm_render_node") ? string((EGLDeviceEXT)dev, EGL_DRM_RENDER_NODE_FILE_EXT) : NULL;
+}
+
 void bs_gpu_drop(uint32_t id) {
     if (!display || id >= MAX_TARGETS || !targets[id].win) return;
-    p_eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context);
+    if (current == &targets[id]) {
+        p_eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context);
+        current = NULL;
+    }
     p_eglDestroySurface(display, targets[id].surf);
     p_wl_egl_window_destroy(targets[id].win);
     targets[id] = (Target){0};
@@ -295,14 +341,19 @@ int32_t bs_gpu_begin(uint32_t id, int32_t w, int32_t h) {
         if (!t->surf) { p_wl_egl_window_destroy(t->win); t->win = NULL; return -1; }
         t->w = w;
         t->h = h;
+    }
+    // The bar often draws hundreds of frames without switching surfaces. Its context,
+    // viewport and size stay valid until a switch or a resize (which drops the target).
+    if (current != t) {
         if (!p_eglMakeCurrent(display, t->surf, t->surf, context)) return -1;
-        // The compositor's own notice sets the pace: swapping never waits for the screen.
+        // The compositor's own notice sets the pace.
         p_eglSwapInterval(display, 0);
-    } else if (!p_eglMakeCurrent(display, t->surf, t->surf, context)) return -1;
-    if (prepare() < 0) return -1;
-    current_h = h;
-    p_glViewport(0, 0, w, h);
-    p_glUniform2f(u_size, (float)w, (float)h);
+        if (prepare() < 0) return -1;
+        current_h = h;
+        p_glViewport(0, 0, w, h);
+        p_glUniform2f(u_size, (float)w, (float)h);
+        current = t;
+    }
     EGLint age = 0;
     if (has_age && !p_eglQuerySurface(display, t->surf, EGL_BUFFER_AGE_EXT, &age)) age = 0;
     return age;
@@ -323,8 +374,10 @@ void bs_gpu_mold(int32_t x, int32_t y, int32_t w, int32_t h, float radius) {
 
 void bs_gpu_draw(const float *boxes, size_t n, uint32_t image) {
     if (n < FIELDS) return;
-    p_glActiveTexture(GL_TEXTURE1);
-    p_glBindTexture(GL_TEXTURE_2D, image);
+    if (image) {
+        p_glActiveTexture(GL_TEXTURE1);
+        p_glBindTexture(GL_TEXTURE_2D, image);
+    }
     p_glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(n * sizeof *boxes), boxes, GL_STREAM_DRAW);
     p_glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, (GLsizei)(n / FIELDS));
 }

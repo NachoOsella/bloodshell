@@ -15,12 +15,13 @@
 
 ## What is still to test on a real machine
 
-Everything was tested in a container without a graphics card, with headless Sway and fake D-Bus programs. Not checked yet:
+The integration tests use headless Sway and fake D-Bus programs. The [everyday bar](benchmarks.md#everyday-bar)
+and GPU rendering tests also ran on an Intel Arc. The following checks still need a real desktop.
 
 - **Real Hyprland:** focus with `hyprland-focus-grab-v1`, the background blur (`blur`, already seen on a real niri, and the one from `rules.lua`), and unplugging and plugging back in the HDMI monitor.
 - **Real hardware:** the lid and battery, a Bluetooth headset, Wi-Fi with iwd or NetworkManager, panel brightness and Spotify.
 - **Permissions and lock:** the polkit agent and the lock screen with Arch's PAM. The lock is off by default, and the config still uses hyprlock.
-- **`--gpu` on a graphics card:** only against Mesa's software driver, where the whole config gives the same picture as on the CPU.
+- **Other GPU drivers** and a full day drawing with the card, now the default, on a physical display.
 - **Global shortcuts, previews of windows, the list of windows and the `opacity` of a window in Hyprland:** only against imitations of it.
 - **Coming back after a crash with the session locked:** on Sway. Hyprland only accepts it with `misc:allow_session_lock_restore`.
 - **Several Bluetooth adapters and the speed of the cable:** with a fake BlueZ and in the container.

@@ -9,6 +9,12 @@ struct wl_shm *bs_shared_shm(void);
 struct wl_surface *bs_shared_surface(uint32_t id);
 // The last click or key, if it was just now, and the surface it was on (NULL if it closed). 0 if there is none.
 uint32_t bs_shared_input(struct wl_surface **on);
+typedef struct { int fd; void *px; size_t len; uint32_t stride; int slow; } Direct;
+const char *bs_gpu_node(void);
+struct wl_buffer *bs_direct_new(struct wl_registry *registry, uint32_t name, int w, int h, Direct *out);
+void bs_direct_close(void);
+int bs_direct_driver(void);
+int bs_direct_sync(int fd, int end);
 // Output by its number in the event queue, with its current transform.
 struct wl_output *bs_shared_output(int32_t id, int32_t *transform);
 const char *bs_shared_output_name(struct wl_output *out);

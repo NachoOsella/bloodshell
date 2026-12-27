@@ -94,7 +94,7 @@ pub fn App.sweep(mut a: App) needs { bs.native.Wl } {
     if a.awake { a.keep_awake() }
     let used: Vec<u64> = []
     for w in a.windows { w.uses(mut used) }
-    a.pictures.keep(used)
+    for serial in a.pictures.keep(used) { a.painter.drop_picture(serial) }
 }
 
 /// The windows a menu hangs from: its parent, the parent of that one, and so on.

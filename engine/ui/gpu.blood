@@ -1,10 +1,9 @@
-/// Drawing with the graphics card, only with `--gpu`. It takes the same draw list as the CPU and the same
-/// rectangles, and gives the same picture. What the shader does not know (free-form paths, graphs, turned text,
+/// Drawing with the graphics card, for the windows that need it. It takes the same draw list as the CPU and the same
+/// rectangles, and gives the same picture. What the shader does not know (free-form paths, turned text,
 /// the shadow of a drawing) the CPU draws once and it is kept as an image.
 namespace bs.gpu
 
-/// How many numbers describe a box, and the size of the fixed textures. The same as in `csrc/gpu.c`.
-priv const FIELDS: u64 = 28
+/// The size of the fixed textures. The same as in `csrc/gpu.c`.
 priv const ATLAS: i32 = 1024
 priv const RAMPS: i32 = 64
 /// Letters larger than this do not go into the shared texture.
@@ -19,6 +18,7 @@ priv const IMAGE: f32 = 2.0
 priv const SHADOW: f32 = 3.0
 priv const LINE: f32 = 4.0
 priv const ARC: f32 = 5.0
+priv const GRAPH: f32 = 6.0
 
 /// Where a letter is in the shared texture, or in `image` if it has colors of its own.
 @derive(Copy)
@@ -27,7 +27,11 @@ priv struct Letter { x: i32, y: i32, w: i32, h: i32, left: i32, top: i32, image:
 priv struct Image { id: u32, bytes: u64, seen: u64 }
 
 pub struct Painter {
-    /// Whether windows are drawn here.
+    /// The card is to be used. Its driver is loaded only when a window needs it.
+    pub wanted: bool = false
+    /// `--gpu`: loaded from the start, and it draws everything but thin bars.
+    pub eager: bool = false
+    /// The driver is loaded and draws.
     pub on: bool = false
     /// The driver stopped working: windows go back to the CPU.
     pub broken: bool = false
@@ -63,7 +67,7 @@ pub fn Painter.open(mut p: Painter) -> str needs { bs.native.Wl } {
 
 pub fn Painter.close(mut p: Painter) needs { bs.native.Wl } {
     bs.native.Wl.gpu_close()
-    p = Painter {}
+    p = Painter { wanted: p.wanted, eager: p.eager }
 }
 
 /// The driver draws with the CPU too: there is no card, or it has no driver.
@@ -78,11 +82,20 @@ pub fn Painter.trim(mut p: Painter) needs { bs.native.Wl } {
     old.sort_by { a, b => a.0.cmp(b.0) }
     for (_seen, key) in old {
         if p.bytes <= MAX_BYTES / 2 { break }
-        if p.images.remove(key) is .Some(i) {
-            bs.native.Wl.gpu_image_free(i.id)
-            p.bytes -= i.bytes
-        }
+        p.remove(key)
     }
+}
+
+priv fn Painter.remove(mut p: Painter, key: u64) needs { bs.native.Wl } {
+    if p.images.remove(key) is .Some(i) {
+        bs.native.Wl.gpu_image_free(i.id)
+        p.bytes -= i.bytes
+    }
+}
+
+/// A discarded picture will never be requested with that serial again.
+pub fn Painter.drop_picture(mut p: Painter, serial: u64) needs { bs.native.Wl } {
+    if p.on && serial != 0 { p.remove(bs.text.hash_u64(9, serial)) }
 }
 
 priv fn Painter.send(mut p: Painter) needs { bs.native.Wl } {
@@ -111,13 +124,18 @@ priv fn Painter.cut(mut p: Painter, m: bs.scene.Mold) needs { bs.native.Wl } {
 priv struct Look { color: u32, alpha: f32 = 1.0, turn: [f32; 4] = [0.0, 0.0, 0.0, -1.0], span: bs.paint.Rect = bs.paint.Rect {} }
 
 priv fn Painter.push(mut p: Painter, quad: bs.paint.Rect, shape: bs.paint.Rect, kind: f32, radius: f32, border: f32, more: [f32; 4], look: Look) {
-    for r in [quad, shape] { for v in [r.x, r.y, r.w, r.h] { p.boxes.push(v.to_f32()) } }
     let c = bs.paint.premul(look.color)
-    for sh in [16u32, 8, 0, 24] { p.boxes.push(((c >> sh) & 255).to_f32() / 255.0) }
-    for v in [kind, radius, border, look.alpha] { p.boxes.push(v) }
-    for v in more { p.boxes.push(v) }
-    for v in [look.span.x, look.span.y, look.span.w, look.span.h] { p.boxes.push(v.to_f32()) }
-    for v in look.turn { p.boxes.push(v) }
+    let data: [f32; 28] = [
+        quad.x.to_f32(), quad.y.to_f32(), quad.w.to_f32(), quad.h.to_f32(),
+        shape.x.to_f32(), shape.y.to_f32(), shape.w.to_f32(), shape.h.to_f32(),
+        ((c >> 16) & 255).to_f32() / 255.0, ((c >> 8) & 255).to_f32() / 255.0, (c & 255).to_f32() / 255.0, (c >> 24).to_f32() / 255.0,
+        kind, radius, border, look.alpha,
+        more[0], more[1], more[2], more[3],
+        look.span.x.to_f32(), look.span.y.to_f32(), look.span.w.to_f32(), look.span.h.to_f32(),
+        look.turn[0], look.turn[1], look.turn[2], look.turn[3],
+    ]
+    p.boxes.reserve(data.len())
+    p.boxes.items.copy_from_slice(p.boxes.len(), data, 0, data.len())
 }
 
 /// The image under a key, uploading it if it is not there. 0 if there is none yet.
@@ -168,18 +186,31 @@ priv fn Painter.look(mut p: Painter, it: bs.scene.Item) -> Look needs { bs.nativ
     look
 }
 
-/// Draws again everything that touches `area`, as `bs.scene.draw`.
-pub fn Painter.draw(mut p: Painter, items: [bs.scene.Item], mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, area: bs.paint.Rect) needs { bs.native.Wl, bs.native.Type } {
-    bs.native.Wl.gpu_clear(area.x, area.y, area.w, area.h)
-    for it in items {
-        let q = it.area.intersect(it.clip).intersect(area)
-        if q.is_empty() { continue }
-        // The CPU cuts what it draws, and what has more than one mold.
-        let apart = it.molds.len() > 1 || it.drawn_apart() && !(it.what is .BoxShadow)
-        p.cut(if it.molds.len() == 0 || apart { NO_MOLD } else { it.molds[0] })
-        match it.what {
-            .BoxShadow => if apart { p.apart(it, mut fonts, pictures, q) } else { p.shadow(it, q) },
-            _ => if apart || it.what is .Text && it.style is .Some(s) && s.size > BIG * 64 { p.apart(it, mut fonts, pictures, q) } else { p.plain(it, mut fonts, pictures, q) },
+/// Disjoint areas can share a draw call. If two overlap, finish the earlier one before clearing
+/// the overlap, or translucent pixels there would be blended twice.
+pub fn Painter.draw(mut p: Painter, items: [bs.scene.Item], mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, areas: [bs.paint.Rect]) needs { bs.native.Wl, bs.native.Type } {
+    for i in 0..areas.len() {
+        let area = areas[i]
+        // An opaque first box also replaces overlapping damage in the same batch.
+        if !bs.scene.covered(items, area) {
+            for j in 0..i {
+                if !area.intersect(areas[j]).is_empty() {
+                    p.send()
+                    break
+                }
+            }
+            bs.native.Wl.gpu_clear(area.x, area.y, area.w, area.h)
+        }
+        for it in items {
+            let q = it.area.intersect(it.clip).intersect(area)
+            if q.is_empty() { continue }
+            // The CPU cuts what it draws, and what has more than one mold.
+            let apart = it.molds.len() > 1 || it.drawn_apart() && !(it.what is .BoxShadow)
+            p.cut(if it.molds.len() == 0 || apart { NO_MOLD } else { it.molds[0] })
+            match it.what {
+                .BoxShadow => if apart { p.apart(it, mut fonts, pictures, q) } else { p.shadow(it, q) },
+                _ => if apart || it.what is .Text && it.style is .Some(s) && s.size > BIG * 64 { p.apart(it, mut fonts, pictures, q) } else { p.plain(it, mut fonts, pictures, q) },
+            }
         }
     }
     p.cut(NO_MOLD)
@@ -206,6 +237,7 @@ priv fn Painter.plain(mut p: Painter, it: bs.scene.Item, mut fonts: bs.text.Cach
             let look = p.look(it)
             p.push(q, it.rect, ARC, it.points[4], it.border, [it.points[0], it.points[1], it.points[2], it.points[3]], look)
         },
+        .Area | .Line => p.graph(it, q),
         .Image => {
             let .Some(k) = pictures.get(it.image) else { return }
             let pic = pictures.at(k)
@@ -235,6 +267,33 @@ priv fn Painter.plain(mut p: Painter, it: bs.scene.Item, mut fonts: bs.text.Cach
             }
         },
         _ => {},
+    }
+}
+
+/// Each pair of samples owns a run of columns, including the last column for the last pair.
+/// Use the same division as paint.curve to split them, even when several samples fall in one pixel.
+priv fn Painter.graph(mut p: Painter, it: bs.scene.Item, q: bs.paint.Rect) needs { bs.native.Wl } {
+    if it.points.len() < 2 { return }
+    let look = p.look(it)
+    let r = it.rect
+    let last = it.points.len() - 2
+    let step = bs.paint.curve_step(r, it.points.len())
+    let room = std.num.max(r.h.to_f32() - it.border, 0.0)
+    let x = q.x
+    while x < q.right() {
+        let left = x
+        let i = std.num.min(((x - r.x).to_f32() / step).to_u64(), last)
+        x += 1
+        while x < q.right() && (i == last || ((x - r.x).to_f32() / step).to_u64() == i) { x += 1 }
+        let (a, b, half) = bs.paint.curve_pair(it.points, i, room, step, it.border)
+        // Restrict the quad to the vertical extent of this segment, rounded outwards.
+        let base = r.y.to_f32() + it.border * 0.5
+        let top = std.num.max(q.y, (base + room * (1.0 - std.num.max(a, b)) - half).floor().to_i32())
+        let low = if it.border == 0.0 { q.bottom() } else { std.num.min(q.bottom(), (base + room * (1.0 - std.num.min(a, b)) + half).ceil().to_i32()) }
+        if top < low {
+            let quad = bs.paint.Rect { x: left, y: top, w: x - left, h: low - top }
+            p.push(quad, r, GRAPH, half, it.border, [a, b - a, step, i.to_f32()], look)
+        }
     }
 }
 

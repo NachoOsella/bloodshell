@@ -68,7 +68,9 @@ local function kill(o)
   -- The number is not reused: what is leaving the screen can still name it.
   for i = 1, #o.ids do handlers[o.ids[i]] = nil end
   if o.up then dead_parts[#dead_parts + 1] = o.id end
-  for _, p in pairs(o.parts) do kill(p) end
+  for _, group in pairs(o.parts) do
+    for _, p in pairs(group) do kill(p) end
+  end
 end
 
 -- An owner's numbers are reused in order, so running it again does not use up new numbers.
@@ -109,7 +111,6 @@ local function execute(o, ...)
   forget(o)
   o.used = 0
   o.runs = o.runs + 1
-  o.seen = {}
   o.order, o.at = 0, 0
   local before = owner
   owner = o
@@ -117,8 +118,11 @@ local function execute(o, ...)
   owner = before
   -- On an error the previous output stays on screen, so its components have to stay alive.
   if not ok then error(out, 0) end
-  for k, p in pairs(o.parts) do
-    if not o.seen[k] then kill(p); o.parts[k] = nil end
+  for view, group in pairs(o.parts) do
+    for slot, p in pairs(group) do
+      if p.seen ~= o.runs then kill(p); group[slot] = nil end
+    end
+    if not next(group) then o.parts[view] = nil end
   end
   return out
 end
@@ -163,13 +167,21 @@ end
 
 ---------------------------------------------------------------- state and services
 
-function same(a, b)
-  if a == b then return true end
+local same_fields = __same_fields
+__same_fields = nil
+local function same_table(a, b)
   if type(a) ~= "table" or type(b) ~= "table" then return false end
-  for k, v in pairs(a) do if not same(v, b[k]) then return false end end
+  local equal = same_fields(a, b)
+  if equal ~= nil then return equal end
+  for k, v in pairs(a) do
+    local other = b[k]
+    if v ~= other and not same_table(v, other) then return false end
+  end
   for k in pairs(b) do if a[k] == nil then return false end end
   return true
 end
+
+function same(a, b) return a == b or same_table(a, b) end
 
 local function store(service)
   local values, cells = {}, {}
@@ -302,13 +314,15 @@ end
 
 -- The node is the same table the config wrote: copying it cost more than walking it. Blood
 -- takes the children as they come, with gaps (cond and node), nested lists and texts.
+local next_function = __next_function
+__next_function = nil
 local function node(kind)
   return function(n)
     if type(n) ~= "table" then return { t = kind, n } end
     n.t = kind
     if n.style then dress(n) end
-    for k, v in pairs(n) do
-      if type(v) == "function" and EVENTS[k] then n[k] = handler(v) end
+    for k, v in next_function, n do
+      if EVENTS[k] then n[k] = handler(v) end
     end
     return n
   end
@@ -450,16 +464,22 @@ function component(view)
     if not up then error("a component is used inside the view of a window", 2) end
     up.order = up.order + 1
     local key = type(props) == "table" and props.key
-    local slot = tostring(view) .. ":" .. tostring(key or up.order)
+    -- Index by the function itself. Its printed address can change during collection.
+    local group = up.parts[view]
+    if not group then group = {}; up.parts[view] = group end
+    local slot = tostring(key or up.order)
+    local p = group[slot]
     -- Two with the same key in the same view cannot share a place.
-    if up.seen[slot] then slot = slot .. ":" .. up.order end
-    local p = up.parts[slot]
+    if p and p.seen == up.runs then
+      slot = slot .. ":" .. up.order
+      p = group[slot]
+    end
     if not p then
       p = new_owner(view)
       p.id = next_part
       next_part = next_part + 1
       p.up = up
-      up.parts[slot] = p
+      group[slot] = p
       p.props = props
       run_part(p)
     elseif dirty[p] or not same(p.props, props) then
@@ -467,7 +487,7 @@ function component(view)
       p.props = props
       run_part(p)
     end
-    up.seen[slot] = true
+    p.seen = up.runs
     return { t = "part", id = p.id, key = key or nil }
   end
 end
@@ -730,6 +750,9 @@ local trees, pending = {}, {}
 
 -- Runs what is dirty and hands Blood the new trees and the requests.
 function __flush()
+  -- A service tick or a pointer callback often leaves nothing for Blood.
+  if dirty_count == 0 and #effects == 0 and #dead_parts == 0 and not base and not __theme
+      and not next(moved) and not next(changed_parts) and not next(trees) then return end
   local rounds = 0
   while dirty_count > 0 do
     rounds = rounds + 1
@@ -836,7 +859,8 @@ end
 
 function __event(name, event, ...)
   local s = services[name]
-  for _, f in ipairs(s and s.events[event] or {}) do f(...) end
+  local listeners = s and s.events[event]
+  if listeners then for _, f in ipairs(listeners) do f(...) end end
 end
 
 function __set_service(name, values)
@@ -873,10 +897,12 @@ function __runs()
   local out = {}
   local function count(o)
     local n, k = 0, 0
-    for _, p in pairs(o.parts) do
-      local a, b = count(p)
-      n, k = n + p.runs + a, k + 1 + b
-      o.ms, p.ms = (o.ms or 0) + (p.ms or 0), 0
+    for _, group in pairs(o.parts) do
+      for _, p in pairs(group) do
+        local a, b = count(p)
+        n, k = n + p.runs + a, k + 1 + b
+        o.ms, p.ms = (o.ms or 0) + (p.ms or 0), 0
+      end
     end
     return n, k
   end

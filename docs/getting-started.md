@@ -105,12 +105,26 @@ forever.
 
 ## Drawing with the graphics card
 
-`bloodshell run --gpu` draws with OpenGL ES 3 instead of the CPU. The config does not change and the picture is the
-same. `bloodshell stats` says which of the two is in use.
+When there is a graphics card, the CPU paints what changed in bars, menus and notifications and copies those rectangles into
+buffers that the compositor's card reads directly. This reduces GPU work while keeping the same update rate. Each such
+window has a `direct:` line in `bloodshell stats`.
 
-The driver takes far more memory than bloodshell itself and adds to the startup, so it is off unless you ask for it. It
-is worth trying with large surfaces that move all the time on a 4K monitor. If there is no usable driver, or it stops
-working while the bar runs, bloodshell says so and goes on drawing on the CPU.
+Windows of more than 1,048,576 device pixels, the lock screen and whatever never stops repainting a large area use OpenGL ES 3.
+The driver is loaded for the first of them and closed two seconds after the last one.
+Until then `bloodshell stats` says `driver not loaded`, and bloodshell takes about 9 MB with an everyday bar.
+
+The buffers need a compositor that accepts linear ARGB8888 dma-bufs and access to `/dev/udmabuf`, which systemd gives to whoever
+is sitting at the machine. Without that access they are requested from the driver, which stays loaded: that needs `gbm.h` when
+building (`mesa` on Arch, `libgbm-dev` on Debian) and `libgbm.so.1`. If that fails too, everything uses OpenGL ES.
+No config changes are needed.
+
+Without a card (no `/dev/dri/renderD*`) no driver is loaded and the CPU draws into shared memory. If there is no usable driver, it only works in software, or it stops working while the bar runs, bloodshell says so and
+goes on drawing on the CPU. `bloodshell stats` tells which one is in use.
+
+| | |
+| --- | --- |
+| `bloodshell run --cpu` | Uses shared memory and never loads the driver. |
+| `bloodshell run --gpu` | Loads the driver at startup and draws everything except narrow bars with it, even if it works in software. It uses less CPU in menu animations and about 50 MB more. |
 
 ## Shortcuts
 

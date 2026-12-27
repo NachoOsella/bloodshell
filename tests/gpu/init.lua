@@ -1,12 +1,16 @@
 -- One of each thing that can be drawn, and a few that change only their own piece of the window.
 defaults { font = "sans-serif", size = 16, color = "#d4be98" }
-local s = state { step = 0 }
+local s = state { step = 0, photo = false, large = false }
 local function box(t) t.w, t.h = t.w or 60, 40; return row(t) end
 window {
   name = "all", anchor = { "top", "left" }, width = 960, height = 400,
   view = function()
+    local dense = {}
+    for i = 1, 173 do dense[i] = ((i * 17 + s.step) % 23) / 22 end
     local arc = { "arc", 180, 50, 20, -0.1, 0.1 + s.step * 0.1, "#d3869b", 4 }
-    return col { pad = 16, gap = 12, bg = "#1d2021e0", radius = 14, w_frac = 1, h_frac = 1,
+    local solid = s.step == 1 or s.step == 2
+    return col { pad = 16, gap = 12, bg = solid and "#1d2021" or "#1d2021e0",
+      radius = solid and 0 or 14, w_frac = 1, h_frac = 1,
       row { gap = 12,
         box { bg = "#ea6962", radius = 9, border = "#d4be98", border_width = 2 },
         box { bg = "#a9b66580", radius = 20 },
@@ -40,8 +44,54 @@ window {
         row { w = 90, h = 40, radius = 12, clip = true, row { w = 60, h = 40, radius = 20, clip = true,
           row { w = 60, h = 40, bg = { "#7daea3", "#d3869b" }, graph { points = { 0.1, 0.9, s.step / 10 }, w = 60, h = 40, color = "#1d2021", fill = "#1d202180" } } } },
         row { w = 40, h = 20, bg = s.step % 2 == 0 and "#ea6962" or "#a9b665" },
+        stack { w = 225, h = 22, pad_x = 3, opacity = 0.8, clip = true, bg = "#504945",
+          row { w_frac = 0.3 + s.step * 0.01, h_frac = 1, radius = 9, bg = "#a9b665", animate = 120, ease = "linear" },
+          text { "Playing", size = 14 },
+        },
+      },
+      row { gap = 8,
+        graph { points = { 1, 0, 0.8, 0.33 + s.step / 1000, 1, 0.2, 0.8 }, w = 279, h = 94,
+          opacity = 0.65, color = { "#ea6962", "#d4be98", angle = 30 }, fill = { "#7daea3", "#7daea300" } },
+        graph { points = dense, w = 51, h = 82, fill = "#ea696280" },
+        row { clip = true, w = 115, h = 66,
+          graph { points = { 0, 1, 0, 0.9, s.step / 10 }, x = -10, y = -15, w = 140, h = 94, fill = "#d3869b80" },
+        },
+        graph { points = { 0.5 }, w = 100, h = 40, fill = "#ea6962" },
+        -- Two damaged rectangles that cross. The overlap must only be blended once.
+        canvas { w = 120, h = 90, draw = {
+          { "rect", 0, 40, 120, 10, s.step % 2 == 0 and "#ea696280" or "#a9b66580" },
+          { "rect", 55, 0, 10, 90, s.step % 2 == 0 and "#a9b66580" or "#ea696280" },
+        } },
       },
     }
   end,
 }
 ipc.on("t", "step", function(n) s.step = tonumber(n) end)
+
+-- Larger than the decoded image cache. Closing it evicts both copies.
+overlay {
+  name = "photo", width = 800, height = 600, visible = function() return s.photo end,
+  view = function() return image { paths.runtime .. "/picture.ppm", w = 800, h = 600 } end,
+}
+ipc.on("t", "photo", function(on) s.photo = on == "on" end)
+
+-- Too many pixels for the CPU: it loads the driver.
+overlay {
+  name = "large", width = 1200, height = 900, visible = function() return s.large end,
+  view = function() return row { w_frac = 1, h_frac = 1, bg = "#282828", text { "large" } } end,
+}
+ipc.on("t", "large", function(on) s.large = on == "on" end)
+
+-- A non-aligned width exercises padded dma-buf strides. Several small updates
+-- reuse buffers before adding a graph, which with --gpu switches the same layer to OpenGL.
+window {
+  name = "strip", width = 509, height = 35, anchor = { "bottom", "left" },
+  view = function()
+    return row { w_frac = 1, h_frac = 1, bg = "#282828ee", align = "center", gap = 7,
+      row { w = 28, h = 25, radius = 4, bg = s.step % 2 == 0 and "#ea6962" or "#a9b665" },
+      text { "Workspace " .. s.step },
+      s.step == 7 and graph { w = 180, h = 30, points = { 0.1, 0.7, 0.4 }, color = "#d3869b" },
+      spacer(), row { w = 12, h = 26, bg = s.step == 2 and "#ff0000" or "#ffffff" },
+    }
+  end,
+}

@@ -150,22 +150,23 @@ pub fn Pictures.live(p: Pictures, base: u64) -> u64 {
     for l in p.live { if l.0 == base { return l.1 } }
     0
 }
-/// Stores a copy, already at its size. `full` is what the original measures; true if it was not known.
-pub fn Pictures.put_live(mut p: Pictures, src: str, base: u64, img: image.Image, w: i32, h: i32, radius: i32, full: (u32, u32)) -> bool {
-    let old = p.live(base)
+/// Returns whether the original size changed and the serial of the copy replaced, if any.
+pub fn Pictures.put_live(mut p: Pictures, src: str, base: u64, img: image.Image, w: i32, h: i32, radius: i32, full: (u32, u32)) -> (bool, u64) {
+    let (old, discarded) = p.drop_live(base)
     let now = bs.text.hash_u64(if old == 0 { base } else { old }, 1)
-    p.ready.retain { q => q.key != old }
-    p.live.retain { l => l.0 != base }
     p.add(pack(now, img, w, h, radius))
     p.live.push((base, now))
     let grown = p.sizes.get_cloned(src) != .Some(full)
     p.sizes.insert(src.clone(), full)
-    grown
+    (grown, discarded)
 }
-pub fn Pictures.drop_live(mut p: Pictures, base: u64) {
-    let old = p.live(base)
-    p.ready.retain { q => q.key != old }
-    p.live.retain { l => l.0 != base }
+/// The old key starts the next copy's key, and its serial identifies the texture to release.
+pub fn Pictures.drop_live(mut p: Pictures, base: u64) -> (u64, u64) {
+    let .Some(at) = p.live.find_index({ l => l.0 == base }) else { return (0, 0) }
+    let (_, old) = p.live.swap_remove(at) catch { std.NotFound {} => return (0, 0) }
+    let .Some(i) = p.get(old) else { return (old, 0) }
+    let pic = p.ready.swap_remove(i) catch { std.NotFound {} => return (old, 0) }
+    (old, pic.serial)
 }
 
 priv fn Pictures.find_raw(p: Pictures, name: str) -> Option<u64> {
@@ -238,15 +239,20 @@ pub fn Pictures.get(p: Pictures, k: u64) -> Option<u64> {
 }
 pub fn Pictures.at(p: Pictures, i: u64) -> view Picture { p.ready[i] }
 
-/// Releases what no window shows. `used` are the keys that are still on screen.
-pub fn Pictures.keep(mut p: Pictures, used: Vec<u64>) {
+/// Releases what no window shows and returns the serials of the textures that can go too.
+pub fn Pictures.keep(mut p: Pictures, used: Vec<u64>) -> Vec<u64> {
+    let discarded: Vec<u64> = []
     if p.films.len() > 0 { p.keep_films(used) }
     let spare: u64 = 0
     for q in mut p.ready {
         q.used = q.film != 0 || used.contains(q.key)
         if !q.used { spare += q.px.len() * 4 }
     }
-    if spare > SPARE_BYTES { p.ready.retain { q => q.used } }
+    if spare > SPARE_BYTES {
+        for q in p.ready { if !q.used { discarded.push(q.serial) } }
+        p.ready.retain { q => q.used }
+    }
+    discarded
 }
 
 pub fn Pictures.bytes(p: Pictures) -> u64 {

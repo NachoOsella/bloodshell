@@ -514,7 +514,7 @@ priv fn call_base(
             if args.len() == 0 {
                 fail runtime_err("bad argument #1 to 'type' (value expected)")
             }
-            [intern_text(mut vm, value_type_name(args[0]))?]
+            [.Str(type_name_id(args[0]))]
         },
         .ToString => {
             if args.len() == 0 {
@@ -552,7 +552,14 @@ priv fn call_base(
         .Next => {
             let tid: u32 = need_table(args, 0, "next")?
             let k: Val = arg_at(args, 1)
-            match table_next(mut vm, tid, k)? {
+            match table_next(mut vm, tid, k, false)? {
+                .Some((ek, ev)) => [ek, ev],
+                .None => [.Nil],
+            }
+        },
+        .NextFunction => {
+            let tid: u32 = need_table(args, 0, "next")?
+            match table_next(mut vm, tid, arg_at(args, 1), true)? {
                 .Some((ek, ev)) => [ek, ev],
                 .None => [.Nil],
             }
@@ -592,6 +599,11 @@ priv fn call_base(
             table_rawset(mut vm, tid, args[1], args[2])?
             [.Table(tid)]
         },
+        .SameFields => {
+            let a = need_table(args, 0, "__same_fields")?.to_u64()
+            let b = need_table(args, 1, "__same_fields")?.to_u64()
+            [same_fields(vm.tables, a, b, vm.key_mix, mut vm.budget, 0)?]
+        },
         .RawEqual => {
             if args.len() < 2 {
                 fail runtime_err("bad argument to 'rawequal' (value expected)")
@@ -604,7 +616,7 @@ priv fn call_base(
             }
             match get_metatable(vm, args[0]) {
                 .Some(mt) => {
-                    let prot: Val = table_rawget_str(mut vm, mt, "__metatable")?
+                    let prot: Val = table_rawget(mut vm, mt, .Str(NAME_METATABLE))?
                     if !(prot is .Nil) { [prot] } else { [.Table(mt)] }
                 },
                 .None => [.Nil],
@@ -616,7 +628,7 @@ priv fn call_base(
                 fail runtime_err("bad argument #2 to 'setmetatable' (nil or table expected)")
             }
             if vm.tables[tid.to_u64()].metatable is .Some(old_mt) {
-                let prot: Val = table_rawget_str(mut vm, old_mt, "__metatable")?
+                let prot: Val = table_rawget(mut vm, old_mt, .Str(NAME_METATABLE))?
                 if !(prot is .Nil) {
                     fail runtime_err("cannot change a protected metatable")
                 }
@@ -1239,6 +1251,7 @@ priv fn init_globals(mut vm: VmState) fails { LuaErr } {
     vm.budget.max_mem_bytes = 100_000_000
     vm.max_tables = 100_000_000
 
+    for name in NAMES { let _ = intern_bytes(mut vm, name)? }
     let g: u32 = new_table(mut vm)?
     vm.globals = g
     table_rawset_str(mut vm, g, "_G", .Table(g))?

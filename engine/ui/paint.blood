@@ -164,6 +164,14 @@ priv fn span(mut row: [u32], src: u32) {
     for p in mut row { p = src + scale(p, left) }
 }
 
+test "a row mixes the same in stretches as pixel by pixel" {
+    let row: Vec<u32> = []
+    for i in 0..203u64 { row.push(if i % 41 < 30 { 0xff101820 } else { 0x01020304 * (i % 50).to_u32() }) }
+    let want = row.map { p => over(0x40203040, p) }
+    span(mut row, 0x40203040)
+    assert row.view_of().eq(want.view_of())
+}
+
 @inline
 @overflow(wrap)
 pub fn put(mut c: Canvas, x: i32, y: i32, src: u32, cover: u32) {
@@ -352,23 +360,31 @@ pub fn arc(mut c: Canvas, clip: Rect, r: Rect, p: [f32], thick: f32, color: u32)
     }
 }
 
+/// Distance between neighboring samples. Both painters and the damage calculation use the same grid.
+pub fn curve_step(r: Rect, count: u64) -> f32 { std.num.max((r.w - 1).to_f32(), 1.0) / (count - 1).to_f32() }
+
+/// On a slope, the column cuts the line at a higher stretch.
+@inline
+pub fn curve_pair(pts: [f32], i: u64, room: f32, step: f32, thick: f32) -> (f32, f32, f32) {
+    let a = std.num.clamp(pts[i], 0.0, 1.0)
+    let b = std.num.clamp(pts[i + 1], 0.0, 1.0)
+    let slope = (b - a) * room / step
+    (a, b, thick * 0.5 * (1.0 + slope * slope).sqrt())
+}
+
 /// Curve of a series: `pts` are heights from 0 to 1 spread across the width. With `thick` at 0 it fills
 /// below; otherwise it traces the line with that thickness.
 pub fn curve(mut c: Canvas, clip: Rect, r: Rect, pts: [f32], thick: f32, color: u32) {
     let q = r.intersect(clip).intersect(c.bounds())
     if q.is_empty() || pts.len() < 2 { return }
     let src = premul(color)
-    let step = std.num.max((r.w - 1).to_f32(), 1.0) / (pts.len() - 1).to_f32()
+    let step = curve_step(r, pts.len())
     let room = std.num.max(r.h.to_f32() - thick, 0.0)
     for x in q.x..q.right() {
         let at = std.num.max((x - r.x).to_f32() / step, 0.0)
         let i = std.num.min(at.to_u64(), pts.len() - 2)
-        let a = std.num.clamp(pts[i], 0.0, 1.0)
-        let b = std.num.clamp(pts[i + 1], 0.0, 1.0)
-        let slope = (b - a) * room / step
+        let (a, b, half) = curve_pair(pts, i, room, step, thick)
         let mid = r.y.to_f32() + thick * 0.5 + room * (1.0 - (a + (b - a) * std.num.min(at - i.to_f32(), 1.0)))
-        // On a slope, the column cuts the line at a higher stretch.
-        let half = thick * 0.5 * (1.0 + slope * slope).sqrt()
         let top = if thick > 0.0 { mid - half } else { mid }
         let low = if thick > 0.0 { mid + half } else { r.bottom().to_f32() }
         let y0 = std.num.max(top.floor().to_i32(), q.y)

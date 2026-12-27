@@ -48,6 +48,36 @@ test "repainting in parts gives the same as drawing everything" {
     }
 }
 
+test "hover fades reuse the same drawing under a translucent parent" {
+    provide { bs.native.Type } {
+        let fonts = bs.text.Cache.new()
+        let size = bs.paint.Rect { w: 450, h: 38 }
+        let t = sample(0)
+        t.nodes[0].opacity = 0.6
+        t.nodes[1].hover_bg = 0xffccaabb
+        t.nodes[1].animate = 100.0
+        let look = bs.look.State.new()
+        let _ = look.resolve(mut t, 0.0)
+        t.layout(mut fonts, bs.tree.Ctx { scale: 1.25 }, 360.0, 30.0)
+        let items = bs.scene.build(t, mut fonts, 1.25, size)
+        look.rebuild_scene = false
+        look.hover = [t.nodes[1].id]
+        for ms in [10.0f64, 30.0, 60.0, 110.0] {
+            let _ = look.resolve(mut t, ms)
+            assert !look.reshaped && !look.rebuild_scene
+            let fresh = bs.scene.build(t, mut fonts, 1.25, size)
+            let expected = bs.scene.changes(items, fresh)
+            let damage = bs.scene.recolor(mut items, t)
+            assert expected.view_of().eq(damage.view_of())
+            assert bs.scene.changes(items, fresh).len() == 0
+        }
+        t.nodes[1].hover_border = 0xff332211
+        let _ = look.resolve(mut t, 120.0)
+        let _ = look.resolve(mut t, 150.0)
+        assert look.rebuild_scene
+    }
+}
+
 /// One of each effect, with something that changes on top.
 priv fn dressed(round: u64) -> bs.tree.Tree {
     let warm = bs.effects.Gradient { colors: [0xffff4000, 0x00ffcc00], angle: 60.0 }

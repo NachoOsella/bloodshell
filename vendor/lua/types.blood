@@ -298,14 +298,44 @@ priv enum ArithOp {
     Pow
 }
 
-priv fn arith_metamethod(op: ArithOp) -> str {
+/// Names the VM itself looks up all the time. They are interned first in a new VM and never collected, so
+/// each constant below is both the position here and the index of the string.
+priv const NAMES: [str; 22] = [
+    "__index", "__newindex", "__call", "__tostring", "__metatable", "__concat", "__unm", "__eq",
+    "__lt", "__le", "__add", "__sub", "__mul", "__div", "__mod", "__pow",
+    "nil", "boolean", "number", "string", "table", "function",
+]
+priv const NAME_INDEX: u32 = 0
+priv const NAME_NEWINDEX: u32 = 1
+priv const NAME_CALL: u32 = 2
+priv const NAME_TOSTRING: u32 = 3
+priv const NAME_METATABLE: u32 = 4
+priv const NAME_CONCAT: u32 = 5
+priv const NAME_UNM: u32 = 6
+priv const NAME_EQ: u32 = 7
+priv const NAME_LT: u32 = 8
+priv const NAME_LE: u32 = 9
+priv const NAME_ADD: u32 = 10
+priv const NAME_SUB: u32 = 11
+priv const NAME_MUL: u32 = 12
+priv const NAME_DIV: u32 = 13
+priv const NAME_MOD: u32 = 14
+priv const NAME_POW: u32 = 15
+priv const NAME_NIL: u32 = 16
+priv const NAME_BOOLEAN: u32 = 17
+priv const NAME_NUMBER: u32 = 18
+priv const NAME_STRING: u32 = 19
+priv const NAME_TABLE: u32 = 20
+priv const NAME_FUNCTION: u32 = 21
+
+priv fn arith_metamethod(op: ArithOp) -> u32 {
     match op {
-        .Add => "__add",
-        .Sub => "__sub",
-        .Mul => "__mul",
-        .Div => "__div",
-        .Mod => "__mod",
-        .Pow => "__pow",
+        .Add => NAME_ADD,
+        .Sub => NAME_SUB,
+        .Mul => NAME_MUL,
+        .Div => NAME_DIV,
+        .Mod => NAME_MOD,
+        .Pow => NAME_POW,
     }
 }
 
@@ -323,6 +353,8 @@ priv enum BaseFn {
     RawGet
     RawSet
     RawEqual
+    SameFields
+    NextFunction
     GetMetatable
     SetMetatable
     Assert
@@ -442,6 +474,8 @@ priv fn native_info(n: Native) -> (BuiltinModule, str) {
             .RawGet => (.Base, "rawget"),
             .RawSet => (.Base, "rawset"),
             .RawEqual => (.Base, "rawequal"),
+            .SameFields => (.Base, "__same_fields"),
+            .NextFunction => (.Base, "__next_function"),
             .GetMetatable => (.Base, "getmetatable"),
             .SetMetatable => (.Base, "setmetatable"),
             .Assert => (.Base, "assert"),
@@ -536,7 +570,7 @@ priv fn registered_builtins() -> Vec<Native> {
     [
         .Base(.Type), .Base(.ToString), .Base(.ToNumber), .Base(.Next), .Base(.Pairs),
         .Base(.Ipairs), .Base(.Select), .Base(.Unpack), .Base(.RawGet), .Base(.RawSet),
-        .Base(.RawEqual), .Base(.GetMetatable), .Base(.SetMetatable), .Base(.Assert),
+        .Base(.RawEqual), .Base(.SameFields), .Base(.NextFunction), .Base(.GetMetatable), .Base(.SetMetatable), .Base(.Assert),
         .Base(.Error), .Base(.Pcall), .Base(.Xpcall), .Base(.Print), .Base(.CollectGarbage),
         .Table(.Insert), .Table(.Remove), .Table(.Concat), .Table(.Sort), .Table(.Maxn),
         .Table(.Getn),
@@ -600,28 +634,12 @@ priv fn default_hash_key() -> std.crypto.SipKey {
     sip_key_from_words(0x243f_6a88_85a3_08d3u64, 0x1319_8a2e_0370_7344u64)
 }
 
-/// The keys of an epoch. Texts, which can come from anywhere, are hashed with SipHash when they are interned.
-/// Table keys are already a word: one keyed multiplication scatters them, and there are many more of them.
-@derive(Copy)
-struct HashKey { sip: std.crypto.SipKey, a: u64, b: u64 }
-@inline
-fn HashKey.hash13(k: HashKey, bs: [u8]) -> u64 { k.sip.hash13(bs) }
-@inline
-fn HashKey.word(k: HashKey, tag: u64, v: u64) -> u64 {
-    let p: std.u64.Wide = std.u64.mul_wide(v ^ k.a ^ (tag << 48), k.b)
-    p.lo ^ p.hi
-}
-
 /// Derive the active epoch hash key from the stored root key and `epoch` without discarding root
 /// entropy on GC rekeying.
-priv fn derive_epoch_key(root: std.crypto.SipKey, epoch: u64) -> HashKey {
+priv fn derive_epoch_key(root: std.crypto.SipKey, epoch: u64) -> std.crypto.SipKey {
     let k0: u64 = hash_tagged_u64(root, 0x10, epoch)
     let k1: u64 = hash_tagged_u64(root, 0x20, epoch)
-    HashKey {
-        sip: sip_key_from_words(k0, k1),
-        a: hash_tagged_u64(root, 0x30, epoch),
-        b: hash_tagged_u64(root, 0x40, epoch) | 1,
-    }
+    sip_key_from_words(k0, k1)
 }
 
 priv fn hash_tagged_u64(sip: std.crypto.SipKey, tag: u8, v: u64) -> u64 {
@@ -650,17 +668,37 @@ priv fn module_tag(m: BuiltinModule) -> u64 {
     }
 }
 
-@inline
-priv fn hash_key(sip: HashKey, k: Key) -> u64 {
+/// Two secret words for hashing table keys. A key is one word (a number, or the index of a string,
+/// table or closure), so a keyed multiplication folded in half is enough, and it costs a tenth of
+/// SipHash. Strings still go through SipHash when they are interned.
+@derive(Copy)
+priv struct KeyMix {
+    pub a: u64
+    pub b: u64
+}
+
+priv fn derive_key_mix(sip: std.crypto.SipKey) -> KeyMix {
+    KeyMix { a: hash_tagged_u64(sip, 0x30, 0), b: hash_tagged_u64(sip, 0x40, 0) }
+}
+
+priv fn KeyMix.word(m: KeyMix, tag: u64, v: u64) -> u64 {
+    let x = v ^ m.a
+    let y = std.u64.rotate_left(m.b, tag * 8) | 1
+    std.u64.mul_hi(x, y) ^ std.u64.wrapping_mul(x, y)
+}
+
+priv fn hash_key(m: KeyMix, k: Key) -> u64 {
     match k {
-        .Bool(x) => sip.word(1, if x { 1 } else { 0 }),
-        .Num(x) => sip.word(2, x),
-        .Str(x) => sip.word(3, x.to_u64()),
-        .Table(x) => sip.word(4, x.to_u64()),
-        .Closure(x) => sip.word(5, x.to_u64()),
+        .Bool(x) => m.word(1, if x { 1 } else { 0 }),
+        .Num(x) => m.word(2, x),
+        .Str(x) => m.word(3, x.to_u64()),
+        .Table(x) => m.word(4, x.to_u64()),
+        .Closure(x) => m.word(5, x.to_u64()),
         .Native(n) => {
-            let (m, leaf) = native_info(n)
-            sip.word(6, sip.hash13(leaf) ^ (module_tag(m) << 56))
+            let (module, leaf) = native_info(n)
+            let h: u64 = module_tag(module)
+            for i in 0..leaf.len() { h = std.u64.wrapping_mul(h, 31) ^ leaf.byte(i).to_u64() }
+            m.word(6, h)
         },
     }
 }
@@ -861,7 +899,6 @@ priv struct CallFrame {
 
 @derive(Copy, Eq)
 priv struct NilFieldHint {
-    pub slot: u64
     pub frame: u64
     pub field: u32
 }
@@ -1012,6 +1049,11 @@ priv fn min_buckets(count: u64) -> u64 {
     cap
 }
 
+/// Buckets for a table with `count` entries: none while it is small.
+priv fn table_buckets(count: u64) -> u64 {
+    if count <= SMALL_TABLE { 0 } else { min_buckets(count) }
+}
+
 priv fn alloc_empty_buckets(cap: u64) -> Vec<u32> {
     let buckets: Vec<u32> = Vec.with_capacity(cap)
     for _ in 0..cap {
@@ -1043,7 +1085,7 @@ priv fn rehash_strings(mut vm: VmState, cap: u64, mode: MeterMode) -> bool {
     }
     let buckets: Vec<u32> = alloc_empty_buckets(cap)
     let mask: u64 = cap - 1
-    let sip: HashKey = vm.hash_key
+    let sip: std.crypto.SipKey = vm.hash_key
     for i in 0..entry_count {
         let extra_scan = vm.strings[i].len() / STEP_BYTES_STRIDE
         if extra_scan > 0 && !budget_try_steps(mut vm.budget, extra_scan, mode) { return false }
@@ -1164,9 +1206,7 @@ priv fn intern_text(mut vm: VmState, s: str) -> Val fails { LuaErr } {
 
 priv fn copy_bytes(bs: [u8]) -> Vec<u8> {
     let out: Vec<u8> = Vec.with_capacity(bs.len())
-    for i in 0..bs.len() {
-        out.push(bs[i])
-    }
+    out.push_bytes(bs)
     out
 }
 
@@ -1186,6 +1226,17 @@ priv fn value_type_name(v: Val) -> str {
         .Str(_) => "string",
         .Table(_) => "table",
         .Closure(_) | .Native(_) => "function",
+    }
+}
+
+priv fn type_name_id(v: Val) -> u32 {
+    match v {
+        .Nil => NAME_NIL,
+        .Bool(_) => NAME_BOOLEAN,
+        .Num(_) => NAME_NUMBER,
+        .Str(_) => NAME_STRING,
+        .Table(_) => NAME_TABLE,
+        .Closure(_) | .Native(_) => NAME_FUNCTION,
     }
 }
 
@@ -1294,7 +1345,7 @@ priv fn f64_to_u32_bit(x: f64) -> u32 {
 }
 
 // ============================================================================
-// Lua tables (SipHash-1-3 keyed + per-probe step charging + tombstone compact)
+// Lua tables (keyed, linear while small + per-probe step charging + tombstone compact)
 // ============================================================================
 
 priv fn new_table(mut vm: VmState) -> u32 fails { LuaErr } {
@@ -1320,7 +1371,7 @@ priv fn new_table(mut vm: VmState) -> u32 fails { LuaErr } {
 /// `tbl` if the step limit runs out.
 priv fn rehash_table(
     mut tbl: Table,
-    sip: HashKey,
+    mix: KeyMix,
     cap: u64,
     mut b: Budget,
     mode: MeterMode,
@@ -1328,22 +1379,16 @@ priv fn rehash_table(
 ) -> bool {
     let old_len: u64 = tbl.entries.len()
     let live: u64 = tbl.live_count
-    if cap == 0 {
-        tbl.entries = []
-        tbl.buckets = []
-        tbl.len_hint = 0
-        return true
-    }
     let do_compact: bool = compact is .Compact && live < old_len
     if !budget_try_steps(mut b, rehash_base_steps(cap, old_len), mode) {
         return false
     }
     let buckets: Vec<u32> = alloc_empty_buckets(cap)
-    let mask: u64 = cap - 1
+    let mask: u64 = if cap > 0 { cap - 1 } else { 0 }
     let dst: u32 = 0
-    for i in 0..old_len {
+    for i in 0..(if cap > 0 { old_len } else { 0 }) {
         if !do_compact || !(tbl.entries[i].val is .Nil) {
-            let slot: u64 = hash_key(sip, tbl.entries[i].key) & mask
+            let slot: u64 = hash_key(mix, tbl.entries[i].key) & mask
             while buckets[slot] != EMPTY_SLOT {
                 if !budget_try_steps(mut b, 1, mode) { return false }
                 slot = (slot + 1) & mask
@@ -1369,57 +1414,79 @@ priv fn rehash_table(
     true
 }
 
-priv fn Table.find_slot(
+/// Return the bucket as well as the entry. A miss locates the insertion point,
+/// which stays valid until the next resize or compaction.
+priv fn Table.probe(
     tbl: Table,
-    sip: HashKey,
+    mix: KeyMix,
     key: Key,
     mut b: Budget,
-) -> Option<u64> fails { LuaErr } {
-    let cap: u64 = tbl.buckets.len()
+) -> (u64, Option<u64>) fails { LuaErr } {
+    let cap = tbl.buckets.len()
     if cap == 0 {
-        if tbl.entries.len() == 0 { return .None }
+        // A small table has no index: comparing a few keys is cheaper than hashing one.
         budget_charge_steps(mut b, 1)?
-        if key is .Str(id) {
-            for i in 0..tbl.entries.len() { if tbl.entries[i].key is .Str(k) && k == id { return .Some(i) } }
-        } else {
-            for i in 0..tbl.entries.len() { if tbl.entries[i].key == key { return .Some(i) } }
+        for i in 0..tbl.entries.len() {
+            if tbl.entries[i].key == key { return (0, .Some(i)) }
         }
-        return .None
+        return (0, .None)
     }
-    let mask: u64 = cap - 1
-    let slot: u64 = hash_key(sip, key) & mask
+    let mask = cap - 1
+    let slot = hash_key(mix, key) & mask
     loop {
         budget_charge_steps(mut b, 1)?
-        let idx: u32 = tbl.buckets[slot]
-        if idx == EMPTY_SLOT {
-            return .None
-        }
-        if tbl.entries[idx.to_u64()].key == key {
-            return .Some(idx.to_u64())
-        }
+        let idx = tbl.buckets[slot]
+        if idx == EMPTY_SLOT { return (slot, .None) }
+        if tbl.entries[idx.to_u64()].key == key { return (slot, .Some(idx.to_u64())) }
         slot = (slot + 1) & mask
     }
 }
 
+priv fn Table.find_slot(tbl: Table, mix: KeyMix, key: Key, mut b: Budget) -> Option<u64> fails { LuaErr } {
+    let (_, found) = tbl.probe(mix, key, mut b)?
+    found
+}
+
 priv fn Table.rawget_key(
     tbl: Table,
-    sip: HashKey,
+    mix: KeyMix,
     key: Key,
     mut b: Budget,
 ) -> Val fails { LuaErr } {
-    match tbl.find_slot(sip, key, mut b)? {
+    match tbl.find_slot(mix, key, mut b)? {
         .Some(slot) => tbl.entries[slot].val,
         .None => .Nil,
     }
 }
 
+/// The prelude compares component properties very often. Plain tables can be compared here
+/// without building an iterator and calling back into Lua for every field. Return nil as
+/// soon as a metamethod may be needed, so Lua handles it in order. Keep recursion bounded
+/// even for cyclic input. Each visited entry and each lookup probe counts against the budget.
+priv fn same_fields(tables: [Table], a: u64, b: u64, mix: KeyMix, mut budget: Budget, depth: u32) -> Val fails { LuaErr } {
+    if depth >= 8 || tables[a].metatable.is_some() || tables[b].metatable.is_some() { return .Nil }
+    for e in tables[a].entries {
+        budget_charge_steps(mut budget, 1)?
+        if e.val is .Nil { continue }
+        let other = tables[b].rawget_key(mix, e.key, mut budget)?
+        if values_rawequal(e.val, other) { continue }
+        if e.val is .Table(i) && other is .Table(j) {
+            let result = same_fields(tables, i.to_u64(), j.to_u64(), mix, mut budget, depth + 1)?
+            if result is .Bool(equal) && equal { continue }
+            return result
+        }
+        return .Bool(false)
+    }
+    .Bool(tables[a].live_count == tables[b].live_count)
+}
+
 priv fn Table.has_int_key(
     tbl: Table,
-    sip: HashKey,
+    mix: KeyMix,
     i: u64,
     mut b: Budget,
 ) -> bool fails { LuaErr } {
-    !(tbl.rawget_key(sip, .Num(num_key_bits(i.to_f64())), mut b)? is .Nil)
+    !(tbl.rawget_key(mix, .Num(num_key_bits(i.to_f64())), mut b)? is .Nil)
 }
 
 priv fn Table.note_len_insert(mut tbl: Table, key: Key) {
@@ -1444,13 +1511,14 @@ priv fn Table.note_len_delete(mut tbl: Table, key: Key) {
 
 priv fn Table.rawset_key(
     mut tbl: Table,
-    sip: HashKey,
+    mix: KeyMix,
     key: Key,
     val: Val,
     mut b: Budget,
 ) fails { LuaErr } {
     let is_nil: bool = val is .Nil
-    match tbl.find_slot(sip, key, mut b)? {
+    let (bucket, found) = tbl.probe(mix, key, mut b)?
+    match found {
         .Some(slot) => {
             let was_alive: bool = !(tbl.entries[slot].val is .Nil)
             if is_nil {
@@ -1477,19 +1545,12 @@ priv fn Table.rawset_key(
                 fail limit_err("script exceeded maximum table entry count")
             }
             let old_cap: u64 = tbl.buckets.len()
-            if old_cap == 0 && cur_n < SMALL_TABLE {
-                budget_charge_mem(mut b, 48)?
-                tbl.entries.push(TableEntry { key, val })
-                tbl.live_count += 1
-                tbl.note_len_insert(key)
-                return
-            }
-            if (cur_n + 1) * 2 >= old_cap || cur_n >= MAX_ARENA_LEN {
+            if cur_n >= SMALL_TABLE && (cur_n + 1) * 2 >= old_cap || cur_n >= MAX_ARENA_LEN {
                 let dead: u64 = cur_n - live
                 let do_compact: bool = dead > 0
                     && (dead >= live || tbl.entries.cap() > live * 2 || cur_n >= MAX_ARENA_LEN)
                 let kept: u64 = if do_compact { live } else { cur_n }
-                let new_cap: u64 = min_buckets(kept + 1)
+                let new_cap: u64 = table_buckets(kept + 1)
                 let grow = if new_cap > old_cap { std.u64.saturating_mul(new_cap - old_cap, BUCKET_BYTES) } else { 0 }
                 let shrink = if old_cap > new_cap { std.u64.saturating_mul(old_cap - new_cap, BUCKET_BYTES) } else { 0 }
                 let freed_entries = if do_compact { std.u64.saturating_mul(dead, 48) } else { 0 }
@@ -1504,7 +1565,7 @@ priv fn Table.rawset_key(
                     budget_charge_mem(mut b, net_grow)?
                 }
                 let cmode: CompactMode = if do_compact { .Compact } else { .Keep }
-                if !rehash_table(mut tbl, sip, new_cap, mut b, .Charge, cmode) {
+                if !rehash_table(mut tbl, mix, new_cap, mut b, .Charge, cmode) {
                     if net_grow > 0 {
                         budget_release_mem(mut b, net_grow)
                     }
@@ -1513,26 +1574,13 @@ priv fn Table.rawset_key(
                 if net_free > 0 {
                     budget_release_mem(mut b, net_free)
                 }
+                let (next_bucket, _) = tbl.probe(mix, key, mut b)?
+                bucket = next_bucket
             }
             budget_charge_mem(mut b, 48)?
-            let mask: u64 = tbl.buckets.len() - 1
-            let slot: u64 = hash_key(sip, key) & mask
-            let probe: Result<(), LuaErr> = try {
-                loop {
-                    budget_charge_steps(mut b, 1)?
-                    if tbl.buckets[slot] == EMPTY_SLOT {
-                        break
-                    }
-                    slot = (slot + 1) & mask
-                }
-            }
-            if probe is .Err(e) {
-                budget_release_mem(mut b, 48)
-                fail e
-            }
             let idx: u32 = tbl.entries.len().to_u32()
             tbl.entries.push(TableEntry { key, val })
-            tbl.buckets[slot] = idx
+            if tbl.buckets.len() > 0 { tbl.buckets[bucket] = idx }
             tbl.live_count += 1
             tbl.note_len_insert(key)
         },
@@ -1541,21 +1589,26 @@ priv fn Table.rawset_key(
 
 priv fn table_rawget(mut vm: VmState, tid: u32, key: Val) -> Val fails { LuaErr } {
     match key.to_key() {
-        .Some(k) => vm.tables[tid.to_u64()].rawget_key(vm.hash_key, k, mut vm.budget)?,
+        .Some(k) => vm.tables[tid.to_u64()].rawget_key(vm.key_mix, k, mut vm.budget)?,
         .None => .Nil,
     }
 }
 
 priv fn table_rawget_str(mut vm: VmState, tid: u32, s: str) -> Val fails { LuaErr } {
     match find_string(mut vm, s)? {
-        .Some(sid) => vm.tables[tid.to_u64()].rawget_key(vm.hash_key, .Str(sid), mut vm.budget)?,
+        .Some(sid) => vm.tables[tid.to_u64()].rawget_key(vm.key_mix, .Str(sid), mut vm.budget)?,
         .None => .Nil,
     }
 }
 
+/// The same for a string that is already interned.
+priv fn table_rawget_name(mut vm: VmState, tid: u32, name: u32) -> Val fails { LuaErr } {
+    vm.tables[tid.to_u64()].rawget_key(vm.key_mix, .Str(name), mut vm.budget)?
+}
+
 priv fn table_rawget_int(mut vm: VmState, tid: u32, i: i64) -> Val fails { LuaErr } {
     let k: Key = .Num(num_key_bits(i.to_f64()))
-    vm.tables[tid.to_u64()].rawget_key(vm.hash_key, k, mut vm.budget)?
+    vm.tables[tid.to_u64()].rawget_key(vm.key_mix, k, mut vm.budget)?
 }
 
 priv fn table_rawset(mut vm: VmState, tid: u32, key: Val, val: Val) fails { LuaErr } {
@@ -1571,10 +1624,10 @@ priv fn table_rawset(mut vm: VmState, tid: u32, key: Val, val: Val) fails { LuaE
                 fail runtime_err("table index is NaN")
             }
             let k: Key = .Num(num_key_bits(x))
-            vm.tables[ti].rawset_key(vm.hash_key, k, val, mut vm.budget)?
+            vm.tables[ti].rawset_key(vm.key_mix, k, val, mut vm.budget)?
         },
         _ => match key.to_key() {
-            .Some(k) => vm.tables[ti].rawset_key(vm.hash_key, k, val, mut vm.budget)?,
+            .Some(k) => vm.tables[ti].rawset_key(vm.key_mix, k, val, mut vm.budget)?,
             .None => {
                 vm.error_val = .None
                 fail runtime_err("table index is nil")
@@ -1585,12 +1638,12 @@ priv fn table_rawset(mut vm: VmState, tid: u32, key: Val, val: Val) fails { LuaE
 
 priv fn table_rawset_str(mut vm: VmState, tid: u32, s: str, val: Val) fails { LuaErr } {
     let sid: u32 = intern_bytes(mut vm, s)?
-    vm.tables[tid.to_u64()].rawset_key(vm.hash_key, .Str(sid), val, mut vm.budget)?
+    vm.tables[tid.to_u64()].rawset_key(vm.key_mix, .Str(sid), val, mut vm.budget)?
 }
 
 priv fn table_rawset_int(mut vm: VmState, tid: u32, i: i64, val: Val) fails { LuaErr } {
     let k: Key = .Num(num_key_bits(i.to_f64()))
-    vm.tables[tid.to_u64()].rawset_key(vm.hash_key, k, val, mut vm.budget)?
+    vm.tables[tid.to_u64()].rawset_key(vm.key_mix, k, val, mut vm.budget)?
 }
 
 priv fn table_rawlen(mut vm: VmState, tid: u32) -> u64 fails { LuaErr } {
@@ -1600,25 +1653,25 @@ priv fn table_rawlen(mut vm: VmState, tid: u32) -> u64 fails { LuaErr } {
     }
     let hint = vm.tables[ti].len_hint
     if hint > 0 && hint < MAX_LEN_PROBE {
-        if vm.tables[ti].has_int_key(vm.hash_key, hint, mut vm.budget)?
-            && !vm.tables[ti].has_int_key(vm.hash_key, hint + 1, mut vm.budget)?
+        if vm.tables[ti].has_int_key(vm.key_mix, hint, mut vm.budget)?
+            && !vm.tables[ti].has_int_key(vm.key_mix, hint + 1, mut vm.budget)?
         {
             return hint
         }
     }
-    if !vm.tables[ti].has_int_key(vm.hash_key, 1, mut vm.budget)? {
+    if !vm.tables[ti].has_int_key(vm.key_mix, 1, mut vm.budget)? {
         vm.tables[ti].len_hint = 0
         return 0
     }
     let lo: u64 = 1
     let hi: u64 = 2
-    while hi < MAX_LEN_PROBE && vm.tables[ti].has_int_key(vm.hash_key, hi, mut vm.budget)? {
+    while hi < MAX_LEN_PROBE && vm.tables[ti].has_int_key(vm.key_mix, hi, mut vm.budget)? {
         lo = hi
         hi = hi * 2
     }
-    if hi == MAX_LEN_PROBE && vm.tables[ti].has_int_key(vm.hash_key, hi, mut vm.budget)? {
+    if hi == MAX_LEN_PROBE && vm.tables[ti].has_int_key(vm.key_mix, hi, mut vm.budget)? {
         let candidate = 1
-        while vm.tables[ti].has_int_key(vm.hash_key, candidate, mut vm.budget)? {
+        while vm.tables[ti].has_int_key(vm.key_mix, candidate, mut vm.budget)? {
             candidate += 1
         }
         vm.tables[ti].len_hint = 0
@@ -1626,7 +1679,7 @@ priv fn table_rawlen(mut vm: VmState, tid: u32) -> u64 fails { LuaErr } {
     }
     while hi - lo > 1 {
         let mid: u64 = lo + (hi - lo) / 2
-        if vm.tables[ti].has_int_key(vm.hash_key, mid, mut vm.budget)? {
+        if vm.tables[ti].has_int_key(vm.key_mix, mid, mut vm.budget)? {
             lo = mid
         } else {
             hi = mid
@@ -1636,27 +1689,30 @@ priv fn table_rawlen(mut vm: VmState, tid: u32) -> u64 fails { LuaErr } {
     lo
 }
 
-priv fn table_next(mut vm: VmState, tid: u32, key: Val) -> Option<(Val, Val)> fails { LuaErr } {
+/// The entry after `key`. With `functions`, it skips the values that are not functions: the prelude looks for the
+/// few handlers of a node this way.
+priv fn table_next(mut vm: VmState, tid: u32, key: Val, functions: bool) -> Option<(Val, Val)> fails { LuaErr } {
     let ti: u64 = tid.to_u64()
-    let start: u64 = match key {
-        .Nil => 0,
-        _ => match key.to_key() {
-            .Some(k) => match vm.tables[ti].find_slot(vm.hash_key, k, mut vm.budget)? {
-                .Some(slot) => slot + 1,
-                .None => fail runtime_err("invalid key to 'next'"),
-            },
-            .None => fail runtime_err("invalid key to 'next'"),
-        },
+    let start: u64 = 0
+    if !(key is .Nil) {
+        let .Some(k) = key.to_key() else { fail runtime_err("invalid key to 'next'") }
+        // A loop asks for what follows the entry it was just given.
+        let at: u64 = vm.next_at
+        if at < vm.tables[ti].entries.len() && vm.tables[ti].entries[at].key == k {
+            start = at + 1
+        } else {
+            let .Some(slot) = vm.tables[ti].find_slot(vm.key_mix, k, mut vm.budget)? else { fail runtime_err("invalid key to 'next'") }
+            start = slot + 1
+        }
     }
     let n: u64 = vm.tables[ti].entries.len()
-    let i: u64 = start
-    while i < n {
-        let ev: Val = vm.tables[ti].entries[i].val
-        if !(ev is .Nil) {
-            return .Some((key_to_value(vm.tables[ti].entries[i].key), ev))
+    for i in start..n {
+        let v: Val = vm.tables[ti].entries[i].val
+        if if functions { v is .Closure(_) || v is .Native(_) } else { !(v is .Nil) } {
+            vm.next_at = i
+            return .Some((key_to_value(vm.tables[ti].entries[i].key), v))
         }
         budget_charge_steps(mut vm.budget, 1)?
-        i += 1
     }
     .None
 }

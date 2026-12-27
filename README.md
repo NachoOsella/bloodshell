@@ -20,20 +20,31 @@ compiling. The engine is a single binary, written in [Blood](https://github.com/
 
 ## Performance
 
+The same everyday configuration in both, on the same Intel Arc, at scale 1.25 and as each one comes: both draw with the
+graphics card.
+
+| | bloodshell | Quickshell |
+| --- | ---: | ---: |
+| Memory at rest | 8.8 MB | 165 MB |
+| Startup | 49 ms | 239 ms |
+| Opening the control center with a shortcut | 17 ms | 69 ms |
+| CPU with 10 workspace changes per second | 5.9% | 10.9% |
+| CPU with music playing | 0.3% | 7.6% |
+| GPU while marking a region of the screen | 2.1% | 10.2% |
+
+CPU and GPU include the compositor, which was Sway. Memory, startup and the control center were measured later than the
+rest, after [loading the graphics driver only when a window needs it](docs/decisions.md#the-graphics-driver-is-loaded-only-when-a-window-needs-it).
+What was not measured, the method and the raw data are in the [benchmarks](docs/benchmarks.md#current-default-against-quickshell).
+
 <p align="center">
   <img src="docs/benchmarks/overview.svg" width="920" alt="Memory, startup, CPU and menu opening time of bloodshell vs. Quickshell. The numbers are in docs/benchmarks.md.">
 </p>
 
-Both run the same everyday configuration, on the same machine: Quickshell's, unmodified, and the same one ported to
-bloodshell. The chart has what each one does when installed: bloodshell draws with the CPU and Quickshell with OpenGL. The
-[benchmarks](docs/benchmarks.md) compare separately the ones that draw with the CPU and the ones that draw with the graphics card.
-
 <!-- scope -->
 > [!NOTE]
-> Measured on an Intel Arc, inside Hyprland, at scale 1.25: 20 startups and 5 runs of each scenario. CPU is the one of the bar and
-> Hyprland together. bloodshell does not win at everything: opening the system menu or the control center with a shortcut
-> takes longer than in Quickshell. That, what was not measured, the method and the raw data are in
-> [benchmarks](docs/benchmarks.md).
+> The chart is from an earlier run, inside Hyprland, when bloodshell drew with the CPU by default, which is now `--cpu`: 20
+> startups and 5 runs of each scenario. In that run, opening the system menu or the control center with a shortcut took longer
+> than in Quickshell; both have been made faster since. Everything it covers is in the [benchmarks](docs/benchmarks.md#earlier-comparison-inside-hyprland).
 <!-- /scope -->
 
 To measure it on your machine, without touching the open session:
@@ -126,8 +137,10 @@ And [these are the widgets](examples/widgets/init.lua). The image comes from `bl
 
 - **One process and one loop.** Nothing is polled at intervals when the system can notify it. Without changes there is
   no frame.
-- **Drawing is done on the CPU**, in shared memory. It does not load a video driver to show text. If you prefer the
-  graphics card, `--gpu` [draws the same with it](docs/getting-started.md#drawing-with-the-graphics-card).
+- **It works with the graphics card** when there is one: bars and menus are painted into buffers that the compositor's
+  card reads directly, and large or constantly moving windows use OpenGL ES. Without a card, or with
+  [`--cpu`](docs/getting-started.md#drawing-with-the-graphics-card), it uses the CPU and shared memory, and loads no driver.
+- **At rest it gives back what it does not use:** the graphics driver, the font files, the spare buffers and what Lua left free.
 - **Only what changed is repainted.** A new number costs the rectangle of that number, not the whole bar.
 - **Animations run at the monitor's refresh rate**, and when they finish, nothing is left awake.
 
@@ -138,7 +151,8 @@ Each choice, with what was measured to make it, is in [decisions](docs/decisions
 | | |
 | --- | --- |
 | `bloodshell run [folder]` | Runs the config. Without a folder, `~/.config/bloodshell`. |
-| `bloodshell run --gpu [folder]` | The same, drawing with the graphics card (OpenGL ES 3) instead of the CPU. |
+| `bloodshell run --cpu [folder]` | Draws with the CPU into shared memory and never loads the graphics driver. |
+| `bloodshell run --gpu [folder]` | Draws everything it can with OpenGL ES 3, even if the driver works in software. |
 | `bloodshell new [folder]` | Writes a first config, and a guide for coding agents. |
 | `bloodshell check [folder]` | Tests the config without opening windows. With `--json`, for a program. |
 | `bloodshell shot [folder] out.png` | Draws it in an image, without a compositor. |
@@ -155,7 +169,7 @@ Each choice, with what was measured to make it, is in [decisions](docs/decisions
 | Compositor | |
 | --- | --- |
 | Sway | Where all the tests run. |
-| Hyprland | Full service, tested against a simulated Hyprland. Not yet tested on a real one. |
+| Hyprland | Full service. The benchmarks ran inside it; the integration tests use a simulated one. |
 | niri | Experimental: workspaces, active window and monitors. |
 | labwc | Windows, and workspaces through the generic protocol. Tested without a screen. |
 

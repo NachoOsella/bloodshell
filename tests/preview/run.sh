@@ -20,10 +20,17 @@ call color "#ffff00"
 until_is "a change arrives by itself" ffff00 grab 10 1050
 # Without the last column: the memory goes down by itself two seconds after starting.
 frames() { "$bs" stats | grep -o 'previews.*' | sed 's/ *[0-9]*$//'; }
-# The last frame of the change may still be on its way. The imitation has its own times.
-[[ -n ${FAKE:-} ]] || sleep 0.4
-before=$(frames); sleep 0.6
-check "with nothing new, nothing is drawn" "$before" "$(frames)"
+# shellcheck disable=SC2317  # until_is calls it
+quiet() { local before; before=$(frames); sleep 0.6; [[ $before == "$(frames)" ]] && echo yes; }
+if [[ -n ${FAKE:-} ]]; then
+  # The imitation hands over its pictures a second later, which can fall in the middle.
+  until_is "with nothing new, nothing is drawn" yes quiet
+else
+  # The last frame of the change may still be on its way.
+  sleep 0.4
+  before=$(frames); sleep 0.6
+  check "with nothing new, nothing is drawn" "$before" "$(frames)"
+fi
 if [[ -n ${FAKE:-} ]]; then
   # The invented one paints each window with a color of its own, upside down, and says it changed every second.
   until_is "a window, the Hyprland way" ff8000 grab 260 1045

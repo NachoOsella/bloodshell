@@ -7,6 +7,8 @@ priv const HISTORY: u64 = 60
 priv const TOP: u64 = 30
 /// How long can be spent in a row while adding up memory per program, in nanoseconds.
 priv const SLICE: u64 = 3_000_000
+/// The same while going through the processes, which happens when a menu opens and it is being drawn.
+priv const STEP: u64 = 1_000_000
 
 priv struct Part { name: str, due: i64, fields: Vec<(str, lua.Value)> }
 @derive(Copy)
@@ -14,6 +16,9 @@ priv struct Busy { idle: u64, total: u64 }
 priv struct Proc { pid: u32, name: str, ticks: u64, memory: u64, cpu: f64 }
 /// Running sum of the memory of each program.
 priv struct Scan { pids: Vec<str>, at: u64, sums: Map<str, u64>, handlers: Vec<u32> }
+
+/// A pass over the processes, before publishing them.
+priv struct Walk { pids: Vec<str>, listed: bool = false, at: u64 = 0, found: Vec<Proc>, ticks: Map<u32, u64>, total: u64 = 0, span: f64 = 0.0, first: bool = false }
 
 pub struct System {
     priv fd: i32
@@ -24,13 +29,21 @@ pub struct System {
     priv ticks: Map<u32, u64>
     priv ticks_total: u64
     priv sensors: Vec<(str, str)>
+    /// What the sensors gave, without the drive, and the last temperature of the drive.
+    priv heat: Vec<(str, lua.Value)>
+    priv drive: f64
+    priv drive_fd: i32
+    /// What is shown is from the last time somebody looked, and has to be read again.
+    priv recalled: bool
     priv page: u64
+    priv walk_fd: i32
+    priv walk: Walk
     priv scan_fd: i32
     priv scan: Scan
 }
 
 pub fn System.new() -> System {
-    System { fd: -1, parts: [], busy: [], history: [], ticks: Map.new(), ticks_total: 0, sensors: [], page: 0, scan_fd: -1, scan: Scan { pids: [], at: 0, sums: Map.new(), handlers: [] } }
+    System { fd: -1, parts: [], busy: [], history: [], ticks: Map.new(), ticks_total: 0, sensors: [], heat: [], drive: 0.0, drive_fd: -1, recalled: false, page: 0, walk_fd: -1, walk: Walk { pids: [], found: [], ticks: Map.new() }, scan_fd: -1, scan: Scan { pids: [], at: 0, sums: Map.new(), handlers: [] } }
 }
 
 priv fn System.has(s: System, name: str) -> bool {
@@ -59,7 +72,11 @@ pub fn System.set(mut s: System, mut l: bs.poll.Loop, name: str, on: bool, mut n
             s.busy.clear()
             s.history.clear()
         }
-        if name == "processes" { s.ticks.clear() }
+        if name == "processes" {
+            s.walk_fd = drop_fd(mut l, s.walk_fd)
+            s.ticks.clear()
+        }
+        if name == "sensors" { s.drive_fd = drop_fd(mut l, s.drive_fd) }
         if s.parts.len() == 0 && s.fd >= 0 {
             l.forget(s.fd)
             bs.native.Sys.close(s.fd)
@@ -73,12 +90,31 @@ pub fn System.set(mut s: System, mut l: bs.poll.Loop, name: str, on: bool, mut n
         l.watch(s.fd, .System, 0)
     }
     s.parts.push(Part { name: name.clone(), due: 0, fields: [] })
-    s.measure(mut news)
+    s.measure(mut l, mut news)
+}
+
+/// Stops waiting for a descriptor and closes it.
+priv fn drop_fd(mut l: bs.poll.Loop, fd: i32) -> i32 needs { bs.native.Sys, std.sys.Poll } {
+    if fd >= 0 {
+        l.forget(fd)
+        bs.native.Sys.close(fd)
+    }
+    -1
+}
+
+/// Publishes a part and remembers it for whoever reads it later.
+priv fn System.publish(mut s: System, name: str, fields: Vec<(str, lua.Value)>, mut news: bs.value.News) {
+    if fields.len() == 0 { return }
+    for p in mut s.parts {
+        if p.name != name { continue }
+        news.set("system.$name", fields.clone())
+        p.fields = fields.clone()
+    }
 }
 
 /// Measures what is already due and schedules the next wakeup in round seconds, so that all the
 /// parts share the same one.
-priv fn System.measure(mut s: System, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Clock, std.sys.Fs } {
+priv fn System.measure(mut s: System, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Fs } {
     let now = wall()
     let next: i64 = 0
     for i in 0..s.parts.len() {
@@ -87,14 +123,12 @@ priv fn System.measure(mut s: System, mut news: bs.value.News) needs { bs.native
         if s.parts[i].due <= now || s.parts[i].due > now + every {
             let name = s.parts[i].name.clone()
             let first = s.parts[i].due == 0
-            let fields = s.read(name)
-            if fields.len() > 0 {
-                news.set("system.$name", fields.clone())
-                s.parts[i].fields = fields
-            }
+            let fields = if first && name == "sensors" && s.heat.len() > 0 { s.recall(mut l) } else { s.read(mut l, name) }
+            s.publish(name, fields, mut news)
             s.parts[i].due = if every == 0 { std.i64.MAX } else { now - now % every + every }
             // CPU use comes from comparing two measurements: the second one does not wait for the full turn.
-            if first && (name == "processes" || name == "cpu") { s.parts[i].due = now + 1 }
+            // The same for temperatures that are being shown from memory.
+            if first && (name == "processes" || name == "cpu" || name == "sensors" && s.recalled) { s.parts[i].due = now + 1 }
         }
         let due = s.parts[i].due
         if next == 0 || due < next { next = due }
@@ -105,8 +139,10 @@ priv fn System.measure(mut s: System, mut news: bs.value.News) needs { bs.native
 pub fn System.ready(mut s: System, mut l: bs.poll.Loop, fd: i32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Clock, std.sys.Fs, std.sys.Poll } {
     let buf: [u8; 8] = [0u8; 8]
     if fd == s.scan_fd { return s.scan_step(mut l, mut news) }
+    if fd == s.walk_fd { return s.walk_step(mut l, mut news) }
+    if fd == s.drive_fd { return s.drive_ready(mut l, mut news) }
     let _ = bs.native.Sys.read(fd, mut buf)
-    s.measure(mut news)
+    s.measure(mut l, mut news)
 }
 
 pub fn System.snapshot(s: System, mut news: bs.value.News) {
@@ -162,7 +198,8 @@ priv fn busy(stat: [u8]) -> Vec<Busy> {
     out
 }
 
-priv fn System.read(mut s: System, name: str) -> Vec<(str, lua.Value)> needs { bs.native.Sys, std.sys.Fs } {
+/// What is not known yet comes back empty and is published when it is ready.
+priv fn System.read(mut s: System, mut l: bs.poll.Loop, name: str) -> Vec<(str, lua.Value)> needs { bs.native.Sys, std.sys.Poll, std.sys.Fs } {
     match name {
         "cpu" => s.cpu(),
         "load" => {
@@ -186,7 +223,7 @@ priv fn System.read(mut s: System, name: str) -> Vec<(str, lua.Value)> needs { b
             [("uptime", .Num(if n.len() > 0 { n[0].to_f64() } else { 0.0 }))]
         },
         "kernel" => [("kernel", bs.value.s(line("/proc/sys/kernel/osrelease")))],
-        "sensors" => s.temperatures(),
+        "sensors" => s.temperatures(mut l),
         "disk" => {
             let out: [i64; 2] = [0, 0]
             let _ = bs.native.Sys.disk("/", mut out)
@@ -194,7 +231,8 @@ priv fn System.read(mut s: System, name: str) -> Vec<(str, lua.Value)> needs { b
         },
         "processes" => {
             if s.page == 0 { s.page = bs.native.Sys.page_size().to_u64() }
-            s.processes()
+            s.walk_start(mut l)
+            []
         },
         _ => [],
     }
@@ -231,10 +269,20 @@ priv fn find_sensors() -> Vec<(str, str)> needs { std.sys.Fs } {
     out
 }
 
-priv fn System.temperatures(mut s: System) -> Vec<(str, lua.Value)> needs { std.sys.Fs } {
+/// The temperature of an NVMe drive is asked to the drive itself, and waking it up takes about 50 ms: three frames.
+/// It is read apart, and until it arrives the previous one is good.
+priv fn System.temperatures(mut s: System, mut l: bs.poll.Loop) -> Vec<(str, lua.Value)> needs { bs.native.Sys, std.sys.Poll, std.sys.Fs } {
     if s.sensors.len() == 0 { s.sensors = find_sensors() }
+    s.read_heat()
+    s.ask_drive(mut l)
+    s.sensed()
+}
+
+/// Everything except the drive.
+priv fn System.read_heat(mut s: System) needs { std.sys.Fs } {
     let out: Vec<(str, lua.Value)> = []
     for e in s.sensors {
+        if e.0 == "nvme" { continue }
         let n = std.num.parse_f64(line(e.1)) ?? 0.0
         if n != 0.0 { out.push((e.0.clone(), .Num(n / 1000.0))) }
     }
@@ -247,7 +295,42 @@ priv fn System.temperatures(mut s: System) -> Vec<(str, lua.Value)> needs { std.
         cores += 1
     }
     if cores > 0 { out.push(("mhz", .Num(sum / cores.to_f64() / 1000.0))) }
-    [("sensors", bs.value.obj(out))]
+    s.heat = out
+    s.recalled = false
+}
+
+priv fn System.ask_drive(mut s: System, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    let drive = ""
+    for e in s.sensors { if e.0 == "nvme" { drive = e.1.clone() } }
+    if drive.len() > 0 && s.drive_fd < 0 {
+        s.drive_fd = bs.native.Sys.read_later(std.bytes.of_str(drive))
+        if s.drive_fd >= 0 { l.watch(s.drive_fd, .System, 0) }
+    }
+}
+
+/// The other sensors take a millisecond together, and they are asked for just when a menu is opening. If they were
+/// read before, that is shown first, and read again when the drive answers or on the next second.
+priv fn System.recall(mut s: System, mut l: bs.poll.Loop) -> Vec<(str, lua.Value)> needs { bs.native.Sys, std.sys.Poll } {
+    s.recalled = true
+    s.ask_drive(mut l)
+    s.sensed()
+}
+
+priv fn System.sensed(s: System) -> Vec<(str, lua.Value)> {
+    let all = s.heat.clone()
+    if s.drive != 0.0 { all.push(("nvme", .Num(s.drive))) }
+    [("sensors", bs.value.obj(all))]
+}
+
+priv fn System.drive_ready(mut s: System, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs } {
+    let buf: [u8; 32] = [0u8; 32]
+    let n = bs.native.Sys.read(s.drive_fd, mut buf)
+    s.drive_fd = drop_fd(mut l, s.drive_fd)
+    let was = s.drive
+    s.drive = if n > 0 { (std.num.parse_f64(std.text.from_utf8_lossy(buf[0..n.to_u64()]).trim()) ?? 0.0) / 1000.0 } else { 0.0 }
+    let stale = s.recalled
+    if stale { s.read_heat() }
+    if stale || s.drive != was { s.publish("sensors", s.sensed(), mut news) }
 }
 
 priv fn is_pid(name: str) -> bool { name.len() > 0 && name.byte(0) >= '0' && name.byte(0) <= '9' }
@@ -264,24 +347,44 @@ priv fn parse_stat(text: str, page: u64) -> Option<Proc> {
     .Some(Proc { pid: pid[0].to_u32(), name: text[open + 1..close].clone(), ticks: n[10] + n[11], memory: n[20] * page, cpu: 0.0 })
 }
 
-priv fn System.processes(mut s: System) -> Vec<(str, lua.Value)> needs { std.sys.Fs } {
-    let all = busy(load("/proc/stat"))
-    let total = if all.len() > 0 { all[0].total } else { 0 }
-    let span = total.to_f64() - s.ticks_total.to_f64()
-    let first = s.ticks.len() == 0
-    let found: Vec<Proc> = []
-    let ticks: Map<u32, u64> = Map.new()
-    for d in std.sys.Fs.list("/proc") ?? [] {
-        if !is_pid(d.name) { continue }
-        let .Some(p) = parse_stat(std.text.from_utf8_lossy(load("/proc/${d.name}/stat")), s.page) else { continue }
-        let was = s.ticks.lookup(p.pid) ?? 0
-        if !first && span > 0.0 && p.ticks > was { p.cpu = (p.ticks - was).to_f64() / span * 100.0 }
-        ticks.insert(p.pid, p.ticks)
-        found.push(p)
+/// Going through all the processes takes several milliseconds, so it is done in slices between turns of the loop.
+priv fn System.walk_start(mut s: System, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    if s.walk_fd >= 0 { return }
+    s.walk = Walk { pids: [], found: [], ticks: Map.new() }
+    s.walk_fd = bs.native.Sys.clock_fd()
+    // What asks for the list is a menu that is opening: its first frames go before.
+    bs.native.Sys.clock_soon(s.walk_fd, 60)
+    l.watch(s.walk_fd, .System, 2)
+}
+
+priv fn System.walk_step(mut s: System, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Clock, std.sys.Fs, std.sys.Poll } {
+    let start = std.sys.Clock.now()
+    if !s.walk.listed {
+        s.walk.listed = true
+        let all = busy(load("/proc/stat"))
+        s.walk.total = if all.len() > 0 { all[0].total } else { 0 }
+        s.walk.span = s.walk.total.to_f64() - s.ticks_total.to_f64()
+        s.walk.first = s.ticks.len() == 0
+        for d in std.sys.Fs.list("/proc") ?? [] { if is_pid(d.name) { s.walk.pids.push(d.name.clone()) } }
     }
-    s.ticks = ticks
-    s.ticks_total = total
-    if first { return [] }
+    while s.walk.at < s.walk.pids.len() && std.sys.Clock.now() - start < STEP {
+        let pid = s.walk.pids[s.walk.at]
+        s.walk.at += 1
+        let .Some(p) = parse_stat(std.text.from_utf8_lossy(load("/proc/$pid/stat")), s.page) else { continue }
+        let was = s.ticks.lookup(p.pid) ?? 0
+        if !s.walk.first && s.walk.span > 0.0 && p.ticks > was { p.cpu = (p.ticks - was).to_f64() / s.walk.span * 100.0 }
+        s.walk.ticks.insert(p.pid, p.ticks)
+        s.walk.found.push(p)
+    }
+    if s.walk.at < s.walk.pids.len() { return }
+    s.walk_fd = drop_fd(mut l, s.walk_fd)
+    let done = std.mem.replace(mut s.walk, Walk { pids: [], found: [], ticks: Map.new() })
+    s.ticks = done.ticks
+    s.ticks_total = done.total
+    if !done.first { s.publish("processes", ranked(done.found), mut news) }
+}
+
+priv fn ranked(move found: Vec<Proc>) -> Vec<(str, lua.Value)> {
     // The ones that use the most memory and, of the rest, the ones that use the most CPU.
     found.sort_by { a, b => if a.memory > b.memory { .Less } else if a.memory < b.memory { .Greater } else { .Equal } }
     let out: Vec<Proc> = []

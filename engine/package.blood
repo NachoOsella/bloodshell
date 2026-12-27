@@ -16,6 +16,7 @@ Package {
                 "csrc/capture.c",
                 "csrc/audio.c",
                 "csrc/gpu.c",
+                "csrc/direct.c",
                 "csrc/clipboard.c",
                 "csrc/session.c",
                 "csrc/windows.c",
@@ -31,6 +32,7 @@ Package {
                 "csrc/gen/fractional-scale-v1.c",
                 "csrc/gen/hyprland-focus-grab-v1.c",
                 "csrc/gen/idle-inhibit-unstable-v1.c",
+                "csrc/gen/linux-dmabuf-v1.c",
                 "csrc/gen/tablet-v2.c",
                 "csrc/gen/viewporter.c",
                 "csrc/gen/wlr-foreign-toplevel-management-unstable-v1.c",
@@ -50,7 +52,7 @@ Package {
             ]
             include_dirs: ["csrc"]
             c_flags: ["-std=c11", "-O2", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz", "-I/usr/include/pipewire-0.3", "-I/usr/include/spa-0.2", "-I/usr/include/glib-2.0", "-I/usr/lib/glib-2.0/include", "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include"]
-            libs: ["wayland-client", "xkbcommon", "freetype", "harfbuzz", "fontconfig"]
+            libs: ["wayland-client", "xkbcommon"]
         }
     }
 }

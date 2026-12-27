@@ -19,6 +19,7 @@ ipc.on("t", "get", function(what)
     local me = names["sh-busy"]
     return #system.processes .. " " .. (me and round(me.cpu) or "?") .. " " .. round(n)
   end
+  if what == "drive" then return system.sensors.nvme or "none" end
   if what == "top" then return ui.top end
   return system[what]
 end)
