@@ -1,7 +1,13 @@
 /// Reads the config from disk: `init.lua` and every module that is asked for with `require`.
 namespace bs.config
 
-pub struct Config { pub dir: str, pub main: str, pub modules: Vec<bs.runtime.Module> }
+pub struct Config {
+    pub dir: str
+    pub main: str
+    pub modules: Vec<bs.runtime.Module>
+    /// Tells its text apart from another one's, once it is no longer kept.
+    priv print: u64
+}
 
 pub fn read(dir: str) -> Option<Config> needs { std.sys.Fs } {
     let main = std.sys.Fs.read_text("$dir/init.lua") catch {
@@ -33,15 +39,22 @@ pub fn read(dir: str) -> Option<Config> needs { std.sys.Fs } {
         }
         at += 1
     }
-    .Some(Config { dir: dir.clone(), main, modules: out })
+    let print = print_of(main, out)
+    .Some(Config { dir: dir.clone(), main, modules: out, print })
 }
 
-pub fn Config.same(a: Config, b: Config) -> bool {
-    if a.main != b.main || a.modules.len() != b.modules.len() { return false }
-    for i in 0..a.modules.len() {
-        if a.modules[i].name != b.modules[i].name || a.modules[i].source != b.modules[i].source { return false }
-    }
-    true
+priv fn print_of(main: str, modules: [bs.runtime.Module]) -> u64 {
+    let print = bs.text.hash(0, main)
+    for m in modules { print = bs.text.hash(bs.text.hash(print, m.name), m.source) }
+    print
+}
+
+pub fn Config.same(a: Config, b: Config) -> bool { a.modules.len() == b.modules.len() && a.print == b.print }
+
+/// Lets go of the text of the files: once they have run, it is only needed to know if they changed.
+pub fn Config.forget(mut c: Config) {
+    c.main = ""
+    for m in mut c.modules { m.source = "" }
 }
 
 /// The folders that hold config files.
@@ -84,4 +97,17 @@ pub fn wanted(src: str) -> Vec<str> {
 test "finds the modules that are required" {
     let w = wanted("local a = require(\"theme\")\nlocal b = require 'bar.clock'\nrequire(\"menus.\" .. x)\nrequire(\"m\" .. x)\n-- requires\n")
     assert w.len() == 3 && w[0] == "theme" && w[1] == "bar.clock" && w[2] == "menus."
+}
+
+priv fn made(main: str, name: str, source: str) -> Config {
+    let modules = [bs.runtime.Module { name: name.clone(), source: source.clone() }].to_vec()
+    Config { dir: "", main: main.clone(), print: print_of(main, modules), modules }
+}
+
+test "without its text, a config still knows if it changed" {
+    let old = made("a", "bar", "x")
+    old.forget()
+    assert old.main.len() == 0 && old.modules[0].source.len() == 0
+    assert old.same(made("a", "bar", "x"))
+    assert !old.same(made("b", "bar", "x")) && !old.same(made("a", "ba", "rx")) && !old.same(made("a", "bar", "y"))
 }

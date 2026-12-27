@@ -11,6 +11,11 @@ priv const FRAME_BYTES: u64 = 80
 
 priv struct VmState {
     pub protos: Vec<LoadedProto>
+    /// What the functions have, one after another.
+    pub code: Vec<Op>
+    pub consts: Vec<Val>
+    pub captures: Vec<UpvalDesc>
+    pub lines: Vec<Stretch>
     pub strings: Vec<Vec<u8>>
     pub str_buckets: Vec<u32>
     pub root_hash_key: std.crypto.SipKey
@@ -142,6 +147,7 @@ priv fn VmState.capture_local(mut vm: VmState, abs_slot: u64) -> u32 fails { Lua
     budget_charge_steps(mut vm.budget, 1 + (n - pos))?
     budget_charge_mem(mut vm.budget, 32)?
     let uid: u32 = vm.upvals.len().to_u32()
+    make_room(mut vm.upvals, 1)
     vm.upvals.push(.Open(abs_slot))
     vm.open_upvals.push(uid)
     let i: u64 = n
@@ -175,6 +181,7 @@ priv fn push_closure(
     }
     budget_charge_mem(mut vm.budget, std.u64.saturating_add(32, std.u64.saturating_mul(upvals.len(), 4)))?
     let cid: u32 = vm.closures.len().to_u32()
+    make_room(mut vm.closures, 1)
     vm.closures.push(Closure { kind, upvals: move upvals })
     cid
 }
@@ -559,6 +566,7 @@ priv fn VmState.enter_lua_call(
     let num_params: u64 = vm.protos[pi].num_params.to_u64()
     let num_locals: u64 = vm.protos[pi].num_locals.to_u64()
     let is_vararg: bool = vm.protos[pi].is_vararg
+    let first: u64 = vm.protos[pi].code.from()
     let fixed_n: u64 = if argc < num_params { argc } else { num_params }
     let va_bytes: u64 = 0
     let varargs: Vec<Val> = []
@@ -598,7 +606,7 @@ priv fn VmState.enter_lua_call(
                 vm.frames[fi] = CallFrame {
                     closure: cid,
                     proto: proto_idx,
-                    pc: 0,
+                    pc: first,
                     base: new_base,
                     fn_slot: old_fn_slot,
                     retc: old_retc,
@@ -628,7 +636,7 @@ priv fn VmState.enter_lua_call(
                 vm.frames.push(CallFrame {
                     closure: cid,
                     proto: proto_idx,
-                    pc: 0,
+                    pc: first,
                     base: new_base,
                     fn_slot,
                     retc,
@@ -835,9 +843,11 @@ pub fn locate(vm: VmState, skip: u64) -> str {
         let pi = vm.frames[i].proto.to_u64()
         let source = vm.protos[pi].source
         if source == 0 { continue }
-        let pc = std.u64.saturating_sub(vm.frames[i].pc, 1)
-        if pc >= vm.protos[pi].lines.len() { continue }
-        return "${vm.sources[source.to_u64()]}:${vm.protos[pi].lines[pc]}: "
+        let p = vm.protos[pi]
+        let pc = std.u64.saturating_sub(vm.frames[i].pc, p.code.from() + 1)
+        let line = line_at(vm.lines[p.lines.from()..p.lines.end()], pc)
+        if line == 0 { continue }
+        return "${vm.sources[source.to_u64()]}:$line: "
     }
     ""
 }
@@ -932,14 +942,14 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
         let pi: u64 = vm.frames[fi].proto.to_u64()
         let pc: u64 = vm.frames[fi].pc
         let fbase: u64 = vm.frames[fi].base
-        let op: Op = vm.protos[pi].code[pc]
+        let op: Op = vm.code[pc]
         vm.frames[fi].pc = pc + 1
 
         match op {
             .PushNil => vm.push_val(.Nil)?,
             .PushTrue => vm.push_val(.Bool(true))?,
             .PushFalse => vm.push_val(.Bool(false))?,
-            .PushConst(ci) => vm.push_val(vm.protos[pi].consts[ci.to_u64()])?,
+            .PushConst(ci) => vm.push_val(vm.consts[vm.protos[pi].consts.from() + ci.to_u64()])?,
             .Pop => { let _ = vm.pop_val()? },
             .GetLocal(s) => vm.push_val(vm.stack[fbase + s.to_u64()])?,
             .SetLocal(s) => {
@@ -969,13 +979,13 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                 }
             },
             .GetGlobal(ci) => {
-                let key: Val = vm.protos[pi].consts[ci.to_u64()]
+                let key: Val = vm.consts[vm.protos[pi].consts.from() + ci.to_u64()]
                 let v: Val = get_table(mut vm, .Table(vm.globals), key)?
                 vm.push_val(v)?
             },
             .SetGlobal(ci) => {
                 let val: Val = vm.pop_val()?
-                let key: Val = vm.protos[pi].consts[ci.to_u64()]
+                let key: Val = vm.consts[vm.protos[pi].consts.from() + ci.to_u64()]
                 vm.set_table(.Table(vm.globals), key, val)?
             },
             .GetTable => {
@@ -992,14 +1002,14 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
             },
             .GetField(ci) => {
                 let obj: Val = vm.pop_val()?
-                let key: Val = vm.protos[pi].consts[ci.to_u64()]
+                let key: Val = vm.consts[vm.protos[pi].consts.from() + ci.to_u64()]
                 let v: Val = get_table(mut vm, obj, key)?
                 vm.record_nil_field(v, key)
                 vm.push_val(v)?
             },
             .SelfCall(ci) => {
                 let obj: Val = vm.pop_val()?
-                let key: Val = vm.protos[pi].consts[ci.to_u64()]
+                let key: Val = vm.consts[vm.protos[pi].consts.from() + ci.to_u64()]
                 let method: Val = get_table(mut vm, obj, key)?
                 vm.record_nil_field(method, key)
                 vm.push_val(method)?
@@ -1151,14 +1161,15 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
             },
             .Closure(sub_proto) => {
                 let spi: u64 = sub_proto.to_u64()
-                let nuv: u64 = vm.protos[spi].upvals.len()
+                let taken: Span = vm.protos[spi].upvals
+                let nuv: u64 = taken.count()
                 let cbytes = std.u64.saturating_add(32, std.u64.saturating_mul(nuv, 4))
                 budget_charge_mem(mut vm.budget, cbytes)?
                 let cur_cid: u64 = vm.frames[fi].closure.to_u64()
                 let uvs_res: Result<Vec<u32>, LuaErr> = try {
                     let uvs: Vec<u32> = Vec.with_capacity(nuv)
                     for i in 0..nuv {
-                        match vm.protos[spi].upvals[i] {
+                        match vm.captures[taken.from() + i] {
                             .Local(s) => uvs.push(vm.capture_local(fbase + s.to_u64())?),
                             .Upval(u) => uvs.push(vm.closures[cur_cid].upvals[u.to_u64()]),
                         }
@@ -1170,7 +1181,8 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                 vm.push_val(.Closure(new_cid))?
             },
             .CloseUpvals(slot) => vm.close_upvals(fbase + slot.to_u64()),
-            .ForPrep { base, off } => {
+            .ForPrep(at) => {
+                let (base, off) = (at.base(), at.off())
                 let b0: u64 = fbase + base.to_u64()
                 let .Some(init) = value_to_num(mut vm, vm.stack[b0])? else {
                     fail runtime_err("'for' initial value must be a number")
@@ -1191,7 +1203,8 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                     vm.frames[fi].pc = ((pc + 1).to_i64() + off.to_i64()).to_u64()
                 }
             },
-            .ForLoop { base, off } => {
+            .ForLoop(at) => {
+                let (base, off) = (at.base(), at.off())
                 let b0: u64 = fbase + base.to_u64()
                 let init: f64 = match vm.stack[b0] { .Num(x) => x, _ => 0.0 }
                 let limit: f64 = match vm.stack[b0 + 1] { .Num(x) => x, _ => 0.0 }
@@ -1230,7 +1243,8 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                 budget_release_mem(mut vm.budget, rb)
                 write_result?
             },
-            .TForLoop { base, off } => {
+            .TForLoop(at) => {
+                let (base, off) = (at.base(), at.off())
                 let b0: u64 = fbase + base.to_u64()
                 if !(vm.stack[b0 + 3] is .Nil) {
                     vm.stack[b0 + 2] = vm.stack[b0 + 3]
@@ -1257,16 +1271,8 @@ priv fn empty_upval() -> Upval { .Open(0) }
 priv fn empty_bytes() -> Vec<u8> { [] }
 
 priv fn empty_proto() -> LoadedProto {
-    LoadedProto {
-        num_params: 0,
-        num_locals: 0,
-        is_vararg: false,
-        code: [],
-        lines: [],
-        source: 0,
-        consts: [],
-        upvals: [],
-    }
+    let none = Span { at: 0, len: 0 }
+    LoadedProto { num_params: 0, num_locals: 0, is_vararg: false, source: 0, code: none, consts: none, upvals: none, lines: none }
 }
 
 priv fn new_mark_vec(n: u64) -> Vec<bool> {
@@ -1364,13 +1370,14 @@ priv fn GcMark.drain(mut m: GcMark, vm: VmState) {
         }
         while m.wl_proto.len() > 0 {
             let pi: u64 = (m.wl_proto.pop() ?? 0u32).to_u64()
-            for ci in 0..vm.protos[pi].consts.len() {
-                if vm.protos[pi].consts[ci] is .Str(sid) {
+            let p = vm.protos[pi]
+            for ci in p.consts.from()..p.consts.end() {
+                if vm.consts[ci] is .Str(sid) {
                     m.str_id(sid)
                 }
             }
-            for oi in 0..vm.protos[pi].code.len() {
-                if vm.protos[pi].code[oi] is .Closure(sub) {
+            for oi in p.code.from()..p.code.end() {
+                if vm.code[oi] is .Closure(sub) {
                     mark_id(sub, mut m.proto, mut m.wl_proto)
                 }
             }
@@ -1535,8 +1542,10 @@ priv fn VmState.collect_gc(mut vm: VmState) -> u64 {
             }
             tbl.entries = move new_entries
         }
-        let bcap: u64 = if live_n == 0 { 0 } else { min_buckets(live_n) }
-        let _ = rehash_table(mut tbl, vm.hash_key, bcap, mut dummy_b, .Unmetered, .Keep)
+        let bcap: u64 = if live_n <= SMALL_TABLE { 0 } else { min_buckets(live_n) }
+        if bcap == 0 && live_n > 0 { tbl.buckets = [] } else {
+            let _ = rehash_table(mut tbl, vm.hash_key, bcap, mut dummy_b, .Unmetered, .Keep)
+        }
         live_bytes = std.u64.saturating_add(live_bytes, std.u64.saturating_add(std.u64.saturating_mul(live_n, 48), std.u64.saturating_mul(bcap, BUCKET_BYTES)))
     }
 
@@ -1569,21 +1578,27 @@ priv fn VmState.collect_gc(mut vm: VmState) -> u64 {
     }
     live_bytes = std.u64.saturating_add(live_bytes, std.u64.saturating_mul(vm.str_buckets.len(), BUCKET_BYTES))
 
+    if any_proto_moved {
+        // The ones that went away leave holes in the pools.
+        let code: Vec<Op> = []
+        let consts: Vec<Val> = []
+        let captures: Vec<UpvalDesc> = []
+        let lines: Vec<Stretch> = []
+        for p in mut vm.protos {
+            let from = code.len()
+            p.code = Span.put(mut code, vm.code[p.code.from()..p.code.end()])
+            for oi in from..code.len() { if code[oi] is .Closure(sub) { code[oi] = .Closure(remap.proto[sub.to_u64()]) } }
+            p.consts = Span.put(mut consts, vm.consts[p.consts.from()..p.consts.end()])
+            p.upvals = Span.put(mut captures, vm.captures[p.upvals.from()..p.upvals.end()])
+            p.lines = Span.put(mut lines, vm.lines[p.lines.from()..p.lines.end()])
+        }
+        vm.code = code
+        vm.consts = consts
+        vm.captures = captures
+        vm.lines = lines
+    }
+    if any_str_moved { for c in mut vm.consts { if c is .Str(sid) { c = .Str(remap.str_r[sid.to_u64()]) } } }
     for pi in 0..vm.protos.len() {
-        if any_str_moved {
-            for ci in 0..vm.protos[pi].consts.len() {
-                if vm.protos[pi].consts[ci] is .Str(sid) {
-                    vm.protos[pi].consts[ci] = .Str(remap.str_r[sid.to_u64()])
-                }
-            }
-        }
-        if any_proto_moved {
-            for oi in 0..vm.protos[pi].code.len() {
-                if vm.protos[pi].code[oi] is .Closure(sub) {
-                    vm.protos[pi].code[oi] = .Closure(remap.proto[sub.to_u64()])
-                }
-            }
-        }
         live_bytes = std.u64.saturating_add(live_bytes, loaded_proto_bytes(vm.protos[pi]))
     }
 
@@ -1608,6 +1623,10 @@ priv fn VmState.apply_limits(mut vm: VmState, raw: Limits, base_tables: u64, bas
 priv fn VmState.empty(limits: Limits, root_key: std.crypto.SipKey) -> VmState {
     VmState {
         protos: [],
+        code: [],
+        consts: [],
+        captures: [],
+        lines: [],
         strings: [],
         str_buckets: [],
         root_hash_key: root_key,
@@ -1814,25 +1833,25 @@ priv fn chunk_matches_loaded(mut vm: VmState, chunk: Chunk, start: u32) -> bool 
         let clen: u64 = chunk.protos[i].code.len()
         let klen: u64 = chunk.protos[i].consts.len()
         let ulen: u64 = chunk.protos[i].upvals.len()
-        if clen != vm.protos[s + i].code.len() { return false }
-        if klen != vm.protos[s + i].consts.len() { return false }
-        if ulen != vm.protos[s + i].upvals.len() { return false }
+        if clen != vm.protos[s + i].code.count() { return false }
+        if klen != vm.protos[s + i].consts.count() { return false }
+        if ulen != vm.protos[s + i].upvals.count() { return false }
         budget_charge_steps(mut vm.budget, std.u64.saturating_add(clen, std.u64.saturating_add(klen, ulen)))?
         for ci in 0..clen {
             let expected: Op = match chunk.protos[i].code[ci] {
                 .Closure(sub) => .Closure(sub + start),
                 other => other,
             }
-            if expected != vm.protos[s + i].code[ci] { return false }
+            if expected != vm.code[vm.protos[s + i].code.from() + ci] { return false }
         }
         for ki in 0..klen {
             let ok: bool = match chunk.protos[i].consts[ki] {
-                .Num(x) => if vm.protos[s + i].consts[ki] is .Num(y) {
+                .Num(x) => if vm.consts[vm.protos[s + i].consts.from() + ki] is .Num(y) {
                     x.to_bits() == y.to_bits()
                 } else {
                     false
                 },
-                .Str(bs) => if vm.protos[s + i].consts[ki] is .Str(sid) {
+                .Str(bs) => if vm.consts[vm.protos[s + i].consts.from() + ki] is .Str(sid) {
                     budget_charge_byte_steps(mut vm.budget, bs.len())?
                     std.bytes.eq(vm.strings[sid.to_u64()], bs)
                 } else {
@@ -1842,7 +1861,7 @@ priv fn chunk_matches_loaded(mut vm: VmState, chunk: Chunk, start: u32) -> bool 
             if !ok { return false }
         }
         for ui in 0..ulen {
-            if chunk.protos[i].upvals[ui] != vm.protos[s + i].upvals[ui] { return false }
+            if chunk.protos[i].upvals[ui] != vm.captures[vm.protos[s + i].upvals.from() + ui] { return false }
         }
     }
     true
@@ -1901,6 +1920,7 @@ priv fn load_chunk(mut vm: VmState, chunk: Chunk) -> u32 fails { LuaErr } {
     budget_check_mem(vm.budget, preflight_bytes)?
     let offset: u32 = offset_u64.to_u32()
     let loaded_bytes: u64 = 0
+    let was = (vm.code.len(), vm.consts.len(), vm.captures.len(), vm.lines.len())
     let load_res: Result<(), LuaErr> = try {
         for i in 0..n {
             let code_len: u64 = chunk.protos[i].code.len()
@@ -1910,14 +1930,8 @@ priv fn load_chunk(mut vm: VmState, chunk: Chunk) -> u32 fails { LuaErr } {
             let proto_bytes = proto_storage_bytes(code_len, const_len, uv_len)
             budget_charge_mem(mut vm.budget, proto_bytes)?
             loaded_bytes += proto_bytes
-            let code: Vec<Op> = Vec.with_capacity(code_len)
-            for ci in 0..code_len {
-                let op: Op = match chunk.protos[i].code[ci] {
-                    .Closure(sub) => .Closure(sub + offset),
-                    other => other,
-                }
-                code.push(op)
-            }
+            let code = Span.put(mut vm.code, chunk.protos[i].code)
+            for oi in code.from()..code.end() { if vm.code[oi] is .Closure(sub) { vm.code[oi] = .Closure(sub + offset) } }
             let consts: Vec<Val> = Vec.with_capacity(const_len)
             for ki in 0..const_len {
                 let cv: Val = match chunk.protos[i].consts[ki] {
@@ -1926,25 +1940,27 @@ priv fn load_chunk(mut vm: VmState, chunk: Chunk) -> u32 fails { LuaErr } {
                 }
                 consts.push(cv)
             }
-            let upvals: Vec<UpvalDesc> = Vec.with_capacity(uv_len)
-            for ui in 0..uv_len {
-                upvals.push(chunk.protos[i].upvals[ui])
-            }
             let lp: LoadedProto = LoadedProto {
                 num_params: chunk.protos[i].num_params,
                 num_locals: chunk.protos[i].num_locals,
                 is_vararg: chunk.protos[i].is_vararg,
-                code: move code,
-                lines: chunk.protos[i].lines.clone(),
                 source: vm.loading,
-                consts: move consts,
-                upvals: move upvals,
+                code,
+                consts: Span.put(mut vm.consts, consts),
+                upvals: Span.put(mut vm.captures, chunk.protos[i].upvals),
+                // Without a name they are never shown.
+                lines: if vm.loading == 0 { Span { at: 0, len: 0 } } else { Span.put(mut vm.lines, chunk.protos[i].lines) },
             }
-            vm.protos.push(move lp)
+            make_room(mut vm.protos, 1)
+            vm.protos.push(lp)
         }
     }
     if load_res is .Err(e) {
         vm.protos.truncate(offset_u64)
+        vm.code.truncate(was.0)
+        vm.consts.truncate(was.1)
+        vm.captures.truncate(was.2)
+        vm.lines.truncate(was.3)
         budget_release_mem(mut vm.budget, loaded_bytes)
         fail e
     }
@@ -2249,6 +2265,21 @@ pub fn Vm.memory(vm: Vm) -> u64 { vm.state.budget.mem_bytes }
 /// memory usage.
 pub fn Vm.collect(mut vm: Vm) {
     run_gc(mut vm.state)
+}
+
+/// Collects, and leaves every list with the room it uses. It is for a program that is going to be still for a while.
+pub fn Vm.trim(mut vm: Vm) {
+    run_gc(mut vm.state)
+    fit(mut vm.state.tables)
+    fit(mut vm.state.closures)
+    fit(mut vm.state.upvals)
+    fit(mut vm.state.strings)
+    fit(mut vm.state.protos)
+    fit(mut vm.state.code)
+    fit(mut vm.state.consts)
+    fit(mut vm.state.captures)
+    fit(mut vm.state.lines)
+    for t in mut vm.state.tables { fit(mut t.entries) }
 }
 
 /// Compile and run a Lua 5.1 snippet in a fresh sandboxed `Vm` (defaults to `Limits.standard()`).

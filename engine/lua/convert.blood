@@ -111,8 +111,9 @@ priv fn kind(name: str) -> Option<bs.tree.Kind> {
 }
 
 /// Builds the whole tree of a window, replacing each component with what it last returned.
-pub fn tree(mut ctx: Ctx, root: lua.Value) -> bs.tree.Tree {
-    let t = bs.tree.Tree.new()
+/// `size` is how many nodes the last one had: most of the time the next one has the same.
+pub fn tree(mut ctx: Ctx, root: lua.Value, size: u64 = 0) -> bs.tree.Tree {
+    let t = bs.tree.Tree.new(size)
     // Apart, the components can be read while the rest of `ctx` is written.
     let parts = std.mem.replace(mut ctx.parts, Map.new())
     let _ = add(mut ctx, mut t, parts, bs.tree.NONE, bs.tree.NONE, root, "", 0)

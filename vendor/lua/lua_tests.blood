@@ -1586,13 +1586,13 @@ test "keyed-hash probes charge steps, GC rekeying preserves lookups, and SipHash
     let tid = new_table(mut state)?
     let keys: Vec<i64> = []
     let cand: i64 = 1
-    while keys.len() < 5 {
+    while keys.len() < 10 {
         let k: Key = .Num(num_key_bits(cand.to_f64()))
-        if (hash_key(state.hash_key, k) & (INITIAL_BUCKETS - 1)) == 0 { keys.push(cand) }
+        if (hash_key(state.hash_key, k) & 31) == 0 { keys.push(cand) }
         cand += 1
     }
     for k in keys { table_rawset_int(mut state, tid, k, .Num((k * 10).to_f64()))? }
-    assert state.tables[tid.to_u64()].buckets.len() == INITIAL_BUCKETS
+    assert state.tables[tid.to_u64()].buckets.len() == 32
     state.budget.steps = 0
     assert table_rawget_int(mut state, tid, keys[0])? is .Num(_)
     assert state.budget.steps == 1
@@ -1668,22 +1668,22 @@ test "keyed-hash probes charge steps, GC rekeying preserves lookups, and SipHash
 test "rehash bucket growth stays charged on limit, string rehash scans bytes, and tombstones compact" {
     let (ts, _, _) = create_vm(Limits.standard(), default_hash_key())?
     let tid = new_table(mut ts)?
-    populate_seq_table(mut ts, tid, 1, 7)?
-    assert ts.tables[tid.to_u64()].buckets.len() == INITIAL_BUCKETS
+    populate_seq_table(mut ts, tid, 1, 15)?
+    assert ts.tables[tid.to_u64()].buckets.len() == 32
     let mem_before_t = ts.budget.mem_bytes
     let (twin, _, _) = create_vm(Limits.standard(), default_hash_key())?
     let tid2 = new_table(mut twin)?
-    populate_seq_table(mut twin, tid2, 1, 7)?
+    populate_seq_table(mut twin, tid2, 1, 15)?
     twin.budget.steps = 0
-    table_rawset_int(mut twin, tid2, 8, .Num(8.0))?
+    table_rawset_int(mut twin, tid2, 16, .Num(16.0))?
     let need_t = twin.budget.steps
     assert need_t >= 1
     ts.budget.steps = 0
     ts.budget.max_steps = need_t - 1
-    assert_lua_limit(try table_rawset_int(mut ts, tid, 8, .Num(8.0)))
-    assert ts.tables[tid.to_u64()].buckets.len() == 32
-    assert ts.tables[tid.to_u64()].entries.len() == 7
-    assert ts.budget.mem_bytes == mem_before_t + INITIAL_BUCKETS * BUCKET_BYTES
+    assert_lua_limit(try table_rawset_int(mut ts, tid, 16, .Num(16.0)))
+    assert ts.tables[tid.to_u64()].buckets.len() == 64
+    assert ts.tables[tid.to_u64()].entries.len() == 15
+    assert ts.budget.mem_bytes == mem_before_t + 32 * BUCKET_BYTES
 
     let (ss, _, _) = create_vm(Limits.standard(), default_hash_key())?
     let (stwin, _, _) = create_vm(Limits.standard(), default_hash_key())?
@@ -2924,5 +2924,37 @@ test "the names of the types survive a collection" {
     for _ in 0..3 {
         assert vm.run(ask)? == Value.from_str("numbertablestring")
         let _ = vm.collect()
+    }
+}
+
+test "a small table has no buckets, and gets them when it grows" {
+    let (state, _, _) = create_vm(Limits.standard(), default_hash_key())?
+    let tid = new_table(mut state)?
+    let at = tid.to_u64()
+    for i in 1i64..9 {
+        table_rawset_int(mut state, tid, i, .Num(i.to_f64()))?
+        assert state.tables[at].buckets.len() == 0
+    }
+    table_rawset_str(mut state, tid, "x", .Num(9.0))?
+    assert state.tables[at].buckets.len() == 32
+    for i in 1i64..9 { assert table_rawget_int(mut state, tid, i)? is .Num(v) && v == i.to_f64() }
+    assert table_rawget_str(mut state, tid, "x")? is .Num(v) && v == 9.0
+
+    let vm = Vm.new()?
+    let _ = vm.eval("t = { a = 1, b = 2, [1] = 'one', [true] = 'yes', [print] = 'f' } t.a = nil t.c = 3 big = {} for i = 1, 20 do big['k' .. i] = i end for i = 6, 20 do big['k' .. i] = nil end")?
+    let ask = "local n = 0 for _ in pairs(t) do n = n + 1 end local m = 0 for _, v in pairs(big) do m = m + v end big.z = 100 return n .. ' ' .. tostring(t.a) .. t.b .. t.c .. t[1] .. t[true] .. t[print] .. ' ' .. m .. ' ' .. big.z .. big.k5 .. tostring(big.k6)"
+    for _ in 0..3 {
+        assert vm.eval(ask)? == Value.from_str("5 nil23oneyesf 15 1005nil")
+        let _ = vm.eval("big.z = nil")?
+        vm.collect()
+    }
+}
+
+test "errors still say their line, also after a loop of many lines" {
+    let vm = Vm.new()?
+    let src = "local t = {}\nfor i = 1, 3 do\n t[i] = i\nend\nfor k, v in pairs(t) do\n t[k] = v\nend\nlocal x = nil\nreturn x.y"
+    provide { Host.Null } {
+        let said = try { let _ = vm.eval_named(src, "a.lua")?; "" } catch { Error { message, .. } => message }
+        assert said.starts_with("a.lua:9: attempt to index")
     }
 }

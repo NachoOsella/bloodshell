@@ -177,3 +177,76 @@ test "the center of the bar does not overlap the sides" {
         assert mid.shown[0].ends_with("…")
     }
 }
+
+/// What `draw` does without its shortcuts: clear and mix everything.
+priv fn slowly(items: [bs.scene.Item], mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, size: bs.paint.Rect) -> bs.paint.Canvas needs { bs.native.Type } {
+    let out = bs.paint.Canvas.new(size.w, size.h)
+    for it in items { bs.scene.draw_item(it, mut fonts, pictures, mut out, it.clip.intersect(size)) }
+    out
+}
+
+test "the background written, and the drawing cut in bands, equal mixing everything" {
+    provide { bs.native.Type } {
+        for scale in [1.0f32, 1.25f32] {
+            let fonts = bs.text.Cache.new()
+            let pictures = bs.pictures.Pictures.new()
+            let size = bs.paint.Rect { w: (360.0 * scale).to_i32(), h: (60.0 * scale).to_i32() }
+            for round in 0..8 {
+                let t = if round % 2 == 0 { sample(round) } else { dressed(round) }
+                // Opaque, half transparent, and with corners that leave the window without paint.
+                t.nodes[0].bg = if round < 2 { 0x90304050 } else { 0xff1d2021 }
+                t.nodes[0].radius = if round >= 4 { 14.0 } else { 0.0 }
+                let look = bs.look.State.new()
+                let _ = look.resolve(mut t, 0.0)
+                t.layout(mut fonts, bs.tree.Ctx { scale }, 360.0, 60.0)
+                let items = bs.scene.build(t, mut fonts, scale, size)
+                let want = slowly(items, mut fonts, pictures, size)
+                let whole = bs.paint.Canvas.new(size.w, size.h)
+                bs.paint.flood(mut whole, size, 0xff00ff00)
+                bs.scene.draw(items, mut fonts, pictures, mut whole, size)
+                assert whole.px.view_of().eq(want.px.view_of())
+                // One sheet for all the pieces, with what the previous one left.
+                let sheet = bs.paint.Canvas { w: 0, h: 0, px: [] }
+                for rows in [1i32, 7i32, 20i32] {
+                    let y = 0
+                    let bands = 0u32
+                    while y < size.h {
+                        let band = bs.paint.Rect { y, h: bs.scene.band_end(items, size, y, rows) - y, ..size }
+                        assert band.h >= 1
+                        sheet.move_to(band)
+                        bs.scene.draw(items, mut fonts, pictures, mut sheet, band)
+                        let n = (band.w * band.h).to_u64()
+                        let from = (y * size.w).to_u64()
+                        assert sheet.px.view_of()[0..n].eq(want.px.view_of()[from..from + n])
+                        y = band.bottom()
+                        bands += 1
+                    }
+                    assert bands > 1 || round % 2 == 1
+                }
+            }
+        }
+    }
+}
+
+priv fn shot(mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, size: bs.paint.Rect) -> bs.paint.Canvas needs { bs.native.Type } {
+    let t = sample(3)
+    t.layout(mut fonts, bs.tree.Ctx { scale: 1.0 }, size.w.to_f32(), size.h.to_f32())
+    slowly(bs.scene.build(t, mut fonts, 1.0, size), mut fonts, pictures, size)
+}
+
+test "with the font files closed, the text comes out the same" {
+    provide { bs.native.Type } {
+        let fonts = bs.text.Cache.new()
+        let pictures = bs.pictures.Pictures.new()
+        let size = bs.paint.Rect { w: 360, h: 30 }
+        let before = shot(mut fonts, pictures, size)
+        let made = fonts.rasters
+        bs.native.Type.fonts_rest()
+        assert shot(mut fonts, pictures, size).px.view_of().eq(before.px.view_of())
+        assert fonts.rasters == made
+        // With nothing kept, the files open again.
+        let empty = bs.text.Cache.new()
+        assert shot(mut empty, pictures, size).px.view_of().eq(before.px.view_of())
+        assert empty.rasters == made
+    }
+}

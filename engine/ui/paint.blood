@@ -54,6 +54,16 @@ pub fn Canvas.layer(r: Rect) -> Canvas {
     c.y = r.y
     c
 }
+/// The same canvas for another piece. It only takes more memory if the piece is larger than all the previous ones, and
+/// what it had stays: it has to be cleared.
+pub fn Canvas.move_to(mut c: Canvas, r: Rect) {
+    c.x = r.x
+    c.y = r.y
+    c.w = r.w
+    c.h = r.h
+    let n = r.w.to_u64() * r.h.to_u64()
+    if c.px.len() < n { c.px = Vec.filled<u32>(n, 0) }
+}
 pub fn Canvas.bounds(c: Canvas) -> Rect { Rect { x: c.x, y: c.y, w: c.w, h: c.h } }
 @inline
 @overflow(wrap)
@@ -116,6 +126,18 @@ pub fn clear(mut c: Canvas, r: Rect) {
         let at = c.at(q.x, y)
         let row = c.px.slice_mut(at, at + q.w.to_u64())
         row.fill(0)
+    }
+}
+
+/// Leaves everything of one color, whatever there was. The same as `fill` on what was just cleared.
+pub fn flood(mut c: Canvas, r: Rect, color: u32) {
+    let q = r.intersect(c.bounds())
+    if q.is_empty() { return }
+    let src = premul(color)
+    for y in q.y..q.bottom() {
+        let at = c.at(q.x, y)
+        let row = c.px.slice_mut(at, at + q.w.to_u64())
+        row.fill(src)
     }
 }
 

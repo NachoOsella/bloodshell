@@ -17,6 +17,28 @@ static Font fonts[MAX_FONTS];
 static FT_Library ft;
 static hb_buffer_t *buf;
 
+// Opens the file again if `bs_fonts_rest` closed it. A slot of the list is taken if it has a path.
+static int awake(Font *f) {
+    if (f->face) return 1;
+    if (!f->path[0] || FT_New_Face(ft, f->path, f->index, &f->face)) { f->face = NULL; return 0; }
+    f->size = -1;
+    f->shrink = 0;
+    return 1;
+}
+// Closes the files. What was already drawn stays in Blood's caches, so a bar at rest needs none of them, and the next
+// new text opens only its own.
+void bs_fonts_rest(void) {
+    for (int i = 0; i < MAX_FONTS; i++) {
+        Font *f = &fonts[i];
+        if (f->hb) hb_font_destroy(f->hb);
+        if (f->face) FT_Done_Face(f->face);
+        f->hb = NULL;
+        f->face = NULL;
+    }
+    if (buf) hb_buffer_destroy(buf);
+    buf = NULL;
+}
+
 static int32_t open_pattern(FcPattern *m, int want_weight) {
     FcChar8 *path;
     int index = 0, weight = FC_WEIGHT_REGULAR;
@@ -26,11 +48,11 @@ static int32_t open_pattern(FcPattern *m, int want_weight) {
     int embolden = want_weight >= FC_WEIGHT_DEMIBOLD && weight < FC_WEIGHT_MEDIUM;
     for (int i = 0; i < MAX_FONTS; i++) {
         Font *f = &fonts[i];
-        if (f->face) {
+        if (f->path[0]) {
             if (f->index == index && f->embolden == embolden && strcmp(f->path, (char *)path) == 0) return i;
             continue;
         }
-        if (strlen((char *)path) >= sizeof f->path || FT_New_Face(ft, (char *)path, index, &f->face)) return -1;
+        if (strlen((char *)path) >= sizeof f->path || FT_New_Face(ft, (char *)path, index, &f->face)) { f->face = NULL; return -1; }
         strcpy(f->path, (char *)path);
         f->index = index;
         f->embolden = embolden;
@@ -96,7 +118,7 @@ static int set_size(Font *f, int32_t size) {
 typedef struct { int32_t ascent, descent, height; } Metrics;  // 26.6
 int32_t bs_font_metrics(int32_t id, int32_t size, Metrics *m) {
     Font *f = &fonts[id];
-    if (!f->face || set_size(f, size)) return -1;
+    if (!awake(f) || set_size(f, size)) return -1;
     // `size->metrics` comes rounded to whole pixels; with small text that makes the line taller.
     if (FT_IS_SCALABLE(f->face)) {
         m->ascent = (int32_t)FT_MulFix(f->face->ascender, f->face->size->metrics.y_scale);
@@ -108,12 +130,12 @@ int32_t bs_font_metrics(int32_t id, int32_t size, Metrics *m) {
     m->height = (int32_t)f->face->size->metrics.height;
     return 0;
 }
-int32_t bs_font_has(int32_t id, uint32_t cp) { return fonts[id].face && FT_Get_Char_Index(fonts[id].face, cp) != 0; }
+int32_t bs_font_has(int32_t id, uint32_t cp) { return awake(&fonts[id]) && FT_Get_Char_Index(fonts[id].face, cp) != 0; }
 
 // Writes 5 integers per glyph: id, byte position, advance, dx, dy (26.6). Returns how many.
 int32_t bs_shape(int32_t id, int32_t size, const uint8_t *text, size_t n, int32_t tnum, int32_t *out, size_t cap) {
     Font *f = &fonts[id];
-    if (!f->face || set_size(f, size)) return -1;
+    if (!awake(f) || set_size(f, size)) return -1;
     if (!f->hb) {
         f->hb = hb_ft_font_create_referenced(f->face);
         hb_ft_font_set_load_flags(f->hb, FT_LOAD_TARGET_LIGHT);
@@ -143,7 +165,7 @@ typedef struct { int32_t w, h, left, top, color; } GlyphBox;
 // Rasterizes and leaves the bitmap in FreeType; bs_glyph_copy hands it over. `sub` is the x fraction in 1/64.
 int32_t bs_glyph(int32_t id, int32_t size, uint32_t gid, int32_t sub, GlyphBox *g) {
     Font *f = &fonts[id];
-    if (!f->face || set_size(f, size)) return -1;
+    if (!awake(f) || set_size(f, size)) return -1;
     if (FT_Load_Glyph(f->face, gid, FT_LOAD_TARGET_LIGHT | FT_LOAD_COLOR)) return -1;
     FT_GlyphSlot s = f->face->glyph;
     if (s->format == FT_GLYPH_FORMAT_OUTLINE) {

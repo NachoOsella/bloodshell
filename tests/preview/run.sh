@@ -18,7 +18,8 @@ until_is "a monitor, with its own shape" ff0000 grab 10 1050
 check "it is as tall as it has to be" "202020 ffffff" "$(grab 150 1098) $(grab 150 1102)"
 call color "#ffff00"
 until_is "a change arrives by itself" ffff00 grab 10 1050
-frames() { "$bs" stats | grep -o 'previews.*'; }
+# Without the last column: the memory goes down by itself two seconds after starting.
+frames() { "$bs" stats | grep -o 'previews.*' | sed 's/ *[0-9]*$//'; }
 # The last frame of the change may still be on its way. The imitation has its own times.
 [[ -n ${FAKE:-} ]] || sleep 0.4
 before=$(frames); sleep 0.6

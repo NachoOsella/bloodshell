@@ -235,7 +235,8 @@ pub struct Tree {
     pub blurs: bool = false
 }
 
-pub fn Tree.new() -> Tree { Tree { nodes: [] } }
+/// With room for `size` nodes.
+pub fn Tree.new(size: u64 = 0) -> Tree { Tree { nodes: Vec.with_capacity(size) } }
 
 /// Adds a node as the last child of `parent` and returns its index.
 pub fn Tree.add(mut t: Tree, parent: u32, last: u32, move n: Node) -> u32 {

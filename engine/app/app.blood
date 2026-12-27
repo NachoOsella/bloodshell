@@ -72,10 +72,16 @@ pub struct App {
     lost: bool
     /// Windows that can be freed now.
     gone: Vec<str>
+    /// Where the windows are drawn, piece by piece.
+    sheet: bs.paint.Canvas
+    /// When to give back the memory that something large left free.
+    rest_at: Option<u64>
 }
 
 priv const ERROR_WINDOW: str = "!error"
 priv const RELOAD_WAIT: u64 = 60_000_000
+/// Two seconds: whoever closes a menu may open another one.
+priv const REST_WAIT: u64 = 2_000_000_000
 
 pub fn log(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("bloodshell: $line") }
 
@@ -124,9 +130,7 @@ pub fn App.report(mut a: App, message: str) needs { bs.native.Wl, std.sys.Stdio,
         ("anchor", bs.value.list([bs.value.s("top")])), ("namespace", bs.value.s("bloodshell:error")),
     ])
     a.show(spec)
-    for w in mut a.windows {
-        if w.id == ERROR_WINDOW { w.set_root(root) }
-    }
+    if a.windows.find_index({ w => w.id == ERROR_WINDOW }) is .Some(i) { a.windows[i].set_root(move root) }
 }
 
 priv fn App.clear_error(mut a: App) needs { bs.native.Wl, std.sys.Clock } {
@@ -280,17 +284,16 @@ priv fn write_file(path: str, bytes: Vec<u8>, whole: bool) -> bool needs { std.s
 }
 
 /// Distributes what a Lua turn returned among the windows.
-priv fn App.apply(mut a: App, turn: bs.runtime.Turn) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
-    for e in turn.effects { a.effect(e) }
-    for t in turn.trees {
-        for w in mut a.windows {
-            if w.id != t.0 { continue }
-            w.plain = false
-            if w.typed.is_some() { w.set_root(opaque(t.1)) } else { w.set_root(t.1) }
-        }
+priv fn App.apply(mut a: App, move turn: bs.runtime.Turn) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
+    let bs.runtime.Turn { trees, effects, touched } = move turn
+    for e in effects { a.effect(e) }
+    for t in move trees {
+        let .Some(i) = a.windows.find_index({ w => w.id == t.0 }) else { continue }
+        a.windows[i].plain = false
+        a.windows[i].set_root(if a.windows[i].typed.is_some() { opaque(t.1) } else { move t.1 })
     }
     for w in mut a.windows {
-        if !turn.touched.contains(w.id) { continue }
+        if !touched.contains(w.id) { continue }
         w.rebuild = true
         w.touch()
     }
@@ -364,18 +367,19 @@ priv fn App.reload(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Cloc
     a.watched.clear()
     a.news = bs.value.News.new()
     a.rt = rt
+    next.forget()
     a.config = next
+    a.rest_soon()
     a.watch_config()
     // Services the new config asks for again keep running; the rest are closed at the end.
-    let services: Vec<str> = a.hub.running().to_vec()
+    let unused: Vec<str> = []
+    for name in a.hub.running() { if !a.wants(turn, name) { unused.push(name.clone()) } }
     for w in mut a.windows { w.stale = true }
     a.apply(turn)
     let gone: Vec<str> = []
     for w in a.windows { if w.stale { gone.push(w.id.clone()) } }
     for id in gone { a.hide(id) }
-    for name in services {
-        if !a.wants(turn, name) { a.hub.set(mut a.poll, name, false, mut a.news) }
-    }
+    for name in unused { a.hub.set(mut a.poll, name, false, mut a.news) }
     a.keep_awake()
     for i in 0..a.windows.len() { a.tell_app(i) }
     log("config reloaded")
@@ -470,11 +474,12 @@ priv fn App.draw(mut a: App) needs { bs.native.Wl, bs.native.Type, std.sys.Clock
     a.arrange(now)
     let expired: Vec<u32> = []
     for w in mut a.windows {
-        w.draw(mut a.fonts, mut a.pictures, mut a.painter, now)
+        w.draw(mut a.fonts, mut a.pictures, mut a.painter, mut a.sheet, now)
         expired.append_copy(w.look.expired)
         w.look.expired.clear()
         if w.closing && (!w.dirty && !w.waiting || now > w.leave_by) { a.gone.push(w.id.clone()) }
     }
+    if a.gone.len() > 0 { a.rest_soon() }
     a.sweep()
     a.fonts.trim()
     if a.painter.on { a.painter.trim() }
@@ -541,10 +546,26 @@ priv fn App.run_tweens(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.
     for s in steps { a.dispatch(s.0, [.Num(s.1), .Bool(s.2)]) }
 }
 
+/// Something large ended: a menu, or loading the config.
+priv fn App.rest_soon(mut a: App) needs { std.sys.Clock } { a.rest_at = .Some(std.sys.Clock.now() + REST_WAIT) }
+
+/// Gives back to the system what is free, once, some time after the last large thing.
+priv fn App.rest(mut a: App) needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.Clock } {
+    let .Some(at) = a.rest_at else { return }
+    if std.sys.Clock.now() < at { return }
+    a.rest_at = .None
+    a.rt.trim()
+    for w in mut a.windows { w.slim() }
+    a.sheet = bs.paint.Canvas { w: 0, h: 0, px: [] }
+    bs.native.Type.fonts_rest()
+    bs.native.Sys.stack_rest()
+    let _ = std.mem.trim_heap()
+}
+
 /// How long it can sleep. With no timers or reload pending, until something happens.
 priv fn App.sleep(a: App) -> Option<u64> needs { std.sys.Clock } {
     let first = std.num.min(a.reload_at ?? std.u64.MAX, a.input.deadline() ?? std.u64.MAX)
-    first = std.num.min(first, a.hub.deadline() ?? std.u64.MAX)
+    first = std.num.min(first, std.num.min(a.hub.deadline() ?? std.u64.MAX, a.rest_at ?? std.u64.MAX))
     for t in a.timers { first = std.num.min(first, t.due) }
     // One that is covered is not told about its last frame: until then there is nothing to wake up for.
     for w in a.windows { if w.resume_at > 0.0 && !w.waiting { first = std.num.min(first, (w.resume_at * 1.0e6).to_u64() + 1000) } }
@@ -594,19 +615,23 @@ pub fn run(dir: str, gpu: bool) -> u8 needs { bs.native.Wl, bs.native.Type, bs.n
         return 1
     }
     poll.watch(fd, .Wayland, 0)
-    let a = App {
-        rt: bs.runtime.Runtime.new("monospace")?, config, poll, ipc, fonts: bs.text.Cache.new(), windows: [], outputs: [],
-        pictures: bs.pictures.Pictures.new(), hub: bs.hub.Hub.new(), procs: bs.procs.Procs.new(), files: bs.files.Files.new(), news: bs.value.News.new(),
-        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, painter: bs.gpu.Painter.new(), grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], sockets: bs.sockets.Sockets.new(), insist: false, awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, lost: false, gone: [],
-    }
-    if gpu { a.open_card() }
     // A broken config at startup does not close the program: it shows the error and waits for a fix.
-    a.rt = start(a.config, .Nil) catch { e => {
-        a.report(e.message)
+    let broken = ""
+    let started: bs.runtime.Runtime = start(config, .Nil) catch { e => {
+        broken = e.message
         bs.runtime.Runtime.new("monospace")?
     } }
+    config.forget()
+    let a = App {
+        rt: started, config, poll, ipc, fonts: bs.text.Cache.new(), windows: [], outputs: [],
+        pictures: bs.pictures.Pictures.new(), hub: bs.hub.Hub.new(), procs: bs.procs.Procs.new(), files: bs.files.Files.new(), news: bs.value.News.new(),
+        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, painter: bs.gpu.Painter.new(), grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], sockets: bs.sockets.Sockets.new(), insist: false, awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, lost: false, gone: [], sheet: bs.paint.Canvas { w: 0, h: 0, px: [] }, rest_at: .None,
+    }
+    if gpu { a.open_card() }
+    if broken.len() > 0 { a.report(broken) }
     a.watch_config()
     bs.native.Sys.large_apart()
+    a.rest_soon()
     let _ = bs.native.Wl.pump()
     if crashed > 0 {
         log("it crashed, and it is open again")
@@ -643,6 +668,7 @@ pub fn run(dir: str, gpu: bool) -> u8 needs { bs.native.Wl, bs.native.Type, bs.n
         }
         a.sync_grab()
         a.sync_live()
+        a.rest()
         let sent = bs.native.Wl.flush()
         if sent < 0 { break }
         if sent > 0 { a.again = true }

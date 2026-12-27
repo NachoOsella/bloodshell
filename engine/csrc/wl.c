@@ -871,13 +871,23 @@ void bs_buf_free(uint32_t id) {
     munmap(b->px, b->len);
     memset(b, 0, sizeof *b);
 }
-// Copies a rectangle of Blood's canvas (same width as the buffer) into the shared buffer.
+static int fits(const Buffer *b, int32_t x, int32_t y, int32_t w, int32_t h) {
+    return b->buf && x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= b->w && y + h <= b->h;
+}
+// Copies what was drawn, which is only that rectangle, into its place in the shared buffer.
 int32_t bs_buf_upload(uint32_t id, const uint32_t *src, size_t n, int32_t x, int32_t y, int32_t w, int32_t h) {
     Buffer *b = &buffers[id];
-    if (!b->buf || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > b->w || y + h > b->h || n < (size_t)b->w * (size_t)b->h) return -1;
+    if (!fits(b, x, y, w, h) || n < (size_t)w * (size_t)h) return -1;
+    for (int32_t r = 0; r < h; r++) memcpy(b->px + (size_t)(y + r) * (size_t)b->w + (size_t)x, src + (size_t)r * (size_t)w, (size_t)w * 4);
+    return 0;
+}
+// Copies a rectangle from another buffer of the same window. The compositor only reads it, so it can still be using it.
+int32_t bs_buf_sync(uint32_t id, uint32_t from, int32_t x, int32_t y, int32_t w, int32_t h) {
+    Buffer *b = &buffers[id], *o = &buffers[from];
+    if (!fits(b, x, y, w, h) || !o->buf || o->w != b->w || o->h != b->h) return -1;
     for (int32_t r = y; r < y + h; r++) {
         size_t at = (size_t)r * (size_t)b->w + (size_t)x;
-        memcpy(b->px + at, src + at, (size_t)w * 4);
+        memcpy(b->px + at, o->px + at, (size_t)w * 4);
     }
     return 0;
 }

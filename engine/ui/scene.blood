@@ -545,10 +545,66 @@ pub fn add(mut out: Vec<bs.paint.Rect>, r: bs.paint.Rect) {
     }
 }
 
+/// Where a plain box covers every pixel whole: the rows its round corners do not reach.
+priv fn covered(it: Item) -> bs.paint.Rect {
+    if !(it.what is .Fill) || it.layered() || it.molds.len() > 0 { return bs.paint.Rect {} }
+    let band = if it.radius < 0.5 { 0 } else { it.radius.ceil().to_i32() }
+    (bs.paint.Rect { y: it.rect.y + band, h: it.rect.h - band * 2, ..it.rect }).intersect(it.clip)
+}
+
+/// The drawing that `area` can start with: the last one that hides everything below, or else the first one that touches it.
+priv fn bottom_of(items: [Item], area: bs.paint.Rect) -> u64 {
+    let k = items.len()
+    let first = k
+    while k > 0 {
+        k -= 1
+        let it = items[k]
+        if it.area.intersect(it.clip).intersect(area).is_empty() { continue }
+        first = k
+        if it.color >> 24 == 255 && covered(it).contains(area) { return k }
+    }
+    first
+}
+
+/// Where to cut `r` after `y`, about `rows` below. What is made on a layer of its own is not cut, because every piece
+/// would make it again.
+pub fn band_end(items: [Item], r: bs.paint.Rect, y: i32, rows: i32) -> i32 {
+    let end = y + rows
+    let moved = true
+    while moved && end < r.bottom() {
+        moved = false
+        for it in items {
+            if !it.drawn_apart() || it.what is .BoxShadow { continue }
+            let q = it.area.intersect(it.clip).intersect(r)
+            if !q.is_empty() && q.y < end && q.bottom() > end {
+                end = q.bottom()
+                moved = true
+            }
+        }
+    }
+    std.num.min(end, r.bottom())
+}
+
 /// Draws again everything that touches `area`.
 pub fn draw(items: [Item], mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, mut cv: bs.paint.Canvas, area: bs.paint.Rect) needs { bs.native.Type } {
-    bs.paint.clear(mut cv, area)
-    for it in items {
+    let from = bottom_of(items, area)
+    let base = if from < items.len() { covered(items[from]).intersect(area) } else { bs.paint.Rect {} }
+    if base.is_empty() { bs.paint.clear(mut cv, area) } else {
+        // The background is written, not cleared first and mixed later.
+        let it = items[from]
+        bs.paint.flood(mut cv, base, it.color)
+        for r in [
+            bs.paint.Rect { h: base.y - area.y, ..area }, bs.paint.Rect { y: base.bottom(), h: area.bottom() - base.bottom(), ..area },
+            bs.paint.Rect { x: area.x, y: base.y, w: base.x - area.x, h: base.h }, bs.paint.Rect { x: base.right(), y: base.y, w: area.right() - base.right(), h: base.h },
+        ] {
+            if r.is_empty() { continue }
+            bs.paint.clear(mut cv, r)
+            bs.paint.round(mut cv, it.clip.intersect(r), it.rect, it.radius, 0.0, it.color)
+        }
+        from += 1
+    }
+    for k in from..items.len() {
+        let it = items[k]
         let clip = it.clip.intersect(area)
         if !it.area.intersect(clip).is_empty() { draw_item(it, mut fonts, pictures, mut cv, clip) }
     }

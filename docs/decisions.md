@@ -14,11 +14,18 @@ The constructors (`row`, `text`...) mark and return the same table the config wr
 `false`/`nil` when converting. With that, that bar dropped from 0.55% to 0.51% CPU. The downside: the same table
 cannot be used in two places in the tree.
 
-## Its own canvas plus two or three buffers
+## The windows share one sheet to draw on
 
-Drawing goes to a canvas in shared memory, and from there only the rectangles that the free buffer lacks are copied
-into it. Reading from shared memory to blend transparencies would force redrawing, in each buffer, what changed in the
-previous one. It costs one more buffer of memory per window.
+Reading from shared memory to blend is slow, so drawing goes to memory of our own and is then copied to the buffer of
+the window. Each window used to have a whole canvas for that. Now there is one sheet of 128 KB for all of them, and what
+changed is drawn on it in bands. What a buffer is missing from previous frames is copied from the last buffer, which is
+always whole. A band never cuts what is made on a layer of its own (turned or blurred), because each piece would make it
+again. A test compares drawing in bands with drawing whole.
+
+## The background is written, not mixed
+
+Drawing a piece starts at the last opaque box that hides everything below it. Its inside is written directly, with no
+clearing first and no mixing later. Opening the menus takes 12 % fewer instructions.
 
 ## Pixels are mixed by whole rows
 
@@ -33,6 +40,31 @@ Blood's runtime raises the size from which `malloc` asks the system for a block 
 9 MB, so it went to the heap, and when it was freed it stayed there under whatever came later. bloodshell lowers the
 limit to 1 MB after starting (`bs_large_apart`). After using the region tool, its own memory goes from 34 to about 10 MB,
 and opening menus costs the same.
+
+## At rest it gives back what it is not using
+
+Two seconds after starting, reloading or closing a menu, bloodshell collects Lua's garbage, leaves its lists with the
+room they use, frees the spare buffers, closes the font files (what was drawn stays, and the next new text opens only its
+own), and returns the free pages of the heap and of the stack. It does it once each time. The
+text of the config is not kept either: a number is enough to know if it changed.
+
+Together with the way Lua keeps its functions, below, the pages of its own that the reference config writes, in the
+container:
+
+| | Before | Now |
+|---|---|---|
+| At rest | 4.2 MB | 3.0 MB |
+| After opening all the menus | 6.8 MB | 4.1 MB |
+| After choosing a region | 5.2 MB | 4.1 MB |
+
+Startup takes the same, and CPU is the same or lower.
+
+## Lua's functions are kept in four lists
+
+A config has over a thousand small functions, and each one had a list for its code, its constants, its captures and its
+lines. The headers and the unused room of those lists took more than what was in them. Now all the functions share four
+lists. Also: an instruction takes 8 bytes and not 12, the line is kept only where it changes, and a table with up to 8
+entries is searched one by one, without the index that finds a key in a large one.
 
 ## What was tried and did not help
 

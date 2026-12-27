@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -203,6 +204,14 @@ int32_t bs_user_name(uint32_t uid, uint8_t *out, size_t cap) {
     return (int32_t)strlen(pw.pw_name);
 }
 void bs_process_setup(void) { signal(SIGPIPE, SIG_IGN); }
+
+// Loading the config goes deep into the stack once, and those pages stay taken: this lets go of the ones below what is
+// in use now, leaving some room. It stops where the stack ends.
+void bs_stack_rest(void) {
+    uintptr_t page = (uintptr_t)sysconf(_SC_PAGESIZE), here = (uintptr_t)__builtin_frame_address(0);
+    uintptr_t end = (here - 16384) & ~(page - 1);
+    for (uintptr_t at = end - page; end - at <= 1 << 20 && madvise((void *)at, page, MADV_DONTNEED) == 0; at -= page) {}
+}
 
 // Pictures and canvases go back to the system as soon as they are freed. Blood raises this limit to 32 MB with its
 // first large allocation, and then they would stay on the heap, under whatever was allocated later: call it after that.

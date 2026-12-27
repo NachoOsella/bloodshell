@@ -241,6 +241,8 @@ priv const MAX_BUCKETS: u64 = 1 << 31
 /// and never fills or overflows a `u32` index.
 priv const MAX_ARENA_LEN: u64 = 1 << 29
 priv const MAX_LEN_PROBE: u64 = 1 << 52
+/// Up to this many entries a table has no buckets: looking at them one by one costs the same as hashing the key.
+priv const SMALL_TABLE: u64 = 8
 priv const EMPTY_SLOT: u32 = 0xffff_ffffu32
 priv const GC_SHRINK_CAP: u64 = 4096
 priv const STEP_BYTES_STRIDE: u64 = 64
@@ -687,6 +689,7 @@ priv enum Upval {
 }
 
 @derive(Copy, Eq)
+@repr(C, u8)
 priv enum UpvalDesc {
     Local(u16)
     Upval(u16)
@@ -707,6 +710,19 @@ priv enum ConstVal {
     Num(f64)
     Str(Vec<u8>)
 }
+
+/// The slot of a loop, below `MAX_LOCALS` plus a few, and how far it jumps: 12 and 20 bits of one word, so that every
+/// instruction takes 8 bytes.
+@derive(Copy, Eq)
+struct LoopAt { word: u32 }
+priv const MAX_LOOP_JUMP: i64 = 524_287
+@overflow(wrap)
+fn LoopAt.new(base: u16, off: i32) -> LoopAt { LoopAt { word: (off.to_u32() << 12) | (base.to_u32() & 0xfff) } }
+@inline
+fn LoopAt.base(l: LoopAt) -> u16 { (l.word & 0xfff).to_u16() }
+@inline
+@overflow(wrap)
+fn LoopAt.off(l: LoopAt) -> i32 { l.word.to_i32() >> 12 }
 
 @derive(Copy, Eq)
 priv enum Op {
@@ -752,10 +768,23 @@ priv enum Op {
     Vararg(u16)
     Closure(u32)
     CloseUpvals(u16)
-    ForPrep { base: u16, off: i32 }
-    ForLoop { base: u16, off: i32 }
+    ForPrep(LoopAt)
+    ForLoop(LoopAt)
     TForCall { base: u16, nvars: u16 }
-    TForLoop { base: u16, off: i32 }
+    TForLoop(LoopAt)
+}
+
+@derive(Copy)
+priv struct Stretch { from: u32, line: u32 }
+
+/// The line of an op, counted from the first one, or 0 if it is not known.
+priv fn line_at(lines: [Stretch], pc: u64) -> u32 {
+    let line: u32 = 0
+    for s in lines {
+        if s.from.to_u64() > pc { break }
+        line = s.line
+    }
+    line
 }
 
 priv struct Proto {
@@ -763,27 +792,65 @@ priv struct Proto {
     pub num_locals: u16
     pub is_vararg: bool
     pub code: Vec<Op>
-    /// Source line of each op.
-    pub lines: Vec<u32>
+    /// Source lines, by stretches: the first op of each one and its line.
+    pub lines: Vec<Stretch>
     pub consts: Vec<ConstVal>
     pub upvals: Vec<UpvalDesc>
 }
 
+/// A function ready to run. What it has is a stretch of the pools of `VmState`: there are over a thousand small
+/// functions in a config, and a list for each part of each one took more than what it held.
+@derive(Copy)
 priv struct LoadedProto {
     pub num_params: u16
     pub num_locals: u16
     pub is_vararg: bool
-    pub code: Vec<Op>
-    pub lines: Vec<u32>
     /// Index into `VmState.sources`; 0 is unnamed and never shown in errors.
     pub source: u32
-    pub consts: Vec<Val>
-    pub upvals: Vec<UpvalDesc>
+    pub code: Span
+    pub consts: Span
+    pub upvals: Span
+    pub lines: Span
+}
+
+/// A stretch of a pool.
+@derive(Copy)
+struct Span { at: u32, len: u32 }
+@inline
+fn Span.from(s: Span) -> u64 { s.at.to_u64() }
+@inline
+fn Span.count(s: Span) -> u64 { s.len.to_u64() }
+fn Span.end(s: Span) -> u64 { s.at.to_u64() + s.len.to_u64() }
+
+/// Adds a stretch to a pool, without leaving it with twice the room.
+fn Span.put<T: std.Copy + std.Storable>(mut pool: Vec<T>, items: [T]) -> Span {
+    let at = pool.len()
+    make_room(mut pool, items.len())
+    for x in items { pool.push(x.clone()) }
+    Span { at: at.to_u32(), len: items.len().to_u32() }
+}
+
+/// Leaves a list with the room it uses.
+fn fit<T: std.Storable>(mut v: Vec<T>) {
+    let len = v.len()
+    if v.cap() <= len + len / 16 + 1 { return }
+    let out: Vec<T> = Vec.with_capacity(len)
+    let old = std.mem.replace(mut v, [])
+    for x in move old { out.push(move x) }
+    v = move out
+}
+
+/// Lists that only grow until the next collection: an eighth more each time, not twice.
+@inline
+fn make_room<T: std.Storable>(mut v: Vec<T>, n: u64) {
+    let len = v.len()
+    if len + n > v.cap() && len >= 64 { v.reserve(std.num.max(n, len / 8)) }
 }
 
 priv struct CallFrame {
     pub closure: u32
     pub proto: u32
+    /// The next op, as an index into `VmState.code`.
     pub pc: u64
     pub base: u64
     pub fn_slot: u64
@@ -809,7 +876,7 @@ priv fn proto_storage_bytes(code_len: u64, const_len: u64, upval_len: u64) -> u6
 }
 
 priv fn loaded_proto_bytes(p: LoadedProto) -> u64 {
-    proto_storage_bytes(p.code.len(), p.consts.len(), p.upvals.len())
+    proto_storage_bytes(p.code.count(), p.consts.count(), p.upvals.count())
 }
 
 priv fn is_ascii_space(b: u8) -> bool {
@@ -1065,6 +1132,7 @@ priv fn reserve_intern_slot(mut vm: VmState, bytes: [u8]) -> u64 fails { LuaErr 
 
 priv fn commit_interned_string(mut vm: VmState, move bytes: Vec<u8>, slot: u64) -> u32 {
     let id = vm.strings.len().to_u32()
+    make_room(mut vm.strings, 1)
     vm.strings.push(move bytes)
     vm.str_buckets[slot] = id
     id
@@ -1235,6 +1303,7 @@ priv fn new_table(mut vm: VmState) -> u32 fails { LuaErr } {
     }
     budget_charge_mem(mut vm.budget, 64)?
     let id: u32 = vm.tables.len().to_u32()
+    make_room(mut vm.tables, 1)
     vm.tables.push(Table {
         entries: [],
         buckets: [],
@@ -1308,6 +1377,13 @@ priv fn Table.find_slot(
 ) -> Option<u64> fails { LuaErr } {
     let cap: u64 = tbl.buckets.len()
     if cap == 0 {
+        if tbl.entries.len() == 0 { return .None }
+        budget_charge_steps(mut b, 1)?
+        if key is .Str(id) {
+            for i in 0..tbl.entries.len() { if tbl.entries[i].key is .Str(k) && k == id { return .Some(i) } }
+        } else {
+            for i in 0..tbl.entries.len() { if tbl.entries[i].key == key { return .Some(i) } }
+        }
         return .None
     }
     let mask: u64 = cap - 1
@@ -1401,6 +1477,13 @@ priv fn Table.rawset_key(
                 fail limit_err("script exceeded maximum table entry count")
             }
             let old_cap: u64 = tbl.buckets.len()
+            if old_cap == 0 && cur_n < SMALL_TABLE {
+                budget_charge_mem(mut b, 48)?
+                tbl.entries.push(TableEntry { key, val })
+                tbl.live_count += 1
+                tbl.note_len_insert(key)
+                return
+            }
             if (cur_n + 1) * 2 >= old_cap || cur_n >= MAX_ARENA_LEN {
                 let dead: u64 = cur_n - live
                 let do_compact: bool = dead > 0

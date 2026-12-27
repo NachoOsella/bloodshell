@@ -42,7 +42,7 @@ priv struct FuncState {
     pub active_slots: u16
     pub max_locals: u16
     pub code: Vec<Op>
-    pub lines: Vec<u32>
+    pub lines: Vec<Stretch>
     pub consts: Vec<ConstVal>
     pub upvals: Vec<UpvalDesc>
     pub locals: Vec<LocalVar>
@@ -197,7 +197,8 @@ priv fn Parser.emit(mut p: Parser, op: Op) -> u64 fails { LuaErr } {
     let fi: u64 = p.cur_idx()
     let pc: u64 = p.funcs[fi].code.len()
     p.funcs[fi].code.push(op)
-    p.funcs[fi].lines.push(p.prev_line)
+    let known = p.funcs[fi].lines.len()
+    if known == 0 || p.funcs[fi].lines[known - 1].line != p.prev_line { p.funcs[fi].lines.push(Stretch { from: pc.to_u32(), line: p.prev_line }) }
     pc
 }
 
@@ -218,9 +219,15 @@ priv fn Parser.patch_jump(mut p: Parser, pc: u64, target: u64) fails { LuaErr } 
         .JumpIfFalse(_) => .JumpIfFalse(off),
         .JumpIfFalseKeep(_) => .JumpIfFalseKeep(off),
         .JumpIfTrueKeep(_) => .JumpIfTrueKeep(off),
-        .ForPrep { base, .. } => .ForPrep { base, off },
-        .ForLoop { base, .. } => .ForLoop { base, off },
-        .TForLoop { base, .. } => .TForLoop { base, off },
+        .ForPrep(l) | .ForLoop(l) | .TForLoop(l) => {
+            if diff > MAX_LOOP_JUMP || diff < -MAX_LOOP_JUMP { fail parse_err(p.line(), "control structure too long") }
+            let at = LoopAt.new(l.base(), off)
+            match cur {
+                .ForPrep(_) => .ForPrep(at),
+                .ForLoop(_) => .ForLoop(at),
+                _ => .TForLoop(at),
+            }
+        },
         _ => cur,
     }
     p.funcs[fi].code[pc] = next_op
@@ -1068,7 +1075,7 @@ priv fn Parser.for_stmt(mut p: Parser) fails { LuaErr } {
         let _ = p.emit(.SetLocal(base + 1))?
         let _ = p.emit(.SetLocal(base))?
         p.expect(.KwDo, "'do'")?
-        let prep_pc: u64 = p.emit(.ForPrep { base, off: 0 })?
+        let prep_pc: u64 = p.emit(.ForPrep(LoopAt.new(base, 0)))?
         let body_saved_locals: u64 = p.funcs[fi].locals.len()
         let body_saved_slots: u16 = p.funcs[fi].active_slots
         let _ = p.add_local(move first)? // base + 3
@@ -1078,7 +1085,7 @@ priv fn Parser.for_stmt(mut p: Parser) fails { LuaErr } {
         let end_line: u32 = p.line()
         p.expect(.KwEnd, "'end'")?
         p.leave_scope(body_saved_locals, body_saved_slots)?
-        let loop_pc: u64 = p.emit(.ForLoop { base, off: 0 })?
+        let loop_pc: u64 = p.emit(.ForLoop(LoopAt.new(base, 0)))?
         p.patch_jump(loop_pc, body_pc)?
         let end_pc: u64 = p.code_len()
         p.patch_jump(prep_pc, end_pc)?
@@ -1131,7 +1138,7 @@ priv fn Parser.for_stmt(mut p: Parser) fails { LuaErr } {
         let call_pc: u64 = p.code_len()
         p.patch_jump(jump_to_call, call_pc)?
         let _ = p.emit(.TForCall { base, nvars })?
-        let tloop_pc: u64 = p.emit(.TForLoop { base, off: 0 })?
+        let tloop_pc: u64 = p.emit(.TForLoop(LoopAt.new(base, 0)))?
         p.patch_jump(tloop_pc, body_pc)?
         let end_pc: u64 = p.code_len()
         let lp: LoopScope = try { p.funcs[fi].loops.pop()? } catch {

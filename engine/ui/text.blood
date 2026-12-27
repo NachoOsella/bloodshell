@@ -52,7 +52,7 @@ pub struct Glyph {
     pub left: i32
     pub top: i32
     pub color: bool
-    priv start: u64
+    priv start: u32
 }
 
 priv struct FontEntry { family: str, weight: i32, italic: bool, id: i32 }
@@ -385,18 +385,25 @@ priv fn Cache.fit(mut c: Cache, s: Style, text: str, max: i32) -> u64 needs { bs
     cut
 }
 
+/// The same bytes, with exactly `more` of room.
+priv fn grown(b: Vec<u8>, more: u64) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(b.len() + more)
+    out.append_copy(b)
+    out
+}
+
 /// What tells a glyph apart from any other. `sub` is the horizontal fraction in quarters of a pixel.
 pub fn glyph_key(font: i32, size: i32, gid: u32, sub: i32) -> u64 {
     (font.to_u64() << 58) | (sub.to_u64() << 56) | (size.to_u64() << 32) | gid.to_u64()
 }
 /// The coverage of a glyph without colors, one byte per pixel.
-pub fn Cache.bits_of(c: Cache, g: Glyph) -> Vec<u8> { c.bits.view_of()[g.start..g.start + (g.w * g.h).to_u64()].to_vec() }
+pub fn Cache.bits_of(c: Cache, g: Glyph) -> Vec<u8> { c.bits.view_of()[g.start.to_u64()..g.start.to_u64() + (g.w * g.h).to_u64()].to_vec() }
 /// The pixels of a glyph with colors, premultiplied.
 pub fn Cache.colors_of(c: Cache, g: Glyph) -> Vec<u32> {
     let n = (g.w * g.h).to_u64()
     let out = Vec.with_capacity<u32>(n)
     for k in 0..n {
-        let o = g.start + k * 4
+        let o = g.start.to_u64() + k * 4
         out.push(c.bits[o].to_u32() | (c.bits[o + 1].to_u32() << 8) | (c.bits[o + 2].to_u32() << 16) | (c.bits[o + 3].to_u32() << 24))
     }
     out
@@ -408,11 +415,13 @@ pub fn Cache.glyph(mut c: Cache, font: i32, size: i32, gid: u32, sub: i32) -> Gl
     if c.glyph_of.get_cloned(key) is .Some(g) { return g }
     c.rasters += 1
     let box = bs.native.GlyphBox {}
-    let out = Glyph { w: 0, h: 0, left: 0, top: 0, color: false, start: c.bits.len() }
+    let out = Glyph { w: 0, h: 0, left: 0, top: 0, color: false, start: c.bits.len().to_u32() }
     if bs.native.Type.glyph(font, size, gid, sub * 16, mut box) == 0 && box.w > 0 && box.h > 0 {
         let n = (box.w * box.h).to_u64() * (if box.color != 0 { 4u64 } else { 1u64 })
         let bits = Vec.filled<u8>(n, 0)
         if bs.native.Type.glyph_copy(font, mut bits) == 0 {
+            // A little at a time: doubling left almost half of it empty.
+            if c.bits.len() + n > c.bits.cap() { c.bits = grown(c.bits, n + 4_096 + c.bits.len() / 8) }
             c.bits.append_copy(bits)
             out = Glyph { w: box.w, h: box.h, left: box.left, top: box.top, color: box.color != 0, start: out.start }
         }
@@ -436,7 +445,7 @@ pub fn Cache.draw(mut c: Cache, mut cv: bs.paint.Canvas, clip: bs.paint.Rect, id
         if g.color {
             bs.paint.image(mut cv, clip, gx, gy, g.w, g.h, c.colors_of(g), color >> 24)
         } else {
-            bs.paint.mask(mut cv, clip, gx, gy, g.w, g.h, c.bits.view_of()[g.start..g.start + (g.w * g.h).to_u64()], color)
+            bs.paint.mask(mut cv, clip, gx, gy, g.w, g.h, c.bits.view_of()[g.start.to_u64()..g.start.to_u64() + (g.w * g.h).to_u64()], color)
         }
     }
 }
