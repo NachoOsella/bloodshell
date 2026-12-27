@@ -5,6 +5,9 @@ pub const MAX_BUFFERS: u64 = 3
 /// About how many pixels are drawn at a time, on a sheet that all the windows share: 128 KB, which fit in the processor's cache.
 pub const SHEET: i32 = 32_768
 
+/// No screen is wider.
+pub const WIDEST: f32 = 16384.0
+
 priv struct Buffer { id: u32, stale: Vec<bs.paint.Rect> }
 
 /// Counters for `bloodshell stats`.
@@ -223,7 +226,7 @@ pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text
     if !w.has_root || !w.dirty || w.waiting { return .Nothing }
     if w.rebuild {
         w.rebuild = false
-        let old = std.mem.replace(mut w.tree, bs.convert.tree(mut ctx, w.root, w.tree.nodes.len()))
+        let old = std.mem.replace(mut w.tree, bs.convert.tree(mut ctx, w.root, w.tree.nodes.len(), w.spec))
         w.tree.inherit(old)
         w.edit.sync(w.tree)
         for n in mut w.tree.nodes {
@@ -238,8 +241,9 @@ pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text
         let _ = w.look.resolve(mut w.tree, now_ms)
         if !w.laid || w.look.reshaped {
             let (mw, mh) = w.tree.want(mut fonts, bs.tree.Ctx { scale: w.factor() }, w.want_w)
-            w.ask_w = std.num.max(mw.ceil(), 1.0).to_i32()
-            w.ask_h = std.num.max((if w.want_h < 0.0 { mh } else { w.want_h }).ceil(), 1.0).to_i32()
+            // Something that takes all there is, without anybody saying how much there is, asks for a million.
+            w.ask_w = std.num.clamp(mw.ceil(), 1.0, WIDEST).to_i32()
+            w.ask_h = std.num.clamp((if w.want_h < 0.0 { mh } else { w.want_h }).ceil(), 1.0, WIDEST).to_i32()
         }
     } else {
         w.ask_w = w.want_w.to_i32()
@@ -277,16 +281,10 @@ pub fn Window.fade(mut w: Window, to: f32) needs { bs.native.Wl } {
     bs.native.Wl.surf_commit(w.surface, 0)
 }
 
-/// Draws what changed and hands it over. Does nothing if nothing visible changed.
-pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pictures.Pictures, mut painter: bs.gpu.Painter, mut sheet: bs.paint.Canvas, now_ms: f64) needs { bs.native.Wl, bs.native.Type, std.sys.Fs } {
-    if w.surface == 0 || w.w <= 0 || w.h <= 0 || w.waiting || w.resizing || !w.dirty || !w.has_root { return }
+/// What the window shows now, and whether something is moving. `films` receives the animated images, and when each
+/// one changes.
+pub fn Window.compose(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pictures.Pictures, mut films: Vec<(u64, f64)>, now_ms: f64) -> (Vec<bs.scene.Item>, bool) needs { bs.native.Type, std.sys.Fs } {
     let scale = w.factor()
-    let cw = device(w.w, w.scale)
-    let ch = device(w.h, w.scale)
-    // With no free buffer it stays pending: EV_RELEASE calls it again.
-    let .Some(slot) = (if painter.on { Option.Some(0u64) } else { w.free_buffer(cw, ch) }) else { return }
-    w.dirty = false
-    w.resume_at = 0.0
     let moving = w.look.resolve(mut w.tree, now_ms)
     if !w.laid || w.look.reshaped {
         w.stats.layouts += 1
@@ -297,15 +295,12 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     }
     if w.look.follow(mut w.tree, now_ms) { moving = true }
     w.settled = true
-    let whole = bs.paint.Rect { w: cw, h: ch }
     w.shots.clear()
-    // The animated images, and when each one changes.
-    let films: Vec<(u64, f64)> = []
     for n in mut w.tree.nodes {
         // What is outside the view is not decoded.
         if n.src.len() == 0 || n.y + n.rh < 0.0 || n.y > w.h.to_f32() { continue }
         let r = bs.scene.to_device(n.x, n.y, n.rw, n.rh, scale)
-        let radius = (n.radius * scale + 0.5).to_i32()
+        let radius = if n.corners == 15 { (n.radius * scale + 0.5).to_i32() } else { 0 }
         if n.src.starts_with("live:") {
             // Without a size yet, a dot is enough to learn the original's.
             let s = bs.app.Shot { src: n.src.clone(), w: std.num.max(r.w, 1), h: std.num.max(r.h, 1), cover: n.cover, radius }
@@ -315,14 +310,30 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
             let frame = pictures.play(n.src, r.w, r.h, n.cover, radius, now_ms)
             n.image = frame.0
             if frame.1 > 0.0 { films.push(frame) }
-        } else { n.image = pictures.ensure(n.src, r.w, r.h, n.cover, radius) }
+        } else { n.image = pictures.ensure(n.src, r.w, r.h, n.cover, radius, if bs.effects.tinted(n.effects) { n.now_fg } else { 0 }) }
     }
-    let items = bs.scene.build(w.tree, mut fonts, scale, whole)
+    let whole = bs.paint.Rect { w: device(w.w, w.scale), h: device(w.h, w.scale) }
+    (bs.scene.build(w.tree, mut fonts, scale, whole), moving)
+}
+
+/// Draws what changed and hands it over. Does nothing if nothing visible changed.
+pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pictures.Pictures, mut painter: bs.gpu.Painter, mut sheet: bs.paint.Canvas, now_ms: f64) needs { bs.native.Wl, bs.native.Type, std.sys.Fs } {
+    if w.surface == 0 || w.w <= 0 || w.h <= 0 || w.waiting || w.resizing || !w.dirty || !w.has_root { return }
+    let cw = device(w.w, w.scale)
+    let ch = device(w.h, w.scale)
+    // With no free buffer it stays pending: EV_RELEASE calls it again.
+    let .Some(slot) = (if painter.on { Option.Some(0u64) } else { w.free_buffer(cw, ch) }) else { return }
+    w.dirty = false
+    w.resume_at = 0.0
+    let films: Vec<(u64, f64)> = []
+    let (items, moving) = w.compose(mut fonts, mut pictures, mut films, now_ms)
+    let whole = bs.paint.Rect { w: cw, h: ch }
     let first = if painter.on { !w.carded } else { w.last.is_none() }
     let damage: Vec<bs.paint.Rect> = if first { [whole] } else { bs.scene.changes(w.items, items) }
     w.items = items
     // The next one is woken up for only if it can be seen.
     for f in films { if (w.resume_at == 0.0 || f.1 < w.resume_at) && w.items.any({ it => it.image == f.0 }) { w.resume_at = f.1 } }
+    if w.look.wake > 0.0 && (w.resume_at == 0.0 || w.look.wake < w.resume_at) { w.resume_at = w.look.wake }
     let blur = bs.scene.blurred(w.tree)
     let other = !blur.view_of().eq(w.blur.view_of())
     if other {

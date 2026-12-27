@@ -41,4 +41,4 @@ Tested with `engine/lua/runtime_tests.blood` and by hand on headless Sway:
 - An infinite loop or an error in one view leaves the others running, and the view recovers by itself when what it read changes.
 - A service starts when someone reads it and stops when nobody uses it.
 - It reloads on save. If the new config fails, the previous one keeps running, with the file and line on screen.
-- `run`, `check`, `ipc call`, `inspect`, `stats` and `reload`.
+- `run`, `check`, `shot`, `ipc call`, `inspect`, `stats` and `reload`.

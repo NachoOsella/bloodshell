@@ -124,14 +124,20 @@ test "a PPM that is cut short or badly written is not drawn" {
     assert pack(1, clear, 3, 1, 0).px.view_of() == [0u32, bs.paint.premul(0x80c8_6432), 0]
 }
 
-/// Gets the image ready to draw. Returns its key, or 0 if it could not be read.
-pub fn Pictures.ensure(mut p: Pictures, src: str, w: i32, h: i32, cover: bool, radius: i32) -> u64 needs { std.sys.Fs } {
+/// Gets the image ready to draw. Returns its key, or 0 if it could not be read. With `tint`, only its shape is
+/// kept: everything takes that color.
+pub fn Pictures.ensure(mut p: Pictures, src: str, w: i32, h: i32, cover: bool, radius: i32, tint: u32 = 0) -> u64 needs { std.sys.Fs } {
     if w <= 0 || h <= 0 || src.len() == 0 { return 0 }
     let k = key(src, w, h, cover, radius)
+    if tint != 0 { k = bs.text.hash_u64(k, tint.to_u64()) }
     for q in p.ready { if q.key == k { return k } }
     if p.broken.contains(k) { return 0 }
     let made: Option<Picture> = try p.make(k, src, w, h, cover, radius)
     if move made is .Some(pic) {
+        if tint != 0 {
+            let ink = bs.paint.premul(tint)
+            for v in mut pic.px { v = bs.paint.scale(ink, v >> 24) }
+        }
         p.add(pic)
         return k
     }

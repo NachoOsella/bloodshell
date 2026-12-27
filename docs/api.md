@@ -7,16 +7,18 @@ block the engine while it waits for something: for outside work there are [proce
   `require("menus." .. name)`, the whole folder is loaded.
 - It reloads itself on save. If something fails, the previous version keeps running and the error shows on
   screen, with file and line.
-- `bloodshell check folder` checks it without opening windows.
+- `bloodshell check folder` checks it without opening windows, and `bloodshell shot folder out.png` draws it.
+- `bloodshell docs` has these pages, and `bloodshell docs name` finds a property, a widget or a function.
 
 For the first bar: [getting started](getting-started.md). Full configs: [`examples/`](../examples).
 
 | Page | What is in it |
 | --- | --- |
 | [Windows](api/windows.md) | `window`, `popup`, `overlay` and `toast_stack` |
-| [State](api/state.md) | `state`, `component`, `remember`, `watch`, `defaults` |
+| [For agents](agents.md) | How to write, check and see a config without a screen |
+| [State](api/state.md) | `state`, `component`, `remember`, `watch`, `defaults`, `theme`, `styles` |
 | [Nodes](api/nodes.md) | Sizes, colors, animation and the events any node accepts |
-| [Widgets](api/widgets.md) | `row`, `text`, `button`, `slider`, `input`, `list` and the rest |
+| [Widgets](api/widgets.md) | `row`, `text`, `button`, `slider`, `input`, `list`, `ring`, `tabs`, `calendar` and the rest |
 | [Basics](api/basics.md) | Processes, files, time, IPC and utilities |
 | [Services](api/services.md) | How to use all of them, and which page each one is on |
 | [System](api/system.md) | `system`, `brightness`, `battery`, `power` |

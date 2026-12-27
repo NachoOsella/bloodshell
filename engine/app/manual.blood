@@ -1,0 +1,88 @@
+/// What the program knows about itself: a first config to copy, and the documentation of this same version.
+namespace bs.manual
+
+priv fn say(text: str) needs { std.sys.Stdio } {
+    let line = "$text\n"
+    std.sys.Stdio.write_out(line) ?? ()
+}
+
+/// Writes a first config and its guide, without touching what is already there.
+pub fn begin(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let guide = ""
+    for p in bs.pages.ALL { if p.name == "agents" { guide = p.text.clone() } }
+    let files: [(str, str); 2] = [("init.lua", bs.pages.FIRST), ("AGENTS.md", guide)]
+    let failed = false
+    for f in files {
+        let path = "$dir/${f.0}"
+        if std.sys.Fs.exists(path) ?? false { std.sys.Stdio.eprintln("$path was already there: not touched") } else if bs.app.write_file(path, std.bytes.of_str(f.1), false) { say(path) } else {
+            std.sys.Stdio.eprintln("could not write $path")
+            failed = true
+        }
+    }
+    if failed { 1 } else { 0 }
+}
+
+/// A page, or everything that is said of a name: its section, or its rows in the tables. Without anything, what
+/// pages there are.
+pub fn show(what: str) -> u8 needs { std.sys.Stdio } {
+    if what.len() == 0 {
+        for p in bs.pages.ALL {
+            for title in p.text.lines() {
+                say("${p.name}: ${title[2..title.len()]}")
+                break
+            }
+        }
+        say("\n`bloodshell docs <page>` writes one, and `bloodshell docs <name>` what it says of a widget, a property or a function.")
+        return 0
+    }
+    for p in bs.pages.ALL {
+        if p.name == what {
+            say(p.text.trim_end())
+            return 0
+        }
+    }
+    let out = ""
+    for p in bs.pages.ALL { about(p, what, mut out) }
+    if out.len() == 0 {
+        std.sys.Stdio.eprintln("nothing is called '$what'. `bloodshell docs` lists the pages")
+        return 1
+    }
+    say(out.trim_end())
+    0
+}
+
+/// `name`, or the name of a function or of a field of a service: `focus_workspace(id)`, `wm.workspaces`.
+priv fn names(cell: str, what: str) -> bool {
+    let i: u64 = 0
+    for part in cell.split("`") {
+        i += 1
+        if i % 2 == 1 { continue }
+        if part == what || part.starts_with("$what(") || part.starts_with("$what ") || part.ends_with(".$what") { return true }
+    }
+    false
+}
+
+priv fn about(p: bs.pages.Page, what: str, mut out: str) {
+    // Inside of a section about it, everything is written.
+    let whole = false
+    let section = ""
+    for line in p.text.lines() {
+        if line.starts_with("## ") {
+            section = line[3..line.len()].clone()
+            whole = names(section, what)
+            if whole { out.push("${p.name}: $section\n") }
+            continue
+        }
+        if whole {
+            out.push("$line\n")
+            continue
+        }
+        if !line.starts_with("| `") { continue }
+        let first = ""
+        for cell in line.split(" | ") {
+            first = cell.clone()
+            break
+        }
+        if names(first, what) { out.push("${p.name}${if section.len() > 0 { ", $section" } else { "" }}: $line\n") }
+    }
+}

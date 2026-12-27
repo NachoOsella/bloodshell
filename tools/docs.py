@@ -7,7 +7,7 @@ import os, pathlib, re, subprocess, sys, tempfile
 
 root = pathlib.Path(__file__).resolve().parent.parent
 read = lambda p: (root / p).read_text()
-lua, convert = read("engine/lua/prelude.lua"), read("engine/lua/convert.blood")
+lua, convert = read("engine/lua/prelude.lua") + read("engine/lua/extras.lua"), read("engine/lua/convert.blood")
 problems = []
 
 
@@ -39,9 +39,12 @@ def listed(text):
 
 
 # ---------------------------------------------------------------- nodes and widgets
-body = convert[convert.index("priv fn set("):convert.index("pub fn hex")]
+body = convert[convert.index("priv fn set("):convert.index("pub fn hex(")]
 props = {n for names in re.findall(r'^        ((?:"\w+"(?: \| )?)+) =>', body, re.M) for n in re.findall(r"\w+", names)} - {"t", "id"}
 widgets = sections("widgets")
+# What is suggested when a name is badly written. It also has the ones that only a widget understands.
+suggested = set(re.findall(r'"(\w+)"', re.search(r"const PROPERTIES.*?= \[(.*?)\]", convert, re.S)[1]))
+problems.extend(f"PROPERTIES, in convert.blood: `{n}` is missing" for n in sorted(props - suggested))
 common = listed(read("docs/api/nodes.md"))
 compare("nodes.md", common, set(), props)
 compare("nodes.md and widgets.md", common.union(*map(listed, widgets.values())) & props, props)
@@ -61,6 +64,8 @@ specs = set(re.findall(r'\b(?:field\w*|size)\([\w.\[\]]*spec, "(\w+)"', app)) - 
 stack = lua[lua.index("function toast_stack"):lua.index("local PLAIN")]
 declared = lua[lua.index("local function sync_windows"):lua.index("-- turns")]
 specs |= set(re.findall(r"\bspec\.(\w+)", stack + declared)) - {"index", "kind"} | {"anchor"}
+accepted = set(re.findall(r'"(\w+)"', re.search(r"const WINDOW: .*?= \[(.*?)\]", read("engine/app/stage.blood"), re.S)[1])) - {"index"}
+problems.extend(f"WINDOW, in stage.blood: `{n}` does not match windows.md" for n in sorted(accepted ^ specs))
 screen = read("engine/app/app.blood")
 screen = set(re.findall(r'\("(\w+)", ', screen[screen.index("pub fn monitors("):screen.index("pub fn App.output_id")]))
 compare("windows.md, monitors", listed(sections("windows")["monitors"]), screen)
@@ -146,7 +151,7 @@ if binary.exists():
     for path, text in blocks:
         # A bare node goes inside a window.
         if re.match(r"\w+", text)[0] in widgets:
-            text = f'window {{ name = "x", view = function(monitor) return {text}\nend }}'
+            text = f'window {{ name = "x", width = 400, view = function(monitor) return {text}\nend }}'
         with tempfile.TemporaryDirectory() as folder:
             (pathlib.Path(folder) / "init.lua").write_text(text)
             run = subprocess.run([binary, "check", folder], capture_output=True, text=True, env={**os.environ, "XDG_RUNTIME_DIR": folder})

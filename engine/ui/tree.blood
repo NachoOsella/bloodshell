@@ -219,8 +219,11 @@ pub struct Node {
     pub shapes: Vec<Shape> = []
     /// Gradients and shadow.
     pub effects: Vec<bs.effects.Effect> = []
-    /// Degrees a text is turned, clockwise.
+    /// Degrees a text, an image or a canvas is turned, clockwise. `spin` is what a loop adds.
     pub turn: f32 = 0.0
+    pub spin: f32 = 0.0
+    /// The corners that `radius` rounds: 1 top left, 2 top right, 4 bottom right, 8 bottom left.
+    pub corners: u8 = 15
     /// The compositor blurs what is behind its box.
     pub blur: bool = false
     /// Lines already split and cut.
@@ -370,12 +373,49 @@ pub fn Tree.mask(mut t: Tree, letters: u64) {
 }
 
 /// Writes the tree with indentation, for `bloodshell inspect`.
+/// As the config writes it.
+pub fn Kind.name(k: Kind) -> str {
+    match k {
+        .Row => "row", .Col => "col", .Stack => "stack", .Grid => "grid", .Bar => "bar_layout", .Scroll => "scroll",
+        .Text => "text", .Image => "image", .Graph => "graph", .Canvas => "canvas", .Input => "input",
+    }
+}
+
+/// A text that does not fit where it goes: some of its letters are not seen.
+priv fn Node.is_cut(n: Node) -> bool {
+    if !(n.kind is .Text) || n.text.len() == 0 { return false }
+    n.shown.len() == 0 || n.shown.any({ r => r.ends_with("…") }) && !n.text.ends_with("…")
+}
+
+/// A node and what it has inside, for whoever reads it with a program.
+pub fn Tree.describe(t: Tree, i: u32) -> lua.Value {
+    let n = t.nodes[i.to_u64()]
+    let out: Vec<(str, lua.Value)> = [
+        ("type", bs.value.s(n.kind.name())), ("x", .Num(n.x.round().to_f64())), ("y", .Num(n.y.round().to_f64())),
+        ("w", .Num(n.rw.round().to_f64())), ("h", .Num(n.rh.round().to_f64())),
+    ]
+    if n.key.len() > 0 { out.push(("key", bs.value.s(n.key))) }
+    if n.text.len() > 0 { out.push(("text", bs.value.s(if n.password { "•••" } else { n.text.clone() }))) }
+    if n.is_cut() { out.push(("cut", .Bool(true))) }
+    if n.src.len() > 0 { out.push(("src", bs.value.s(n.src))) }
+    if n.on.any_pointer() { out.push(("clickable", .Bool(true))) }
+    let inside: Vec<lua.Value> = []
+    let c = n.first
+    while c != NONE {
+        inside.push(t.describe(c))
+        c = t.nodes[c.to_u64()].next
+    }
+    if inside.len() > 0 { out.push(("children", bs.value.list(inside))) }
+    bs.value.obj(out)
+}
+
 pub fn Tree.dump(t: Tree, i: u32, depth: u64, mut out: str) {
     let n = t.nodes[i.to_u64()]
     for _k in 0..depth { out.push("  ") }
     out.push("${n.kind} ${n.x.round().to_i32()},${n.y.round().to_i32()} ${n.rw.round().to_i32()}x${n.rh.round().to_i32()}")
     if n.key.len() > 0 { out.push(" key=${n.key}") }
     if n.text.len() > 0 { out.push(if n.password { " •••" } else { " \"${n.text}\"" }) }
+    if n.is_cut() { out.push(" (cut)") }
     if n.on != (Handlers {}) { out.push(" *") }
     out.push("\n")
     let c = n.first

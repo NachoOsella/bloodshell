@@ -39,9 +39,11 @@ pub struct State {
     /// Node pressed, or 0.
     pub pressed: u64
     pub pressed_button: i32
+    /// The millisecond of the next step of a loop, or 0.
+    pub wake: f64
 }
 
-pub fn State.new() -> State { State { tracks: Map.new(), counts: Map.new(), spots: Map.new(), expired: [], round: 0, reshaped: false, hover: [], pressed: 0, pressed_button: 0 } }
+pub fn State.new() -> State { State { tracks: Map.new(), counts: Map.new(), spots: Map.new(), expired: [], round: 0, reshaped: false, hover: [], pressed: 0, pressed_button: 0, wake: 0.0 } }
 
 pub fn ease(kind: bs.tree.Ease, t: f64) -> f64 {
     let k = std.num.clamp(t, 0.0, 1.0)
@@ -102,6 +104,7 @@ priv fn blend(a: u32, b: u32, k: f64) -> u32 {
 /// Fills the `now_*` fields of the tree. Returns whether anything is still moving.
 pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
     s.round += 1
+    s.wake = 0.0
     let moving = false
     // A text inside a button is highlighted with the button: what counts is the box that takes clicks.
     let hot: Vec<bool> = Vec.with_capacity(t.nodes.len())
@@ -176,12 +179,56 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
         n.now_opacity = if n.show is .Hover && !over || n.show is .Idle && over { 0.0 } else { v.opacity }
         n.now_dx = v.dx
         n.now_dy = v.dy
+        // An image is painted again for each color: it goes straight to the last one.
+        if n.kind is .Image { n.now_fg = fg }
+        if n.effects.len() > 0 && n.now_opacity > 0.0 {
+            let next = sway(mut n, now_ms)
+            if next > 0.0 && (s.wake == 0.0 || next < s.wake) { s.wake = next }
+        }
     }
     // What is no longer in the tree is forgotten: if it comes back, it enters again.
     let round = s.round
     s.tracks.retain { _k, tr => tr.seen == round }
     s.counts.retain { _k, c => c.seen == round }
     moving
+}
+
+/// Puts a node with `loop` where it goes now, and returns when it takes the next step. All of them follow the
+/// same clock, so the ones that are equal move together and nothing is remembered.
+priv fn sway(mut n: bs.tree.Node, now_ms: f64) -> f64 {
+    let next: f64 = 0.0
+    for e in n.effects {
+        let .Loop(l) = e else { continue }
+        let step = l.step.to_f64()
+        let at = (now_ms / step).floor() * step
+        let turns = at / l.time.to_f64()
+        let k = turns - turns.floor()
+        if l.back && turns.floor().to_i64() % 2 == 1 { k = 1.0 - k }
+        let far = ease(l.ease, k).to_f32()
+        n.now_opacity *= std.num.clamp(1.0 + (l.opacity - 1.0) * far, 0.0, 1.0)
+        n.now_dx += l.dx * far
+        n.now_dy += l.dy * far
+        n.spin = l.turn * far
+        next = at + step
+    }
+    next
+}
+test "a loop goes and comes back, step by step, and says when the next one is" {
+    let t = bs.tree.Tree.new()
+    let l = bs.effects.Loop { time: 100.0, opacity: 0.0, dy: 10.0, step: 20.0, ease: .Linear }
+    let _ = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { effects: [.Loop(l)] })
+    let s = State.new()
+    // It does not count as moving: between steps nothing has to be looked at.
+    assert !s.resolve(mut t, 0.0) && t.nodes[0].now_dy == 0.0 && t.nodes[0].now_opacity == 1.0 && s.wake == 20.0
+    assert !s.resolve(mut t, 45.0) && (t.nodes[0].now_dy - 4.0).abs() < 0.01 && s.wake == 60.0
+    let _ = s.resolve(mut t, 100.0)
+    assert (t.nodes[0].now_dy - 10.0).abs() < 0.01 && t.nodes[0].now_opacity < 0.01
+    let _ = s.resolve(mut t, 160.0)
+    assert (t.nodes[0].now_dy - 4.0).abs() < 0.01
+    // What is not seen does not wake anybody up.
+    t.nodes[0].opacity = 0.0
+    let _ = s.resolve(mut t, 170.0)
+    assert s.wake == 0.0
 }
 
 /// After the layout: a node with `slide` that changed place leaves from where it was. Returns whether

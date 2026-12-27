@@ -90,7 +90,10 @@ desktop.
 
 - **Windows.** Bars, menus and submenus that close on an outside click, overlays, notifications and normal windows, per
   monitor, with native fractional scaling.
-- **Widgets.** Rows, columns, lists, text fields, sliders, images, SVG icons, charts and animations.
+- **Widgets.** Rows, columns, lists, text fields, sliders, tabs, rings, a calendar, images, SVG icons, charts and
+  animations.
+- **Themes and styles.** Colors and sets of properties with a name. Changing the theme paints everything again without
+  running the config.
 - **Drawing.** Gradients, soft shadows, text at any angle, polygons, SVG curves and background blur.
 - **Desktop.** Workspaces and windows from Hyprland, Sway, niri and others, live previews, global shortcuts, screen lock
   (experimental) and the login screen.
@@ -99,6 +102,8 @@ desktop.
 - **Apps.** Notifications, tray, music players, launcher, clipboard, screenshots and polkit permissions.
 - **Live reload.** Changes show up on save. If the new config fails, the previous one keeps running, with the file and
   the line of the error on screen.
+- **Made for coding agents too.** A config can be checked, drawn in an image and looked up in the documentation from the
+  command line, [without a screen](docs/agents.md).
 - **Contained failures.** An error or an infinite loop in one view does not bring down the others.
 
 <p align="center">
@@ -110,6 +115,12 @@ desktop.
 </p>
 
 That window is [about 70 lines of Lua](examples/drawing/init.lua), without images.
+
+<p align="center">
+  <img src="docs/cover/widgets.png" width="560" alt="A window with rings, sliders, bars of sound, tabs, a group of buttons, badges and a calendar.">
+</p>
+
+And [these are the widgets](examples/widgets/init.lua). The image comes from `bloodshell shot`.
 
 ## How it performs
 
@@ -128,7 +139,10 @@ Each choice, with what was measured to make it, is in [decisions](docs/decisions
 | --- | --- |
 | `bloodshell run [folder]` | Runs the config. Without a folder, `~/.config/bloodshell`. |
 | `bloodshell run --gpu [folder]` | The same, drawing with the graphics card (OpenGL ES 3) instead of the CPU. |
-| `bloodshell check [folder]` | Tests the config without opening windows. |
+| `bloodshell new [folder]` | Writes a first config, and a guide for coding agents. |
+| `bloodshell check [folder]` | Tests the config without opening windows. With `--json`, for a program. |
+| `bloodshell shot [folder] out.png` | Draws it in an image, without a compositor. |
+| `bloodshell docs [name]` | The documentation of this version. |
 | `bloodshell reload` | Reads it again. |
 | `bloodshell ipc call <group> <function>` | Calls a function of the config, for example from a shortcut. `ipc list` shows them all. |
 | `bloodshell ipc listen <group> <event>` | Writes what the config reports with `ipc.emit`. |
@@ -153,7 +167,8 @@ Each choice, with what was measured to make it, is in [decisions](docs/decisions
 
 - [Getting started](docs/getting-started.md): installing, the first bar, and what to do when something goes wrong.
 - [Lua API](docs/api.md): windows, widgets and services, each with an example that is tested automatically.
-- [Examples](examples): `minimal`, `full`, `sway` and `drawing`.
+- [Examples](examples): `first`, `minimal`, `full`, `sway`, `drawing` and `widgets`.
+- [For agents](docs/agents.md): how to write a config, check it and see it without a screen.
 - [Compared with Quickshell](docs/quickshell.md): what there is in both, what is missing here, and what only this has.
 - [Benchmarks](docs/benchmarks.md) · [Decisions](docs/decisions.md) · [C layers](docs/ffi.md) · [Status](docs/status.md)
 

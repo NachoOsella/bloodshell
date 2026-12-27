@@ -119,7 +119,7 @@ priv fn margin(spec: lua.Value, side: str) -> i32 {
     if m is .Num(n) { n.to_i32() } else { bs.convert.field_num(m, side, 0.0).to_i32() }
 }
 
-priv fn layer_spec(outputs: [Output], w: bs.window.Window) -> bs.native.LayerSpec {
+pub fn layer_spec(outputs: [Output], w: bs.window.Window) -> bs.native.LayerSpec {
     let out: i32 = 0
     for o in outputs { if o.name == w.monitor { out = o.id.to_i32() } }
     let bits = bs.convert.anchors(w.spec)
@@ -198,11 +198,12 @@ test "a menu lines up with the edge asked for and grows away from it" {
 }
 
 /// Where a menu hangs: beside the `anchor_to` node of the `parent` window.
-priv fn App.popup_spec(a: App, w: bs.window.Window) -> Option<(u32, bs.native.PopupSpec)> {
+pub fn popup_spec(windows: [bs.window.Window], w: bs.window.Window) -> Option<(u64, bs.native.PopupSpec)> {
     let name = bs.convert.field_text(w.spec, "parent")
     let want = "$name@${w.monitor}"
     let key = bs.convert.field_text(w.spec, "anchor_to")
-    for p in a.windows {
+    for i in 0..windows.len() {
+        let p = windows[i]
         if p.surface == 0 || p.w == 0 || p.closing { continue }
         if bs.convert.field_text(p.spec, "name") == name && (p.app || p.monitor == w.monitor) || p.id == want {
             let side = side_of(w, p)
@@ -222,7 +223,7 @@ priv fn App.popup_spec(a: App, w: bs.window.Window) -> Option<(u32, bs.native.Po
                 at.ay = 0
                 at.ah = p.h
             }
-            return .Some((p.surface, hang(side, bs.convert.field_text(w.spec, "align"), at, bs.convert.field_num(w.spec, "offset", 0.0).to_i32())))
+            return .Some((i, hang(side, bs.convert.field_text(w.spec, "align"), at, bs.convert.field_num(w.spec, "offset", 0.0).to_i32())))
         }
     }
     .None
@@ -303,8 +304,8 @@ pub fn App.arrange(mut a: App, now_ms: f64) needs { bs.native.Wl, bs.native.Type
             } else if a.windows[i].app {
                 a.open_app(i)
             } else if a.windows[i].popup {
-                let .Some((parent, spec)) = a.popup_spec(a.windows[i]) else { continue }
-                a.windows[i].surface = bs.native.Wl.surf_popup(parent, spec)
+                let .Some((up, spec)) = popup_spec(a.windows, a.windows[i]) else { continue }
+                a.windows[i].surface = bs.native.Wl.surf_popup(a.windows[up].surface, spec)
             } else {
                 let ns = bs.convert.field_text(a.windows[i].spec, "namespace")
                 let spec = layer_spec(a.outputs, a.windows[i])
@@ -313,7 +314,8 @@ pub fn App.arrange(mut a: App, now_ms: f64) needs { bs.native.Wl, bs.native.Type
                 if a.awake { a.keep_awake() }
             },
             .Resize => if a.windows[i].popup {
-                let .Some((parent, spec)) = a.popup_spec(a.windows[i]) else { continue }
+                let .Some((up, spec)) = popup_spec(a.windows, a.windows[i]) else { continue }
+                let parent = a.windows[up].surface
                 if bs.native.Wl.surf_popup_move(a.windows[i].surface, spec) == 0 {
                     let old = a.windows[i].surface
                     a.windows[i].detach()

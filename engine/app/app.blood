@@ -267,7 +267,7 @@ priv fn read_file(path: str) -> lua.Value needs { std.sys.Fs } {
 }
 
 /// Creates the folder if it is missing. `whole`: nobody can read it half written.
-priv fn write_file(path: str, bytes: Vec<u8>, whole: bool) -> bool needs { std.sys.Fs } {
+pub fn write_file(path: str, bytes: Vec<u8>, whole: bool) -> bool needs { std.sys.Fs } {
     for _try in 0..2 {
         let ok = try {
             if whole { std.sys.Fs.write_atomic(path, bytes)? } else { std.sys.Fs.write(path, bytes)? }
@@ -285,7 +285,7 @@ priv fn write_file(path: str, bytes: Vec<u8>, whole: bool) -> bool needs { std.s
 
 /// Distributes what a Lua turn returned among the windows.
 priv fn App.apply(mut a: App, move turn: bs.runtime.Turn) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
-    let bs.runtime.Turn { trees, effects, touched } = move turn
+    let bs.runtime.Turn { trees, effects, touched, recolored } = move turn
     for e in effects { a.effect(e) }
     for t in move trees {
         let .Some(i) = a.windows.find_index({ w => w.id == t.0 }) else { continue }
@@ -293,7 +293,7 @@ priv fn App.apply(mut a: App, move turn: bs.runtime.Turn) needs { bs.native.Wl, 
         a.windows[i].set_root(if a.windows[i].typed.is_some() { opaque(t.1) } else { move t.1 })
     }
     for w in mut a.windows {
-        if !touched.contains(w.id) { continue }
+        if !recolored && !touched.contains(w.id) { continue }
         w.rebuild = true
         w.touch()
     }

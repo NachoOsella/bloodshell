@@ -11,7 +11,17 @@ pub struct Ctx {
     pub family: str
     pub size: f32
     pub color: u32
+    /// The colors that have a name.
+    pub names: Map<str, u32>
     pub problems: Vec<str>
+    /// What was already reported, so that a view that runs all the time does not say it all the time.
+    priv told: Vec<str>
+    /// Problems of the node that is being read, still without saying which one it is.
+    priv fresh: Vec<str>
+}
+
+pub fn Ctx.new(family: str) -> Ctx {
+    Ctx { parts: Map.new(), family: family.clone(), size: 14.0, color: 0xffffffff, names: Map.new(), problems: [], told: [], fresh: [] }
 }
 
 pub fn num(v: lua.Value) -> f32 {
@@ -56,18 +66,93 @@ priv fn nibble(c: u8) -> u32 {
     else { 0 }
 }
 
-/// `#rgb`, `#rrggbb`, `#rrggbbaa` or `transparent`, to ARGB.
-pub fn color(v: lua.Value) -> u32 {
-    let s = bytes(v)
-    if s.len() < 4 || s[0] != '#' { return 0 }
+priv fn is_hex(c: u8) -> bool { c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' }
+
+/// `#rgb`, `#rrggbb` or `#rrggbbaa`, to ARGB.
+pub fn hex_color(s: [u8]) -> Option<u32> {
+    if s.len() != 4 && s.len() != 7 && s.len() != 9 || s[0] != '#' { return .None }
     let n: u32 = 0
-    if s.len() == 4 {
-        for i in 1..4 { n = (n << 8) | (nibble(s[i]) * 17) }
-        return 0xff000000 | n
+    for i in 1..s.len() {
+        if !is_hex(s[i]) { return .None }
+        if s.len() == 4 { n = (n << 8) | (nibble(s[i]) * 17) } else if i < 7 { n = (n << 4) | nibble(s[i]) }
     }
-    for i in 1..std.num.min(s.len(), 7) { n = (n << 4) | nibble(s[i]) }
-    let a: u32 = if s.len() >= 9 { (nibble(s[7]) << 4) | nibble(s[8]) } else { 255 }
-    (a << 24) | n
+    let a: u32 = if s.len() == 9 { (nibble(s[7]) << 4) | nibble(s[8]) } else { 255 }
+    .Some((a << 24) | n)
+}
+
+/// A color as the config writes it: in hexadecimal, `transparent` or one of the names of `theme`, with its opacity
+/// behind if wanted: `accent/50`.
+pub fn Ctx.color_of(mut ctx: Ctx, v: lua.Value) -> u32 {
+    let s = bytes(v)
+    if s.len() == 0 {
+        if v is .Table(_) | .Num(_) { ctx.complain("a color is a text such as '#ff8800', or a name of the theme") }
+        return 0
+    }
+    if hex_color(s) is .Some(c) { return c }
+    let part: f32 = -1.0
+    let all = std.text.from_utf8_lossy(s)
+    let name = all.clone()
+    let at = s.find_index({ c => c == '/' }) ?? s.len()
+    if at < s.len() {
+        name = all[0..at].clone()
+        part = (std.num.parse_f64(all[at + 1..all.len()]) ?? -1.0).to_f32()
+        if part < 0.0 || part > 100.0 { ctx.complain("the opacity of '$all' goes from 0 to 100") }
+    }
+    if name == "transparent" { return 0 }
+    let base: u32 = 0
+    if hex_color(std.bytes.of_str(name)) is .Some(c) { base = c } else if ctx.names.get_cloned(name) is .Some(c) { base = c } else {
+        let near = nearest(name, ctx.names.keys())
+        ctx.complain(if name.starts_with("#") { "'$name' is not a color: it is '#rgb', '#rrggbb' or '#rrggbbaa'" } else { "there is no color '$name' in the theme$near" })
+        return 0
+    }
+    if part < 0.0 { return base }
+    (base & 0x00ff_ffff) | (((base >> 24).to_f32() * std.num.min(part, 100.0) / 100.0 + 0.5).to_u32() << 24)
+}
+
+/// `; did you mean 'color'?`, if there is a name that looks like it. The first of the most similar ones.
+pub fn nearest(name: str, all: [str]) -> str {
+    let best = ""
+    let least: u64 = if name.len() < 4 { 2 } else { 3 }
+    for n in all {
+        let far = distance(std.bytes.of_str(name), std.bytes.of_str(n))
+        if far < least && far > 0 && far < n.len() {
+            least = far
+            best = n.clone()
+        }
+    }
+    if best.len() == 0 { "" } else { "; did you mean '$best'?" }
+}
+/// How many letters have to be added, removed, changed or swapped with the next one.
+priv fn distance(a: [u8], b: [u8]) -> u64 {
+    if a.len() > b.len() + 3 || b.len() > a.len() + 3 { return 99 }
+    let old: Vec<u64> = []
+    let row: Vec<u64> = []
+    for j in 0..b.len() + 1 { row.push(j) }
+    for i in 1..a.len() + 1 {
+        let next: Vec<u64> = [i]
+        for j in 1..b.len() + 1 {
+            let k = row[j - 1] + (if a[i - 1] == b[j - 1] { 0u64 } else { 1u64 })
+            k = std.num.min(k, std.num.min(row[j], next[j - 1]) + 1)
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] { k = std.num.min(k, old[j - 2] + 1) }
+            next.push(k)
+        }
+        old = std.mem.replace(mut row, next)
+    }
+    row[b.len()]
+}
+test "the closest name is suggested, and none if nothing looks like it" {
+    let all: Vec<str> = ["color", "cols", "gap", "radius"]
+    assert nearest("colr", all) == "; did you mean 'color'?" && nearest("raduis", all) == "; did you mean 'radius'?"
+    assert nearest("background", all) == "" && nearest("gap", all) == ""
+}
+test "a color is hexadecimal or has a name, and may carry its opacity" {
+    let ctx = Ctx.new("")
+    ctx.names.insert("accent", 0xff89b4fa)
+    let good: [(str, u32); 6] = [("#f80", 0xffff8800), ("#11223344", 0x44112233), ("transparent", 0), ("accent", 0xff89b4fa), ("accent/50", 0x8089b4fa), ("#fff/0", 0x00ffffff)]
+    for (name, c) in good { assert ctx.color_of(bs.value.s(name)) == c }
+    assert ctx.fresh.len() == 0
+    for bad in ["acent", "#12345", "#ggg"] { assert ctx.color_of(bs.value.s(bad)) == 0 }
+    assert ctx.fresh.len() == 3 && ctx.fresh[0] == "there is no color 'acent' in the theme; did you mean 'accent'?"
 }
 
 /// The edges a window sticks to, numbered the way wlr-layer-shell numbers them.
@@ -79,18 +164,29 @@ pub fn anchors(spec: lua.Value) -> i32 {
     bits
 }
 
-priv fn align(v: lua.Value) -> bs.tree.Align {
-    match text(v) {
+/// One of the words that a property accepts. `given` is the one that was understood, or nothing.
+priv fn Ctx.word<T: std.Clone>(mut ctx: Ctx, name: str, v: lua.Value, given: Option<T>, move default: T, words: str) -> T {
+    if given is .Some(x) { return x.clone() }
+    if !(v is .Nil | .Bool(_)) { ctx.complain("`$name` does not know '${text(v)}': it is one of $words") }
+    default
+}
+
+priv fn align(v: lua.Value) -> Option<bs.tree.Align> {
+    let out: bs.tree.Align = match text(v) {
         "center" | "middle" => .Center,
         "end" | "right" | "bottom" => .End,
         "stretch" | "fill" => .Stretch,
         "baseline" => .Baseline,
-        _ => .Start,
+        "start" | "left" | "top" => .Start,
+        _ => return .None,
     }
+    .Some(out)
 }
 
-priv fn cursor(v: lua.Value) -> i32 {
-    match text(v) { "pointer" => 4, "text" => 9, "crosshair" => 8, "grab" => 16, "move" => 13, "ew" => 26, "ns" => 27, _ => 1 }
+priv const ALIGNS: str = "start, center, end, stretch, baseline"
+
+priv fn cursor(v: lua.Value) -> Option<i32> {
+    .Some(match text(v) { "pointer" => 4, "text" => 9, "crosshair" => 8, "grab" => 16, "move" => 13, "ew" => 26, "ns" => 27, "default" => 1, _ => return .None })
 }
 
 priv fn kind(name: str) -> Option<bs.tree.Kind> {
@@ -111,13 +207,19 @@ priv fn kind(name: str) -> Option<bs.tree.Kind> {
 }
 
 /// Builds the whole tree of a window, replacing each component with what it last returned.
-/// `size` is how many nodes the last one had: most of the time the next one has the same.
-pub fn tree(mut ctx: Ctx, root: lua.Value, size: u64 = 0) -> bs.tree.Tree {
+/// `size` is how many nodes the last one had: most of the time the next one has the same. `spec` is the window's,
+/// to say where a problem is.
+pub fn tree(mut ctx: Ctx, root: lua.Value, size: u64 = 0, spec: lua.Value = .Nil) -> bs.tree.Tree {
+    let before = ctx.problems.len()
     let t = bs.tree.Tree.new(size)
     // Apart, the components can be read while the rest of `ctx` is written.
     let parts = std.mem.replace(mut ctx.parts, Map.new())
     let _ = add(mut ctx, mut t, parts, bs.tree.NONE, bs.tree.NONE, root, "", 0)
     ctx.parts = parts
+    if ctx.problems.len() > before {
+        let name = field_text(spec, "name")
+        if name.len() > 0 { for i in before..ctx.problems.len() { ctx.problems[i] = "$name: ${ctx.problems[i]}" } }
+    }
     t
 }
 
@@ -135,7 +237,8 @@ priv fn add(mut ctx: Ctx, mut t: bs.tree.Tree, parts: Map<u32, lua.Value>, paren
                 return add(mut ctx, mut t, parts, parent, last, part, if key.len() > 0 { key } else { outer_key.clone() }, depth + 1)
             }
             let .Some(k) = kind(name) else {
-                ctx.problem("unknown node '$name'")
+                ctx.complain("unknown node '$name'${nearest(name, KINDS)}")
+                ctx.report(t, parent, "")
                 return last
             }
             let n = bs.tree.Node { kind: k, family: ctx.family.clone(), size: ctx.size, fg: ctx.color }
@@ -153,8 +256,9 @@ priv fn add(mut ctx: Ctx, mut t: bs.tree.Tree, parts: Map<u32, lua.Value>, paren
             // `image { "path" }`.
             if k is .Image && n.src.len() == 0 { for e in entries { if e.key is .Num(_i) { n.src = text(e.value) } } }
             if n.key.len() == 0 && outer_key.len() > 0 { n.key = outer_key.clone() }
-            if n.turn != 0.0 { n.shrink = 0.0 }
+            if n.turn != 0.0 && k is .Text { n.shrink = 0.0 }
             let at = t.add(parent, last, move n)
+            if ctx.fresh.len() > 0 { ctx.report(t, at, "") }
             if !(k is .Text | .Image) { let _ = children(mut ctx, mut t, parts, at, bs.tree.NONE, entries, depth) }
             at
         },
@@ -163,9 +267,54 @@ priv fn add(mut ctx: Ctx, mut t: bs.tree.Tree, parts: Map<u32, lua.Value>, paren
     }
 }
 
-priv fn Ctx.problem(mut ctx: Ctx, move msg: str) {
-    if !ctx.problems.contains(msg) { ctx.problems.push(move msg) }
+/// Something of the node that is being read. `report` says later which one it was.
+priv fn Ctx.complain(mut ctx: Ctx, move msg: str) {
+    if ctx.fresh.len() < 20 && !ctx.told.contains(msg) {
+        if ctx.told.len() < 100 { ctx.told.push(msg.clone()) }
+        ctx.fresh.push(move msg)
+    }
 }
+/// Puts the way to the node in front of each problem: `bar > row > text "12:30": ...`.
+priv fn Ctx.report(mut ctx: Ctx, t: bs.tree.Tree, node: u32, what: str) {
+    let way = ""
+    let at = node
+    let depth = 0u32
+    while at != bs.tree.NONE && depth < 200 {
+        let n = t.nodes[at.to_u64()]
+        let name = n.kind.name()
+        if n.key.len() > 0 { name.push(" key='${n.key}'") } else if n.text.len() > 0 { name.push(" '${n.text}'") }
+        // The root is the engine's.
+        if n.parent != bs.tree.NONE || at == node { way = if way.len() == 0 { name } else { "$name > $way" } }
+        at = n.parent
+        depth += 1
+    }
+    let all = std.mem.replace(mut ctx.fresh, [])
+    for p in all { ctx.problems.push("$way$what: $p") }
+}
+/// A measure. A text there is almost always a percentage, which is written another way.
+priv fn Ctx.dim(mut ctx: Ctx, name: str, v: lua.Value) -> f32 {
+    if v is .Str(_) | .Table(_) {
+        let more = if text(v).ends_with("%") { ": a part of the parent is `w_frac` or `h_frac`, from 0 to 1" } else { "" }
+        ctx.complain("`$name` is a number, not ${if v is .Str(_) { "'${text(v)}'" } else { "a table" }}$more")
+    }
+    dim(v)
+}
+
+priv const KINDS: [str; 11] = ["row", "col", "stack", "grid", "bar", "scroll", "text", "image", "graph", "canvas", "input"]
+/// To suggest the right one. `tools/docs.py` checks that none is missing.
+priv const PROPERTIES: [str; 117] = [
+    "align", "align_self", "animate", "bg", "blur", "border", "border_width", "center", "clip", "color",
+    "cols", "corners", "countdown", "cursor", "draw", "ease", "elide", "enter", "exit", "fill", "fill_animate", "fit",
+    "focus", "font", "fps", "gap", "grow", "h", "h_frac", "height", "hit_bottom", "hit_left", "hit_right", "hit_top",
+    "hover_bg", "hover_border", "hover_color", "italic", "items", "justify", "key", "knob", "knob_color", "leading",
+    "left", "lines", "loop", "markup", "max_h", "max_w", "min_h", "min_w", "monitor", "on", "on_change", "on_click",
+    "on_done", "on_drag", "on_expire", "on_hover", "on_middle_click", "on_move", "on_right_click", "on_scroll",
+    "on_submit", "on_toggle", "on_wheel", "opacity", "pad", "pad_bottom", "pad_left", "pad_right", "pad_top", "pad_x",
+    "pad_y", "password", "placeholder", "placeholder_color", "play", "points", "press_bg", "radius", "render",
+    "reserve", "reveal", "right", "rotate", "row", "scroll_step", "selected", "selection_color", "shadow", "show",
+    "shrink", "size", "slide", "snap", "src", "step", "style", "text", "text_align", "tint", "tnum", "track", "tracking",
+    "valign", "value", "vertical", "w", "w_frac", "weight", "width", "window", "wrap", "x", "y",
+]
 
 /// The numbered elements of a table, in order. Lua does not guarantee it if there were gaps.
 priv fn children(mut ctx: Ctx, mut t: bs.tree.Tree, parts: Map<u32, lua.Value>, parent: u32, last: u32, entries: [lua.Entry], depth: u32) -> u32 {
@@ -183,6 +332,38 @@ priv fn children(mut ctx: Ctx, mut t: bs.tree.Tree, parts: Map<u32, lua.Value>, 
     prev
 }
 
+/// The fields of a small table, such as those of `shadow`.
+priv fn Ctx.known(mut ctx: Ctx, name: str, v: lua.Value, fields: [str]) {
+    let .Table(entries) = v else {
+        ctx.complain("`$name` is a table")
+        return
+    }
+    for e in entries {
+        if !(e.key is .Str(_)) { continue }
+        let key = text(e.key)
+        if !fields.any({ f => f == key }) { ctx.complain("`$name` has no field '$key'${nearest(key, fields)}") }
+    }
+}
+priv const MOVES: [str; 3] = ["opacity", "x", "y"]
+priv const CURVES: str = "out, in, in_out, linear, out_back, in_back, out_elastic, out_bounce, or { x1, y1, x2, y2 }"
+
+priv fn seen(v: lua.Value) -> Option<bs.tree.Seen> {
+    let out: bs.tree.Seen = match text(v) { "always" => .Always, "hover" => .Hover, "idle" => .Idle, _ => return .None }
+    .Some(out)
+}
+priv fn justify(v: lua.Value) -> Option<bs.tree.Justify> {
+    let out: bs.tree.Justify = match text(v) { "start" => .Start, "center" => .Center, "end" => .End, "between" => .Between, _ => return .None }
+    .Some(out)
+}
+priv fn cover(v: lua.Value) -> Option<bool> { match text(v) { "contain" => .Some(false), "cover" => .Some(true), _ => .None } }
+priv fn corners(v: lua.Value) -> Option<u8> {
+    let out: u8 = match text(v) {
+        "all" => 15, "top" => 3, "bottom" => 12, "left" => 9, "right" => 6, "top_left" => 1, "top_right" => 2, "bottom_right" => 4, "bottom_left" => 8,
+        _ => return .None,
+    }
+    .Some(out)
+}
+
 priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
     match name {
         "t" | "id" => {},
@@ -190,100 +371,118 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
             n.text = text(v)
             n.bound = true
         },
-        "color" => n.fg = paint(mut n.effects, v, 1),
-        "size" => n.size = dim(v),
-        "weight" => n.weight = dim(v).to_i32(),
+        "color" => n.fg = paint(mut ctx, mut n.effects, v, 1),
+        "size" => n.size = ctx.dim(name, v),
+        "weight" => n.weight = match text(v) { "bold" => 700, "normal" => 400, _ => ctx.dim(name, v).to_i32() },
         // A gradient goes below: what `hover_bg` puts on top appears little by little.
-        "bg" => n.bg = if paint(mut n.effects, v, 0) != 0 && v is .Table(_) { 0 } else { color(v) },
-        "hover_bg" => n.hover_bg = color(v),
-        "hover_color" => n.hover_fg = color(v),
-        "hover_border" => n.hover_border = color(v),
-        "show" => n.show = match text(v) { "hover" => .Hover, "idle" => .Idle, _ => .Always },
-        "press_bg" => n.press_bg = color(v),
-        "w" | "width" => n.w = dim(v),
-        "h" | "height" => n.h = dim(v),
+        "bg" => n.bg = if paint(mut ctx, mut n.effects, v, 0) != 0 && v is .Table(_) { 0 } else { ctx.color_of(v) },
+        "hover_bg" => n.hover_bg = ctx.color_of(v),
+        "hover_color" => n.hover_fg = ctx.color_of(v),
+        "hover_border" => n.hover_border = ctx.color_of(v),
+        "show" => n.show = ctx.word(name, v, seen(v), .Always, "always, hover, idle"),
+        "press_bg" => n.press_bg = ctx.color_of(v),
+        "w" | "width" => n.w = ctx.dim(name, v),
+        "h" | "height" => n.h = ctx.dim(name, v),
         "key" => n.key = text(v),
-        "gap" => n.gap = dim(v),
+        "gap" => n.gap = ctx.dim(name, v),
         "pad" => pad(mut n, v),
         "pad_x" => {
-            n.pad_l = dim(v)
-            n.pad_r = dim(v)
+            n.pad_l = ctx.dim(name, v)
+            n.pad_r = ctx.dim(name, v)
         },
         "pad_y" => {
-            n.pad_t = dim(v)
-            n.pad_b = dim(v)
+            n.pad_t = ctx.dim(name, v)
+            n.pad_b = ctx.dim(name, v)
         },
-        "pad_left" => n.pad_l = dim(v),
-        "pad_right" => n.pad_r = dim(v),
-        "pad_top" => n.pad_t = dim(v),
-        "pad_bottom" => n.pad_b = dim(v),
-        "radius" => n.radius = dim(v),
-        "align" => n.align = align(v),
-        "align_self" => n.self_align = .Some(align(v)),
-        "justify" => n.justify = match text(v) { "center" => .Center, "end" => .End, "between" => .Between, _ => .Start },
-        "text_align" => n.halign = align(v),
-        "grow" => n.grow = dim(v),
-        "shrink" => n.shrink = dim(v),
+        "pad_left" => n.pad_l = ctx.dim(name, v),
+        "pad_right" => n.pad_r = ctx.dim(name, v),
+        "pad_top" => n.pad_t = ctx.dim(name, v),
+        "pad_bottom" => n.pad_b = ctx.dim(name, v),
+        "radius" => n.radius = ctx.dim(name, v),
+        "align" => n.align = ctx.word(name, v, align(v), .Start, ALIGNS),
+        "align_self" => n.self_align = .Some(ctx.word(name, v, align(v), .Start, ALIGNS)),
+        "justify" => n.justify = ctx.word(name, v, justify(v), .Start, "start, center, end, between"),
+        "text_align" => n.halign = ctx.word(name, v, align(v), .Start, ALIGNS),
+        "grow" => n.grow = ctx.dim(name, v),
+        "shrink" => n.shrink = ctx.dim(name, v),
         "font" => n.family = text(v),
         "italic" => n.italic = truthy(v),
         "tnum" => n.tnum = truthy(v),
         "reserve" => n.reserve = text(v),
-        "lines" => n.lines = std.num.max(dim(v), 1.0).to_u32(),
+        "lines" => n.lines = std.num.max(ctx.dim(name, v), 1.0).to_u32(),
         "elide" => n.elide = truthy(v),
         "border" => {
-            n.border = paint(mut n.effects, v, 2)
+            n.border = paint(mut ctx, mut n.effects, v, 2)
             if n.border_w == 0.0 { n.border_w = 1.0 }
         },
-        "border_width" => n.border_w = dim(v),
-        "opacity" => n.opacity = dim(v),
+        "border_width" => n.border_w = ctx.dim(name, v),
+        "opacity" => n.opacity = ctx.dim(name, v),
         "clip" => n.clip = truthy(v),
         "animate" => n.animate = num(v),
         "enter" => {
+            ctx.known(name, v, MOVES)
             n.enter = true
             n.enter_opacity = field_num(v, "opacity", 1.0)
             n.enter_dx = field_num(v, "x", 0.0)
             n.enter_dy = field_num(v, "y", 0.0)
         },
         "exit" => {
+            ctx.known(name, v, MOVES)
             n.exit = true
             n.exit_opacity = field_num(v, "opacity", 1.0)
             n.exit_dx = field_num(v, "x", 0.0)
             n.exit_dy = field_num(v, "y", 0.0)
         },
-        "ease" => n.ease = ease(v),
+        "ease" => n.ease = ctx.word(name, v, curve(v), .Out, CURVES),
         "slide" => n.slide = num(v),
         "countdown" => n.countdown = num(v),
         "wrap" => n.wrap = truthy(v),
-        "tracking" => n.tracking = dim(v),
-        "leading" => n.leading = dim(v),
-        "valign" => n.v_align = .Some(align(v)),
+        "tracking" => n.tracking = ctx.dim(name, v),
+        "leading" => n.leading = ctx.dim(name, v),
+        "valign" => n.v_align = .Some(ctx.word(name, v, align(v), .Start, ALIGNS)),
         "on_expire" => n.on.expire = num(v).to_u32(),
-        "x" => n.dx = dim(v),
-        "y" => n.dy = dim(v),
-        "w_frac" => n.w_frac = dim(v),
-        "h_frac" => n.h_frac = dim(v),
-        "min_w" => n.min_w = dim(v),
-        "max_w" => n.max_w = dim(v),
-        "min_h" => n.min_h = dim(v),
-        "max_h" => n.max_h = dim(v),
-        "cols" => n.cols = dim(v).to_u32(),
-        "cursor" => n.cursor = cursor(v),
-        "hit_left" => n.hit_l = dim(v),
-        "hit_right" => n.hit_r = dim(v),
-        "hit_top" => n.hit_t = dim(v),
-        "hit_bottom" => n.hit_b = dim(v),
+        "x" => n.dx = ctx.dim(name, v),
+        "y" => n.dy = ctx.dim(name, v),
+        "w_frac" => n.w_frac = ctx.dim(name, v),
+        "h_frac" => n.h_frac = ctx.dim(name, v),
+        "min_w" => n.min_w = ctx.dim(name, v),
+        "max_w" => n.max_w = ctx.dim(name, v),
+        "min_h" => n.min_h = ctx.dim(name, v),
+        "max_h" => n.max_h = ctx.dim(name, v),
+        "cols" => n.cols = ctx.dim(name, v).to_u32(),
+        "cursor" => n.cursor = ctx.word(name, v, cursor(v), 1, "default, pointer, text, crosshair, grab, move, ew, ns"),
+        "hit_left" => n.hit_l = ctx.dim(name, v),
+        "hit_right" => n.hit_r = ctx.dim(name, v),
+        "hit_top" => n.hit_t = ctx.dim(name, v),
+        "hit_bottom" => n.hit_b = ctx.dim(name, v),
         "src" => n.src = text(v),
         "play" => n.play = truthy(v),
-        "fit" => n.cover = text(v) == "cover",
-        "fill" => n.fill = paint(mut n.effects, v, 3),
-        "shadow" => if shadow(v) is .Some(s) { n.effects.push(.Shadow(s)) },
-        "rotate" => n.turn = dim(v),
+        "fit" => n.cover = ctx.word(name, v, cover(v), false, "contain, cover"),
+        "fill" => n.fill = paint(mut ctx, mut n.effects, v, 3),
+        "shadow" => if shadow(mut ctx, v) is .Some(s) { n.effects.push(.Shadow(s)) },
+        "corners" => n.corners = ctx.word(name, v, corners(v), 15, "all, top, bottom, left, right, top_left, top_right, bottom_left, bottom_right"),
+        "loop" => if v is .Table(_) {
+            let l = bs.effects.Loop {
+                time: std.num.max(field_num(v, "time", 1000.0), 50.0), opacity: field_num(v, "opacity", 1.0), dx: field_num(v, "x", 0.0), dy: field_num(v, "y", 0.0),
+                turn: field_num(v, "rotate", 0.0), step: 1000.0 / std.num.clamp(field_num(v, "fps", 30.0), 1.0, 240.0),
+            }
+            if field(v, "back") is .Some(b) { l.back = truthy(b) }
+            l.ease = if field(v, "ease") is .Some(e) { ctx.word("ease", e, curve(e), .Out, CURVES) } else if l.back { .InOut } else { .Linear }
+            ctx.known("loop", v, ["time", "opacity", "x", "y", "rotate", "fps", "back", "ease"])
+            n.effects.push(.Loop(l))
+        },
+        "tint" => {
+            n.fg = ctx.color_of(v)
+            if n.fg != 0 { n.effects.push(.Tint) }
+        },
+        "style" => ctx.complain("there is no style '${text(v)}'"),
+        "rotate" => n.turn = ctx.dim(name, v),
         "blur" => n.blur = truthy(v),
         "points" => if v is .Table(list) { for e in list { n.points.push(dim(e.value)) } },
         "markup" => n.markup = truthy(v),
         "placeholder" => n.hint = text(v),
-        "placeholder_color" => n.hint_fg = color(v),
-        "selection_color" => n.mark_bg = color(v),
+        "placeholder_color" => n.hint_fg = ctx.color_of(v),
+        "selection_color" => n.mark_bg = ctx.color_of(v),
         "password" => n.password = truthy(v),
         "focus" => n.focus = truthy(v),
         "on_click" => n.on.click = num(v).to_u32(),
@@ -294,7 +493,7 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
         "on_move" => n.on.move_ = num(v).to_u32(),
         "on_drag" => n.on.drag = num(v).to_u32(),
         "on_scroll" => n.on.scroll = num(v).to_u32(),
-        "scroll_step" => n.scroll_step = std.num.max(dim(v), 1.0),
+        "scroll_step" => n.scroll_step = std.num.max(ctx.dim(name, v), 1.0),
         "reveal" => {
             let list = bs.value.items(v)
             n.reveal_y = dim_at(list, 0)
@@ -303,7 +502,7 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
         "draw" => for s in bs.value.items(v) { shape(mut ctx, mut n, s) },
         "on_change" => n.on.change = num(v).to_u32(),
         "on_submit" => n.on.submit = num(v).to_u32(),
-        _ => ctx.problem("unknown property '$name'"),
+        _ => ctx.complain("unknown property '$name'${nearest(name, PROPERTIES)}"),
     }
 }
 
@@ -319,12 +518,14 @@ pub fn hex(c: u32) -> str {
 test "a color as text" { assert hex(0x0a1bff) == "#0a1bff" }
 
 /// The name of a curve, or `{ x1, y1, x2, y2 }`.
-pub fn ease(v: lua.Value) -> bs.tree.Ease {
+pub fn ease(v: lua.Value) -> bs.tree.Ease { curve(v) ?? .Out }
+priv fn curve(v: lua.Value) -> Option<bs.tree.Ease> {
     if v is .Table(_) {
         let p = bs.value.items(v)
-        return .Bezier(std.num.clamp(num_at(p, 0), 0.0, 1.0), num_at(p, 1), std.num.clamp(num_at(p, 2), 0.0, 1.0), num_at(p, 3))
+        return .Some(.Bezier(std.num.clamp(num_at(p, 0), 0.0, 1.0), num_at(p, 1), std.num.clamp(num_at(p, 2), 0.0, 1.0), num_at(p, 3)))
     }
-    match text(v) {
+    let out: bs.tree.Ease = match text(v) {
+        "out" => .Out,
         "in" => .In,
         "in_out" => .InOut,
         "linear" => .Linear,
@@ -332,8 +533,9 @@ pub fn ease(v: lua.Value) -> bs.tree.Ease {
         "out_back" => .OutBack,
         "out_elastic" => .OutElastic,
         "out_bounce" => .OutBounce,
-        _ => .Out,
+        _ => return .None,
     }
+    .Some(out)
 }
 
 /// The number at index `i` of a list, or 0.
@@ -342,10 +544,10 @@ pub fn text_at(s: [lua.Value], i: u64) -> str { if i < s.len() { text(s[i]) } el
 
 /// A color, or a gradient: `{ "#f00", "#00f", angle = 90 }`. The gradient is added to the effects, and what
 /// is returned is one of its colors, opaque.
-priv fn paint(mut effects: Vec<bs.effects.Effect>, v: lua.Value, part: u32) -> u32 {
-    if !(v is .Table(_)) { return color(v) }
+priv fn paint(mut ctx: Ctx, mut effects: Vec<bs.effects.Effect>, v: lua.Value, part: u32) -> u32 {
+    if !(v is .Table(_)) { return ctx.color_of(v) }
     let g = bs.effects.Gradient { colors: [], angle: dim_field(v, "angle", 180.0), radial: field_true(v, "radial") }
-    for c in bs.value.items(v) { g.colors.push(color(c)) }
+    for c in bs.value.items(v) { g.colors.push(ctx.color_of(c)) }
     if g.colors.len() == 0 { return 0 }
     let first = g.colors[0] | 0xff000000
     effects.push(match part { 0 => .Bg(g), 1 => .Color(g), 2 => .Border(g), _ => .Fill(g) })
@@ -355,10 +557,12 @@ priv fn dim_field(v: lua.Value, name: str, default: f32) -> f32 { if field(v, na
 
 /// `{ x = 0, y = 4, blur = 12, spread = 0, color = "#00000080" }`. The measures are limited because
 /// blurring costs according to them.
-priv fn shadow(v: lua.Value) -> Option<bs.effects.Shadow> {
+priv fn shadow(mut ctx: Ctx, v: lua.Value) -> Option<bs.effects.Shadow> {
+    if v is .Nil | .Bool(_) { return .None }
+    ctx.known("shadow", v, ["x", "y", "blur", "spread", "color"])
     if !(v is .Table(_)) { return .None }
     let s = bs.effects.Shadow { dx: dim_field(v, "x", 0.0), dy: dim_field(v, "y", 0.0), blur: std.num.clamp(dim_field(v, "blur", 0.0), 0.0, 200.0), spread: dim_field(v, "spread", 0.0) }
-    if field(v, "color") is .Some(c) { s.color = color(c) }
+    if field(v, "color") is .Some(c) { s.color = ctx.color_of(c) }
     .Some(s)
 }
 
@@ -376,12 +580,12 @@ priv fn shape(mut ctx: Ctx, mut n: bs.tree.Node, v: lua.Value) {
             for e in entries {
                 if e.key is .Str(key) {
                     let what = std.text.from_utf8_lossy(key)
-                    if what == "align" { label.halign = align(e.value) } else { set(mut ctx, mut label, what, e.value) }
+                    if what == "align" { label.halign = align(e.value) ?? .Center } else { set(mut ctx, mut label, what, e.value) }
                 }
             }
         }
         if s.len() > 3 { label.text = text(s[3]) }
-        if s.len() > 4 { label.fg = paint(mut label.effects, s[4], 1) }
+        if s.len() > 4 { label.fg = paint(mut ctx, mut label.effects, s[4], 1) }
         label.shown = [label.visible_text()]
         n.shapes.push(bs.tree.Shape { form: .Label, p: [dim_at(s, 1), dim_at(s, 2)], color: 0, label: [label] })
         return
@@ -395,7 +599,7 @@ priv fn shape(mut ctx: Ctx, mut n: bs.tree.Node, v: lua.Value) {
         "polygon" => polygon(bs.value.items(s[1])),
         "path" => bs.effects.parse_path(text(s[1])),
         _ => {
-            ctx.problem("unknown shape '$name'")
+            ctx.complain("unknown shape '$name'${nearest(name, ["rect", "line", "circle", "arc", "polygon", "path", "text"])}")
             return
         },
     }
@@ -403,9 +607,9 @@ priv fn shape(mut ctx: Ctx, mut n: bs.tree.Node, v: lua.Value) {
     let at: u64 = match name { "rect" | "line" => 5, "circle" => 4, "arc" => 6, _ => 2 }
     if s.len() <= at { return }
     let out = bs.tree.Shape { form, p, color: 0 }
-    out.color = paint(mut out.effects, s[at], 1)
+    out.color = paint(mut ctx, mut out.effects, s[at], 1)
     out.thick = match name { "circle" => dim_at(s, 3), "line" | "arc" => std.num.max(dim_at(s, at + 1), 1.0), _ => dim_at(s, at + 1) }
-    if field(v, "shadow") is .Some(k) { if shadow(k) is .Some(k) { out.effects.push(.Shadow(k)) } }
+    if field(v, "shadow") is .Some(k) { if shadow(mut ctx, k) is .Some(k) { out.effects.push(.Shadow(k)) } }
     n.shapes.push(move out)
 }
 

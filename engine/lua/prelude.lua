@@ -279,12 +279,31 @@ local EVENTS = {
   on_expire = true, on_drag = true, on_move = true, on_change = true, on_submit = true, on_scroll = true,
 }
 
+-- styles { card = { bg = "surface", radius = 12 } } gives a name to a group of properties. A node wears one with
+-- `style = "card"`, or several with `style = { "card", "hot" }`: what it says itself wins, and then the last one.
+local looks = state {}
+function styles(t) for k, v in pairs(t) do looks[k] = v end end
+local function dress(n)
+  local names, depth = n.style, 0
+  n.style = nil
+  local function wear(name)
+    local s = type(name) == "table" and name or looks[name]
+    depth = depth + 1
+    -- One that does not exist stays written: the engine reports it with its place.
+    if not s or depth > 20 then n.style = name; return end
+    for k, v in pairs(s) do if n[k] == nil and k ~= "style" then n[k] = v end end
+    if s.style then wear(s.style) end
+  end
+  if type(names) == "table" and names[1] then for i = #names, 1, -1 do wear(names[i]) end else wear(names) end
+end
+
 -- The node is the same table the config wrote: copying it cost more than walking it. Blood
 -- takes the children as they come, with gaps (cond and node), nested lists and texts.
 local function node(kind)
   return function(n)
     if type(n) ~= "table" then return { t = kind, n } end
     n.t = kind
+    if n.style then dress(n) end
     for k, v in pairs(n) do
       if type(v) == "function" and EVENTS[k] then n[k] = handler(v) end
     end
@@ -301,6 +320,7 @@ function spacer(size)
 end
 
 function bar_layout(n)
+  if n.style then dress(n) end
   n.t = "bar"
   local empty = { t = "row" }
   n[1], n[2], n[3] = n.left or empty, n.center or empty, n.right or empty
@@ -311,6 +331,7 @@ end
 -- A box with text or children that handles clicks.
 local plain_row = row
 function button(n)
+  if n.style then dress(n) end
   n.cursor = n.cursor or "pointer"
   n.justify = n.justify or "center"
   if n.text ~= nil then
@@ -331,6 +352,7 @@ local function unit(v) return v ~= v and 0 or v < 0 and 0 or v > 1 and 1 or v en
 -- An icon from a symbol font, centered in a square so it does not move its neighbors.
 function icon(n)
   if type(n) ~= "table" then n = { n } end
+  if n.style then dress(n) end
   local size = n.size or 14
   n.text_align = n.text_align or "center"
   n.w = n.w or math.ceil(size * 1.3)
@@ -340,6 +362,7 @@ end
 
 -- meter { value = 0..1, color, track, h, radius, vertical }: a progress bar.
 function meter(n)
+  if n.style then dress(n) end
   local value, vertical = unit(pick(n, "value", 0)), pick(n, "vertical")
   local fill = { t = "row", bg = pick(n, "color", "#ffffff"), radius = n.radius, animate = n.animate }
   if vertical then fill.w_frac, fill.h_frac = 1, value else fill.w_frac = value end
@@ -352,6 +375,7 @@ end
 -- slider { value = 0..1, on_change = f(value), on_done = f(value), step, color, track, h, knob }
 -- Handles drag and wheel. Its own content (icon, text) goes above the fill.
 function slider(n)
+  if n.style then dress(n) end
   local value, step = unit(pick(n, "value", 0)), pick(n, "step", 0.05)
   local change, done = pick(n, "on_change"), pick(n, "on_done")
   local knob, color = pick(n, "knob"), pick(n, "color", "#ffffff")
@@ -376,6 +400,7 @@ end
 
 -- switch { on = true, on_toggle = f(new), w, h, color, track, knob_color }
 function switch(n)
+  if n.style then dress(n) end
   local on, toggle = pick(n, "on"), pick(n, "on_toggle")
   local w, h = n.w or 34, n.h or 18
   local color, track, dot = pick(n, "color", "#a9b665"), pick(n, "track", "#504945"), pick(n, "knob_color", "#ffffff")
@@ -764,7 +789,7 @@ function __flush()
 
   -- `touched` are the windows that have to be built again.
   pending = {}
-  local out = { trees = trees, parts = {}, touched = {}, dead = dead_parts, base = base, effects = effects }
+  local out = { trees = trees, parts = {}, touched = {}, dead = dead_parts, theme = __theme, base = base, effects = effects }
   for id, p in pairs(changed_parts) do
     if not p.dead then
       out.parts[id] = p.tree
@@ -773,7 +798,7 @@ function __flush()
       if root.window then out.touched[root.window.id] = true end
     end
   end
-  dead_parts, trees, base = {}, {}, nil
+  dead_parts, trees, base, __theme = {}, {}, nil, nil
   changed_parts = {}
   effects = {}
 
@@ -817,6 +842,27 @@ function __set_service(name, values)
     if v == false and s.optional == k then v = nil end
     s.set(k, v)
   end
+end
+
+-- For `bloodshell check`: what each window was given, and what was read from a service that does not have it.
+function __review()
+  local specs, lost = {}, {}
+  for i, spec in ipairs(declared) do
+    local names = {}
+    for k in pairs(spec) do names[#names + 1] = k end
+    specs[i] = { name = spec.name, kind = spec.kind, names = names, anchor = spec.anchor, layer = spec.layer }
+  end
+  for name, s in pairs(services) do
+    for k in pairs(s.cells) do
+      if s.values[k] == nil and s.optional ~= k then
+        local all = {}
+        for other in pairs(s.values) do all[#all + 1] = other end
+        for other in pairs(methods_of[name] or {}) do all[#all + 1] = other end
+        lost[#lost + 1] = { service = name, field = k, all = all }
+      end
+    end
+  end
+  return { specs = specs, lost = lost }
 end
 
 -- How many times each window and component ran, for `bloodshell stats`.

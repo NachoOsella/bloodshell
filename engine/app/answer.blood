@@ -6,7 +6,7 @@ pub fn App.answer(mut a: App, r: bs.ipc.Request) needs { bs.native.Wl, bs.native
     let ok = true
     let body = match verb {
         "stats" => a.stats(),
-        "inspect" => a.inspect(),
+        "inspect" => if r.args.len() > 1 { a.describe() } else { a.inspect() },
         "reload" => {
             a.reload_soon()
             ""
@@ -81,5 +81,17 @@ pub fn App.inspect(a: App) -> str {
         out.push("${w.label()} ${w.w}x${w.h} a ${w.factor()}\n")
         if w.tree.nodes.len() > 0 { w.tree.dump(0, 1, mut out) }
     }
+    out
+}
+/// The same as JSON, for whoever reads it with a program.
+pub fn App.describe(a: App) -> str {
+    let out = "["
+    for w in a.windows {
+        if out.len() > 1 { out.push(",") }
+        let fields: Vec<(str, lua.Value)> = [("name", bs.value.s(w.label())), ("w", .Num(w.w.to_f64())), ("h", .Num(w.h.to_f64())), ("scale", .Num(w.factor().to_f64()))]
+        if w.tree.nodes.len() > 0 { fields.push(("tree", w.tree.describe(0))) }
+        bs.value.to_json(bs.value.obj(fields), 0, mut out)
+    }
+    out.push("]")
     out
 }

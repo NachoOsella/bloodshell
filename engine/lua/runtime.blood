@@ -8,6 +8,8 @@ pub struct Runtime {
     priv live: u64
     /// Something ran since the last turn. If not, there is nothing to run again.
     priv stirred: bool
+    /// The color of `defaults` as the config wrote it: it can be one of the theme.
+    priv base_color: lua.Value = .Nil
     pub ctx: bs.convert.Ctx
 }
 
@@ -20,13 +22,15 @@ pub struct Turn {
     pub effects: Vec<lua.Value>
     /// Windows where some component changed.
     pub touched: Vec<str>
+    /// The colors of the theme changed: every window has to be built again.
+    pub recolored: bool = false
 }
 
 pub fn Runtime.new(family: str) -> Runtime needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
     let vm = lua.Vm.with_limits(lua.Limits { max_steps: 20_000_000, max_mem_bytes: 134_217_728 })?
     for name in bs.host.NAMES { vm.register_fn(name)? }
     provide { bs.host.Natives } { let _ = vm.eval_with_host(bs.lua.PRELUDE)? }
-    Runtime { vm, calls: 0, live: 0, stirred: true, ctx: bs.convert.Ctx { parts: Map.new(), family: family.clone(), size: 14.0, color: 0xffffffff, problems: [] } }
+    Runtime { vm, calls: 0, live: 0, stirred: true, ctx: bs.convert.Ctx.new(family) }
 }
 
 /// `dir` is the folder of the config.
@@ -41,6 +45,8 @@ pub fn Runtime.set_env(mut r: Runtime, vars: Vec<(str, str)>, dir: str) fails { 
 pub fn Runtime.set_kept(mut r: Runtime, v: lua.Value) fails { lua.Error } { r.vm.set_global("__kept", v)? }
 
 pub fn Runtime.load(mut r: Runtime, modules: [Module], main: str) needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
+    if uses(modules, main, bs.lua.COLORS_NAMES) { r.eval(bs.lua.COLORS, "colors")? }
+    if uses(modules, main, bs.lua.WIDGETS_NAMES) { r.eval(bs.lua.WIDGETS, "widgets")? }
     provide { bs.host.Natives } {
         for m in modules {
             // On the same line as the code, so the line numbers in errors match.
@@ -49,6 +55,31 @@ pub fn Runtime.load(mut r: Runtime, modules: [Module], main: str) needs { std.sy
         }
         let _ = r.vm.eval_named(main, "init.lua")?
     }
+}
+
+/// Runs loose code, for the pieces of the prelude that go apart and for `bloodshell shot`.
+pub fn Runtime.eval(mut r: Runtime, code: str, name: str) needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
+    r.stirred = true
+    provide { bs.host.Natives } { let _ = r.vm.eval_named(code, name)? }
+}
+
+priv fn uses(modules: [Module], main: str, names: [str]) -> bool { names.any({ n => has_word(main, n) || modules.any({ m => has_word(m.source, n) }) }) }
+
+/// Whether a name appears in the code, on its own.
+priv fn has_word(code: str, word: str) -> bool {
+    let s = std.bytes.of_str(code)
+    let w = std.bytes.of_str(word)
+    if s.len() < w.len() { return false }
+    for i in 0..s.len() - w.len() + 1 {
+        if s[i] != w[0] || i > 0 && in_name(s[i - 1]) || i + w.len() < s.len() && in_name(s[i + w.len()]) { continue }
+        if s[i..i + w.len()].eq(w) { return true }
+    }
+    false
+}
+priv fn in_name(c: u8) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' }
+test "a name counts only if it is whole" {
+    assert has_word("return ring { value = 1 }", "ring") && has_word("ring", "ring")
+    assert !has_word("a string, rings and my_ring", "ring") && !has_word("ri", "ring")
 }
 
 pub fn Runtime.call(mut r: Runtime, name: str, args: [lua.Value]) -> lua.Value needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
@@ -98,15 +129,20 @@ pub fn Runtime.flush(mut r: Runtime) -> Turn needs { std.sys.Clock, std.sys.Fs }
                 "dead" => {
                     let _ = r.ctx.parts.remove(bs.convert.num(it.value).to_u32())
                 },
+                "theme" => {
+                    r.ctx.names.insert(bs.convert.text(it.key), bs.convert.hex_color(bs.convert.bytes(it.value)) ?? 0)
+                    turn.recolored = true
+                },
                 "base" => match bs.convert.text(it.key) {
                     "font" => r.ctx.family = bs.convert.text(it.value),
                     "size" => r.ctx.size = bs.convert.num(it.value),
-                    "color" => r.ctx.color = bs.convert.color(it.value),
+                    "color" => r.base_color = move it.value,
                     _ => {},
                 },
                 _ => turn.effects.push(move it.value),
             }
         }
     }
+    if !(r.base_color is .Nil) { r.ctx.color = r.ctx.color_of(r.base_color) }
     turn
 }

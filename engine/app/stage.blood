@@ -1,0 +1,383 @@
+/// A config without a compositor: it runs with a fake monitor, says what is wrong and draws its windows in a
+/// file. It is for whoever writes one without seeing the screen, such as a program.
+namespace bs.stage
+
+/// What can be asked of `bloodshell shot`, in order: `--ipc`, `--click` or `--eval`.
+pub enum Step { Ipc(str), Click(str), Eval(str) }
+
+pub struct Options {
+    pub w: i32 = 1920
+    pub h: i32 = 1200
+    /// Times 120.
+    pub scale: i32 = 120
+    /// Only this window, by its name. If not, the whole screen.
+    pub window: str = ""
+    /// A color, an image or `transparent`.
+    pub background: str = "#5c6370"
+    pub steps: Vec<Step> = []
+}
+
+/// Where a window goes. They are in the same order as the windows.
+@derive(Copy)
+priv struct Place { x: i32, y: i32, layer: i32 }
+
+pub struct Stage {
+    priv rt: bs.runtime.Runtime
+    priv fonts: bs.text.Cache
+    priv pictures: bs.pictures.Pictures
+    priv windows: Vec<bs.window.Window>
+    priv places: Vec<Place>
+    priv size: (i32, i32)
+    priv scale: i32
+    pub problems: Vec<str>
+    /// What the config wrote with `print`.
+    pub printed: Vec<str>
+}
+
+/// What a window can be given. `tools/docs.py` checks that it matches the documentation.
+priv const WINDOW: [str; 37] = [
+    "align", "anchor", "anchor_to", "app_id", "click_through", "each", "fullscreen", "gap", "height", "inhibit_shortcuts", "items", "keyboard", "layer", "margin",
+    "max_height", "max_width", "maximized", "min_height", "min_width", "monitor", "ms", "name", "namespace", "offset", "on_close", "on_key", "opacity", "parent",
+    "render", "reserve", "side", "slide", "title", "view", "visible", "width", "index",
+]
+priv const EDGES: [str; 4] = ["top", "bottom", "left", "right"]
+priv const LAYERS: [str; 4] = ["background", "bottom", "top", "overlay"]
+/// Fields that a service only has sometimes.
+priv const SOMETIMES: [str; 3] = ["audio.sink", "audio.source", "hypr.submap"]
+
+/// Runs the config and lets everything that is open be seen.
+pub fn Stage.new(c: bs.config.Config, o: Options) -> Stage needs { std.sys.Clock, std.sys.Env, std.sys.Fs, bs.native.Type } fails { lua.Error } {
+    let s = Stage {
+        rt: bs.app.start(c, .Nil)?, fonts: bs.text.Cache.new(), pictures: bs.pictures.Pictures.new(), windows: [], places: [], size: (o.w, o.h), scale: o.scale, problems: [], printed: [],
+    }
+    let fake = bs.app.Output { id: 1, name: "eDP-1", w: o.w, h: o.h, scale: 1, pixels: o.w * o.scale / 120 }
+    let _ = s.rt.call("__monitors", [bs.app.monitors([fake])])?
+    s.settle()?
+    for step in o.steps {
+        match step {
+            .Ipc(line) => {
+                let words: Vec<lua.Value> = []
+                for w in line.split(" ") { if w.len() > 0 { words.push(bs.value.s(w)) } }
+                let out = bs.value.items(s.rt.call("__ipc", words)?)
+                if out.len() < 2 || !bs.convert.truthy(out[0]) { s.problems.push("--ipc '$line': ${bs.convert.text_at(out, 1)}") }
+            },
+            .Click(name) => {
+                let id = s.find_click(name)
+                if id == 0 { s.problems.push("--click '$name': nothing with that key or that text takes clicks") } else { let _ = s.rt.call("__dispatch", [.Num(id.to_f64())])? }
+            },
+            .Eval(code) => {
+                s.rt.eval("function fake(name, values) __set_service(name, values) end", "fake")?
+                s.rt.eval(code, "--eval")?
+            },
+        }
+        s.settle()?
+    }
+    s.review()?
+    s
+}
+
+/// The function that a click on a node would call, by its key or its text.
+priv fn Stage.find_click(s: Stage, name: str) -> u32 {
+    for w in s.windows {
+        let nodes = w.tree.nodes
+        for n in nodes {
+            if n.key != name && n.text != name { continue }
+            let click = n.on.click
+            let up = n.parent
+            while click == 0 && up != bs.tree.NONE {
+                click = nodes[up.to_u64()].on.click
+                up = nodes[up.to_u64()].parent
+            }
+            if click != 0 { return click }
+        }
+    }
+    0
+}
+
+/// Runs what is pending until nothing is left, and measures again what is open.
+priv fn Stage.settle(mut s: Stage) needs { std.sys.Clock, std.sys.Fs, bs.native.Type } fails { lua.Error } {
+    for _round in 0..20 {
+        let turn = s.rt.flush()?
+        for line in move s.rt.printed() { s.printed.push(line) }
+        let quiet = turn.trees.len() == 0 && turn.touched.len() == 0 && !turn.recolored
+        for e in turn.effects {
+            let id = bs.convert.field_text(e, "window")
+            match bs.convert.field_text(e, "op") {
+                "error" => s.problems.push(bs.convert.field_text(e, "message")),
+                "show" => {
+                    s.windows.retain { w => w.id != id }
+                    let w = bs.window.Window.new(id, e)
+                    w.scale = s.scale
+                    s.windows.push(w)
+                },
+                "hide" => s.windows.retain { w => w.id != id },
+                "fade" => for w in mut s.windows { if w.id == id { w.opacity = bs.convert.field_num(e, "to", 1.0) } },
+                // Straight to the end.
+                "animate" => {
+                    let _ = s.rt.call("__dispatch", [.Num(bs.convert.field_num(e, "id", 0.0).to_f64()), .Num(1.0), .Bool(true)])?
+                    quiet = false
+                },
+                _ => {},
+            }
+        }
+        for w in mut s.windows {
+            for t in turn.trees { if t.0 == w.id { w.set_root(t.1.clone()) } }
+            if turn.recolored || turn.touched.contains(w.id) {
+                w.rebuild = true
+                w.touch()
+            }
+        }
+        if quiet { break }
+    }
+    s.place()
+    for p in std.mem.replace(mut s.rt.ctx.problems, []) { s.problems.push(p.clone()) }
+}
+
+/// Measures the windows and puts each one where a compositor would.
+priv fn Stage.place(mut s: Stage) needs { std.sys.Fs, bs.native.Type } {
+    let outputs: [bs.app.Output; 1] = [bs.app.Output { id: 1, name: "eDP-1", w: s.size.0, h: s.size.1, scale: 1 }]
+    let free = bs.paint.Rect { w: s.size.0, h: s.size.1 }
+    s.places = Vec.filled<Place>(s.windows.len(), Place { x: 0, y: 0, layer: 2 })
+    // First what reserves its place, and at the end the menus, which need to know where their button is.
+    for pass in 0i32..3 {
+        for i in 0..s.windows.len() {
+            let popup = s.windows[i].popup
+            let first = bs.app.layer_spec(outputs, s.windows[i]).exclusive != 0 && bs.convert.field(s.windows[i].spec, "reserve") is .Some(_)
+            let mine: i32 = if popup { 2 } else if first { 0 } else { 1 }
+            if mine != pass { continue }
+            let _ = s.windows[i].prepare(mut s.rt.ctx, mut s.fonts, mut s.pictures, 0.0)
+            let spec = bs.app.layer_spec(outputs, s.windows[i])
+            let size = bs.paint.Rect { w: s.windows[i].ask_w, h: s.windows[i].ask_h }
+            let at = size
+            if !popup && spec.anchor & 12 == 12 {} else if size.w.to_f32() >= bs.window.WIDEST { s.problems.push("${name_of(s.windows[i])}: something inside takes all the width there is: give the window, or that node, a width") }
+            if popup {
+                if bs.app.popup_spec(s.windows, s.windows[i]) is .Some((up, p)) {
+                    at = hung(p, s.places[up].x, s.places[up].y, bs.paint.Rect { w: s.size.0, h: s.size.1 })
+                } else { s.problems.push("${name_of(s.windows[i])}: its `parent`, '${bs.convert.field_text(s.windows[i].spec, "parent")}', is not an open window") }
+            } else if s.windows[i].app {
+                at.x = free.x + (free.w - size.w) / 2
+                at.y = free.y + (free.h - size.h) / 2
+            } else {
+                at = laid(spec, size, if spec.exclusive < 0 { bs.paint.Rect { w: s.size.0, h: s.size.1 } } else { free })
+                if spec.exclusive > 0 { free = without(free, spec) }
+            }
+            s.places[i] = Place { x: at.x, y: at.y, layer: if popup { 4 } else if s.windows[i].app { 1 } else { spec.layer } }
+            put(mut s.windows[i], at, mut s.fonts, mut s.pictures)
+        }
+    }
+}
+priv fn put(mut w: bs.window.Window, at: bs.paint.Rect, mut fonts: bs.text.Cache, mut pictures: bs.pictures.Pictures) needs { std.sys.Fs, bs.native.Type } {
+    w.surface = 1
+    w.w = std.num.max(at.w, 1)
+    w.h = std.num.max(at.h, 1)
+    // Everything is seen as it is when it stops moving.
+    for n in mut w.tree.nodes {
+        n.animate = 0.0
+        n.slide = 0.0
+    }
+    w.touch()
+    let films: Vec<(u64, f64)> = []
+    let _ = w.compose(mut fonts, mut pictures, mut films, 0.0)
+}
+
+/// Where the compositor puts a window that sticks to some edges.
+priv fn laid(spec: bs.native.LayerSpec, size: bs.paint.Rect, free: bs.paint.Rect) -> bs.paint.Rect {
+    let out = size
+    let on = spec.anchor
+    if on & 12 == 12 {
+        out.w = free.w - spec.left - spec.right
+        out.x = free.x + spec.left
+    } else if on & 4 != 0 { out.x = free.x + spec.left } else if on & 8 != 0 { out.x = free.right() - size.w - spec.right } else { out.x = free.x + (free.w - size.w) / 2 }
+    if on & 3 == 3 {
+        out.h = free.h - spec.top - spec.bottom
+        out.y = free.y + spec.top
+    } else if on & 1 != 0 { out.y = free.y + spec.top } else if on & 2 != 0 { out.y = free.bottom() - size.h - spec.bottom } else { out.y = free.y + (free.h - size.h) / 2 }
+    out
+}
+/// What is left after a bar reserves its place.
+priv fn without(free: bs.paint.Rect, spec: bs.native.LayerSpec) -> bs.paint.Rect {
+    let out = free
+    match spec.anchor {
+        1 | 13 => {
+            out.y += spec.exclusive + spec.top
+            out.h -= spec.exclusive + spec.top
+        },
+        2 | 14 => out.h -= spec.exclusive + spec.bottom,
+        4 | 7 => {
+            out.x += spec.exclusive + spec.left
+            out.w -= spec.exclusive + spec.left
+        },
+        8 | 11 => out.w -= spec.exclusive + spec.right,
+        _ => {},
+    }
+    out
+}
+
+/// Where a menu ends up. It hangs from a point of its box, grows to one side and does not leave the screen.
+priv fn hung(p: bs.native.PopupSpec, px: i32, py: i32, screen: bs.paint.Rect) -> bs.paint.Rect {
+    let out = bs.paint.Rect { x: 0, y: 0, w: p.w, h: p.h }
+    let at = hang_at(p, p.anchor, p.gravity, p.dx, p.dy)
+    out.x = px + at.0
+    out.y = py + at.1
+    if p.adjust & 8 != 0 && (out.y < screen.y || out.bottom() > screen.bottom()) {
+        let other = hang_at(p, flip(p.anchor, false), flip(p.gravity, false), p.dx, -p.dy)
+        if py + other.1 >= screen.y && py + other.1 + p.h <= screen.bottom() { out.y = py + other.1 }
+    }
+    if p.adjust & 4 != 0 && (out.x < screen.x || out.right() > screen.right()) {
+        let other = hang_at(p, flip(p.anchor, true), flip(p.gravity, true), -p.dx, p.dy)
+        if px + other.0 >= screen.x && px + other.0 + p.w <= screen.right() { out.x = px + other.0 }
+    }
+    out.x = std.num.max(std.num.min(out.x, screen.right() - out.w), screen.x)
+    out.y = std.num.max(std.num.min(out.y, screen.bottom() - out.h), screen.y)
+    out
+}
+/// -1, 0 or 1 across and down, for an edge or a corner of xdg_positioner.
+priv fn sides(edge: i32) -> (i32, i32) {
+    match edge { 1 => (0, -1), 2 => (0, 1), 3 => (-1, 0), 4 => (1, 0), 5 => (-1, -1), 6 => (-1, 1), 7 => (1, -1), 8 => (1, 1), _ => (0, 0) }
+}
+priv fn flip(edge: i32, across: bool) -> i32 {
+    if across { match edge { 3 => 4, 4 => 3, 5 => 7, 7 => 5, 6 => 8, 8 => 6, _ => edge } } else { match edge { 1 => 2, 2 => 1, 5 => 6, 6 => 5, 7 => 8, 8 => 7, _ => edge } }
+}
+priv fn hang_at(p: bs.native.PopupSpec, anchor: i32, gravity: i32, dx: i32, dy: i32) -> (i32, i32) {
+    let (ax, ay) = sides(anchor)
+    let (gx, gy) = sides(gravity)
+    let x = p.ax + (p.aw * (ax + 1)) / 2 + dx
+    let y = p.ay + (p.ah * (ay + 1)) / 2 + dy
+    (x + (p.w * (gx - 1)) / 2, y + (p.h * (gy - 1)) / 2)
+}
+test "a bar takes its place away from the others, and a menu does not leave the screen" {
+    let screen = bs.paint.Rect { w: 1000, h: 500 }
+    let bar = bs.native.LayerSpec { output: 1, layer: 2, anchor: 13, exclusive: 30, w: 0, h: 30, top: 0, right: 0, bottom: 0, left: 0, keyboard: 0, passthrough: 0 }
+    assert laid(bar, bs.paint.Rect { w: 10, h: 30 }, screen) == (bs.paint.Rect { w: 1000, h: 30 })
+    let free = without(screen, bar)
+    assert free == (bs.paint.Rect { y: 30, w: 1000, h: 470 })
+    let toast = bs.native.LayerSpec { anchor: 9, exclusive: 0, top: 8, right: 8, ..bar }
+    assert laid(toast, bs.paint.Rect { w: 100, h: 50 }, free) == (bs.paint.Rect { x: 892, y: 38, w: 100, h: 50 })
+    let button = bs.native.PopupSpec { ax: 900, ay: 0, aw: 40, ah: 30, w: 200, h: 100 }
+    assert hung(bs.app.hang("bottom", "", button, 4), 0, 0, screen) == (bs.paint.Rect { x: 800, y: 34, w: 200, h: 100 })
+    assert hung(bs.app.hang("bottom", "start", bs.native.PopupSpec { ax: 100, ..button }, 4), 0, 0, screen).x == 100
+    // From a bar at the bottom it opens upwards.
+    assert hung(bs.app.hang("bottom", "", button, 4), 0, 470, screen).y == 366
+}
+
+/// What does not fail but does not do anything either: badly written names in windows and services.
+priv fn Stage.review(mut s: Stage) needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
+    let all = s.rt.call("__review", [])?
+    if bs.convert.field(all, "specs") is .Some(specs) {
+        for spec in bs.value.items(specs) {
+            let kind = bs.convert.field_text(spec, "kind")
+            let name = bs.convert.field_text(spec, "name")
+            let who = if name.len() > 0 { name } else { kind.clone() }
+            if bs.convert.field(spec, "names") is .Some(names) {
+                for n in bs.value.items(names) {
+                    let given = bs.convert.text(n)
+                    if given != "kind" && !WINDOW.any({ w => w == given }) { s.problems.push("$who: unknown window property '$given'${bs.convert.nearest(given, WINDOW)}") }
+                }
+            }
+            if bs.convert.field(spec, "anchor") is .Some(edges) {
+                if !(edges is .Table(_)) { s.problems.push("$who: `anchor` is a list of edges: { \"top\", \"left\" }") }
+                for e in bs.value.items(edges) {
+                    let given = bs.convert.text(e)
+                    if !EDGES.any({ w => w == given }) { s.problems.push("$who: `anchor` does not know '$given': it is made of top, bottom, left and right") }
+                }
+            }
+            let layer = bs.convert.field_text(spec, "layer")
+            if layer.len() > 0 && !LAYERS.any({ w => w == layer }) { s.problems.push("$who: `layer` does not know '$layer': it is one of background, bottom, top, overlay") }
+        }
+    }
+    if bs.convert.field(all, "lost") is .Some(lost) {
+        for l in bs.value.items(lost) {
+            let service = bs.convert.field_text(l, "service")
+            let field = bs.convert.field_text(l, "field")
+            if SOMETIMES.any({ w => w == "$service.$field" }) { continue }
+            let names: Vec<str> = []
+            if bs.convert.field(l, "all") is .Some(list) { for n in bs.value.items(list) { names.push(bs.convert.text(n)) } }
+            s.problems.push("the service `$service` has no '$field'${bs.convert.nearest(field, names)}")
+        }
+    }
+}
+
+/// The windows, from the one at the back to the one in front, and what is inside each one.
+pub fn Stage.describe(s: Stage, only: str) -> Vec<lua.Value> {
+    let out: Vec<lua.Value> = []
+    for i in s.order() {
+        let w = s.windows[i]
+        let at = s.places[i]
+        if only.len() > 0 && name_of(w) != only { continue }
+        let fields: Vec<(str, lua.Value)> = [
+            ("name", bs.value.s(name_of(w))), ("x", .Num(at.x.to_f64())), ("y", .Num(at.y.to_f64())), ("w", .Num(w.w.to_f64())), ("h", .Num(w.h.to_f64())),
+        ]
+        if w.tree.nodes.len() > 0 { fields.push(("tree", w.tree.describe(0))) }
+        out.push(bs.value.obj(fields))
+    }
+    out
+}
+/// The same, to be read by a person.
+pub fn Stage.dump(s: Stage, only: str) -> str {
+    let out = ""
+    for i in s.order() {
+        let w = s.windows[i]
+        if only.len() > 0 && name_of(w) != only { continue }
+        out.push("${name_of(w)} ${s.places[i].x},${s.places[i].y} ${w.w}x${w.h}\n")
+        if w.tree.nodes.len() > 0 { w.tree.dump(0, 1, mut out) }
+    }
+    out
+}
+
+priv fn name_of(w: bs.window.Window) -> str {
+    let name = bs.convert.field_text(w.spec, "name")
+    if name.len() > 0 { name } else { w.id.clone() }
+}
+
+priv fn Stage.order(s: Stage) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for layer in 0i32..5 { for i in 0..s.places.len() { if s.places[i].layer == layer { out.push(i) } } }
+    out
+}
+
+/// Draws the screen, or a single window. None if that window is not open.
+pub fn Stage.picture(mut s: Stage, o: Options) -> Option<image.Image> needs { std.sys.Fs, bs.native.Type } {
+    let all = bs.paint.Rect { w: s.size.0, h: s.size.1 }
+    if o.window.len() > 0 {
+        let .Some(i) = s.windows.find_index({ w => name_of(w) == o.window }) else { return .None }
+        all = bs.paint.Rect { x: s.places[i].x, y: s.places[i].y, w: s.windows[i].w, h: s.windows[i].h }
+    }
+    let k = o.scale.to_f32() / 120.0
+    let frame = bs.scene.to_device(all.x.to_f32(), all.y.to_f32(), all.w.to_f32(), all.h.to_f32(), k)
+    let cv = bs.paint.Canvas.new(frame.w, frame.h)
+    let screen = cv.bounds()
+    if bs.convert.hex_color(std.bytes.of_str(o.background)) is .Some(c) { 
+        bs.paint.fill(mut cv, screen, screen, c)
+    } else if o.background != "transparent" {
+        let w = (s.size.0.to_f32() * k + 0.5).to_i32()
+        let h = (s.size.1.to_f32() * k + 0.5).to_i32()
+        let at = s.pictures.ensure(o.background, w, h, true, 0)
+        if s.pictures.get(at) is .Some(i) { bs.paint.image(mut cv, screen, -frame.x, -frame.y, w, h, s.pictures.at(i).px, 255) } else { s.problems.push("could not read the background '${o.background}'") }
+    }
+    for i in s.order() {
+        if o.window.len() > 0 && name_of(s.windows[i]) != o.window { continue }
+        let films: Vec<(u64, f64)> = []
+        let (items, _) = s.windows[i].compose(mut s.fonts, mut s.pictures, mut films, 0.0)
+        let w = s.windows[i]
+        let at = bs.scene.to_device(s.places[i].x.to_f32(), s.places[i].y.to_f32(), w.w.to_f32(), w.h.to_f32(), k)
+        let own = bs.paint.Canvas.new(std.num.max(at.w, 1), std.num.max(at.h, 1))
+        let whole = own.bounds()
+        bs.scene.draw(items, mut s.fonts, s.pictures, mut own, whole)
+        bs.paint.image(mut cv, screen, at.x - frame.x, at.y - frame.y, own.w, own.h, own.px, (std.num.clamp(w.opacity, 0.0, 1.0) * 255.0 + 0.5).to_u32())
+    }
+    .Some(loose(cv))
+}
+
+/// From premultiplied pixels to the ones of a file.
+priv fn loose(c: bs.paint.Canvas) -> image.Image {
+    let pixels = Vec.with_capacity<u8>(c.px.len() * 4)
+    for p in c.px {
+        let a = p >> 24
+        for sh in [16u32, 8, 0] {
+            let v = (p >> sh) & 255
+            pixels.push((if a == 0 || a == 255 { v } else { std.num.min((v * 255 + a / 2) / a, 255) }).to_u8())
+        }
+        pixels.push(a.to_u8())
+    }
+    image.Image { w: c.w.to_u32(), h: c.h.to_u32(), pixels }
+}

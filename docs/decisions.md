@@ -188,6 +188,40 @@ second and drawing on the CPU:
 Each frame wakes up the program when it is its turn, and only if it was seen: with the window closed or covered, or with
 the image scrolled out of view, nothing wakes up.
 
+## A loop keeps nothing and does not count as moving
+
+A node with `loop` takes its place from the clock, so there is no state to remember and the ones that are equal move
+together. Between two steps the window sleeps: it is woken up by a timer, as an animated image is, and not by the
+compositor at the rate of the screen. That is why it takes 30 steps per second and not 60 or 144. A
+`spinner` of 18 pixels in a bar takes 0.3 % of the CPU in the container. With the screen off
+the compositor does not ask for the frame that was drawn, and it stops there.
+
+What turns in a `canvas` is not drawn and then turned: the ends of its lines and arcs are moved, and it is drawn as
+usual. Only what has a gradient needs a layer.
+
+## Square corners are round ones out of sight
+
+`corners` did not add anything to the painters, on the CPU or on the graphics card. The box is made longer towards the
+side of its square corners, and it is cut with its real edge. What is missing of the border there is a straight strip.
+
+## The theme is resolved in the engine
+
+A color with a name stays as text in the tree, and becomes a number when the nodes are built. Changing the theme builds
+the trees again without running a view, and a badly written name can be reported with the node it is in.
+
+## What not every config uses is loaded if it is named
+
+`theme`, `mix`, `ring`, `calendar` and the others are Lua apart from the prelude. They are loaded if one of their names
+appears in the config, on its own. With a config that does not use them, startup and memory of its own are the same as
+before having them: 39.2 ms and 3.1 MB in the container. The program does grow, by
+0.4 MB on disk.
+
+## A config is tried with the same code that draws it
+
+`shot` does not imitate anything: the windows are measured, built and drawn by what the bar uses, and it only adds where a
+compositor would put them. `tests/shot` compares the image with the one of Sway, also with a menu open. It does not
+receive code from outside through the socket of the running bar: `--eval` only exists there, in a process of its own.
+
 ## The opacity of a window is the compositor's
 
 `opacity` on a node paints it again on every step. On a window it is one number sent to the compositor, and only the

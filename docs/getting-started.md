@@ -17,6 +17,16 @@ To try it without installing, `build/bloodshell` is enough instead of `bloodshel
 Some services use external programs, only if something reads them: `wpctl` to change the volume, UPower for the
 battery, iwd for Wi-Fi, BlueZ for Bluetooth.
 
+## A config to start from
+
+```sh
+bloodshell new        # in ~/.config/bloodshell, or in the folder that is given
+bloodshell run
+```
+
+It writes a bar with a menu, and an `AGENTS.md` that tells a coding agent [how to go on](agents.md) and check what it
+does. It touches nothing that was already there.
+
 ## Running an example
 
 ```sh
@@ -28,6 +38,8 @@ bloodshell run examples/full
 | [`minimal`](../examples/minimal/init.lua) | A short bar: workspaces, time, volume and battery. |
 | [`full`](../examples/full/init.lua) | Bar with tray, menu, notifications, volume and brightness indicator, and launcher. |
 | [`sway`](../examples/sway/init.lua) | A taskbar at the bottom, for Sway and niri. |
+| [`widgets`](../examples/widgets/init.lua) | Rings, tabs, a calendar and the rest of the widgets, with a light and a dark theme. |
+| [`first`](../examples/first/init.lua) | What `bloodshell new` writes. |
 | [`drawing`](../examples/drawing/init.lua) | What can be drawn: gradients, shadows, turned text, shapes and blur. |
 
 Stop it with `ctrl+c`. If another bar is already running, both show; if there is another notifications program, the
@@ -112,7 +124,9 @@ bindsym $mod+d exec bloodshell ipc call launcher toggle
 
 | | |
 | --- | --- |
-| `bloodshell check folder` | Checks the config without opening windows. |
+| `bloodshell check folder` | Checks the config without opening windows: errors, names and values that do not exist, and where they are. |
+| `bloodshell shot folder out.png` | Draws it in an image, without a compositor. `bloodshell shot --help` says how to open a menu first, fill in a service or choose the size. |
+| `bloodshell docs name` | What the documentation says of a widget, a property or a function. |
 | `bloodshell inspect` | The tree of each open window, with the measurements and position of each node. |
 | `bloodshell stats` | Frames, memory and Lua time per window. |
 | `bloodshell reload` | Reads the config again. |

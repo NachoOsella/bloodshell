@@ -51,7 +51,7 @@ text { "<b>Title</b> and text", markup = true, lines = 3, size = 13, weight = 50
 | | |
 | --- | --- |
 | `text` | The text, if it is not given as a child. |
-| `font`, `size`, `weight`, `italic` | Font. `weight` goes from 100 to 900. |
+| `font`, `size`, `weight`, `italic` | Font. `weight` goes from 100 to 900; `"normal"` is 400 and `"bold"`, 700. |
 | `text_align` | `start`, `center` or `end`. |
 | `lines` | How many lines it uses at most: 1. |
 | `elide` | `false` cuts it off without an ellipsis. |
@@ -84,7 +84,8 @@ image { src = "cat.gif", w = 64, h = 64, play = true }
 | | |
 | --- | --- |
 | `src` | A path, a `file://` URL, or the `"mem:..."` that services provide. For an icon by name: `apps.icon("firefox")`. |
-| `fit` | `"cover"` fills the space and crops what is left over. Otherwise the whole image fits. |
+| `fit` | `"cover"` fills the space and crops what is left over. With `"contain"`, the usual one, the whole image fits. |
+| `tint` | A color: of the image only its shape is kept, all in that color. For one-color icons, such as the symbolic SVG ones; `hover_color` changes it with the pointer over it. It does not apply to one that plays or is live. |
 | `play` | `true`: an animated GIF moves, as many times as it says. Otherwise its first frame is shown. It costs nothing while it cannot be seen, and it can depend on the state: `play = ui.open`. |
 
 ## `preview`
@@ -255,3 +256,125 @@ list { items = apps.list, row = 32, h = 320, selected = 1, render = function(app
 | `gap` | Space between rows. |
 | `selected` | The number of the chosen one, which is kept in view. |
 | `w`, `grow` | Width. It does not take the other node properties: they go on whatever surrounds it. |
+
+## `ring`
+
+A progress bar around a circle, with its content in the middle.
+
+```lua
+row { gap = 12,
+  ring { value = 0.7, size = 48, thick = 5, color = "#a9b665", round = true, text { "70" } },
+  ring { value = 0.4, size = 48, from = -0.35, to = 0.35, color = { "#a9b665", "#ea6962", angle = 90 } },
+}
+```
+
+| | |
+| --- | --- |
+| `value` | From 0 to 1. |
+| `size`, `thick` | Diameter, 32, and thickness, 4. |
+| `color`, `track` | The part that is done, and the rest. `track = false` leaves the rest out. |
+| `from`, `to` | Where it starts and ends, in turns from the top: 0 and 1. From -0.35 to 0.35 it is a gauge. |
+| `round` | Round ends. |
+
+## `spinner`
+
+For what is being waited for. The engine turns it, without running Lua.
+
+```lua
+row { gap = 8, spinner { size = 16, color = "#89b4fa" }, text { "Connecting" } }
+```
+
+| | |
+| --- | --- |
+| `size`, `thick`, `color` | 16, 2 and white. |
+| `time` | Milliseconds per turn: 900. |
+
+## `bars`
+
+A bar for each value, such as the levels of the sound or the use of each core.
+
+```lua
+bars { values = { 0.2, 0.7, 1, 0.5 }, w = 40, h = 20, color = { "#ea6962", "#a9b665" } }
+```
+
+| | |
+| --- | --- |
+| `values` | A list, from 0 to 1. |
+| `w`, `h`, `gap` | The space they share, and what goes between them. |
+| `color`, `radius` | Of each bar. |
+| `align` | Where they grow from: `end`, the bottom, is the usual one; `center` or `start`. |
+
+## `corner`
+
+The piece that is missing for a bar to join the edge of the screen in a curve. Colored like the bar, it goes right below
+it, in a window with `click_through = "background"` and more `height` than what it reserves.
+
+```lua
+row { corner { at = "top_left", size = 14, color = "#1d2021" }, spacer(), corner { at = "top_right", size = 14, color = "#1d2021" } }
+```
+
+| | |
+| --- | --- |
+| `at` | The corner that is filled: `top_left`, `top_right`, `bottom_right` or `bottom_left`. |
+| `size`, `color` | 12 and black. |
+
+## `divider`
+
+A line across a column or, with `vertical`, across a row.
+
+```lua
+col { w = 120, gap = 6, text { "One" }, divider {}, text { "Two" } }
+```
+
+| | |
+| --- | --- |
+| `thick`, `color` | 1, and a faint white. |
+| `vertical` | Between the items of a row. |
+
+## `badge`
+
+A number or a word in a pill. With 0, an empty text or nothing there is no badge.
+
+```lua
+row { gap = 6, text { "Updates" }, badge { 12, bg = "#ea6962" } }
+```
+
+| | |
+| --- | --- |
+| `size`, `weight`, `color` | Of the text: 10, 700 and white. |
+
+## `tabs`
+
+Several options and one chosen, with a mark that slides from one to another.
+
+```lua
+tabs { items = { "Day", "Week" }, selected = 1, w = 180, on_select = function(i) print(i) end }
+```
+
+| | |
+| --- | --- |
+| `items` | Texts or nodes. They share the width. |
+| `selected`, `on_select` | The number of the chosen one, and `f(i)` when another is clicked. |
+| `active_bg`, `active_color` | The mark, and the text on it. |
+| `size`, `color` | Of the other texts. |
+
+## `calendar`
+
+One month, by weeks.
+
+```lua
+calendar { year = 2026, month = 12, cell = 28, active_bg = "#89b4fa", on_pick = function(day) print(day) end }
+```
+
+| | |
+| --- | --- |
+| `year`, `month` | Which one. Without them, the current one. |
+| `today` | The day that is marked, `{ year, month, day }`. Without it, today. |
+| `on_pick` | `f(day)`, when one is clicked. |
+| `sunday` | `true`: weeks start on Sunday. |
+| `days` | The seven names, in order: `{ "Mo", "Tu", ... }`. |
+| `cell`, `size` | Width and height of each day, 28, and size of its text, 12. |
+| `color`, `weak`, `active_bg`, `active_color` | Of the days, of the names, and of the marked day. |
+
+`ring` and the ones below it are loaded only if the config names one.
+[`examples/widgets`](../../examples/widgets/init.lua) uses all of them.

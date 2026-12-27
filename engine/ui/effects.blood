@@ -20,8 +20,29 @@ pub struct Shadow {
     pub color: u32 = 0x80000000
 }
 
-/// Which part of a node an effect applies to.
-pub enum Effect { Bg(Gradient), Color(Gradient), Border(Gradient), Fill(Gradient), Shadow(Shadow) }
+/// A movement that never ends: from how the node is to these values, and back. What it adds to the node.
+@derive(Copy)
+pub struct Loop {
+    /// Milliseconds it takes to get there.
+    pub time: f32 = 1000.0
+    pub opacity: f32 = 1.0
+    pub dx: f32 = 0.0
+    pub dy: f32 = 0.0
+    pub turn: f32 = 0.0
+    /// It returns the way it came. If not, it jumps to the start.
+    pub back: bool = true
+    /// Milliseconds between one step and the next.
+    pub step: f32 = 33.0
+    pub ease: bs.tree.Ease = .InOut
+}
+
+/// Which part of a node an effect applies to. `Tint` says that an image is drawn in the color of the node.
+pub enum Effect { Bg(Gradient), Color(Gradient), Border(Gradient), Fill(Gradient), Shadow(Shadow), Loop(Loop), Tint }
+
+pub fn tinted(list: [Effect]) -> bool {
+    for e in list { if e is .Tint { return true } }
+    false
+}
 
 pub fn grow(r: bs.paint.Rect, by: i32) -> bs.paint.Rect { bs.paint.Rect { x: r.x - by, y: r.y - by, w: r.w + by * 2, h: r.h + by * 2 } }
 
@@ -307,6 +328,25 @@ pub fn place(p: [f32], x: f32, y: f32, scale: f32) -> Vec<f32> {
         i += n + 1
     }
     out
+}
+
+/// Turns the points of a path, clockwise and in degrees.
+pub fn spin(mut p: Vec<f32>, cx: f32, cy: f32, degrees: f32) {
+    let i: u64 = 0
+    while i < p.len() {
+        let n = COORDS[p[i].to_u64()]
+        for k in 0..n / 2 {
+            let (x, y) = around(p[i + 1 + k * 2], p[i + 2 + k * 2], cx, cy, degrees)
+            p[i + 1 + k * 2] = x
+            p[i + 2 + k * 2] = y
+        }
+        i += n + 1
+    }
+}
+/// Where a point ends up after turning around another.
+pub fn around(x: f32, y: f32, cx: f32, cy: f32, degrees: f32) -> (f32, f32) {
+    let (sin, cos) = turn_of(degrees)
+    (cx + (x - cx) * cos - (y - cy) * sin, cy + (x - cx) * sin + (y - cy) * cos)
 }
 
 /// The box a path fits in. Control points count too, so it can be larger than what is seen.

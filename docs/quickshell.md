@@ -43,7 +43,10 @@ bloodshell config is Lua, and has what this engine draws and connects to.
   block the drawing for longer than its limit.
 - **After a crash** both open again by themselves. If the session was locked, this one also locks again, so there is
   somewhere to type the password.
-- **`toast_stack`**, `list` with thousands of rows, and `bar_layout`, already made.
+- **`toast_stack`**, `list` with thousands of rows, `bar_layout`, `calendar`, `tabs` and `ring`, already made.
+- **A config can be tried without a screen.** [`check` and `shot`](agents.md) say what is wrong, with the place, and draw
+  it in an image: Quickshell needs a compositor for both.
+- **[Themes and styles](api/state.md#theme-and-styles)**: colors with a name, that change without running the views again.
 
 ## What is missing here
 
@@ -52,7 +55,7 @@ Because it is part of Qt, and this engine does not have it:
 - **Shaders and effects on anything.** There are gradients, shadows, box blur and curves, but not `ShaderEffect`,
   `MultiEffect` or 3D.
 - **Video**, and animated WebP. Animated GIFs do [play](api/widgets.md#image).
-- **Ready-made controls.** Qt Quick Controls has date pickers, tables and text areas; here the text field is a single
+- **Ready-made controls.** Qt Quick Controls has tables and text areas; here the text field is a single
   line, and there is no input method (IME) for writing in Chinese or Japanese.
 - **Accessibility.** Screen readers cannot read the windows.
 - **Plugins in C++**, and libraries of components made by other people. A module is a Lua file.
