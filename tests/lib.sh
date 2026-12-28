@@ -8,7 +8,16 @@ fails=0
 pid=
 # BLOODSHELL_ARGS=--gpu or --cpu forces what draws; without it, the graphics card if the session has one.
 # shellcheck disable=SC2086  # no argument is not an empty one
-start() { [[ -x $bs ]] || { echo "build is missing: tools/build.sh"; exit 1; }; "$bs" run ${BLOODSHELL_ARGS:-} "$1" 2>"$XDG_RUNTIME_DIR/bs.log" & pid=$!; sleep "${2:-0.5}"; }
+start() {
+  [[ -x $bs ]] || { echo "build is missing: tools/build.sh"; exit 1; }
+  "$bs" run ${BLOODSHELL_ARGS:-} "$1" 2>"$XDG_RUNTIME_DIR/bs.log" & pid=$!
+  for _ in $(seq 100); do
+    kill -0 "$pid" 2>/dev/null || break
+    "$bs" ipc list >/dev/null 2>&1 && break
+    sleep 0.05
+  done
+  sleep "${2:-0.1}"
+}
 call() { "$bs" ipc call t "$@"; }
 # check NAME EXPECTED GOT: the expected value is a bash pattern.
 check() {

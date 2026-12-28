@@ -24,7 +24,12 @@ bs=build/bloodshell
 # shellcheck disable=SC2086  # same optional flags as tests/lib.sh
 $bs run ${BLOODSHELL_ARGS:-} tests/popups & pid=$!
 trap 'kill $pid 2>/dev/null || true' EXIT
-sleep 0.6
+for _ in $(seq 100); do
+  kill -0 "$pid" 2>/dev/null || break
+  "$bs" ipc list >/dev/null 2>&1 && break
+  sleep 0.05
+done
+sleep 0.1
 memory() { awk '/^Pss_Anon:/ { print $2 }' "/proc/$pid/smaps_rollup"; }
 fds() { find "/proc/$pid/fd" -mindepth 1 | wc -l; }
 windows() { $bs inspect | grep -c '^[^ ].*@' || true; }
