@@ -217,13 +217,18 @@ try:
         f.write(REAL + "\n")
     sh("chmod", "600", f"{pamdir}/custom")
 
+    marker = lambda: sh(BIN, "ipc", "call", "t", "marker", ok=False)
+
+    def with_marker(text, tag):
+        return text + f'\nipc.on("t", "marker", function() return "{tag}" end)\n'
+
     def custom(tag="custom", service="custom", dir=pamdir):
         extra = f'  pam_dir = "{dir}",\n  pam = "{service}",\n'
         text = GOOD.replace("lock_screen {\n", "lock_screen {\n" + extra, 1)
-        return text.replace('"view " ..', f'"{tag} " ..')
+        return with_marker(text.replace('"view " ..', f'"view {tag} " ..'), tag)
 
     write_config(custom())
-    check("a custom PAM directory reloads into the config", views, ["custom HEADLESS-1"])
+    check("a custom PAM directory reloads into the config", marker, "custom")
     sh(BIN, "ipc", "call", "t", "lock")
     check("locks with a custom PAM directory", locked, "true")
     keys("type slowgood", "key Return")
@@ -241,7 +246,7 @@ try:
     sh("chmod", "600", f"{pamdir}/custom")
 
     write_config(custom("missing", service="missing"))
-    check("the missing service config reloads", views, ["missing HEADLESS-1"])
+    check("the missing service config reloads", marker, "missing")
     sh(BIN, "ipc", "call", "t", "lock")
     check("a missing PAM service file does not lock", lambda: (locked(), "missing" in error()), ("false", True))
 
@@ -268,8 +273,9 @@ try:
         if chown_other(target):
             owned_checks += 1
             try:
-                write_config(custom(f"owner-{kind.split()[0]}", dir=owned))
-                check(f"the other-owned config reloads ({kind})", views, [f"owner-{kind.split()[0]} HEADLESS-1"])
+                tag = f"owner-{kind.split()[0]}"
+                write_config(custom(tag, dir=owned))
+                check(f"the other-owned config reloads ({kind})", marker, tag)
                 sh(BIN, "ipc", "call", "t", "lock")
                 check(f"a PAM {kind} owned by another user does not lock", lambda: (locked(), "owned" in error()), ("false", True))
             finally:
@@ -283,8 +289,8 @@ try:
     else:
         print(f"  ok    other-owner PAM checks ran ({owned_checks} of 2)")
 
-    write_config(GOOD)
-    check("the default PAM config returns", views, ["HEADLESS-1"])
+    write_config(with_marker(GOOD, "default"))
+    check("the default PAM config returns", marker, "default")
 
     # Reload safety: a reload while locked must not change the active PAM configuration.
     deny = f"{tmp}/pam-deny"
@@ -295,7 +301,7 @@ try:
     sh("chmod", "600", f"{deny}/custom")
 
     write_config(custom("active"))
-    check("the active custom PAM config reloads", views, ["active HEADLESS-1"])
+    check("the active custom PAM config reloads", marker, "active")
     sh(BIN, "ipc", "call", "t", "lock")
     check("locks with the active custom PAM config", locked, "true")
     write_config(custom("changed", dir=deny))
@@ -308,13 +314,13 @@ try:
 
     # Removing pam_dir and lock_screen while locked must not change the active config either.
     write_config(custom("active2"))
-    check("the active custom PAM config reloads again", views, ["active2 HEADLESS-1"])
+    check("the active custom PAM config reloads again", marker, "active2")
     sh(BIN, "ipc", "call", "t", "lock")
     check("locks again with the active custom PAM config", locked, "true")
     policy("auth requisite pam_deny.so")
     plain_config = 'ipc.on("t", "lock", session_lock)\nipc.on("t", "state", function() return tostring(lock.locked) .. "|" .. lock.error .. "|" .. tostring(leaked) .. "|" .. tostring(lock.attempts) end)'
     write_config(plain_config)
-    check("a config without lock_screen shows the engine's view while locked", plain(), 1)
+    check("a config without lock_screen shows the engine's view while locked", plain, 1)
     keys("type slowbad", "key Return")
     check("a wrong password counts after removing pam_dir while locked", attempts, "1", 6)
     keys("type slowgood", "key Return")
@@ -326,9 +332,8 @@ try:
     with open(f"{pamdir}/custom", "w") as f:
         f.write("auth requisite pam_deny.so\n")
     sh("chmod", "600", f"{pamdir}/custom")
-    plain2 = plain_config + '\nipc.on("t", "marker", function() return "reloaded" end)'
-    write_config(plain2)
-    check("a config without lock_screen reloads after unlock", lambda: sh(BIN, "ipc", "call", "t", "marker", ok=False), "reloaded")
+    write_config(with_marker(plain_config, "reloaded"))
+    check("a config without lock_screen reloads after unlock", marker, "reloaded")
     sh(BIN, "ipc", "call", "t", "lock")
     check("locks with the default login service after lock_screen is removed", locked, "true")
     keys("type slowgood", "key Return")
@@ -343,7 +348,7 @@ try:
         f.write(REAL + "\n")
     sh("chmod", "600", f"{newdir}/custom")
     write_config(custom("new", dir=newdir))
-    check("a new custom PAM directory reloads after unlock", views, ["new HEADLESS-1"])
+    check("a new custom PAM directory reloads after unlock", marker, "new")
     sh(BIN, "ipc", "call", "t", "lock")
     check("locks with the new custom PAM directory", locked, "true")
     keys("type slowgood", "key Return")
