@@ -236,6 +236,7 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
         "timer_stop" => a.timers.retain { t => t.id != id },
         "lock" => a.lock_start(),
         "lock_pam" => a.lock_pam(bs.convert.field_text(e, "service")),
+        "lock_pam_dir" => a.lock_pam_dir(bs.convert.field_text(e, "dir")),
         "service" => if bs.convert.field_text(e, "name") == "lock" { a.lock.publish(mut a.news) } else { a.hub.set(mut a.poll, bs.convert.field_text(e, "name"), bs.convert.field_true(e, "on"), mut a.news) },
         "call" => {
             let args = if bs.convert.field(e, "args") is .Some(v) { bs.value.items(v) } else { [] }
@@ -407,7 +408,10 @@ priv fn App.reload(mut a: App, sure: bool) needs { bs.native.Type, bs.native.Wl,
     let unused: Vec<str> = []
     for name in a.hub.running() { if !a.wants(turn, name) { unused.push(name.clone()) } }
     for w in mut a.windows { w.stale = true }
-    if !a.lock.on { a.lock.pam = "login" }
+    if !a.lock.on {
+        a.lock.pam = "login"
+        a.lock.pam_dir = ""
+    }
     a.apply(turn)
     let gone: Vec<str> = []
     for w in a.windows { if w.stale { gone.push(w.id.clone()) } }

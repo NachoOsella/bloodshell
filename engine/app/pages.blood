@@ -452,7 +452,7 @@ window {
 | | |
 | --- | --- |
 | `kind` | `"hyprland"`, `"sway"`, `"niri"`, `"wayland"` if it is another one with the generic protocol, or `""`. |
-| `workspaces` | `{ id, name, monitor, focused, visible, urgent, windows }`. `visible` is the one shown on its monitor, even if focus is on another, and `windows` is how many windows it has. In niri, workspaces without a name use their position. |
+| `workspaces` | `{ id, index, name, monitor, focused, visible, urgent, windows }`. `visible` is the one shown on its monitor, even if focus is on another, and `windows` is how many windows it has. In niri, workspaces without a name use their position, and `index` is their position on the monitor; in Hyprland `index` is the positive `id` and 0 for named workspaces; in the others it is 0. |
 | `monitors` | `{ name, workspace, focused }`. `workspace` is the `id` of the one being shown. |
 | `window` | `{ title, app }` of the active window; empty if there is none. |
 | `focus_workspace(id)` | Switches to that workspace. With a text argument it goes by name (in niri, `"2"` is the position) and, in Hyprland and Sway, creates it if it does not exist. |
@@ -547,6 +547,7 @@ window { name = "overview", visible = function() return niri.overview end, view 
 | `available`, `overview` | It is running and answered, and whether its overview is open. |
 | `action(name, args)` | One of its [actions](https://yalter.github.io/niri/niri_ipc/enum.Action.html): `niri.action("FocusColumnLeft")`, `niri.action("SwitchLayout", { layout = "Next" })`. |
 | `query(name, f)` | Asks and calls `f(answer, error)`, already as a table: `"Outputs"`, `"Windows"`, `"KeyboardLayouts"`. |
+| `output(name, action, f)` | Changes an output temporarily, like `niri msg output`: `"on"`, `"off"`, `{ scale = 1.25 }`, `{ scale = "auto" }`, `{ mode = "1920x1200@60" }`, `{ mode = "auto" }`, `{ position = { x = 0, y = 0 } }` or `{ position = "auto" }`. One action at a time. Calls `f(ok, error)`; `ok` is false when the output was missing or the action is invalid. |
 | `on(event, f)` | Any of its [events](https://yalter.github.io/niri/niri_ipc/enum.Event.html), by its name: `f(data)`. |
 | `on("error", f)` | |
 "## },
@@ -950,6 +951,34 @@ There is no function to unlock the session: it unlocks only when PAM accepts the
 | --- | --- |
 | `view` | `function(monitor)` returning the full-screen tree for each monitor |
 | `pam` | PAM service name to authenticate against (defaults to `"login"`) |
+| `pam_dir` | Absolute path to a directory of PAM service files, used with `pam_start_confdir` (defaults to PAM's system directories) |
+
+## PAM configuration
+
+By default the verifier uses PAM's `login` service from the system's PAM directories (`/etc/pam.d`,
+`/usr/lib/pam.d` and `/usr/share/pam.d`). `pam` chooses another service by name. To keep a service file outside `/etc`,
+give a directory with `pam_dir` and put the service file name in `pam`:
+
+```lua
+lock_screen {
+  pam_dir = "/path/to/pam.d",
+  pam = "custom-lock",
+  view = function(monitor) return text { "Locked" } end,
+}
+```
+
+- `pam` must be 1 to 63 bytes of letters, digits, `.`, `_` or `-` and may not start with `.`; it defaults to
+  `"login"`.
+- With `pam_dir`, Linux-PAM's `pam_start_confdir` opens `<pam_dir>/<pam>` exactly: it does not add `.conf`, and
+  Linux-PAM lowercases service names when looking up the file. A service `custom-lock` reads
+  `<pam_dir>/custom-lock`.
+- `pam_dir` must be an absolute path to an existing directory, and the service file must be a readable regular file.
+  Both must be owned by the session user or root (`st_uid == geteuid() || st_uid == 0`), and neither may be writable
+  by group or others (`mode & 022 == 0`). Symlinks are followed and the target is checked.
+- A custom `pam_dir` requires `pam_start_confdir` in `libpam.so.0`. Without it, locking with a custom directory
+  refuses; `pam` alone still works.
+- `session_lock()` / `bloodshell lock` refuses to lock, and sets `lock.error` and the log, if the service name,
+  directory, service file, ownership or permissions are wrong. The verifier checks them again before asking PAM.
 
 ## `lock`
 
@@ -977,9 +1006,10 @@ watch(function() return lock.locked end, function(now) if now and want_suspend t
 - **Blurred wallpaper:** because a lock surface is drawn over opaque black, compositor `blur = true` does not show the
   desktop behind it. Use `blur = 20` on an `image` widget instead to blur your wallpaper directly.
 - **Custom PAM stack:** if you already have `/etc/pam.d/hyprlock` or `/etc/pam.d/swaylock` (for example with
-  `pam_fprintd`), pass `pam = "hyprlock"` to `lock_screen`.
-- **Check prerequisites:** `bloodshell doctor` checks `ext-session-lock-v1`, `libpam.so.0` and the PAM `login` service
-  without locking the screen.
+  `pam_fprintd`), pass `pam = "hyprlock"` to `lock_screen`. To use a service file outside `/etc/pam.d`, also pass
+  `pam_dir = "/path/to/pam.d"`.
+- **Check prerequisites:** `bloodshell doctor` checks `ext-session-lock-v1`, `libpam.so.0`, the PAM `login` service
+  and whether `pam_start_confdir` is available for `pam_dir`, without locking the screen.
 
 ## Testing without locking
 
@@ -1015,16 +1045,19 @@ clear it all.
 ## How it checks
 
 A separate process (`bloodshell verify-password`) uses PAM's `login` service (or the `pam` service configured in
-`lock_screen`) with the session's user, and unlocks only if it exits with code 0. Nothing in `/etc` is created or
-touched. The service's rules apply: if it counts failed attempts (`pam_faillock`), mistakes here count too. An account
-without a password unlocks by itself.
+`lock_screen`) with the session's user, and unlocks only if it exits with code 0. With `pam_dir`, it calls
+`pam_start_confdir` with that directory instead of `pam_start`. Nothing in `/etc` is created or touched. The service's
+rules apply: if it counts failed attempts (`pam_faillock`), mistakes here count too. An account without a password
+unlocks by itself.
 
 The password goes through a pipe and is cleared as soon as it is sent. It is not in `stats`, `inspect`, logs,
 arguments or variables, and it does not reach Lua.
 
 `session_lock()` / `bloodshell lock` does not lock, and it says so in `lock.error` and in the log, if the compositor
-lacks `ext-session-lock-v1` or fractional scaling, if `libpam.so.0` or the PAM service is missing, or if another
-program is already locking.
+lacks `ext-session-lock-v1` or fractional scaling, if `libpam.so.0` or the PAM service is missing, if `pam_dir` is not
+an absolute directory or its service file is missing, unreadable, not a regular file, writable by group or others, or
+owned by another user, if `pam_start_confdir` is missing for a custom directory, or if another program is already
+locking.
 
 ## If bloodshell crashes
 
@@ -1048,6 +1081,9 @@ rejects the new one, log in with your user on another TTY and:
   can read the process's keyboard input or replace bloodshell.
 - With a fingerprint reader, PAM may not ask for the password until the reader's timeout expires. Anything you type
   in the meantime is sent when it asks.
+- `pam_dir` and its service file are checked before locking and again in the verifier. Symlinks are followed, so the
+  target's ownership and permissions are what count. A program already running as your user can still replace them
+  between that check and PAM reading them, as it could replace the config itself.
 
 ## Tests
 
@@ -1197,6 +1233,8 @@ col {
 | `show` | `"hover"`: only visible with the pointer over it. `"idle"`: only without it. It always takes up its space. |
 | `opacity` | From 0 to 1, with everything inside it. |
 | `clip` | Does not let children draw outside. With `radius`, the round corners cut them too, inside the border. |
+| `wipe` | From 0 to 1: the share of the node and its inside that is seen. At or below 0 it is hidden; at or above 1 all is shown. The edge `wipe_from` names stays put and the opposite edge moves, taking the border and round corners with it. What is inside is cut at that edge without moving, and shadows on the other sides are not clipped. |
+| `wipe_from` | `top`, `bottom`, `left` or `right`: the edge that stays put while `wipe` grows. Default `top`. |
 | `cursor` | `default`, `pointer`, `text`, `crosshair`, `grab`, `move`, `ew` or `ns`. |
 
 ## Animation
@@ -1205,10 +1243,10 @@ The pointer and animations do not run Lua.
 
 | | |
 | --- | --- |
-| `animate` | Milliseconds that color, width, opacity, `x` and `y` changes take to arrive. |
+| `animate` | Milliseconds that color, width, opacity, `wipe`, `x` and `y` changes take to arrive. |
 | `ease` | How it advances: `"out"` (the usual one), `"in"`, `"in_out"`, `"linear"`, or `"out_back"`, `"in_back"`, `"out_elastic"` and `"out_bounce"`, which go past the end and come back. A curve of your own is written as in CSS: `{ 0.2, 0, 0, 1 }`. |
 | `loop` | Something that never stops: `{ time, opacity, x, y, rotate, ease, back, fps }`. It goes from how the node is to those values in `time` milliseconds, and comes back; with `back = false` it starts over. `rotate` works on a `text`, an `image` or a `canvas`. It takes 30 steps per second unless `fps` says otherwise. |
-| `enter` | Where it comes from when it appears: `{ opacity = 0, x = 0, y = -6 }`. Needs `animate`. |
+| `enter` | Where it comes from when it appears: `{ opacity = 0, x = 0, y = -6, wipe = 0 }`. Needs `animate`. |
 | `exit` | Where it goes when its window closes. |
 | `slide` | Milliseconds it takes to settle when a neighbor appears or leaves. |
 | `countdown` | Lowers `w_frac` to 0 over those milliseconds. Stops when the pointer is over it. |
@@ -2405,11 +2443,11 @@ window { name = "info", view = function() return text { #monitors.list .. " moni
 "## },
 ]
 
-pub const VERSION: str = "0.1.4"
+pub const VERSION: str = "0.1.5"
 /// Of tools/luatypes.py, for the editor.
 pub const TYPES: str = r##"---@meta
 ---@diagnostic disable: missing-fields
--- What bloodshell 0.1.4 has, for the editor: lua-language-server completes the config with it. It is not run.
+-- What bloodshell 0.1.5 has, for the editor: lua-language-server completes the config with it. It is not run.
 -- Written by `bloodshell types`, that also brings it up to date after an update.
 
 ---@class bloodshell.Node
@@ -2457,11 +2495,13 @@ pub const TYPES: str = r##"---@meta
 ---@field show? any `"hover"`: only visible with the pointer over it. `"idle"`: only without it. It always takes up its space.
 ---@field opacity? any From 0 to 1, with everything inside it.
 ---@field clip? any Does not let children draw outside. With `radius`, the round corners cut them too, inside the border.
+---@field wipe? any From 0 to 1: the share of the node and its inside that is seen. At or below 0 it is hidden; at or above 1 all is shown. The edge `wipe_from` names stays put and the opposite edge moves, taking the border and round corners with it. What is inside is cut at that edge without moving, and shadows on the other sides are not clipped.
+---@field wipe_from? any `top`, `bottom`, `left` or `right`: the edge that stays put while `wipe` grows. Default `top`.
 ---@field cursor? any `default`, `pointer`, `text`, `crosshair`, `grab`, `move`, `ew` or `ns`.
----@field animate? any Milliseconds that color, width, opacity, `x` and `y` changes take to arrive.
+---@field animate? any Milliseconds that color, width, opacity, `wipe`, `x` and `y` changes take to arrive.
 ---@field ease? any How it advances: `"out"` (the usual one), `"in"`, `"in_out"`, `"linear"`, or `"out_back"`, `"in_back"`, `"out_elastic"` and `"out_bounce"`, which go past the end and come back. A curve of your own is written as in CSS: `{ 0.2, 0, 0, 1 }`.
 ---@field loop? any Something that never stops: `{ time, opacity, x, y, rotate, ease, back, fps }`. It goes from how the node is to those values in `time` milliseconds, and comes back; with `back = false` it starts over. `rotate` works on a `text`, an `image` or a `canvas`. It takes 30 steps per second unless `fps` says otherwise.
----@field enter? any Where it comes from when it appears: `{ opacity = 0, x = 0, y = -6 }`. Needs `animate`.
+---@field enter? any Where it comes from when it appears: `{ opacity = 0, x = 0, y = -6, wipe = 0 }`. Needs `animate`.
 ---@field exit? any Where it goes when its window closes.
 ---@field slide? any Milliseconds it takes to settle when a neighbor appears or leaves.
 ---@field countdown? any Lowers `w_frac` to 0 over those milliseconds. Stops when the pointer is over it.
@@ -2806,6 +2846,7 @@ pub const TYPES: str = r##"---@meta
 ---@class bloodshell.of.lock_screen
 ---@field view fun(monitor: bloodshell.monitor): any Returns the full-screen view for each monitor.
 ---@field pam? string PAM service name (defaults to `"login"`).
+---@field pam_dir? string Directory with PAM service files (uses `pam` as the file name).
 
 ---@class bloodshell.monitor
 ---@field name? any `"eDP-1"`.
@@ -3250,6 +3291,7 @@ pub const TYPES: str = r##"---@meta
 
 ---@class bloodshell.wm.workspaces
 ---@field id? any
+---@field index? any
 ---@field name? any
 ---@field monitor? any
 ---@field focused? any
@@ -3272,7 +3314,7 @@ pub const TYPES: str = r##"---@meta
 ---Workspaces and the active window in Hyprland, Sway, niri, and any compositor with `ext-workspace-v1`, such as labwc.
 ---@class bloodshell.wm
 ---@field kind? any `"hyprland"`, `"sway"`, `"niri"`, `"wayland"` if it is another one with the generic protocol, or `""`.
----@field workspaces? bloodshell.wm.workspaces `{ id, name, monitor, focused, visible, urgent, windows }`. `visible` is the one shown on its monitor, even if focus is on another, and `windows` is how many windows it has. In niri, workspaces without a name use their position.
+---@field workspaces? bloodshell.wm.workspaces `{ id, index, name, monitor, focused, visible, urgent, windows }`. `visible` is the one shown on its monitor, even if focus is on another, and `windows` is how many windows it has. In niri, workspaces without a name use their position, and `index` is their position on the monitor; in Hyprland `index` is the positive `id` and 0 for named workspaces; in the others it is 0.
 ---@field monitors? bloodshell.wm.monitors `{ name, workspace, focused }`. `workspace` is the `id` of the one being shown.
 ---@field window? bloodshell.wm.window `{ title, app }` of the active window; empty if there is none.
 ---@field focus_workspace fun(id: any): any Switches to that workspace. With a text argument it goes by name (in niri, `"2"` is the position) and, in Hyprland and Sway, creates it if it does not exist.
@@ -3362,6 +3404,7 @@ pub const TYPES: str = r##"---@meta
 ---@field overview? any It is running and answered, and whether its overview is open.
 ---@field action fun(name: any, args: any): any One of its actions: `niri.action("FocusColumnLeft")`, `niri.action("SwitchLayout", { layout = "Next" })`.
 ---@field query fun(name: any, f?: fun(...)): any Asks and calls `f(answer, error)`, already as a table: `"Outputs"`, `"Windows"`, `"KeyboardLayouts"`.
+---@field output fun(name: any, action?: any, f?: fun(...)): any Changes an output temporarily, like `niri msg output`: `"on"`, `"off"`, `{ scale = 1.25 }`, `{ scale = "auto" }`, `{ mode = "1920x1200@60" }`, `{ mode = "auto" }`, `{ position = { x = 0, y = 0 } }` or `{ position = "auto" }`. One action at a time. Calls `f(ok, error)`; `ok` is false when the output was missing or the action is invalid.
 ---@field on fun(event: any, f?: fun(...)): any Any of its events, by its name: `f(data)`.
 ---@field keep fun(): any It stays on even if nothing reads it.
 
@@ -3377,6 +3420,7 @@ pub const TYPES: str = r##"---@meta
 ---@class bloodshell.lock_screen
 ---@field view? any `function(monitor)` returning the full-screen tree for each monitor
 ---@field pam? any PAM service name to authenticate against (defaults to `"login"`)
+---@field pam_dir? any Absolute path to a directory of PAM service files, used with `pam_start_confdir` (defaults to PAM's system directories)
 ---@field on fun(event: string, f: fun(...)): any
 ---@field keep fun(): any It stays on even if nothing reads it.
 

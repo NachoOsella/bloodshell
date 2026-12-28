@@ -142,6 +142,7 @@ def build(version):
     t.taking("lock_screen", "What is shown while the session is locked.", fields=[
         ("view", "fun(monitor: bloodshell.monitor): any", "Returns the full-screen view for each monitor."),
         ("pam", "string", 'PAM service name (defaults to `"login"`).'),
+        ("pam_dir", "string", "Directory with PAM service files (uses `pam` as the file name)."),
     ])
     t.call("session_lock", [], "Locks the session using `ext-session-lock-v1`.")
 

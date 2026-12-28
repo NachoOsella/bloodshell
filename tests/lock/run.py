@@ -208,6 +208,153 @@ try:
     keys("key Escape", "type slowgood", "key Return")
     check("and open it", locked, "false")
     check("open", shut, False)
+
+    # --- a custom PAM directory
+    pamdir = f"{tmp}/pam"
+    os.makedirs(pamdir, mode=0o700, exist_ok=True)
+    sh("chmod", "700", pamdir)
+    with open(f"{pamdir}/custom", "w") as f:
+        f.write(REAL + "\n")
+    sh("chmod", "600", f"{pamdir}/custom")
+
+    marker = lambda: sh(BIN, "ipc", "call", "t", "marker", ok=False)
+
+    def with_marker(text, tag):
+        return text + f'\nipc.on("t", "marker", function() return "{tag}" end)\n'
+
+    def custom(tag="custom", service="custom", dir=pamdir):
+        extra = f'  pam_dir = "{dir}",\n  pam = "{service}",\n'
+        text = GOOD.replace("lock_screen {\n", "lock_screen {\n" + extra, 1)
+        return with_marker(text.replace('"view " ..', f'"view {tag} " ..'), tag)
+
+    write_config(custom())
+    check("a custom PAM directory reloads into the config", marker, "custom")
+    sh(BIN, "ipc", "call", "t", "lock")
+    check("locks with a custom PAM directory", locked, "true")
+    keys("type slowgood", "key Return")
+    check("the custom PAM directory opens it", locked, "false")
+    check("open again after the custom PAM directory", shut, False)
+
+    sh("chmod", "770", pamdir)
+    sh(BIN, "ipc", "call", "t", "lock")
+    check("a group-writable PAM directory does not lock", lambda: (locked(), "writable" in error()), ("false", True))
+    sh("chmod", "700", pamdir)
+
+    sh("chmod", "666", f"{pamdir}/custom")
+    sh(BIN, "ipc", "call", "t", "lock")
+    check("a writable PAM service file does not lock", lambda: (locked(), "writable" in error()), ("false", True))
+    sh("chmod", "600", f"{pamdir}/custom")
+
+    write_config(custom("missing", service="missing"))
+    check("the missing service config reloads", marker, "missing")
+    sh(BIN, "ipc", "call", "t", "lock")
+    check("a missing PAM service file does not lock", lambda: (locked(), "missing" in error()), ("false", True))
+
+    # Ownership: only if the test namespace can hand a file or directory to another user.
+    other_uid = 65534 if os.geteuid() != 65534 else 65533
+    def chown_other(path):
+        try:
+            os.chown(path, other_uid, -1)
+            return os.stat(path).st_uid != os.geteuid()
+        except OSError:
+            return False
+
+    owned_checks = 0
+    for kind in ("service file", "directory"):
+        owned = f"{tmp}/pam-owner-{kind.split()[0]}"
+        if os.path.exists(owned):
+            shutil.rmtree(owned)
+        os.makedirs(owned, mode=0o700)
+        sh("chmod", "700", owned)
+        with open(f"{owned}/custom", "w") as f:
+            f.write(REAL + "\n")
+        sh("chmod", "600", f"{owned}/custom")
+        target = f"{owned}/custom" if kind == "service file" else owned
+        if chown_other(target):
+            owned_checks += 1
+            try:
+                tag = f"owner-{kind.split()[0]}"
+                write_config(custom(tag, dir=owned))
+                check(f"the other-owned config reloads ({kind})", marker, tag)
+                sh(BIN, "ipc", "call", "t", "lock")
+                check(f"a PAM {kind} owned by another user does not lock", lambda: (locked(), "owned" in error()), ("false", True))
+            finally:
+                try:
+                    os.chown(target, os.geteuid(), -1)
+                except OSError:
+                    pass
+        shutil.rmtree(owned, ignore_errors=True)
+    if owned_checks == 0:
+        print("  ok    other-owner PAM checks skipped: the namespace maps only this user")
+    else:
+        print(f"  ok    other-owner PAM checks ran ({owned_checks} of 2)")
+
+    write_config(with_marker(GOOD, "default"))
+    check("the default PAM config returns", marker, "default")
+
+    # Reload safety: a reload while locked must not change the active PAM configuration.
+    deny = f"{tmp}/pam-deny"
+    os.makedirs(deny, mode=0o700, exist_ok=True)
+    sh("chmod", "700", deny)
+    with open(f"{deny}/custom", "w") as f:
+        f.write("auth requisite pam_deny.so\n")
+    sh("chmod", "600", f"{deny}/custom")
+
+    write_config(custom("active"))
+    check("the active custom PAM config reloads", marker, "active")
+    sh(BIN, "ipc", "call", "t", "lock")
+    check("locks with the active custom PAM config", locked, "true")
+    write_config(custom("changed", dir=deny))
+    check("a reload changing pam_dir updates the view while locked", views, ["changed HEADLESS-1"])
+    keys("type slowbad", "key Return")
+    check("a wrong password still uses the active PAM config", attempts, "1", 6)
+    keys("type slowgood", "key Return")
+    check("a reload while locked did not change the active PAM config", locked, "false")
+    check("open after the reload safety check", shut, False)
+
+    # Removing pam_dir and lock_screen while locked must not change the active config either.
+    write_config(custom("active2"))
+    check("the active custom PAM config reloads again", marker, "active2")
+    sh(BIN, "ipc", "call", "t", "lock")
+    check("locks again with the active custom PAM config", locked, "true")
+    policy("auth requisite pam_deny.so")
+    plain_config = 'ipc.on("t", "lock", session_lock)\nipc.on("t", "state", function() return tostring(lock.locked) .. "|" .. lock.error .. "|" .. tostring(leaked) .. "|" .. tostring(lock.attempts) end)'
+    write_config(plain_config)
+    check("a config without lock_screen shows the engine's view while locked", plain, 1)
+    keys("type slowbad", "key Return")
+    check("a wrong password counts after removing pam_dir while locked", attempts, "1", 6)
+    keys("type slowgood", "key Return")
+    check("removing pam_dir while locked did not change the active PAM config", locked, "false")
+    check("open after removing pam_dir while locked", shut, False)
+    policy(REAL)
+
+    # After unlock, a reload without lock_screen resets to login; the old custom file now refuses.
+    with open(f"{pamdir}/custom", "w") as f:
+        f.write("auth requisite pam_deny.so\n")
+    sh("chmod", "600", f"{pamdir}/custom")
+    write_config(with_marker(plain_config, "reloaded"))
+    check("a config without lock_screen reloads after unlock", marker, "reloaded")
+    sh(BIN, "ipc", "call", "t", "lock")
+    check("locks with the default login service after lock_screen is removed", locked, "true")
+    keys("type slowgood", "key Return")
+    check("the default login service is used after removing lock_screen", locked, "false")
+    check("open again on the default login service", shut, False)
+
+    # A new custom directory also replaces the old one after unlock.
+    newdir = f"{tmp}/pam-new"
+    os.makedirs(newdir, mode=0o700, exist_ok=True)
+    sh("chmod", "700", newdir)
+    with open(f"{newdir}/custom", "w") as f:
+        f.write(REAL + "\n")
+    sh("chmod", "600", f"{newdir}/custom")
+    write_config(custom("new", dir=newdir))
+    check("a new custom PAM directory reloads after unlock", marker, "new")
+    sh(BIN, "ipc", "call", "t", "lock")
+    check("locks with the new custom PAM directory", locked, "true")
+    keys("type slowgood", "key Return")
+    check("the new custom PAM directory opens it", locked, "false")
+    check("open again with the new custom PAM directory", shut, False)
+
     check("no stray processes", lambda: sh("pgrep", "-P", str(shell.pid), ok=False), "")
     with open(seen) as f:
         text = f.read()

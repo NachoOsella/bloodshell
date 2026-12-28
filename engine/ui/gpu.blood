@@ -217,7 +217,9 @@ pub fn Painter.draw(mut p: Painter, items: [bs.scene.Item], mut fonts: bs.text.C
             if q.is_empty() { continue }
             // The CPU cuts what it draws, and what has more than one mold.
             let apart = it.molds.len() > 1 || it.drawn_apart() && !(it.what is .BoxShadow)
-            p.cut(if it.molds.len() == 0 || apart { NO_MOLD } else { it.molds[0] })
+            // One mold is applied by the shader: keeping it out of a cached layer lets a moving
+            // rounded clip reuse the same texture.
+            p.cut(if it.molds.len() == 1 { it.molds[0] } else { NO_MOLD })
             match it.what {
                 .BoxShadow => if apart { p.apart(it, mut fonts, pictures, q) } else { p.shadow(it, q) },
                 _ => if apart || it.what is .Text && it.style is .Some(s) && s.size > BIG * 64 { p.apart(it, mut fonts, pictures, q) } else { p.plain(it, mut fonts, pictures, q) },
@@ -356,13 +358,26 @@ priv fn Painter.shadow(mut p: Painter, it: bs.scene.Item, q: bs.paint.Rect) need
 }
 
 /// What the CPU draws. It is kept whole, not only what is being repainted, to use it again as it is.
+/// The cache key leaves out the clip and a single shader-applied mold: an animating wipe moves those
+/// every frame while the picture stays the same, and the quad `q` and shader cut the cached texture
+/// to what is seen. More than one mold is baked into the layer by the CPU, so those are part of the key.
 priv fn Painter.apart(mut p: Painter, it: bs.scene.Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, q: bs.paint.Rect) needs { bs.native.Wl, bs.native.Type } {
-    let all = it.area.intersect(it.clip)
-    let key = bs.text.hash_u64(it.hash, 7)
+    let all = it.area
+    let key = bs.text.hash_u64(it.content, 7)
+    if it.molds.len() > 1 {
+        for m in it.molds {
+            let r = m.rect
+            for v in [r.x, r.y, r.w, r.h, (m.radius * 64.0).to_i32()] { key = bs.text.hash_u64(key, v.to_u64()) }
+        }
+    }
     let id = p.find(key)
     if id == 0 {
+        // Draw the whole picture without the moving clip; the GPU quad q cuts it afterwards.
+        let whole = it.clone()
+        whole.clip = all
+        if whole.molds.len() <= 1 { whole.molds.clear() }
         let layer = bs.paint.Canvas.layer(all)
-        bs.scene.draw_item(it, mut fonts, pictures, mut layer, all)
+        bs.scene.draw_item(whole, mut fonts, pictures, mut layer, all)
         id = p.keep(key, layer.px, layer.w, layer.h)
     }
     if id == 0 { return }

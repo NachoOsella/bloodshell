@@ -7,6 +7,9 @@ pub struct Space {
     pub id: f64
     pub name: str
     pub monitor: str
+    /// Where it sits on its monitor. niri has a position for every workspace; Hyprland uses the positive
+    /// ids; the others leave it at 0.
+    pub index: f64 = 0.0
     pub focused: bool = false
     /// It is being seen on its monitor, even if the focus is on another.
     pub visible: bool = false
@@ -212,8 +215,9 @@ priv fn from_hypr(fields: [(str, lua.Value)]) -> State {
         // The specials are drawers that open on top, not desktops.
         if name.starts_with("special") { continue }
         s.spaces.push(Space {
-            id: id.to_f64(), name, monitor: bs.convert.field_text(x, "monitor"), focused: id == active, visible: seen.contains(id),
-            urgent: urgent.contains(id), windows: bs.convert.field_num(x, "windows", 0.0).to_u32(),
+            // Hyprland calls named workspaces negative ids: they have no position.
+            id: id.to_f64(), index: if id > 0.0 { id.to_f64() } else { 0.0 }, name, monitor: bs.convert.field_text(x, "monitor"),
+            focused: id == active, visible: seen.contains(id), urgent: urgent.contains(id), windows: bs.convert.field_num(x, "windows", 0.0).to_u32(),
         })
     }
     s
@@ -224,7 +228,7 @@ pub fn Wm.publish(w: Wm, mut news: bs.value.News) {
     let monitors: Vec<lua.Value> = []
     for x in w.state.spaces {
         spaces.push(bs.value.obj([
-            ("id", .Num(x.id)), ("name", bs.value.s(x.name)), ("monitor", bs.value.s(x.monitor)), ("focused", .Bool(x.focused)),
+            ("id", .Num(x.id)), ("index", .Num(x.index)), ("name", bs.value.s(x.name)), ("monitor", bs.value.s(x.monitor)), ("focused", .Bool(x.focused)),
             ("visible", .Bool(x.visible)), ("urgent", .Bool(x.urgent)), ("windows", .Num(x.windows.to_f64())),
         ]))
         if x.visible { monitors.push(bs.value.obj([("name", bs.value.s(x.monitor)), ("workspace", .Num(x.id)), ("focused", .Bool(x.focused))])) }
@@ -292,6 +296,11 @@ pub fn Wm.command(mut w: Wm, mut l: bs.poll.Loop, text: str) -> str needs { bs.n
         _ => {},
     }
     ""
+}
+
+test "a named Hyprland workspace has no position" {
+    let s = from_hypr([("workspaces", bs.value.parse("[{\"id\":1,\"name\":\"one\",\"monitor\":\"DP-1\"},{\"id\":-99,\"name\":\"scratch\",\"monitor\":\"DP-1\"}]"))])
+    assert s.spaces.len() == 2 && s.spaces[0].index == 1.0 && s.spaces[1].index == 0.0
 }
 
 test "what Hyprland repeats is published once" {

@@ -1591,7 +1591,7 @@ windows = native("windows", { "focus", "close", "set_maximized", "set_minimized"
 lock = native("lock", nil, { active = false, locked = false, checking = false, prompt = "", error = "", info = "", attempts = 0, caps_lock = false })
 do
   local lock, ready = lock, false
-  -- lock_screen { view = f(monitor), pam = "login" }: what is shown while the session is locked.
+  -- lock_screen { view = f(monitor), pam = "login", pam_dir = "/path/to/pam.d" }: what is shown while the session is locked.
   -- Opening, closing and unlocking belong to Blood: there is nothing to do it with here.
   function lock_screen(spec)
     if type(spec) ~= "table" or type(spec.view) ~= "function" then error("lock_screen is missing view", 2) end
@@ -1601,6 +1601,11 @@ do
         error("lock_screen: `pam` must be a PAM service name", 2)
       end
       effect { op = "lock_pam", service = spec.pam }
+    end
+    if spec.pam_dir ~= nil then
+      if type(spec.pam_dir) ~= "string" then error("lock_screen: `pam_dir` must be a string", 2) end
+      if spec.pam_dir:find("\0", 1, true) then error("lock_screen: `pam_dir` must not contain a NUL byte", 2) end
+      effect { op = "lock_pam_dir", dir = spec.pam_dir }
     end
     ready = true
     declare("lock", { name = "lock", each = "monitor", view = spec.view, visible = function() return lock.active end })

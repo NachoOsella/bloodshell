@@ -300,6 +300,231 @@ test "the blur follows the rounded corners of the box and where it is" {
     assert bs.scene.blurred(t).view_of().eq([16, 20, 28, 1, 16, 31, 28, 1, 16, 21, 28, 1, 16, 30, 28, 1, 15, 22, 30, 8])
 }
 
+test "blur and click boxes follow wipes, including wipes above them" {
+    let t = bs.tree.Tree.new()
+    let root = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { rw: 100.0, rh: 100.0, now_wipe: 0.5, wipe_from: .Top })
+    let child = t.add(root, bs.tree.NONE, bs.tree.Node { x: 10.0, y: 30.0, rw: 30.0, rh: 40.0, blur: true, bg: 0xff112233 })
+    t.nodes[child.to_u64()].now_bg = 0xff112233
+    assert bs.scene.blurred(t).view_of().eq([10, 30, 30, 20])
+    assert bs.scene.solid(t).view_of().eq([10, 30, 30, 20])
+    t.nodes[0].now_wipe = 0.0
+    assert bs.scene.blurred(t).len() == 0 && bs.scene.solid(t).len() == 0
+    t.nodes[0].now_wipe = 1.0
+    t.nodes[child.to_u64()].now_wipe = 0.5
+    assert bs.scene.blurred(t).view_of().eq([10, 30, 30, 20])
+    assert bs.scene.solid(t).view_of().eq([10, 30, 30, 20])
+    t.nodes[child.to_u64()].wipe_from = .Left
+    assert bs.scene.blurred(t).view_of().eq([10, 30, 15, 40])
+    assert bs.scene.solid(t).view_of().eq([10, 30, 15, 40])
+    // Round corners on the moving edge match on both sides.
+    t.nodes[child.to_u64()].now_wipe = 0.5
+    t.nodes[child.to_u64()].wipe_from = .Top
+    t.nodes[child.to_u64()].y = 20.0
+    t.nodes[child.to_u64()].rw = 30.0
+    t.nodes[child.to_u64()].rh = 12.0
+    t.nodes[child.to_u64()].radius = 2.0
+    assert bs.scene.blurred(t).view_of().eq([11, 20, 28, 1, 11, 25, 28, 1, 11, 21, 28, 1, 11, 24, 28, 1, 10, 22, 30, 2])
+    t.nodes[child.to_u64()].wipe_from = .Bottom
+    assert bs.scene.blurred(t).view_of().eq([11, 26, 28, 1, 11, 31, 28, 1, 11, 27, 28, 1, 11, 30, 28, 1, 10, 28, 30, 2])
+}
+
+test "a wipe offsets click-through boxes only where it is seen" {
+    let t = bs.tree.Tree.new()
+    let root = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { kind: .Row, rw: 100.0, rh: 100.0, now_dx: 5.0 })
+    let a = t.add(root, bs.tree.NONE, bs.tree.Node { x: 10.0, y: 10.0, rw: 25.0, rh: 30.0, now_bg: 0xff111111, now_wipe: 0.5, wipe_from: .Top, cursor: 1 })
+    let b = t.add(root, a, bs.tree.Node { x: 40.0, y: 60.0, rw: 25.0, rh: 30.0, now_bg: 0xff222222, now_wipe: 0.5, wipe_from: .Bottom, cursor: 1 })
+    let _ = t.add(root, b, bs.tree.Node { x: 70.0, y: 10.0, rw: 25.0, rh: 30.0, now_bg: 0xff333333, now_wipe: 0.5, wipe_from: .Left, cursor: 1 })
+    assert bs.scene.solid(t).view_of().eq([15, 10, 25, 15, 45, 75, 25, 15, 75, 10, 12, 30])
+}
+
+priv fn shown_px(cv: bs.paint.Canvas, x: i32, y: i32) -> u32 { cv.px[(y * cv.w + x).to_u64()] }
+priv fn wiped_card(share: f32) -> bs.tree.Tree {
+    let soft = bs.effects.Shadow { dy: 2.0, blur: 4.0, color: 0xa0000000 }
+    let t = bs.tree.Tree.new()
+    let _ = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node {
+        kind: .Col, x: 30.0, y: 20.0, rw: 100.0, rh: 80.0, radius: 12.0, bg: 0xff334455, border: 0xffd4be98, border_w: 2.0,
+        wipe: share, wipe_from: .Top, effects: [.Shadow(soft)],
+    })
+    t
+}
+priv fn wiped_card_draw(share: f32, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures) -> bs.paint.Canvas needs { bs.native.Type } {
+    let t = wiped_card(share)
+    let look = bs.look.State.new()
+    let _ = look.resolve(mut t, 0.0)
+    let size = bs.paint.Rect { w: 160, h: 130 }
+    let cv = bs.paint.Canvas.new(160, 130)
+    let items = bs.scene.build(t, mut fonts, 1.0, size)
+    bs.scene.draw(items, mut fonts, pictures, mut cv, size)
+    cv
+}
+
+test "a wiped card keeps its shadow, border and moving round corners" {
+    provide { bs.native.Type } {
+        let fonts = bs.text.Cache.new()
+        let pictures = bs.pictures.Pictures.new()
+        let cv = wiped_card_draw(0.5, mut fonts, pictures)
+        // The border runs along the moving edge, and the corner there is round.
+        assert shown_px(cv, 80, 59) == 0xffd4be98
+        assert shown_px(cv, 30, 59) >> 24 < 255
+        // The shadow is outside the card, on all sides, before the end.
+        assert shown_px(cv, 80, 61) >> 24 > 0
+        assert shown_px(cv, 27, 40) >> 24 > 0
+        // Nothing is visible at 0, and an overshoot is the same as full.
+        let none = wiped_card_draw(0.0, mut fonts, pictures)
+        assert !none.px.any({ p => p != 0 })
+        let below = wiped_card_draw(-0.3, mut fonts, pictures)
+        assert below.px.view_of().eq(none.px.view_of())
+        let full = wiped_card_draw(1.0, mut fonts, pictures)
+        let over = wiped_card_draw(1.6, mut fonts, pictures)
+        assert over.px.view_of().eq(full.px.view_of())
+    }
+}
+
+test "a wipe cuts children on its axis without squeezing the other" {
+    provide { bs.native.Type } {
+        let fonts = bs.text.Cache.new()
+        let pictures = bs.pictures.Pictures.new()
+        let soft = bs.effects.Shadow { blur: 4.0, color: 0xa0000000 }
+        let t = bs.tree.Tree.new()
+        let root = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { x: 30.0, y: 20.0, rw: 100.0, rh: 80.0, bg: 0xff101010, wipe: 0.5, wipe_from: .Top })
+        let first = t.add(root, bs.tree.NONE, bs.tree.Node { x: 10.0, y: 25.0, rw: 40.0, rh: 20.0, bg: 0xffff0000, effects: [.Shadow(soft)] })
+        let _ = t.add(root, first, bs.tree.Node { x: 40.0, y: 65.0, rw: 40.0, rh: 20.0, bg: 0xff00ff00 })
+        let look = bs.look.State.new()
+        let _ = look.resolve(mut t, 0.0)
+        let size = bs.paint.Rect { w: 160, h: 130 }
+        let cv = bs.paint.Canvas.new(160, 130)
+        bs.scene.draw(bs.scene.build(t, mut fonts, 1.0, size), mut fonts, pictures, mut cv, size)
+        assert shown_px(cv, 15, 30) == 0xffff0000
+        assert shown_px(cv, 8, 35) >> 24 > 0
+        assert shown_px(cv, 50, 70) == 0
+        assert shown_px(cv, 80, 40) == 0xff101010
+    }
+}
+
+priv fn wiping(share: f32, from: bs.tree.Edge, round: u64) -> bs.tree.Tree {
+    let warm = bs.effects.Gradient { colors: [0xffff4000, 0x00ffcc00], angle: 60.0 }
+    let soft = bs.effects.Shadow { dx: 2.0, dy: 3.0, blur: 5.0, spread: 1.0, color: 0xa0000000 }
+    let t = bs.tree.Tree.new()
+    let root = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { kind: .Row, pad_l: 12.0, pad_r: 12.0, pad_t: 12.0, pad_b: 12.0, gap: 14.0, bg: 0xff1d2021 })
+    let card = t.add(root, bs.tree.NONE, bs.tree.Node {
+        kind: .Row, w: 92.0, h: 70.0, radius: 10.0, clip: true, border: 0xffd4be98, border_w: 2.0,
+        wipe: share, wipe_from: from, effects: [.Bg(warm.clone()), .Shadow(soft)],
+    })
+    let shapes: Vec<bs.tree.Shape> = [
+        bs.tree.Shape { form: .Path, p: bs.effects.parse_path("M 4 8 L 26 14 L 12 38 Z"), color: 0xff83a598, effects: [.Shadow(soft)] },
+    ]
+    let label = t.add(card, bs.tree.NONE, bs.tree.Node {
+        kind: .Text, text: "gj${round % 3}", family: "monospace", turn: 25.0, effects: [.Color(warm.clone()), .Shadow(soft)],
+    })
+    let _ = t.add(card, label, bs.tree.Node { kind: .Canvas, w: 34.0, h: 46.0, shapes })
+    let tall = t.add(root, card, bs.tree.Node {
+        kind: .Row, w: 64.0, h: 58.0, radius: 8.0, corners: 3, bg: 0xff504945, border: 0xffa9b665, border_w: 1.0,
+        wipe: if share <= 0.0 { 0.0 } else if share >= 1.0 { 1.0 } else { 1.0 - share }, wipe_from: from, effects: [.Shadow(soft)],
+    })
+    let _ = t.add(tall, bs.tree.NONE, bs.tree.Node { kind: .Row, w: 80.0, h: 24.0, bg: 0xff7daea3, effects: [.Shadow(soft)] })
+    t
+}
+
+test "wiping in parts, with cuts and effects, equals drawing everything" {
+    provide { bs.native.Type } {
+        let shares: [f32; 9] = [0.0, 0.15, 0.4, 0.75, 0.95, 1.0, 1.25, -0.1, 0.55]
+        let edges: [bs.tree.Edge; 4] = [.Top, .Bottom, .Left, .Right]
+        for scale in [1.0f32, 1.25f32, 1.5f32] {
+            let fonts = bs.text.Cache.new()
+            let pictures = bs.pictures.Pictures.new()
+            let size = bs.paint.Rect { w: (240.0 * scale).to_i32(), h: (100.0 * scale).to_i32() }
+            let live = bs.paint.Canvas.new(size.w, size.h)
+            let before: Vec<bs.scene.Item> = []
+            for round in 0..shares.len() {
+                let t = wiping(shares[round], edges[round % 4], round)
+                let look = bs.look.State.new()
+                let _ = look.resolve(mut t, 0.0)
+                t.layout(mut fonts, bs.tree.Ctx { scale }, 240.0, 100.0)
+                let items = bs.scene.build(t, mut fonts, scale, size)
+                let damage: Vec<bs.paint.Rect> = [size]
+                if round > 0 { damage = bs.scene.changes(before, items) }
+                let touched: i64 = 0
+                for r in damage {
+                    touched += r.area()
+                    bs.scene.draw(items, mut fonts, pictures, mut live, r)
+                }
+                let whole = bs.paint.Canvas.new(size.w, size.h)
+                bs.scene.draw(items, mut fonts, pictures, mut whole, size)
+                assert live.px.view_of().eq(whole.px.view_of())
+                assert round == 0 || touched < size.area()
+                before = items
+            }
+        }
+    }
+}
+
+test "wiping with cuts and effects in tiny tiles equals drawing everything" {
+    provide { bs.native.Type } {
+        for scale in [1.0f32, 1.25f32] {
+            let fonts = bs.text.Cache.new()
+            let pictures = bs.pictures.Pictures.new()
+            let size = bs.paint.Rect { w: (240.0 * scale).to_i32(), h: (100.0 * scale).to_i32() }
+            let t = wiping(0.47, .Top, 2)
+            let look = bs.look.State.new()
+            let _ = look.resolve(mut t, 0.0)
+            t.layout(mut fonts, bs.tree.Ctx { scale }, 240.0, 100.0)
+            let items = bs.scene.build(t, mut fonts, scale, size)
+            let whole = bs.paint.Canvas.new(size.w, size.h)
+            bs.scene.draw(items, mut fonts, pictures, mut whole, size)
+            let tiles = bs.paint.Canvas.new(size.w, size.h)
+            for y in 0..(size.h + 12) / 13 {
+                for x in 0..(size.w + 16) / 17 {
+                    bs.scene.draw(items, mut fonts, pictures, mut tiles, bs.paint.Rect { x: x * 17, y: y * 13, w: 17, h: 13 })
+                }
+            }
+            assert tiles.px.view_of().eq(whole.px.view_of())
+        }
+    }
+}
+
+priv fn wiped_apart(share: f32) -> bs.tree.Tree {
+    let warm = bs.effects.Gradient { colors: [0xffff4000, 0x00ffcc00], angle: 60.0 }
+    let soft = bs.effects.Shadow { blur: 4.0, color: 0xa0000000 }
+    let shapes: Vec<bs.tree.Shape> = [
+        bs.tree.Shape { form: .Path, p: bs.effects.parse_path("M 4 8 L 26 14 L 12 38 Z"), color: 0xff83a598, effects: [.Shadow(soft)] },
+    ]
+    let t = bs.tree.Tree.new()
+    let root = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node {
+        kind: .Canvas, x: 10.0, y: 10.0, rw: 80.0, rh: 80.0, wipe: share, wipe_from: .Top, shapes,
+    })
+    let _ = t.add(root, bs.tree.NONE, bs.tree.Node {
+        kind: .Text, x: 14.0, y: 12.0, rw: 60.0, rh: 20.0, text: "gj", shown: ["gj"], family: "monospace", turn: 25.0,
+        effects: [.Color(warm), .Shadow(soft)],
+    })
+    t
+}
+
+test "a moving wipe keeps the content hash of drawn apart items" {
+    provide { bs.native.Type } {
+        let fonts = bs.text.Cache.new()
+        let size = bs.paint.Rect { w: 120, h: 120 }
+        let a = wiped_apart(0.3)
+        let b = wiped_apart(0.7)
+        let la = bs.look.State.new()
+        let lb = bs.look.State.new()
+        let _ = la.resolve(mut a, 0.0)
+        let _ = lb.resolve(mut b, 0.0)
+        let ia = bs.scene.build(a, mut fonts, 1.0, size)
+        let ib = bs.scene.build(b, mut fonts, 1.0, size)
+        assert ia.len() == ib.len()
+        let apart: u64 = 0
+        let clipped: u64 = 0
+        for i in 0..ia.len() {
+            if ia[i].drawn_apart() && !(ia[i].what is .BoxShadow) {
+                assert ia[i].content == ib[i].content
+                if ia[i].hash != ib[i].hash { clipped += 1 }
+                apart += 1
+            }
+        }
+        assert apart >= 4 && clipped == apart
+    }
+}
+
 test "the center of the bar does not overlap the sides" {
     provide { bs.native.Type } {
         let fonts = bs.text.Cache.new()

@@ -1,9 +1,11 @@
 -- One of each thing that can be drawn, and a few that change only their own piece of the window.
 defaults { font = "sans-serif", size = 16, color = "#d4be98" }
-local s = state { step = 0, photo = false, large = false }
+local s = state { step = 0, wipe = -1, photo = false, large = false }
+local shares = { [0] = 0, [1] = 0.35, [2] = 0.7, [3] = 1, [7] = 0.5 }
+local function shared() if s.wipe >= 0 then return s.wipe end return shares[s.step] or 0.5 end
 local function box(t) t.w, t.h = t.w or 60, 40; return row(t) end
 window {
-  name = "all", anchor = { "top", "left" }, width = 960, height = 400,
+  name = "all", anchor = { "top", "left" }, width = 960, height = 520,
   view = function()
     local dense = {}
     for i = 1, 173 do dense[i] = ((i * 17 + s.step) % 23) / 22 end
@@ -63,10 +65,28 @@ window {
           { "rect", 55, 0, 10, 90, s.step % 2 == 0 and "#a9b66580" or "#ea696280" },
         } },
       },
+      row { gap = 12,
+        -- A wiped card with a gradient, border, round corners, shadow and drawn-apart content.
+        row { key = "wipe", w = 150, h = 100, radius = 12, clip = true, border = "#d4be98", border_width = 2,
+          bg = { "#7daea3", "#d3869b", angle = 45 }, shadow = { x = 0, y = 4, blur = 10, color = "#00000095" },
+          wipe = shared(), wipe_from = "top",
+          row { w = 150, h = 100, gap = 8, pad_x = 10, align = "center",
+            text { "wiped", rotate = 25, size = 18, shadow = { x = 2, y = 2, blur = 3 } },
+            canvas { w = 54, h = 72, draw = {
+              { "path", "M 4 6 L 42 16 L 12 60 Z", "#a9b665", shadow = { y = 3, blur = 5, color = "#00000080" } },
+            } },
+          },
+        },
+        row { w = 100, h = 100, radius = 10, corners = "top", border = "#a9b665", border_width = 2, bg = "#504945",
+          shadow = { x = 2, y = 2, blur = 6, color = "#00000080" }, wipe = shared(), wipe_from = "left",
+          row { w = 100, h = 100, bg = "#3c3836", text { "left" } },
+        },
+      },
     }
   end,
 }
 ipc.on("t", "step", function(n) s.step = tonumber(n) end)
+ipc.on("t", "wipe", function(n) s.wipe = tonumber(n) end)
 
 -- Larger than the decoded image cache. Closing it evicts both copies.
 overlay {
