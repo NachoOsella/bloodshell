@@ -30,7 +30,7 @@ glibc 2.34 or later: Debian 12, Ubuntu 22.04, Fedora 35 and what came after.
 ### From the source
 
 `packaging/ubuntu.sh` installs what is needed on Ubuntu 24.04 and Debian 13. On another one, install
-[Blood](https://github.com/anomalyco/blood) 0.0.23 and:
+[Blood](https://github.com/anomalyco/blood) 0.0.25 and:
 
 | | |
 | --- | --- |

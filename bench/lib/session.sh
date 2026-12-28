@@ -15,7 +15,19 @@ chmod 700 "$dir"
 host=${BENCH_HOST:-${XDG_RUNTIME_DIR:-/none}/${WAYLAND_DISPLAY:-none}}
 export XDG_RUNTIME_DIR=$dir
 unset WAYLAND_DISPLAY DISPLAY SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE
-cleanup() { kill "$comp" 2>/dev/null || true; wait "$comp" 2>/dev/null || true; rm -rf "$dir"; }
+cleanup() {
+  kill "$comp" 2>/dev/null || true
+  for _ in $(seq 30); do
+    kill -0 "$comp" 2>/dev/null || break
+    sleep 0.05
+  done
+  if kill -0 "$comp" 2>/dev/null; then
+    pkill -KILL -P "$comp" 2>/dev/null || true
+    kill -KILL "$comp" 2>/dev/null || true
+  fi
+  wait "$comp" 2>/dev/null || true
+  rm -rf "$dir"
+}
 if [[ ${BENCH_COMPOSITOR:-sway} == hyprland ]]; then
   cat > "$dir/hyprland.lua" <<CFG
 hl.monitor({ output = "BENCH", mode = "${mode}@60", position = "0x0", scale = ${scale} })

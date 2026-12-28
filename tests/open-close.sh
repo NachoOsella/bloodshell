@@ -8,12 +8,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 times=${1:-500}
 if [[ -z ${BENCH_COMP_PID:-} ]]; then
+  err=$(mktemp -d)
+  trap 'rm -rf "$err"' EXIT
   pids=()
   for kind in popup overlay toast monitor; do
-    bench/lib/session.sh 1.25 "$PWD/tests/open-close.sh" "$times" "$kind" 2> >(grep -v dbus-daemon >&2) & pids+=($!)
+    bench/lib/session.sh 1.25 "$PWD/tests/open-close.sh" "$times" "$kind" 2>"$err/$kind" & pids+=($!)
   done
   fail=0
   for p in "${pids[@]}"; do wait "$p" || fail=1; done
+  for kind in popup overlay toast monitor; do grep -v dbus-daemon "$err/$kind" >&2 || true; done
   exit $fail
 fi
 kind=$2

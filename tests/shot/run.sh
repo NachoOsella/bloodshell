@@ -148,8 +148,10 @@ swaymsg -q output HEADLESS-1 power on
 if [[ -f $out/open.png ]]; then
   "$bs" quit; wait "$pid"
   BLOODSHELL_ARGS=--gpu start "$here" 1
-  call set open true; drawn card
-  check "--gpu draws the same" same "$(apart card open)"
+  call set open true
+  # shellcheck disable=SC2317  # until_is calls it
+  matches() { grim -o HEADLESS-1 -t ppm "$out/$1.ppm" && apart "$1" "$2"; }
+  until_is "--gpu draws the same" same matches card open
 fi
 
 # --- the first config and the documentation
