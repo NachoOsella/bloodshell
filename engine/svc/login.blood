@@ -50,7 +50,7 @@ priv fn Login.say(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, move w:
 
 /// There is a connection.
 pub fn Login.connected(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
-    for w in std.mem.replace(mut x.later, []) { x.say(mut b, mut l, Later { to: w.to, body: w.body, ask: w.ask }) }
+    for w in move std.mem.replace(mut x.later, []) { x.say(mut b, mut l, move w) }
     if x.guards { x.hold(mut b, mut l) }
 }
 /// There is none, or it was lost.

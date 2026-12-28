@@ -71,8 +71,8 @@ test "an image with lying sizes is discarded" {
     let ok = bs.dbus.Val.Struct([bs.dbus.i(1), bs.dbus.i(2), bs.dbus.i(4), bs.dbus.b(false), bs.dbus.i(8), bs.dbus.i(3), .Bytes([1, 2, 3, 0, 4, 5, 6])])
     let .Some(i) = from_hint(ok) else { fail std.NotFound {} }
     assert i.rgba == [1, 2, 3, 255, 4, 5, 6, 255]
-    for bad in [(bs.dbus.i(1), bs.dbus.i(9)), (bs.dbus.i(-1), bs.dbus.i(1)), (bs.dbus.i(2147483647), bs.dbus.i(2147483647)), (bs.dbus.i(2), bs.dbus.i(1))] {
-        let v = bs.dbus.Val.Struct([bad.0, bad.1, bs.dbus.i(4), bs.dbus.b(false), bs.dbus.i(8), bs.dbus.i(3), .Bytes([1, 2, 3, 0, 4, 5, 6])])
+    for bad in [(1i32, 9i32), (-1, 1), (2147483647, 2147483647), (2, 1)] {
+        let v = bs.dbus.Val.Struct([bs.dbus.i(bad.0), bs.dbus.i(bad.1), bs.dbus.i(4), bs.dbus.b(false), bs.dbus.i(8), bs.dbus.i(3), .Bytes([1, 2, 3, 0, 4, 5, 6])])
         assert from_hint(v) is .None
     }
 }

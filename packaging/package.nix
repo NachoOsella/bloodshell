@@ -4,8 +4,8 @@ let
   version = builtins.head (builtins.match ''.*[ ]version: "([0-9.]+)".*'' (builtins.readFile ../engine/package.blood));
   toolchain = builtins.head (builtins.match ''.*toolchain: "([0-9.]+)".*'' (builtins.readFile ../workspace.blood));
   host = {
-    x86_64-linux = { name = "linux-x86_64"; loader = "/lib64"; hash = "sha256-Irx7SJZgffwNadq5HbVEFrlDZ7gWRud9EgVPaChm7Jo="; };
-    aarch64-linux = { name = "linux-arm64"; loader = "/lib"; hash = "sha256-2RYk4ArHVg0hOxe24ORL0UdxCXGhWk+9aYW/bvtQbX4="; };
+    x86_64-linux = { name = "linux-x86_64"; loader = "/lib64"; hash = "sha256-DF6Qh37aKhdFANvgLzezWwxedxp+YJGbPrQstRf9foQ="; };
+    aarch64-linux = { name = "linux-arm64"; loader = "/lib"; hash = "sha256-aKDdCfQ4buijnEEghX4BX8lK+hgwypg0G7eg+ylLIkk="; };
   }.${stdenv.hostPlatform.system};
   # The compiler is published as a binary, and its library only accepts that same one: it cannot be patched to look for the
   # loader where Nix has it. proot puts the loader where the compiler looks.
