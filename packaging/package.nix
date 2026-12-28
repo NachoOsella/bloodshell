@@ -38,7 +38,7 @@ let
     dontInstall = true;
     dontFixup = true;
     outputHashMode = "recursive";
-    outputHash = "sha256-z/5e+MwZmnVD0NrVOmRmKtNnTyWSpwFfeCQpPBPP9wg=";
+    outputHash = "sha256-XILjMjXPkfSbZ8da6LN1Db0nw4E9JZDKQdYmb8UlIl4=";
   };
 in stdenv.mkDerivation {
   pname = "bloodshell";
