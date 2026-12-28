@@ -59,16 +59,17 @@ pub fn Polkit.up(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs {
     b.follow(mut l, NAME, true)
     x.register(mut b, mut l)
 }
+/// The path of the agent goes as a text, not as an object path: polkit declares it so, and refuses the other.
 priv fn Polkit.register(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     x.asking = true
-    if x.session.len() > 0 { return b.call(mut l, authority("RegisterAuthenticationAgent"), [x.subject(), bs.dbus.s(x.locale), bs.dbus.o(AGENT)], ask("register"), bs.dbus.TIMEOUT) }
+    if x.session.len() > 0 { return b.call(mut l, authority("RegisterAuthenticationAgent"), [x.subject(), bs.dbus.s(x.locale), bs.dbus.s(AGENT)], ask("register"), bs.dbus.TIMEOUT) }
     // Launched by systemd there is no variable: it is the person's graphical session.
     b.call(mut l, bs.dbus.To { dest: LOGIN, path: "/org/freedesktop/login1", iface: "org.freedesktop.login1.Manager", member: "GetUser" }, [bs.dbus.u(bs.native.Sys.uid().to_u32())], ask("user"), bs.dbus.TIMEOUT)
 }
 pub fn Polkit.down(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
     b.follow(mut l, NAME, false)
     for r in std.mem.replace(mut x.queue, []) { b.refuse(mut l, r.msg, CANCELLED, "The agent is closing") }
-    if x.owner.len() > 0 { b.tell(mut l, authority("UnregisterAuthenticationAgent"), [x.subject(), bs.dbus.o(AGENT)]) }
+    if x.owner.len() > 0 { b.tell(mut l, authority("UnregisterAuthenticationAgent"), [x.subject(), bs.dbus.s(AGENT)]) }
     x.reset(mut l)
 }
 /// The requests in progress die with whoever made them.

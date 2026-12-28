@@ -515,15 +515,24 @@ agents = []  # who registered, for which session, in which locale and where
 answers = {}  # how each request ended, by cookie
 
 
+# dbus-python takes any type whatever `in_signature` says, and polkit does not.
+def exactly(message, signature):
+    if message.get_signature() != signature:
+        why = "Type of message, \u201c(%s)\u201d, does not match expected type \u201c(%s)\u201d" % (message.get_signature(), signature)
+        raise dbus.DBusException(why, name="org.freedesktop.DBus.Error.InvalidArgs")
+
+
 class Authority(dbus.service.Object):
-    @dbus.service.method(PK + ".Authority", in_signature="(sa{sv})ss", sender_keyword="who")
-    def RegisterAuthenticationAgent(self, subject, locale, path, who):
+    @dbus.service.method(PK + ".Authority", in_signature="(sa{sv})ss", sender_keyword="who", message_keyword="message")
+    def RegisterAuthenticationAgent(self, subject, locale, path, who, message):
+        exactly(message, "(sa{sv})ss")
         if refuse_agent:
             raise dbus.DBusException("An authentication agent already exists for the given subject", name=PK + ".Error.Failed")
         agents.append((str(who), str(subject[0]), str(subject[1]["session-id"]), str(path)))
 
-    @dbus.service.method(PK + ".Authority", in_signature="(sa{sv})s", sender_keyword="who")
-    def UnregisterAuthenticationAgent(self, subject, path, who):
+    @dbus.service.method(PK + ".Authority", in_signature="(sa{sv})s", sender_keyword="who", message_keyword="message")
+    def UnregisterAuthenticationAgent(self, subject, path, who, message):
+        exactly(message, "(sa{sv})s")
         calls.append("polkit agent removed")
 
 
