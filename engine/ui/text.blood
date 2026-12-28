@@ -6,6 +6,9 @@ namespace bs.text
 pub const MAX_LINES: u64 = 512
 pub const MAX_GLYPH_BYTES: u64 = 786_432
 
+/// Room for what HarfBuzz answers about a line of up to 248 bytes.
+priv const SHAPED: u64 = 1280
+
 /// Everything that defines how a line looks, except the color.
 pub struct Style {
     pub family: str
@@ -72,7 +75,7 @@ pub struct Cache {
 pub fn Cache.new() -> Cache {
     Cache {
         fonts: [], fallback: Map.new(), lines: [], line_of: Map.new(), glyph_of: Map.new(),
-        bits: [], shaped: Vec.filled<i32>(1280, 0), shapes: 0, rasters: 0,
+        bits: [], shaped: Vec.filled<i32>(SHAPED, 0), shapes: 0, rasters: 0,
     }
 }
 
@@ -94,6 +97,10 @@ pub fn Cache.trim(mut c: Cache) {
         c.glyph_of = Map.new()
     }
 }
+
+/// Gives back what a very long text needed to be shaped. The lines and the glyphs stay: without them the next menu would
+/// open its fonts again.
+pub fn Cache.rest(mut c: Cache) { if c.shaped.len() > SHAPED { c.shaped = Vec.filled<i32>(SHAPED, 0) } }
 
 /// FNV-1a, 64 bits.
 @overflow(wrap)

@@ -27,10 +27,10 @@ priv struct Letter { x: i32, y: i32, w: i32, h: i32, left: i32, top: i32, image:
 priv struct Image { id: u32, bytes: u64, seen: u64 }
 
 pub struct Painter {
-    /// The card is to be used. Its driver is loaded only when a window needs it.
+    /// The card is to be used.
     pub wanted: bool = false
-    /// `--gpu`: loaded from the start, and it draws everything but thin bars.
-    pub eager: bool = false
+    /// Explicit `--gpu`: accept even a software driver (for headless testing).
+    pub force_sw: bool = false
     /// The driver is loaded and draws.
     pub on: bool = false
     /// The driver stopped working: windows go back to the CPU.
@@ -67,11 +67,19 @@ pub fn Painter.open(mut p: Painter) -> str needs { bs.native.Wl } {
 
 pub fn Painter.close(mut p: Painter) needs { bs.native.Wl } {
     bs.native.Wl.gpu_close()
-    p = Painter { wanted: p.wanted, eager: p.eager }
+    p = Painter { wanted: p.wanted, force_sw: p.force_sw }
+}
+
+/// Reclaims temporary GPU buffers and clean mapped driver pages while keeping the driver ready.
+pub fn Painter.rest(p: Painter) needs { bs.native.Wl } {
+    if p.on { bs.native.Wl.gpu_rest() }
 }
 
 /// The driver draws with the CPU too: there is no card, or it has no driver.
-pub fn Painter.is_software(p: Painter) -> bool { p.name.contains("llvmpipe") || p.name.contains("softpipe") || p.name.contains("SwiftShader") }
+pub fn Painter.is_software(p: Painter) -> bool {
+    p.name.contains("llvmpipe") || p.name.contains("softpipe") || p.name.contains("SwiftShader") ||
+        p.name.contains("lavapipe") || p.name.contains("(software)")
+}
 
 /// Between frames: lets go of the images that have gone unused the longest.
 pub fn Painter.trim(mut p: Painter) needs { bs.native.Wl } {

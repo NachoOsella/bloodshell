@@ -60,6 +60,37 @@ container:
 
 Startup takes the same, and CPU is the same or lower.
 
+Later, three more things. Private memory, in headless Sway and drawing on the CPU:
+
+- **The list where a line of text is shaped** goes back to its usual 5 KB. A text of 30 KB left 600 KB behind.
+- **The icons that no window shows** go: 160 KB after a menu with 40 of them. They are made again when it opens, in 0.16 ms
+  each, and the menu still shows in the same frame. What was made from more than 128 by 128 pixels stays, up to 1 MB as before:
+  without six photos, their menu went from 16 to 70 ms.
+- **The queue of Wayland events** starts from the beginning each time it is empty. It went around its 104 KB, so moving the
+  pointer for a while left all of it written. With the paths of the fonts out of their fixed array, what is written of `.data`
+  and `.bss` goes from 60 to 36 KB at rest, and from 160 to 36 KB after 3000 positions of the pointer.
+
+## The size of an image is read from its beginning
+
+Knowing how big an image was read the whole file. Now it reads 64 KB, and the rest only if it is not there. `image` wants all of
+a WebP and the first piece of a PNG, so for those two the size is taken from its place in the header. With `image_size` and
+images of 3840 by 2400 of 7 to 13 MB, the most memory that `check` takes goes from 26.6 to 16.5 MB with a JPEG, from 29.1 to 16.5
+with a PNG and from 23.2 to 16.5 with a WebP. An image that is then drawn is still read whole to decode it.
+
+## The size of the program
+
+A release build has no symbols and no debug information already: `strip` takes 8 bytes off. They only appear with `--symbols`,
+and then it takes 17.7 MB. What was tried, over 4,699,216 bytes:
+
+| | Size | Cost |
+|---|---|---|
+| The Lua of the engine without comments or indentation | -26.2 KB | none: the same bytecode, with the same lines |
+| `-Os` for the C | -15.4 KB | saving a screenshot takes 50% longer |
+| `--opt s` | -1.06 MB | 8 to 15% more CPU cycles in `check` and `shot` |
+| `--opt z` | -1.45 MB | 17 to 23% more |
+
+Only the first one stays. Blood does not accept `-ffunction-sections` in `c_flags`.
+
 ## Lua's functions are kept in four lists
 
 A config has over a thousand small functions, and each one had a list for its code, its constants, its captures and its
@@ -73,7 +104,39 @@ Measured in the container and left out: expanding the stack functions of Lua in 
 (nothing) and drawing letters eight pixels at a time (worse). `--lto=full` was here too, within the noise. With the Lua machine
 of now it takes 4 to 7 % off the CPU and makes the program smaller, so it is on, for over twice the build time.
 
-## Drawing with the graphics card is the default
+## Bare-metal Vulkan 1.1 is the default GPU renderer
+
+OpenGL ES 3 on Mesa loads `libgallium` (54 MB) and `libLLVM` (148 MB), which pushed the everyday bar to ~55 MB PSS and
+forced an `.Auto` mode that kept the driver unloaded for small windows.
+
+`engine/csrc/gpu_vk.c` replaces OpenGL ES as the primary GPU backend with bare-metal Vulkan 1.1:
+
+- **No `libgallium` or `libLLVM`**: `libvulkan_intel.so` (ANV) loads directly via `dlopen("libvulkan.so.1")` without a
+  runtime GLSL compiler. Shaders are compiled ahead of time to stripped SPIR-V (13.6 KB total in `vk_shaders.h`), and a
+  minimal inline ABI header (`vk_min.h`) avoids a `vulkan-headers` build dependency.
+- **Tight GPU memory management**: `atlas` (1 MB), `ramps` (64 KB), `dummy` (4 KB) and dynamic icons/shadows share a
+  single 2 MB `DEVICE_LOCAL` slab (matching Intel Xe / AMD 2 MB huge-page BO granularity), and both in-flight frames share
+  one 256 KB host-visible ring buffer for vertices and staging. This cut `drm-resident-gtt` from 47.5 MB to 35.5–38.4 MB
+  with 0 KB leaked after opening and closing menus.
+- **Exact buffer age & damage**: tracking per-swapchain-image frame numbers gives exact buffer age on every driver, and
+  `VK_KHR_incremental_present` forwards damage rectangles to the compositor.
+- **No `.Auto` mode**: `bloodshell run` draws every window directly on the GPU from startup (falling back to OpenGL ES 3 if
+  Vulkan is unavailable, and to CPU if there is no hardware GPU). `--cpu` never loads a graphics driver; `--gpu` also
+  accepts a software driver for headless tests. At rest (`App.rest()`), `bs_gpu_rest()` reclaims finished trash, frees
+  oversized transient buffers and trims clean mapped driver pages (`madvise(MADV_DONTNEED)`).
+
+Measured on Intel Core Ultra 9 288V (Intel Arc, Hyprland, scale 1.25):
+
+| Measure | bloodshell (Vulkan) | bloodshell (GLES3) | Quickshell OpenGL | Quickshell Vulkan |
+| --- | ---: | ---: | ---: | ---: |
+| Idle PSS | 7.2–7.5 MB | 14.2 MB (55 MB before `forget()`) | 104 MB | 100 MB |
+| Idle driver PSS | 0.57 MB | ~7 MB | — | — |
+| Private memory at rest | 7.0 MB | 14.1 MB | 77.9 MB | 79.4 MB |
+| Startup | 49.6 ms | 85.2 ms | 166 ms | 117 ms |
+| Menu open (shortcut, median of 12) | 16.9 ms (24/24 in 1 frame) | — | 66.7 ms | 50.3 ms |
+| Card GTT at rest | 37.5–38.4 MB | 8.9 MB | 20.4 MB | 103.5 MB |
+
+## Drawing with the graphics card is the default (earlier EGL/GLES3 history)
 
 It was an option while the bar submitted OpenGL work for each small change. Since thin bars share
 [linear GPU buffers](#thin-bars-can-share-linear-gpu-buffers-with-the-compositor), the default bar takes 32 to 48% less

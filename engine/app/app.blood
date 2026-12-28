@@ -483,6 +483,7 @@ priv fn App.draw(mut a: App) needs { bs.native.Wl, bs.native.Type, std.sys.Clock
     // A window that was just created goes out now: the compositor answers it while the others are drawn.
     let _ = bs.native.Wl.flush()
     let expired: Vec<u32> = []
+    let pic_made = a.pictures.made
     for w in mut a.windows {
         w.draw(mut a.fonts, mut a.pictures, mut a.painter, mut a.sheet, now)
         if w.stuck {
@@ -497,6 +498,11 @@ priv fn App.draw(mut a: App) needs { bs.native.Wl, bs.native.Type, std.sys.Clock
     }
     if a.gone.len() > 0 { a.rest_soon() }
     a.sweep()
+    if a.pictures.made != pic_made {
+        let used: Vec<u64> = []
+        for w in a.windows { w.uses(mut used) }
+        for serial in a.pictures.keep(used) { a.painter.drop_picture(serial) }
+    }
     a.fonts.trim()
     if a.painter.on { a.painter.trim() }
     if a.painter.broken { a.leave_card() }
@@ -519,12 +525,12 @@ priv fn App.leave_card(mut a: App) needs { bs.native.Wl, std.sys.Stdio } {
     a.again = true
 }
 
-/// What draws: the graphics card if there is a real one, loading its driver only for the windows that need it, or what
-/// `--gpu` or `--cpu` asked for.
+/// What draws: the graphics card by default (Vulkan 1.1, falling back to OpenGL ES 3), `--gpu` to also accept a
+/// software driver, or `--cpu` to never load a graphics driver.
 @derive(Copy)
-pub enum Drawing { Auto, Gpu, Cpu }
+pub enum Drawing { Gpu, GpuForce, Cpu }
 
-/// Loading the driver only to find out that it works in software takes 35 ms and 10 MB: without a card it is not tried.
+/// Loading a driver only to find out that it works in software takes time and memory: without a card it is not tried.
 priv fn has_card() -> bool needs { std.sys.Fs } { (std.sys.Fs.list("/dev/dri") ?? []).any({ e => e.name.starts_with("renderD") }) }
 
 /// Without a usable card the bar works the same, on the CPU. `--gpu` accepts a driver that draws in software.
@@ -534,8 +540,8 @@ priv fn bs.gpu.Painter.load(mut p: bs.gpu.Painter) needs { bs.native.Wl, std.sys
         log("cannot draw with the graphics card, drawing on the CPU: $text")
         p.wanted = false
     } else if p.is_software() {
-        if p.eager { log("there is no driver for the graphics card ($text): without --gpu it is faster") } else {
-            log("there is no driver for the graphics card ($text): drawing on the CPU")
+        if p.force_sw { log("there is no hardware driver for the graphics card ($text): with --cpu it is faster") } else {
+            log("there is no hardware driver for the graphics card ($text): drawing on the CPU")
             p.close()
             p.wanted = false
         }
@@ -589,8 +595,12 @@ priv fn App.rest(mut a: App) needs { bs.native.Wl, bs.native.Type, bs.native.Sys
     let .Some(at) = a.rest_at else { return }
     if std.sys.Clock.now() < at { return }
     a.rest_at = .None
-    if a.painter.on && !a.painter.eager && bs.native.Wl.direct_driver() == 0 && !a.windows.any({ w => w.on_card() }) { a.painter.close() }
+    a.painter.rest()
     a.rt.trim()
+    let used: Vec<u64> = []
+    for w in a.windows { w.uses(mut used) }
+    for serial in a.pictures.rest(used) { a.painter.drop_picture(serial) }
+    a.fonts.rest()
     for w in mut a.windows { w.slim() }
     a.sheet = bs.paint.Canvas { w: 0, h: 0, px: [] }
     bs.native.Type.fonts_rest()
@@ -664,10 +674,13 @@ pub fn run(dir: str, drawing: Drawing) -> u8 needs { bs.native.Wl, bs.native.Typ
         watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, painter: bs.gpu.Painter.new(), grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], sockets: bs.sockets.Sockets.new(), insist: false, awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, lost: false, gone: [], sheet: bs.paint.Canvas { w: 0, h: 0, px: [] }, rest_at: .None,
     }
     match drawing {
-        .Auto => a.painter.wanted = has_card(),
-        .Gpu => {
+        .Gpu => if has_card() {
             a.painter.wanted = true
-            a.painter.eager = true
+            a.painter.load()
+        },
+        .GpuForce => {
+            a.painter.wanted = true
+            a.painter.force_sw = true
             a.painter.load()
         },
         .Cpu => {},

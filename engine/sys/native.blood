@@ -119,9 +119,10 @@ pub extern service Wl {
     fn surf_app_ask(id: u32, what: i32, arg: i32) = "bs_surf_app_ask";
     fn surf_free(id: u32) = "bs_surf_free";
     fn surf_frame(id: u32) = "bs_surf_frame";
-    /// Drawing with the graphics card (`csrc/gpu.c`). It writes the name of the card, or why it cannot be used.
+    /// Drawing with the graphics card (`csrc/gpu.c`, `csrc/gpu_vk.c`). It writes the name of the card, or why it cannot be used.
     fn gpu_open(mut out: [u8]) -> i32 = "bs_gpu_open";
     fn gpu_close() = "bs_gpu_close";
+    fn gpu_rest() = "bs_gpu_rest";
     fn gpu_drop(id: u32) = "bs_gpu_drop";
     fn gpu_begin(id: u32, w: i32, h: i32) -> i32 = "bs_gpu_begin";
     fn gpu_clear(x: i32, y: i32, w: i32, h: i32) = "bs_gpu_clear";

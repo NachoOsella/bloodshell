@@ -15,9 +15,23 @@ def raw(text):
     return f'r##"{text}"##'
 
 
+# What has to stay as it is, or go away whole: a string, a comment, and the space at either end of a line.
+PIECE = re.compile(r"""(?P<text>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\[(?P<a>=*)\[.*?\](?P=a)\])
+    |(?P<note>--\[(?P<b>=*)\[.*?\](?P=b)\]|--[^\n]*)|[ \t]+(?=\n|\Z)|(?<![^\n])[ \t]+""", re.S | re.X)
+
+
+def small(code):
+    """The same Lua without comments or indentation. Every line keeps its number, which is what an error says."""
+    def piece(m):
+        # A comment also keeps apart what is on its sides.
+        return m["text"] or ("\n" * m["note"].count("\n") or " " if m["note"] else "")
+    # Once more for the space that was between the code and its comment, or before one.
+    return PIECE.sub(piece, PIECE.sub(piece, code))
+
+
 def lua():
     read = lambda name: (root / "engine/lua" / name).read_text()
-    out = HEAD.format("prelude.lua and extras.lua", "bs.lua") + f"pub const PRELUDE: str = {raw(read('prelude.lua'))}\n"
+    out = HEAD.format("prelude.lua and extras.lua", "bs.lua") + f"pub const PRELUDE: str = {raw(small(read('prelude.lua')))}\n"
     # Each section of extras.lua, with the names that make it be loaded.
     for title, body in re.findall(r"^-{20,} (\w+)\n(.*?)(?=^-{20,}|\Z)", read("extras.lua"), re.M | re.S):
         # What a section makes for itself, and what it adds to something that is always there, are not its names.
@@ -27,7 +41,7 @@ def lua():
         # `keyboard` is also a property of a window: only what is read from the service counts.
         names = [n + "." if n == "keyboard" else n for n in names]
         words = ", ".join(f'"{n}"' for n in names)
-        out += f"\npub const {title.upper()}: str = {raw(body.strip() + chr(10))}\n"
+        out += f"\npub const {title.upper()}: str = {raw(small(body.strip() + chr(10)))}\n"
         out += f"pub const {title.upper()}_NAMES: [str; {len(names)}] = [{words}]\n"
     return out
 

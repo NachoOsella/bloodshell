@@ -4,6 +4,8 @@ namespace bs.pictures
 
 /// What stays stored even if no open window uses it.
 priv const SPARE_BYTES: u64 = 1 << 20
+/// Up to how many pixels of the original an image is made again without delaying the menu it is in: 128 by 128.
+priv const LIGHT: u64 = 1 << 14
 
 pub struct Picture {
     priv key: u64
@@ -15,6 +17,8 @@ pub struct Picture {
     priv used: bool = true
     /// The animation it is a frame of, or 0.
     priv film: u64 = 0
+    /// Made from something small, such as an icon.
+    priv light: bool = false
 }
 priv struct Raw { name: str, w: u32, h: u32, rgba: Vec<u8> }
 
@@ -31,7 +35,7 @@ pub struct Pictures {
     priv films: Vec<Film>
     /// Asked to play, but with nothing to play.
     priv still: Vec<u64>
-    priv made: u64
+    pub made: u64
 }
 
 pub fn Pictures.new() -> Pictures { Pictures { ready: [], sizes: Map.new(), raw: [], broken: [], live: [], films: [], still: [], made: 0 } }
@@ -63,18 +67,71 @@ pub fn Pictures.drop_raw(mut p: Pictures, name: str) {
 priv fn path_of(src: str) -> str { if src.starts_with("file://") { src[7..src.len()].clone() } else { src.clone() } }
 priv fn is_svg(path: str) -> bool { path.ends_with(".svg") }
 
+/// Enough to know the size of almost any image.
+priv const HEAD_BYTES: u64 = 1 << 16
+
+/// The first bytes of a file, or none if it cannot be read that way.
+priv fn head(path: str) -> Vec<u8> needs { std.sys.Fs } {
+    let out = std.bytes.Bytes.new()
+    let fd = std.sys.Fs.open(path, .Read) catch { std.sys.IoError { .. } => return [] }
+    // What cannot be read here is read whole, and says there what is wrong.
+    let _ = std.sys.Fs.read_at(fd, 0, HEAD_BYTES, mut out) catch { std.sys.IoError { .. } => 0 }
+    std.sys.Fs.close(fd) catch { std.sys.IoError { .. } => {} }
+    std.bytes.Bytes.into_vec(out)
+}
+
 /// How big the original is, without decoding it. (0, 0) if it cannot be read.
 pub fn Pictures.size(mut p: Pictures, src: str) -> (u32, u32) needs { std.sys.Fs } {
     if p.sizes.get_cloned(src) is .Some(s) { return s }
     if src.starts_with("live:") { return (0, 0) }
     let path = path_of(src)
-    let data = std.sys.Fs.read(path) ?? []
+    let data: Vec<u8> = if is_svg(path) { [] } else { head(path) }
+    // A photo of 10 MB says how big it is at the beginning. One that does not is read whole.
+    let early: Option<(u32, u32)> = if data.len() == HEAD_BYTES { try early_size(data) } else { .None }
+    if early is .None && (data.len() == 0 || data.len() == HEAD_BYTES) { data = std.sys.Fs.read(path) ?? [] }
     // A file that does not exist yet is tried again next time.
     if data.len() == 0 { return (0, 0) }
     let none: (u32, u32) = (0, 0)
-    let out = if is_svg(path) { svg_size(data) ?? none } else { raster_size(data) ?? none }
+    let out = if early is .Some(s) { s } else if is_svg(path) { svg_size(data) ?? none } else { raster_size(data) ?? none }
     p.sizes.insert(src.clone(), out)
     out
+}
+/// The size that the first bytes of a large image say. `image` wants the first piece of a PNG and all of a WebP, so
+/// those two are read here.
+priv fn early_size(data: [u8]) -> (u32, u32) fails { image.Error } {
+    let caps = image.Caps.default()
+    if data.len() >= 24 && data[0..8].eq(b"\x89PNG\r\n\x1a\n") && data[12..16].eq(b"IHDR") {
+        let h = image.new_header(.Png, std.bytes.load_u32_be(data, 16), std.bytes.load_u32_be(data, 20), 4, true, caps)?
+        return (h.w, h.h)
+    }
+    if data.len() >= 30 && data[0..4].eq(b"RIFF") && data[8..15].eq(b"WEBPVP8") {
+        let (w, h) = match data[15] {
+            'X' => ((std.bytes.load_u32_le(data, 24) & 0xff_ffff) + 1, (std.bytes.load_u32_le(data, 26) >> 8) + 1),
+            'L' => ((std.bytes.load_u32_le(data, 21) & 0x3fff) + 1, ((std.bytes.load_u32_le(data, 21) >> 14) & 0x3fff) + 1),
+            _ => (std.bytes.load_u32_le(data, 26) & 0x3fff, (std.bytes.load_u32_le(data, 26) >> 16) & 0x3fff),
+        }
+        let head = image.new_header(.Webp, w, h, 4, true, caps)?
+        return (head.w, head.h)
+    }
+    raster_size(data)?
+}
+test "the first bytes of a large image say its size" {
+    let none: (u32, u32) = (0, 0)
+    let png = std.bytes.of_str("\u{0}PNG\r\n\u{1a}\n\u{0}\u{0}\u{0}\u{d}IHDR\u{0}\u{0}\u{f}\u{0}\u{0}\u{0}\u{9}\u{60}")
+    png[0] = 0x89
+    assert (early_size(png) ?? none) == (3840, 2400)
+    let webp = Vec.filled<u8>(64, 0)
+    for i in 0u64..16 { webp[i] = b"RIFF\x00\x00\x00\x00WEBPVP8 "[i] }
+    for i in 0u64..4 { webp[26 + i] = [0u8, 0x4f, 0x60, 0x89][i] }
+    assert (early_size(webp) ?? none) == (3840, 2400)
+    webp[15] = 'X'
+    for i in 0u64..6 { webp[24 + i] = [0xffu8, 0x0e, 0, 0x5f, 0x09, 0][i] }
+    assert (early_size(webp) ?? none) == (3840, 2400)
+    webp[15] = 'L'
+    for i in 0u64..4 { webp[21 + i] = [0xffu8, 0xce, 0x57, 0x02][i] }
+    assert (early_size(webp) ?? none) == (3840, 2400)
+    assert (early_size("P6\n3840 2400\n255\nabc") ?? none) == (3840, 2400)
+    assert (early_size("something that is not an image") ?? none) == none
 }
 priv fn svg_size(data: [u8]) -> (u32, u32) fails { svg.Error } {
     let vp = svg.probe_svg_viewport(data, 0, 0)?
@@ -176,10 +233,13 @@ priv fn Pictures.find_raw(p: Pictures, name: str) -> Option<u64> {
 
 priv fn Pictures.make(p: Pictures, k: u64, src: str, w: i32, h: i32, cover: bool, radius: i32) -> Picture needs { std.sys.Fs } fails { std.sys.IoError, svg.Error, image.Error } {
     let full = p.decode(src, w, h, cover)?
+    let source = full.w.to_u64() * full.h.to_u64()
     let (fw, fh) = fit(full.w.to_i32(), full.h.to_i32(), w, h, cover)
     let same = full.w.to_i32() == fw && full.h.to_i32() == fh
     let small = if same { full } else { image.resample(full, fw.to_u32(), fh.to_u32(), .Lanczos)? }
-    pack(k, small, w, h, radius)
+    let pic = pack(k, small, w, h, radius)
+    pic.light = source <= LIGHT
+    pic
 }
 
 /// The whole image, shrunk so that its longest side measures `side`.
@@ -253,6 +313,20 @@ pub fn Pictures.keep(mut p: Pictures, used: Vec<u64>) -> Vec<u64> {
         p.ready.retain { q => q.used }
     }
     discarded
+}
+
+/// The same at rest, when the icons that no window shows go too. A photo stays: decoding it again takes several frames.
+pub fn Pictures.rest(mut p: Pictures, used: Vec<u64>) -> Vec<u64> {
+    let discarded = p.keep(used)
+    for q in p.ready { if !q.used && q.light { discarded.push(q.serial) } }
+    p.ready.retain { q => q.used || !q.light }
+    discarded
+}
+test "at rest the icons that are not shown go, and the photos stay" {
+    let p = Pictures.new()
+    for i in 1u64..5 { p.add(Picture { key: i, w: 1, h: 1, px: [0u32], light: i < 3 }) }
+    assert p.rest([1u64, 3]) == [2u64]
+    assert p.get(1).is_some() && p.get(2) is .None && p.get(3).is_some() && p.get(4).is_some()
 }
 
 pub fn Pictures.bytes(p: Pictures) -> u64 {

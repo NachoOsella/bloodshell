@@ -93,7 +93,7 @@ missing:
 #define hb_shape p_hb_shape
 
 #define MAX_FONTS 48
-typedef struct { FT_Face face; hb_font_t *hb; int32_t size; int embolden; float shrink; char path[512]; int index; } Font;
+typedef struct { FT_Face face; hb_font_t *hb; int32_t size; int embolden; float shrink; char *path; int index; } Font;
 static Font fonts[MAX_FONTS];
 static FT_Library ft;
 static hb_buffer_t *buf;
@@ -101,7 +101,7 @@ static hb_buffer_t *buf;
 // Opens the file again if `bs_fonts_rest` closed it. A slot of the list is taken if it has a path.
 static int awake(Font *f) {
     if (f->face) return 1;
-    if (!f->path[0] || FT_New_Face(ft, f->path, f->index, &f->face)) { f->face = NULL; return 0; }
+    if (!f->path || FT_New_Face(ft, f->path, f->index, &f->face)) { f->face = NULL; return 0; }
     f->size = -1;
     f->shrink = 0;
     return 1;
@@ -131,12 +131,12 @@ static int32_t open_pattern(FcPattern *m, int want_weight) {
     int embolden = want_weight >= FC_WEIGHT_DEMIBOLD && weight < FC_WEIGHT_MEDIUM;
     for (int i = 0; i < MAX_FONTS; i++) {
         Font *f = &fonts[i];
-        if (f->path[0]) {
+        if (f->path) {
             if (f->index == index && f->embolden == embolden && strcmp(f->path, (char *)path) == 0) return i;
             continue;
         }
-        if (strlen((char *)path) >= sizeof f->path || FT_New_Face(ft, (char *)path, index, &f->face)) { f->face = NULL; return -1; }
-        strcpy(f->path, (char *)path);
+        if (FT_New_Face(ft, (char *)path, index, &f->face)) { f->face = NULL; return -1; }
+        if (!(f->path = strdup((char *)path))) { FT_Done_Face(f->face); f->face = NULL; return -1; }
         f->index = index;
         f->embolden = embolden;
         f->size = -1;

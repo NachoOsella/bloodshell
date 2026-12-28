@@ -300,7 +300,7 @@ def cover(scale):
     if len(data) < 2:
         return None
     s = ink.Sheet(920, 110 + len(data) * 34, "bloodshell and Quickshell as they come")
-    s.tab(32, 42, f"As they come: bloodshell with OpenGL ES, Quickshell with OpenGL. CPU with {COMP}")
+    s.tab(32, 42, f"As they come: bloodshell with Vulkan, Quickshell with OpenGL. CPU with {COMP}")
     rows_at(s, 88, data, ours, rival)
     return s.svg()
 

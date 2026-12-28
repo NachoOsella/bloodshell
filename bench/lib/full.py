@@ -34,7 +34,8 @@ def drawing(name):
     """The option that makes bloodshell draw that way. Builds from before `--cpu` already drew with the CPU without it."""
     if name == "bloodshell-gpu":
         return ["--gpu"]
-    usage = sp.run([BS, "help"], capture_output=True, text=True).stderr
+    r = sp.run([BS, "help"], capture_output=True, text=True)
+    usage = r.stdout + r.stderr
     return ["--cpu"] if name == "bloodshell" and "--cpu" in usage else []
 
 

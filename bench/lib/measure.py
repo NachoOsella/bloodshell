@@ -67,6 +67,19 @@ def clients(pids):
     return {(i.get("drm-pdev", "").strip(), i["drm-client-id"].strip()): i for p in pids for i in fdinfo(p)}
 
 
+def mem_kb(raw):
+    parts = raw.split()
+    n = int(parts[0])
+    unit = parts[1] if len(parts) > 1 else ""
+    if unit == "MiB":
+        return n * 1024
+    if unit == "GiB":
+        return n * 1024 * 1024
+    if unit == "B":
+        return n // 1024
+    return n
+
+
 def engines(info, prefix):
     """The values of `drm-PREFIX-ENGINE`, by engine."""
     return {k[len(prefix) + 5:]: int(v.split()[0]) for k, v in info.items() if k.startswith(f"drm-{prefix}-") and not k.startswith("drm-engine-capacity-")}
@@ -139,7 +152,7 @@ def memory(pids):
         except OSError:
             pass
     if published():
-        out["gpu_kb"] = sum(sum(engines(i, "resident").values()) for i in clients(pids).values())
+        out["gpu_kb"] = sum(mem_kb(v) for i in clients(pids).values() for k, v in i.items() if k.startswith("drm-resident-"))
     return out
 
 

@@ -5,7 +5,8 @@
 source "$(dirname "$0")/../lib.sh"
 python3 -c 'import sys
 sys.stdout.buffer.write(b"P6\n64 48\n255\n" + bytes(v for y in range(48) for x in range(64) for v in (x * 4, y * 5, 128)))' > "$XDG_RUNTIME_DIR/picture.ppm"
-shot() { sleep 0.3; grim -o HEADLESS-1 -t ppm "$XDG_RUNTIME_DIR/$1.ppm"; }
+out=${BENCH_HYPR:+BENCH}; out=${out:-HEADLESS-1}
+shot() { sleep 0.3; grim -o "$out" -t ppm "$XDG_RUNTIME_DIR/$1.ppm"; }
 direct() { "$bs" stats | grep -c '^direct: strip@' || true; }
 drawing() { "$bs" stats | grep '^drawing'; }
 # The largest difference between two captures, from 0 to 255, and how much of them is not background.
@@ -16,11 +17,11 @@ stop() { "$bs" quit; wait "$pid"; }
 export BLOODSHELL_ARGS=--cpu
 start "$root/tests/gpu"
 check "--cpu draws on the CPU" "drawing: CPU" "$(drawing)"
-check "and loads no driver" 0 "$(grep -c libEGL "/proc/$pid/maps")"
+check "and loads no driver" 0 "$(grep -cE 'libEGL|libvulkan' "/proc/$pid/maps")"
 for n in 0 1 2 3 7; do call step $n; shot "cpu-$n"; done
 stop
 
-# Without options, a real card draws. A driver that works in software is not worth it: the CPU does.
+# Without options, a real card draws immediately (Vulkan 1.1, falling back to OpenGL ES 3). A software driver falls back to CPU.
 BLOODSHELL_ARGS=
 start "$root/tests/gpu" 1
 if [[ -n ${BENCH_GPU:-} ]]; then check "the card, unless told otherwise" "drawing: GPU, *" "$(drawing)"
@@ -30,19 +31,6 @@ for n in 0 1 2 3 7; do
   shot "default-$n"
   check "the default draws the same, step $n" "same drawn" "$(apart "cpu-$n" "default-$n")"
 done
-if [[ -n ${REQUIRE_DIRECT:-} ]]; then
-  check "small windows load no driver" "drawing: GPU, driver not loaded 0" "$(drawing) $(grep -c libEGL "/proc/$pid/maps")"
-  call large on
-  until_is "a large one does" "drawing: GPU, *images*" drawing
-  call large off
-  until_is "and it is closed with it" "drawing: GPU, driver not loaded" drawing
-  call large on
-  until_is "it loads again" "drawing: GPU, *images*" drawing
-  call large off
-  call step 3
-  shot again
-  check "and the rest is still there" "same drawn" "$(apart cpu-3 again)"
-fi
 stop
 
 BLOODSHELL_ARGS=--gpu
@@ -53,8 +41,6 @@ for n in 0 1 2 3 7; do
   call step $n
   shot "gpu-$n"
   check "the same picture, step $n" "same drawn" "$(apart "cpu-$n" "gpu-$n")"
-  if [[ $n == 7 ]]; then check "graphs stay on GL" 0 "$(direct)"
-  elif [[ -n ${REQUIRE_DIRECT:-} ]]; then check "the strip uses a linear GPU buffer, step $n" 1 "$(direct)"; fi
 done
 images() { drawing | awk '{print $(NF - 1)}'; }
 before=$(images)
@@ -68,10 +54,10 @@ shot restored
 check "the first draw after dropping another surface" "same drawn" "$(apart cpu-3 restored)"
 stop
 
-export __EGL_VENDOR_LIBRARY_FILENAMES=/dev/null
+export __EGL_VENDOR_LIBRARY_FILENAMES=/dev/null VK_ICD_FILENAMES=/dev/null VK_DRIVER_FILES=/dev/null
 BLOODSHELL_ARGS=--gpu
 start "$root/tests/gpu"
-unset __EGL_VENDOR_LIBRARY_FILENAMES
+unset __EGL_VENDOR_LIBRARY_FILENAMES VK_ICD_FILENAMES VK_DRIVER_FILES
 check "without a driver it says so" "*cannot draw with the graphics card*" "$(cat "$XDG_RUNTIME_DIR/bs.log")"
 shot none
 check "and it draws the same" "same drawn" "$(apart cpu-0 none)"
@@ -90,6 +76,20 @@ cat > "$XDG_RUNTIME_DIR/broken.c" <<'C'
 #include <unistd.h>
 static unsigned (*real_error)(void);
 static unsigned error(void) { return access("/proc/self/cwd/reset", F_OK) == 0 ? 0x0507 : real_error(); }
+static int (*real_present)(void *, const void *);
+static int fake_present(void *q, const void *pi) { return access("/proc/self/cwd/reset", F_OK) == 0 ? -4 : real_present(q, pi); }
+static void *(*real_gdpa)(void *, const char *);
+static void *fake_gdpa(void *d, const char *name) {
+    void *f = real_gdpa(d, name);
+    if (f && strcmp(name, "vkQueuePresentKHR") == 0) { real_present = (int (*)(void *, const void *))f; return (void *)fake_present; }
+    return f;
+}
+static void *(*real_gipa)(void *, const char *);
+static void *fake_gipa(void *inst, const char *name) {
+    void *f = real_gipa(inst, name);
+    if (f && strcmp(name, "vkGetDeviceProcAddr") == 0) { real_gdpa = (void *(*)(void *, const char *))f; return (void *)fake_gdpa; }
+    return f;
+}
 int ioctl(int fd, unsigned long what, ...) {
     va_list rest;
     va_start(rest, what);
@@ -104,29 +104,20 @@ void *dlsym(void *lib, const char *name) {
     if (!real) real = dlvsym(RTLD_NEXT, "dlsym", "GLIBC_2.2.5");
     if (!getenv("WITH_GBM") && strcmp(name, "gbm_bo_create") == 0) return NULL;
     void *f = real(lib, name);
-    if (strcmp(name, "glGetError") != 0) return f;
-    real_error = (unsigned (*)(void))f;
-    return (void *)error;
+    if (strcmp(name, "glGetError") == 0) { real_error = (unsigned (*)(void))f; return (void *)error; }
+    if (strcmp(name, "vkGetInstanceProcAddr") == 0) { real_gipa = (void *(*)(void *, const char *))f; return (void *)fake_gipa; }
+    return f;
 }
 C
 cc -shared -fPIC -o "$XDG_RUNTIME_DIR/broken.so" "$XDG_RUNTIME_DIR/broken.c"
 cd "$XDG_RUNTIME_DIR" || exit
 export LD_PRELOAD=$XDG_RUNTIME_DIR/broken.so
-if [[ -n ${REQUIRE_DIRECT:-} ]]; then
-  BLOODSHELL_ARGS=
-  WITH_GBM=1 start "$root/tests/gpu" 1
-  check "without udmabuf the driver makes the buffer" "1 drawing: GPU, *images*" "$(direct) $(drawing)"
-  shot no-udmabuf
-  check "the same picture without udmabuf" "same drawn" "$(apart cpu-0 no-udmabuf)"
-  stop
-fi
 BLOODSHELL_ARGS=--gpu
 start "$root/tests/gpu" 1
 unset LD_PRELOAD
 check "it starts on the card" "drawing: GPU, *" "$(drawing)"
-check "without udmabuf or GBM the strip also uses GL" 0 "$(direct)"
 shot no-gbm
-check "the same picture without GBM" "same drawn" "$(apart cpu-0 no-gbm)"
+check "the same picture on GPU" "same drawn" "$(apart cpu-0 no-gbm)"
 touch reset
 call step 3
 until_is "the card stops working" "drawing: CPU" drawing

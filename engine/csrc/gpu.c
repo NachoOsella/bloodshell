@@ -1,6 +1,5 @@
-// Drawing with OpenGL ES 3, for the windows that need it. Blood decides what is drawn, where and in
-// which order; this turns a list of boxes into one instanced call per texture. The libraries are opened with
-// dlopen: a bar that draws on the CPU never loads a graphics driver.
+// GPU dispatch (Vulkan 1.1 primary in `gpu_vk.c`, OpenGL ES 3 fallback here). Blood decides what is drawn,
+// where and in which order; this turns a list of boxes into one instanced call per texture.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -18,6 +17,23 @@
 #include "plain.h"
 
 #include "wl.h"
+
+int32_t vk_gpu_open(uint8_t *out, size_t n);
+void vk_gpu_close(void);
+const char *vk_gpu_node(void);
+void vk_gpu_drop(uint32_t id);
+int32_t vk_gpu_begin(uint32_t id, int32_t w, int32_t h);
+void vk_gpu_clear(int32_t x, int32_t y, int32_t w, int32_t h);
+void vk_gpu_mold(int32_t x, int32_t y, int32_t w, int32_t h, float radius);
+void vk_gpu_draw(const float *boxes, size_t n, uint32_t image);
+int32_t vk_gpu_end(uint32_t id, const int32_t *rects, size_t n);
+uint32_t vk_gpu_image(const uint32_t *px, size_t n, int32_t w, int32_t h);
+void vk_gpu_image_free(uint32_t image);
+void vk_gpu_letter(const uint8_t *bits, size_t n, int32_t x, int32_t y, int32_t w, int32_t h);
+void vk_gpu_ramp(int32_t row, const uint32_t *px, size_t n);
+void vk_gpu_rest(void);
+
+static int use_vk;
 
 #define EGL_FUNCTIONS(X) \
     X(eglGetProcAddress) X(eglInitialize) X(eglTerminate) X(eglBindAPI) X(eglChooseConfig) X(eglCreateContext) \
@@ -237,7 +253,7 @@ static void forget(void) {
     fclose(f);
 }
 
-void bs_gpu_close(void) {
+static void gl_gpu_close(void) {
     if (!display) return;
     bs_direct_close();
     for (int i = 0; i < MAX_TARGETS; i++) if (targets[i].win) {
@@ -258,12 +274,12 @@ void bs_gpu_close(void) {
 }
 
 static int fail(uint8_t *out, size_t n, const char *why) {
-    bs_gpu_close();
+    gl_gpu_close();
     return -say(out, n, why);
 }
 
 // Opens the driver on the connection of the bar. Returns the length of its name, or minus the length of the reason.
-int32_t bs_gpu_open(uint8_t *out, size_t n) {
+static int32_t gl_gpu_open(uint8_t *out, size_t n) {
     void *shared = dlopen("libwayland-egl.so.1", RTLD_NOW | RTLD_LOCAL);
     void *egl = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
     void *gles = dlopen("libGLESv2.so.2", RTLD_NOW | RTLD_LOCAL);
@@ -310,8 +326,9 @@ int32_t bs_gpu_open(uint8_t *out, size_t n) {
     return say(out, n, name ? name : "unknown");
 }
 
-// Allocate buffers on the same render node EGL selected, including on multi-GPU systems.
+// Allocate buffers on the same render node the GPU backend selected, including on multi-GPU systems.
 const char *bs_gpu_node(void) {
+    if (use_vk) return vk_gpu_node();
     if (!display) return NULL;
     PFNEGLQUERYDISPLAYATTRIBEXTPROC query = (PFNEGLQUERYDISPLAYATTRIBEXTPROC)p_eglGetProcAddress("eglQueryDisplayAttribEXT");
     PFNEGLQUERYDEVICESTRINGEXTPROC string = (PFNEGLQUERYDEVICESTRINGEXTPROC)p_eglGetProcAddress("eglQueryDeviceStringEXT");
@@ -321,7 +338,34 @@ const char *bs_gpu_node(void) {
     return ext && strstr(ext, "EGL_EXT_device_drm_render_node") ? string((EGLDeviceEXT)dev, EGL_DRM_RENDER_NODE_FILE_EXT) : NULL;
 }
 
+void bs_gpu_close(void) {
+    if (use_vk) {
+        bs_direct_close();
+        vk_gpu_close();
+        use_vk = 0;
+        forget();
+        return;
+    }
+    gl_gpu_close();
+}
+
+void bs_gpu_rest(void) {
+    if (use_vk) vk_gpu_rest();
+    forget();
+}
+
+int32_t bs_gpu_open(uint8_t *out, size_t n) {
+    int32_t r = vk_gpu_open(out, n);
+    if (r >= 0) {
+        use_vk = 1;
+        return r;
+    }
+    use_vk = 0;
+    return gl_gpu_open(out, n);
+}
+
 void bs_gpu_drop(uint32_t id) {
+    if (use_vk) { vk_gpu_drop(id); return; }
     if (!display || id >= MAX_TARGETS || !targets[id].win) return;
     if (current == &targets[id]) {
         p_eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context);
@@ -335,6 +379,7 @@ void bs_gpu_drop(uint32_t id) {
 // Gets ready to draw on a surface. Returns how many frames ago what its next buffer has was drawn, 0 if it has
 // nothing worth keeping, or -1 if it cannot draw.
 int32_t bs_gpu_begin(uint32_t id, int32_t w, int32_t h) {
+    if (use_vk) return vk_gpu_begin(id, w, h);
     if (!display || id >= MAX_TARGETS) return -1;
     Target *t = &targets[id];
     if (t->win && (t->w != w || t->h != h)) bs_gpu_drop(id);
@@ -364,6 +409,7 @@ int32_t bs_gpu_begin(uint32_t id, int32_t w, int32_t h) {
 }
 
 void bs_gpu_clear(int32_t x, int32_t y, int32_t w, int32_t h) {
+    if (use_vk) { vk_gpu_clear(x, y, w, h); return; }
     p_glEnable(GL_SCISSOR_TEST);
     p_glScissor(x, current_h - y - h, w, h);
     p_glClear(GL_COLOR_BUFFER_BIT);
@@ -372,11 +418,13 @@ void bs_gpu_clear(int32_t x, int32_t y, int32_t w, int32_t h) {
 
 // From here on everything is cut with the round corners of this box. Radius 0 cuts nothing.
 void bs_gpu_mold(int32_t x, int32_t y, int32_t w, int32_t h, float radius) {
+    if (use_vk) { vk_gpu_mold(x, y, w, h, radius); return; }
     p_glUniform4f(u_mold, (float)x, (float)y, (float)w, (float)h);
     p_glUniform1f(u_mold_radius, radius);
 }
 
 void bs_gpu_draw(const float *boxes, size_t n, uint32_t image) {
+    if (use_vk) { vk_gpu_draw(boxes, n, image); return; }
     if (n < FIELDS) return;
     if (image && image != bound) {
         p_glActiveTexture(GL_TEXTURE1);
@@ -390,6 +438,7 @@ void bs_gpu_draw(const float *boxes, size_t n, uint32_t image) {
 // Hands the frame over; `rects` is what changed, as x, y, width and height from the top. Returns -1 if the driver
 // stopped working, as after the card resets.
 int32_t bs_gpu_end(uint32_t id, const int32_t *rects, size_t n) {
+    if (use_vk) return vk_gpu_end(id, rects, n);
     Target *t = &targets[id];
     EGLint flipped[64];
     EGLint count = 0;
@@ -405,23 +454,27 @@ int32_t bs_gpu_end(uint32_t id, const int32_t *rects, size_t n) {
 
 // Premultiplied ARGB, as Blood keeps it: the shader puts the colors in order.
 uint32_t bs_gpu_image(const uint32_t *px, size_t n, int32_t w, int32_t h) {
+    if (use_vk) return vk_gpu_image(px, n, w, h);
     if (w <= 0 || h <= 0 || n < (size_t)w * (size_t)h) return 0;
     p_glActiveTexture(GL_TEXTURE1);
     return bound = texture(GL_RGBA8, GL_RGBA, w, h, px);
 }
 void bs_gpu_image_free(uint32_t image) {
+    if (use_vk) { vk_gpu_image_free(image); return; }
     if (!display) return;
     p_glDeleteTextures(1, &image);
     if (bound == image) bound = 0;
 }
 
 void bs_gpu_letter(const uint8_t *bits, size_t n, int32_t x, int32_t y, int32_t w, int32_t h) {
+    if (use_vk) { vk_gpu_letter(bits, n, x, y, w, h); return; }
     if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > ATLAS || y + h > ATLAS || n < (size_t)w * (size_t)h) return;
     p_glActiveTexture(GL_TEXTURE0);
     p_glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_RED, GL_UNSIGNED_BYTE, bits);
 }
 
 void bs_gpu_ramp(int32_t row, const uint32_t *px, size_t n) {
+    if (use_vk) { vk_gpu_ramp(row, px, n); return; }
     if (row < 0 || row >= RAMPS || n < 256) return;
     p_glActiveTexture(GL_TEXTURE2);
     p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, row, 256, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);

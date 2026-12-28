@@ -142,26 +142,15 @@ forever.
 
 ## Drawing with the graphics card
 
-When there is a graphics card, the CPU paints what changed in bars, menus and notifications and copies those rectangles into
-buffers that the compositor's card reads directly. This reduces GPU work while keeping the same update rate. Each such
-window has a `direct:` line in `bloodshell stats`.
+By default `bloodshell run` draws every window directly on the graphics card using **Vulkan 1.1** (precompiled SPIR-V shaders, push constants, exact swapchain buffer-age damage tracking, a 2 MB device-local image slab sub-allocator, and a 256 KB shared host ring buffer). Because Vulkan on Mesa avoids `libgallium` and `libLLVM`, the everyday bar stays around 7 MB PSS / 4 MB private dirty with the driver active.
 
-Windows of more than 1,048,576 device pixels, the lock screen and whatever never stops repainting a large area use OpenGL ES 3.
-The driver is loaded for the first of them and closed two seconds after the last one.
-Until then `bloodshell stats` says `driver not loaded`, and bloodshell takes about 9 MB with an everyday bar.
-
-The buffers need a compositor that accepts linear ARGB8888 dma-bufs and access to `/dev/udmabuf`, which systemd gives to whoever
-is sitting at the machine. Without that access they are requested from the driver, which stays loaded: that needs `gbm.h` when
-building (`mesa` on Arch, `libgbm-dev` on Debian) and `libgbm.so.1`. If that fails too, everything uses OpenGL ES.
-No config changes are needed.
-
-Without a card (no `/dev/dri/renderD*`) no driver is loaded and the CPU draws into shared memory. If there is no usable driver, it only works in software, or it stops working while the bar runs, bloodshell says so and
-goes on drawing on the CPU. `bloodshell stats` tells which one is in use.
+If Vulkan is unavailable, bloodshell falls back to OpenGL ES 3. Without a hardware card (no `/dev/dri/renderD*`), if the driver only works in software, or if the driver stops working while the bar runs, bloodshell says so and draws on the CPU into shared memory. `bloodshell stats` tells which one is in use.
 
 | | |
 | --- | --- |
-| `bloodshell run --cpu` | Uses shared memory and never loads the driver. |
-| `bloodshell run --gpu` | Loads the driver at startup and draws everything except narrow bars with it, even if it works in software. It uses less CPU in menu animations and about 50 MB more. |
+| `bloodshell run` | Draws on the graphics card (Vulkan 1.1, falling back to OpenGL ES 3, then CPU). |
+| `bloodshell run --gpu` | Same as default, and also accepts a software driver. |
+| `bloodshell run --cpu` | Draws on the CPU into shared memory and never loads a graphics driver. |
 
 ## Shortcuts
 

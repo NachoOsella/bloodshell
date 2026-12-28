@@ -20,31 +20,33 @@ compiling. The engine is a single binary, written in [Blood](https://github.com/
 
 ## Performance
 
-The same everyday configuration in both, on the same Intel Arc, at scale 1.25 and as each one comes: both draw with the
-graphics card.
+The same everyday configuration in both, on Intel Core Ultra 9 288V (Intel Arc) inside Hyprland at scale 1.25, as each one
+comes: bloodshell draws directly with Vulkan 1.1, Quickshell with OpenGL (and separately with Vulkan).
 
-| | bloodshell | Quickshell |
-| --- | ---: | ---: |
-| Memory at rest | 8.8 MB | 165 MB |
-| Startup | 49 ms | 239 ms |
-| Opening the control center with a shortcut | 17 ms | 69 ms |
-| CPU with 10 workspace changes per second | 5.9% | 10.9% |
-| CPU with music playing | 0.3% | 7.6% |
-| GPU while marking a region of the screen | 2.1% | 10.2% |
+| | bloodshell (Vulkan) | Quickshell OpenGL | Quickshell Vulkan |
+| --- | ---: | ---: | ---: |
+| Memory at rest (PSS) | 7.2 MB | 104 MB | 100 MB |
+| Private memory at rest | 7.0 MB | 77.9 MB | 79.4 MB |
+| Startup | 49.6 ms | 166 ms | 117 ms |
+| Opening a menu with a shortcut (median of 12) | 16.9 ms | 66.7 ms | 50.3 ms |
+| Opening the control center with a shortcut | 16.8 ms | 100 ms | 49.4 ms |
+| CPU with music playing (bar + Hyprland) | 0.38% | 0.58% | 0.28% |
+| CPU marking a region of the screen (bar + Hyprland) | 10.2% | 12.5% | 11.5% |
+| GPU of the bar marking a region | 1.44% | 3.18% | 3.20% |
 
-CPU and GPU include the compositor, which was Sway. Memory, startup and the control center were measured later than the
-rest, after [loading the graphics driver only when a window needs it](docs/decisions.md#the-graphics-driver-is-loaded-only-when-a-window-needs-it).
-What was not measured, the method and the raw data are in the [benchmarks](docs/benchmarks.md#current-default-against-quickshell).
+All 24 menu openings (12 menus by click and shortcut) land in one 60 Hz frame (`16.1` to `17.3 ms`). What was measured,
+where bloodshell loses, the method and the raw data are in the [benchmarks](docs/benchmarks.md#quickshell-comparison).
 
 <p align="center">
-  <img src="docs/benchmarks/overview.svg" width="920" alt="Memory, startup, CPU and menu opening time of bloodshell vs. Quickshell. The numbers are in docs/benchmarks.md.">
+  <img src="docs/benchmarks/overview.svg" width="920" alt="Memory, startup, CPU and menu opening time of bloodshell (Vulkan) vs. Quickshell. The numbers are in docs/benchmarks.md.">
 </p>
 
 <!-- scope -->
 > [!NOTE]
-> The chart is from an earlier run, inside Hyprland, when bloodshell drew with the CPU by default, which is now `--cpu`: 20
-> startups and 5 runs of each scenario. In that run, opening the system menu or the control center with a shortcut took longer
-> than in Quickshell; both have been made faster since. Everything it covers is in the [benchmarks](docs/benchmarks.md#earlier-comparison-inside-hyprland).
+> Measured inside Hyprland at scale 1.25 with `bench/run --quick --hyprland --scale 1.25` (5 startups and 1 full run of each
+> scenario per backend; raw data in [`bench/results/2026-12-28-vulkan-hyprland.jsonl`](bench/results/2026-12-28-vulkan-hyprland.jsonl)).
+> Full tables, CPU/GPU breakdown, binary size, detailed `smaps` memory profile and compositor-free microbenchmarks are in
+> [benchmarks](docs/benchmarks.md).
 <!-- /scope -->
 
 To measure it on your machine, without touching the open session:
@@ -52,6 +54,12 @@ To measure it on your machine, without touching the open session:
 ```sh
 bench/run --quick --hyprland --out bench/results/my-machine.jsonl
 bench/report.py bench/results/my-machine.jsonl
+
+# Fast local benchmarks (binary size, smaps/GTT memory breakdown, compositor-free microbenchmarks):
+bench/size.py build/bloodshell
+bench/micro.py build/bloodshell
+bench/mem.py build/bloodshell
+bench/compare.py BEFORE AFTER --only size,micro,mem
 ```
 
 ## Install
@@ -144,9 +152,9 @@ And [these are the widgets](examples/widgets/init.lua). The image comes from `bl
 
 - **One process and one loop.** Nothing is polled at intervals when the system can notify it. Without changes there is
   no frame.
-- **It works with the graphics card** when there is one: bars and menus are painted into buffers that the compositor's
-  card reads directly, and large or constantly moving windows use OpenGL ES. Without a card, or with
-  [`--cpu`](docs/getting-started.md#drawing-with-the-graphics-card), it uses the CPU and shared memory, and loads no driver.
+- **Bare-metal Vulkan by default:** draws directly on the graphics card with Vulkan 1.1 (precompiled SPIR-V, no
+  `libgallium`/`libLLVM`), falling back to OpenGL ES 3, or CPU + shared memory without a card or with
+  [`--cpu`](docs/getting-started.md#drawing-with-the-graphics-card).
 - **At rest it gives back what it does not use:** the graphics driver, the font files, the spare buffers and what Lua left free.
 - **Only what changed is repainted.** A new number costs the rectangle of that number, not the whole bar.
 - **Animations run at the monitor's refresh rate**, and when they finish, nothing is left awake.
@@ -157,9 +165,9 @@ Each choice, with what was measured to make it, is in [decisions](docs/decisions
 
 | | |
 | --- | --- |
-| `bloodshell run [folder]` | Runs the config. Without a folder, `~/.config/bloodshell`. |
-| `bloodshell run --cpu [folder]` | Draws with the CPU into shared memory and never loads the graphics driver. |
-| `bloodshell run --gpu [folder]` | Draws everything it can with OpenGL ES 3, even if the driver works in software. |
+| `bloodshell run [folder]` | Runs the config on the graphics card (Vulkan 1.1, falling back to OpenGL ES 3 / CPU). Without a folder, `~/.config/bloodshell`. |
+| `bloodshell run --gpu [folder]` | Same as default, and also accepts a software driver. |
+| `bloodshell run --cpu [folder]` | Draws with the CPU into shared memory and never loads a graphics driver. |
 | `bloodshell new [folder]` | Writes a first config, a guide for coding agents, and what an editor needs. |
 | `bloodshell types [folder]` | Only that last part, for a config that exists: the editor completes, explains and marks the names that are wrong. |
 | `bloodshell check [folder]` | Tests the config without opening windows. With `--json`, for a program. |

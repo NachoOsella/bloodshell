@@ -18,6 +18,7 @@ Package {
                 "csrc/capture.c",
                 "csrc/audio.c",
                 "csrc/gpu.c",
+                "csrc/gpu_vk.c",
                 "csrc/direct.c",
                 "csrc/clipboard.c",
                 "csrc/session.c",

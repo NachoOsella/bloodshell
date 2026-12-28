@@ -529,7 +529,8 @@ const char *bs_shared_output_name(struct wl_output *out) {
 void bs_shared_event(uint32_t kind, uint32_t id, int32_t a) { push(kind, id)->ev.a = a; }
 
 int32_t bs_wl_next(Event *out) {
-    if (q_head == q_tail) return 0;
+    // Empty: it starts again from the beginning, so only the first pages of `queue` are ever written.
+    if (q_head == q_tail) { q_head = q_tail = 0; return 0; }
     Slot *s = &queue[q_head++ % QUEUE];
     current = *s;
     explicit_bzero(s, sizeof *s);  // it may be a letter of a password
