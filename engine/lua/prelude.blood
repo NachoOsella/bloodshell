@@ -1605,6 +1605,11 @@ error("lock_screen: `pam` must be a PAM service name", 2)
 end
 effect { op = "lock_pam", service = spec.pam }
 end
+if spec.pam_dir ~= nil then
+if type(spec.pam_dir) ~= "string" then error("lock_screen: `pam_dir` must be a string", 2) end
+if spec.pam_dir:find("\0", 1, true) then error("lock_screen: `pam_dir` must not contain a NUL byte", 2) end
+effect { op = "lock_pam_dir", dir = spec.pam_dir }
+end
 ready = true
 declare("lock", { name = "lock", each = "monitor", view = spec.view, visible = function() return lock.active end })
 end

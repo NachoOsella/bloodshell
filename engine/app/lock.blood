@@ -43,6 +43,8 @@ pub struct Lock {
     priv attempts: u64
     priv caps_lock: bool
     pub pam: str
+    /// Directory with PAM service files. Empty uses the system's PAM directories.
+    pub pam_dir: str
     priv prompt: str
     pub error: str
     priv info: str
@@ -50,8 +52,13 @@ pub struct Lock {
 pub fn Lock.new() -> Lock {
     Lock {
         on: false, held: false, passed: false, talk: bs.talk.Talk.by_exit(.Lock), asking: false, entered: false, tried: false, checking: false, typed: 0, attempts: 0, caps_lock: false,
-        pam: "login", prompt: "", error: "", info: "",
+        pam: "login", pam_dir: "", prompt: "", error: "", info: "",
     }
+}
+
+test "the lock starts with the system login PAM service" {
+    let k = Lock.new()
+    assert k.pam == "login" && k.pam_dir.len() == 0
 }
 
 pub fn Lock.publish(k: Lock, mut news: bs.value.News) {
@@ -95,6 +102,10 @@ pub fn App.lock_pam(mut a: App, service: str) {
     if !a.lock.on && pam_service_ok(service) { a.lock.pam = service.clone() }
 }
 
+pub fn App.lock_pam_dir(mut a: App, dir: str) {
+    if !a.lock.on { a.lock.pam_dir = dir.clone() }
+}
+
 pub fn App.lock_mods(mut a: App, caps: bool) {
     if a.lock.caps_lock == caps { return }
     a.lock.caps_lock = caps
@@ -105,10 +116,25 @@ pub fn App.lock_mods(mut a: App, caps: bool) {
 priv fn App.lock_missing(a: App) -> str needs { bs.native.Wl, bs.native.Sys, std.sys.Fs } {
     if a.outputs.len() == 0 { return "there is no monitor" }
     if bs.native.Wl.features() & 8 == 0 { return "the compositor is missing ext-session-lock-v1 or fractional scaling" }
-    if !pam_exists(a.lock.pam) { return "PAM has no ${a.lock.pam} service" }
+    let service = a.lock.pam.clone()
+    let dir = a.lock.pam_dir.clone()
+    let rc = bs.native.Sys.auth_check(std.bytes.of_str(service), std.bytes.of_str(dir))
+    if rc != bs.native.AUTH_OK {
+        if rc == bs.native.AUTH_BAD_SERVICE { return "the PAM service name must be 1 to 63 letters, digits, '.', '_' or '-' and must not start with '.'" }
+        if rc == bs.native.AUTH_BAD_DIR { return "the PAM config directory must be an absolute path" }
+        if rc == bs.native.AUTH_NO_DIR { return "the PAM config directory $dir does not exist, is not a directory, or cannot be read" }
+        if rc == bs.native.AUTH_DIR_OWNER { return "the PAM config directory $dir is not owned by this user or root" }
+        if rc == bs.native.AUTH_DIR_MODE { return "the PAM config directory is writable by group or others" }
+        if rc == bs.native.AUTH_NO_FILE { return "PAM has no $service service in $dir, or it cannot be read" }
+        if rc == bs.native.AUTH_FILE_OWNER { return "the PAM service file for $service in $dir is not owned by this user or root" }
+        if rc == bs.native.AUTH_FILE_MODE { return "the PAM service file for $service in $dir is writable by group or others" }
+        return "could not check the PAM configuration"
+    }
+    if dir.len() == 0 && !pam_exists(service) { return "PAM has no $service service" }
     let user = Vec.filled<u8>(256, 0)
     if bs.native.Sys.user_name(bs.native.Sys.uid().to_u32(), mut user) == 0 { return "could not find the user name" }
     if bs.native.Sys.auth_ready() == 0 { return "could not load libpam.so.0" }
+    if dir.len() > 0 && bs.native.Sys.auth_confdir_ready() == 0 { return "libpam.so.0 has no pam_start_confdir" }
     ""
 }
 
@@ -168,7 +194,13 @@ priv fn App.lock_verify(mut a: App) needs { bs.native.Sys, std.sys.Poll } {
     a.lock.asking = false
     a.lock.tried = false
     a.lock.prompt = ""
-    let argv = if a.lock.pam == "login" { "/proc/self/exe\0verify-password\0" } else { "/proc/self/exe\0verify-password\0${a.lock.pam}\0" }
+    let argv = if a.lock.pam_dir.len() > 0 {
+        "/proc/self/exe\0verify-password\0${a.lock.pam}\0${a.lock.pam_dir}\0"
+    } else if a.lock.pam == "login" {
+        "/proc/self/exe\0verify-password\0"
+    } else {
+        "/proc/self/exe\0verify-password\0${a.lock.pam}\0"
+    }
     if !a.lock.talk.spawn(mut a.poll, argv) { a.lock.error = "could not start the verifier" }
 }
 
@@ -289,7 +321,8 @@ priv fn App.lock_end(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Po
     a.lock.talk.close(mut a.poll)
     let error = a.lock.error.clone()
     let pam = a.lock.pam.clone()
-    a.lock = Lock { error, pam, talk: std.mem.replace(mut a.lock.talk, bs.talk.Talk.by_exit(.Lock)), ..Lock.new() }
+    let pam_dir = a.lock.pam_dir.clone()
+    a.lock = Lock { error, pam, pam_dir, talk: std.mem.replace(mut a.lock.talk, bs.talk.Talk.by_exit(.Lock)), ..Lock.new() }
     a.input.repeat = .None
     for w in a.windows { if w.typed.is_some() { a.gone.push(w.id.clone()) } }
     a.sweep()
