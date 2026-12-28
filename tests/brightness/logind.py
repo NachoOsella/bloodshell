@@ -22,8 +22,12 @@ class Session(dbus.service.Object):
         with open(times, "a") as f:
             f.write("x\n")
         time.sleep(0.02)
-        with open(f"{lights}/{subsystem}/{name}/brightness", "w") as f:
+        # The real one is root: what stops the shell does not stop it.
+        light = f"{lights}/{subsystem}/{name}/brightness"
+        os.chmod(light, 0o644)
+        with open(light, "w") as f:
             f.write(str(value))
+        os.chmod(light, 0o444)
 
 
 session = Session(bus, "/org/freedesktop/login1/session/auto")

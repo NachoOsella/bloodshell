@@ -12,7 +12,8 @@ check "only what is read" "services: system.cpu system.memory system.uptime syst
 check "processes off" "0 ? 0" "$(call get processes)"
 call detail 1
 sleep 2
-read -r count share _ <<< "$(call get processes)"
+# The share takes two readings, which are late on a busy machine.
+for _ in {1..30}; do read -r count share _ <<< "$(call get processes)"; [[ $share == "?" ]] || break; sleep 0.1; done
 one=$((100 / $(nproc)))
 check "processes: one takes a whole core ($count, $share%)" "1" "$((count > 5 && share > one * 7 / 10 && share <= one * 12 / 10))"
 "$bs" stats | grep services

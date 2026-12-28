@@ -32,7 +32,9 @@ call set 0
 until_is "does not turn the screen off" "4" cat "$dev/brightness"
 kill "$pid"; wait "$pid" 2>/dev/null
 
-start_as() { LD_PRELOAD=$XDG_RUNTIME_DIR/i2c.so setpriv --bounding-set=-dac_override,-dac_read_search "$bs" run "$root/tests/brightness" 2>"$XDG_RUNTIME_DIR/bs.log" & pid=$!; sleep 0.5; }
+# Nothing stops root from writing, until it gives that up.
+limited=(); if [[ $(id -u) == 0 ]]; then limited=(setpriv "--bounding-set=-dac_override,-dac_read_search"); fi
+start_as() { LD_PRELOAD=$XDG_RUNTIME_DIR/i2c.so "${limited[@]}" "$bs" run "$root/tests/brightness" 2>"$XDG_RUNTIME_DIR/bs.log" & pid=$!; sleep 0.5; }
 start_as
 call all 1
 until_is "all the lights" "panel fake fake 1, keyboard tpacpi::kbd_backlight tpacpi::kbd_backlight 50, monitor DP-1 U2720Q 50" call all
