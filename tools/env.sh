@@ -3,6 +3,8 @@
 # the headers somewhere else. Blood does not ask pkg-config, and hides from the C compiler the variables that would say
 # it, so what those folders have is copied into one of the package. It does not follow links either.
 export PATH="$HOME/.blood/bin:$PATH"
+# What package.lock names is downloaded the first time.
+blood pkg fetch --offline > /dev/null 2>&1 || blood pkg fetch
 bs_need=(wayland-client xkbcommon freetype2 harfbuzz fontconfig libpipewire-0.3 egl glesv2)
 if ! bs_wrong=$(pkg-config --exists --print-errors "${bs_need[@]}" 2>&1); then
   printf '%s\nThe packages to install are in docs/getting-started.md\n' "$bs_wrong" >&2
