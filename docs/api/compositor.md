@@ -120,6 +120,6 @@ window { name = "overview", visible = function() return niri.overview end, view 
 | `available`, `overview` | It is running and answered, and whether its overview is open. |
 | `action(name, args)` | One of its [actions](https://yalter.github.io/niri/niri_ipc/enum.Action.html): `niri.action("FocusColumnLeft")`, `niri.action("SwitchLayout", { layout = "Next" })`. |
 | `query(name, f)` | Asks and calls `f(answer, error)`, already as a table: `"Outputs"`, `"Windows"`, `"KeyboardLayouts"`. |
-| `output(name, action, f)` | Changes an output temporarily, like `niri msg output`: `"on"`, `"off"`, `{ scale = 1.25 }`, `{ mode = "1920x1200@60" }`, `{ mode = "auto" }`, `{ position = { x = 0, y = 0 } }` or `{ position = "auto" }`. One action at a time. Calls `f(ok, error)`; `ok` is false when the output was missing or the action is invalid. |
+| `output(name, action, f)` | Changes an output temporarily, like `niri msg output`: `"on"`, `"off"`, `{ scale = 1.25 }`, `{ scale = "auto" }`, `{ mode = "1920x1200@60" }`, `{ mode = "auto" }`, `{ position = { x = 0, y = 0 } }` or `{ position = "auto" }`. One action at a time. Calls `f(ok, error)`; `ok` is false when the output was missing or the action is invalid. |
 | `on(event, f)` | Any of its [events](https://yalter.github.io/niri/niri_ipc/enum.Event.html), by its name: `f(data)`. |
 | `on("error", f)` | |

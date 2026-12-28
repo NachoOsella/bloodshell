@@ -30,7 +30,7 @@ async def niri(reader, writer):
             writers.append(writer)
         elif ask == "KeyboardLayouts":
             say({"Ok": {"KeyboardLayouts": {"names": NAMES, "current_idx": now}}})
-        elif isinstance(ask, dict) and "SwitchLayout" in ask["Action"]:
+        elif isinstance(ask, dict) and "Action" in ask and "SwitchLayout" in ask["Action"]:
             to = ask["Action"]["SwitchLayout"]["layout"]
             go(to.lower() if isinstance(to, str) else to["Index"])
             say({"Ok": "Handled"})
