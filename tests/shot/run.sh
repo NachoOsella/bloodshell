@@ -21,6 +21,7 @@ cat > "$out/bad/init.lua" <<'LUA'
 theme { accent = "#ff0000" }
 window { name = "x", anchor = { "topp" }, widht = 10, width = 100, height = 20, view = function()
   return row { key = "k", colr = "#fff", bg = "acent", w = "50%", align = "middel", shadow = { blurr = 3 }, animate = 10, ease = "fast",
+    wipe = "50%", enter = { wipe = "none" }, exit = { wipe = "all" },
     text { "far too long for so little room", w = 40, color = "#12345" }, text { battery.percnt } }
 end }
 LUA
@@ -28,10 +29,11 @@ said=$(alone check "$out/bad")
 check "it fails" 1 "$(alone check "$out/bad" > /dev/null; echo $?)"
 for line in "unknown property 'colr'; did you mean 'color'" "there is no color 'acent' in the theme; did you mean 'accent'" "\`w\` is a number or a measure of the theme, not '50%'" "\`align\` does not know 'middel'" \
   "\`shadow\` has no field 'blurr'; did you mean 'blur'" "\`ease\` does not know 'fast'" "'#12345' is not a color" "unknown window property 'widht'; did you mean 'width'" "\`anchor\` does not know 'topp'" \
+  "\`wipe\` is a number or a measure of the theme, not '50%'" "\`wipe\` is a number or a measure of the theme, not 'none'" "\`wipe\` is a number or a measure of the theme, not 'all'" \
   "the service \`battery\` has no 'percnt'; did you mean 'percent'" "x: row key='k'"; do
   check "it says: $line" "*$line*" "$said"
 done
-check "in JSON too" "False 10" "$(alone check --json "$out/bad" | json 'd["ok"], len(d["problems"])' | tr -d '(),')"
+check "in JSON too" "False 13" "$(alone check --json "$out/bad" | json 'd["ok"], len(d["problems"])' | tr -d '(),')"
 check "a text that does not fit is marked" True "$(alone shot --json "$out/bad" | json 'find(d["windows"][0]["tree"], "far too long for so little room")["cut"]')"
 check "without a folder that exists" "could not read*" "$(alone check /nowhere)"
 
