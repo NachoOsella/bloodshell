@@ -1,5 +1,5 @@
-# `git tag v0.1.0 && git push origin v0.1.0`: builds what is published, tries it and makes the release. By hand it only
-# builds, and leaves the files in the run.
+# Push a tag matching engine/package.blood (vX.Y.Z). The workflow creates the release after testing the packages.
+# A manual run from a branch only builds the packages.
 name: release
 on:
   push:
@@ -17,10 +17,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - run: packaging/ubuntu.sh
-      - name: The tag is the version
+      - name: Check release version
         if: github.ref_type == 'tag'
-        run: test "v$(sed -n 's/^    version:\ "\(.*\)"/\1/p' engine/package.blood)" = "$GITHUB_REF_NAME"
+        run: |
+          expected="v$(sed -n 's/^    version: "\(.*\)"/\1/p' engine/package.blood)"
+          if [[ $GITHUB_REF_NAME != "$expected" ]]; then
+            echo "::error file=engine/package.blood::Tag $GITHUB_REF_NAME does not match the package version ($expected)."
+            exit 1
+          fi
+      - run: packaging/ubuntu.sh
       - run: packaging/bundle.sh
       - name: The package installs, and draws
         run: |
