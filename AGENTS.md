@@ -13,8 +13,16 @@ To write a config, and not the engine: [docs/agents.md](docs/agents.md).
 | `engine/csrc` | Thin C layers. Each one has its reason in [docs/ffi.md](docs/ffi.md). |
 | `vendor/lua` | The Lua VM. |
 | `tests` | Integration tests, each in a headless Sway. |
-| `packaging` | What is published in a release, for each distribution. A tag `vX.Y.Z`, equal to the version in `engine/package.blood`, publishes it. |
+| `packaging` | What is published in a release, for each distribution. Merging a bumped `version` in `engine/package.blood` to `main` publishes `vX.Y.Z` automatically after CI passes. |
 | `bench/config` | The desktop that is measured, for bloodshell and for Quickshell. What changes in one changes in the other. |
+
+## Branches and pull requests
+
+- Never push directly to `main`. Every feature or fix goes through a pull request.
+- Open feature and fix PRs against `dev`. When a batch of features is ready to release, bump `version` in
+  `engine/package.blood`, run `python3 tools/embed.py`, and open a PR from `dev` to `main`.
+- CI runs only on PRs targeting `main` and pushes to `main`. Once merged to `main`, CI verifies everything and
+  automatically builds and publishes release `vX.Y.Z` if that tag does not exist yet.
 
 ## Before each commit
 
