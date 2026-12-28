@@ -402,9 +402,13 @@ priv fn children(mut ctx: Ctx, mut t: bs.tree.Tree, mut old: bs.tree.Tree, parts
         }
     }
     if count == 0 { return prev }
+    // The place of each part of a bar is its order, so one that comes out empty leaves a box.
+    let bar = parent != bs.tree.NONE && t.nodes[parent.to_u64()].kind is .Bar
     if sorted {
         for i in 0..entries.len() {
-            if entries[i].key is .Num(_) { prev = add(mut ctx, mut t, mut old, parts, mut hint, parent, prev, entries[i].value, "", depth + 1) }
+            if !(entries[i].key is .Num(_)) { continue }
+            let next = add(mut ctx, mut t, mut old, parts, mut hint, parent, prev, entries[i].value, "", depth + 1)
+            prev = if bar && next == prev { t.add(parent, prev, bs.tree.Node { kind: .Row }) } else { next }
         }
         return prev
     }
@@ -413,7 +417,10 @@ priv fn children(mut ctx: Ctx, mut t: bs.tree.Tree, mut old: bs.tree.Tree, parts
         if entries[i].key is .Num(n) { order.push((n, i)) }
     }
     order.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
-    for o in order { prev = add(mut ctx, mut t, mut old, parts, mut hint, parent, prev, entries[o.1].value, "", depth + 1) }
+    for o in order {
+        let next = add(mut ctx, mut t, mut old, parts, mut hint, parent, prev, entries[o.1].value, "", depth + 1)
+        prev = if bar && next == prev { t.add(parent, prev, bs.tree.Node { kind: .Row }) } else { next }
+    }
     prev
 }
 
@@ -750,6 +757,25 @@ priv fn described(t: bs.tree.Tree) -> str {
     let out = "${t.hovers} ${t.blurs}\n"
     for n in t.nodes { out.push("${n.kind} ${n.id} ${n.key} ${n.parent} ${n.first} ${n.next} '${n.text}' ${n.hover_bg} ${n.size}\n") }
     out
+}
+
+test "a part of the bar without anything keeps its place" {
+    let ctx = Ctx.new("x")
+    let word: fn(str) -> lua.Value = { s => sample("text", "", [lua.Value.from_str(s)]) }
+    ctx.keep(1, .Table([]))
+    ctx.keep(2, word("right"))
+    let bar = sample("bar", "", [word("left"), sample_part(1.0, ""), sample_part(2.0, "")])
+    let t = bs.tree.Tree.new()
+    for step in 0..3 {
+        // The center appears and goes away while the right one stays the same.
+        if step == 1 { ctx.keep(1, word("center")) }
+        if step == 2 { ctx.keep(1, .Table([])) }
+        let old = std.mem.replace(mut t, bs.tree.Tree.new())
+        let fresh = bs.tree.Tree.new()
+        t = tree(mut ctx, bar, mut old)
+        assert described(t) == described(tree(mut ctx, bar, mut fresh))
+        assert t.nodes.len() == 4 && t.nodes[3].text == "right" && t.nodes[2].text == (if step == 1 { "center" } else { "" })
+    }
 }
 
 test "a tree that keeps the components that did not run is the same as one built from nothing" {

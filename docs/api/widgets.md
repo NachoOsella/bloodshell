@@ -33,7 +33,7 @@ bar_layout { h = 30, bg = "#1d2021", left = text { "left" }, center = text { "ce
 
 | | |
 | --- | --- |
-| `left`, `center`, `right` | One node each. Any of them can be missing. |
+| `left`, `center`, `right` | One node each. Any of them can be missing, or be a component that gives nothing: the others keep their place. |
 
 ## `spacer`
 
@@ -144,7 +144,7 @@ slider { value = audio.volume, on_change = audio.set_volume, w = 160, h = 10, ra
 | `snap` | Rounds to multiples of this value. |
 | `color`, `track` | Fill and background. |
 | `knob`, `knob_color` | Width and color of a knob at the end of the fill. |
-| `fill_animate` | Milliseconds the fill takes to move. |
+| `fill_animate` | Milliseconds the fill takes to move. While it is dragged, it goes with the pointer. |
 
 ## `switch`
 

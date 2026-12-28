@@ -14,7 +14,8 @@ priv struct Values {
     dy: f32
 }
 
-priv struct Track { from: Values, to: Values, now: Values, start: f64, seen: u64 }
+/// `at` is when `now` was worked out.
+priv struct Track { from: Values, to: Values, now: Values, start: f64, at: f64, seen: u64 }
 
 /// Countdown: what has already passed, and when it was last looked at if it was running.
 @derive(Copy)
@@ -132,6 +133,10 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
     s.plain = true
     s.hovered = s.hover.clone()
     s.held = s.pressed
+    let dragged = bs.tree.NONE
+    if s.pressed != 0 {
+        for i in 0..t.nodes.len() { if t.nodes[i].id == s.pressed && t.nodes[i].on.drag != 0 { dragged = i.to_u32() } }
+    }
     let fills: Vec<u64> = []
     let at: u64 = 0
     for n in mut t.nodes {
@@ -149,13 +154,17 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
                 from: if n.enter {
                     Values { opacity: n.enter_opacity, dx: n.enter_dx, dy: n.enter_dy, ..goal }
                 } else { goal },
-                to: goal, now: goal, start: now_ms, seen: 0,
+                to: goal, now: goal, start: now_ms, at: now_ms, seen: 0,
             }
             if track.to != goal {
+                // One that was moving goes on from its last frame. Starting now, what changes on every frame would never move.
+                let going = track.from != track.to && track.at - track.start < n.animate.to_f64()
                 track.from = track.now
                 track.to = goal
-                track.start = now_ms
+                track.start = if going { track.at } else { now_ms }
             }
+            // The fill of a slider goes with the pointer.
+            if dragged != bs.tree.NONE && n.parent == dragged { track.from.frac = goal.frac }
             let k = (now_ms - track.start) / n.animate.to_f64()
             if track.from != goal && k < 1.0 {
                 let e = ease(n.ease, k)
@@ -181,6 +190,7 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
                 if !plain_node || (Values { bg: goal.bg, fg: goal.fg, border: goal.border, ..track.from }) != goal { s.plain = false }
             }
             track.now = v
+            track.at = now_ms
             track.seen = s.round
             s.tracks.insert(n.id, track)
         }
@@ -273,6 +283,7 @@ pub fn State.step(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
         t.nodes[at].now_fg = v.fg
         t.nodes[at].now_border = v.border
         track.now = v
+        track.at = now_ms
         s.tracks.insert(id, track)
     }
     s.live = left
@@ -385,6 +396,41 @@ test "a linear progress fill can sleep until its next pixel unless something els
     t.nodes[0].bg = 0xff224466
     assert s.resolve(mut t, 600.0)
     assert s.next_pixel(t, 1.25, 600.0) == 0.0
+}
+
+test "what changes on every frame keeps moving, and one that was still starts from the beginning" {
+    let t = bs.tree.Tree.new()
+    let _ = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { w_frac: 0.0, animate: 120.0 })
+    let s = State.new()
+    let _ = s.resolve(mut t, 0.0)
+    let before: f32 = 0.0
+    for k in 1..31 {
+        t.nodes[0].w_frac = k.to_f32() / 30.0
+        assert s.resolve(mut t, 1000.0 + k.to_f64() * 16.0)
+        assert k == 1 && t.nodes[0].now_frac == 0.0 || t.nodes[0].now_frac > before
+        before = t.nodes[0].now_frac
+    }
+    assert before > 0.85
+    assert !s.resolve(mut t, 1600.0) && t.nodes[0].now_frac == 1.0
+}
+
+test "the fill of what is being dragged goes with the pointer" {
+    let t = bs.tree.Tree.new()
+    let root = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { kind: .Stack, on: bs.tree.Handlers { drag: 1 } })
+    let _ = t.add(root, bs.tree.NONE, bs.tree.Node { w_frac: 0.0, bg: 0xff000000, animate: 120.0 })
+    let s = State.new()
+    let _ = s.resolve(mut t, 0.0)
+    s.pressed = t.nodes[0].id
+    t.nodes[1].w_frac = 0.5
+    assert !s.resolve(mut t, 10.0) && t.nodes[1].now_frac == 0.5
+    // The color still takes its time.
+    t.nodes[1].w_frac = 0.6
+    t.nodes[1].bg = 0xffffffff
+    assert s.resolve(mut t, 20.0) && t.nodes[1].now_frac == 0.6 && t.nodes[1].now_bg == 0xff000000
+    let _ = s.resolve(mut t, 200.0)
+    s.pressed = 0
+    t.nodes[1].w_frac = 1.0
+    assert s.resolve(mut t, 210.0) && t.nodes[1].now_frac == 0.6
 }
 
 test "a color change animates and ends at the requested value" {

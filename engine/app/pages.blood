@@ -1841,7 +1841,7 @@ bar_layout { h = 30, bg = "#1d2021", left = text { "left" }, center = text { "ce
 
 | | |
 | --- | --- |
-| `left`, `center`, `right` | One node each. Any of them can be missing. |
+| `left`, `center`, `right` | One node each. Any of them can be missing, or be a component that gives nothing: the others keep their place. |
 
 ## `spacer`
 
@@ -1952,7 +1952,7 @@ slider { value = audio.volume, on_change = audio.set_volume, w = 160, h = 10, ra
 | `snap` | Rounds to multiples of this value. |
 | `color`, `track` | Fill and background. |
 | `knob`, `knob_color` | Width and color of a knob at the end of the fill. |
-| `fill_animate` | Milliseconds the fill takes to move. |
+| `fill_animate` | Milliseconds the fill takes to move. While it is dragged, it goes with the pointer. |
 
 ## `switch`
 
@@ -2437,9 +2437,9 @@ pub const TYPES: str = r##"---@meta
 ---@field cols? any How many columns, all the same width.
 
 ---@class bloodshell.of.bar_layout: bloodshell.Node
----@field left? any One node each. Any of them can be missing.
----@field center? any One node each. Any of them can be missing.
----@field right? any One node each. Any of them can be missing.
+---@field left? any One node each. Any of them can be missing, or be a component that gives nothing: the others keep their place.
+---@field center? any One node each. Any of them can be missing, or be a component that gives nothing: the others keep their place.
+---@field right? any One node each. Any of them can be missing, or be a component that gives nothing: the others keep their place.
 
 ---@class bloodshell.of.text: bloodshell.Node
 ---@field text? any The text, if it is not given as a child.
@@ -2486,7 +2486,7 @@ pub const TYPES: str = r##"---@meta
 ---@field track? any Fill and background.
 ---@field knob? any Width and color of a knob at the end of the fill.
 ---@field knob_color? any Width and color of a knob at the end of the fill.
----@field fill_animate? any Milliseconds the fill takes to move.
+---@field fill_animate? any Milliseconds the fill takes to move. While it is dragged, it goes with the pointer.
 
 ---@class bloodshell.of.switch: bloodshell.Node
 ---@field on? any Whether it is on.
