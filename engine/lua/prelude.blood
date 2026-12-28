@@ -2644,12 +2644,52 @@ pub const WEB_NAMES: [str; 1] = ["http"]
 
 pub const KEYS: str = r##"
 do
+local function finite(n)
+return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
+end
+local function integer(n)
+return finite(n) and n == math.floor(n) and n >= -2147483648 and n <= 2147483647
+end
 local function talk(text, f)
-if not env.NIRI_SOCKET then return end
-socket { path = env.NIRI_SOCKET, on_open = function(self) self:write(text .. "\n") end, on_line = function(line, self)
+local path = env.NIRI_SOCKET
+if not path or path == "" then
+if f then f(nil, "niri is not running") end
+return
+end
+local done = false
+socket {
+path = path,
+on_open = function(self) self:write(text .. "\n") end,
+on_line = function(line, self)
+if done then return end
+done = true
 self:close()
 if f then f(line) end
-end }
+end,
+on_close = function()
+if not done then
+done = true
+if f then f(nil, "niri did not answer") end
+end
+end,
+}
+end
+local function mode(value)
+if value == "auto" then return "Automatic" end
+if type(value) ~= "string" then return nil end
+local base, hz = value:match("^([^@]+)@(.+)$")
+if not base then base = value end
+local w, h = base:match("^(%d+)x(%d+)$")
+if not w then return nil end
+local width, height = tonumber(w), tonumber(h)
+if not width or not height or width < 1 or width > 65535 or height < 1 or height > 65535 then return nil end
+local refresh
+if hz then
+if not (hz:match("^%d+$") or hz:match("^%d+%.%d+$") or hz:match("^%.%d+$")) then return nil end
+refresh = tonumber(hz)
+if not finite(refresh) or refresh <= 0 then return nil end
+end
+return { Specific = { width = width, height = height, refresh = refresh } }
 end
 local link
 niri = service {
@@ -2677,17 +2717,81 @@ end,
 methods = {
 
 query = function(_, what, f)
-talk('"' .. what .. '"', function(line)
+talk('"' .. what .. '"', function(line, why)
+if not line then if f then f(nil, why) end return end
 local r = json.decode(line) or {}
 local _, v = next(type(r.Ok) == "table" and r.Ok or {})
-f(v, r.Err)
+if f then f(v, r.Err) end
 end)
 end,
 
 action = function(self, name, args)
-talk('{"Action":{"' .. name .. '":' .. (args and next(args) and json.encode(args) or "{}") .. "}}", function(line)
+talk('{"Action":{"' .. name .. '":' .. (args and next(args) and json.encode(args) or "{}") .. "}}", function(line, why)
+if not line then self.emit("error", why) return end
 local r = json.decode(line) or {}
 if r.Err then self.emit("error", r.Err) end
+end)
+end,
+
+
+output = function(self, name, action, f)
+local function fail(why)
+self.emit("error", why)
+if f then f(false, why) end
+end
+if type(name) ~= "string" or name == "" or name:find("\0", 1, true) then return fail("niri.output wants an output name") end
+local a
+if action == "on" or action == "off" then
+a = action == "on" and "On" or "Off"
+elseif type(action) == "table" then
+local count = 0
+for k in pairs(action) do
+if k ~= "scale" and k ~= "mode" and k ~= "position" then
+return fail("niri.output does not know '" .. tostring(k) .. "'")
+end
+count = count + 1
+end
+if count ~= 1 then return fail("niri.output wants one of scale, mode or position at a time") end
+if action.scale ~= nil then
+local v = action.scale
+if v == "auto" then
+a = { Scale = { scale = "Automatic" } }
+elseif finite(v) and v > 0 then
+a = { Scale = { scale = { Specific = v } } }
+else
+return fail("niri.output scale must be a positive number or \"auto\"")
+end
+elseif action.mode ~= nil then
+local v = mode(action.mode)
+if not v then return fail("niri.output mode must be \"auto\" or WIDTHxHEIGHT[@REFRESH]") end
+a = { Mode = { mode = v } }
+elseif action.position ~= nil then
+local p = action.position
+if p == "auto" then
+a = { Position = { position = "Automatic" } }
+elseif type(p) == "table" and integer(p.x) and integer(p.y) then
+a = { Position = { position = { Specific = { x = p.x, y = p.y } } } }
+else
+return fail("niri.output position must be { x = integer, y = integer } or \"auto\"")
+end
+end
+else
+return fail("niri.output wants an output name and on, off, { scale }, { mode } or { position }")
+end
+talk(json.encode({ Output = { output = name, action = a } }), function(line, why)
+if not line then return fail(why) end
+local r = json.decode(line) or {}
+local ok, err = false, r.Err
+if r.Ok ~= nil then
+if type(r.Ok) == "table" and r.Ok.OutputConfigChanged == "Applied" then
+ok = true
+elseif type(r.Ok) == "table" and type(r.Ok.OutputConfigChanged) == "string" then
+err = r.Ok.OutputConfigChanged
+end
+end
+if not ok and not err then err = "unexpected answer from niri" end
+if not ok then self.emit("error", err) end
+if f then f(ok, err) end
 end)
 end,
 },
