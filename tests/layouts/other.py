@@ -38,7 +38,8 @@ async def niri(reader, writer):
                 w.write((json.dumps({"KeyboardLayoutSwitched": {"idx": now}}) + "\n").encode())
         elif isinstance(ask, dict) and "Output" in ask:
             log(json.dumps(ask))
-            say({"Ok": "Handled"})
+            missing = ask["Output"]["output"] == "missing"
+            say({"Ok": {"OutputConfigChanged": "OutputWasMissing" if missing else "Applied"}})
         else:
             log(json.dumps(ask))
             say({"Err": "no such thing"})

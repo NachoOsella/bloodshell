@@ -30,10 +30,27 @@ call query KeyboardLayouts; until_is "a question to niri" '*"current_idx":0*' ca
 call query Nothing; until_is "that it does not know" "no such thing" call answer
 call action FocusColumnLeft; until_is "an action" '*{"Action": {"FocusColumnLeft": {}}}' tail -n1 "$XDG_RUNTIME_DIR/other.log"
 call output '{"scale":1.25}'; until_is "an output scale" "ok" call answer
-until_is "as niri asks" '*{"Output": {"output": "eDP-1", "action": {"Scale": {"scale": {"Specific": 1.25}}}}}' tail -n1 "$XDG_RUNTIME_DIR/other.log"
+until_is "as niri asks" '*{"Output": {"action": {"Scale": {"scale": {"Specific": 1.25}}}, "output": "eDP-1"}}' tail -n1 "$XDG_RUNTIME_DIR/other.log"
 call output '"off"'; until_is "an output off" "ok" call answer
-until_is "as a word" '*{"Output": {"output": "eDP-1", "action": "Off"}}' tail -n1 "$XDG_RUNTIME_DIR/other.log"
+until_is "as a word" '*{"Output": {"action": "Off", "output": "eDP-1"}}' tail -n1 "$XDG_RUNTIME_DIR/other.log"
+call output '{"mode":"1920x1200@60"}'; until_is "an output mode" "ok" call answer
+until_is "with its refresh rate" '*{"Output": {"action": {"Mode": {"mode": {"Specific": {"height": 1200, "refresh": 60, "width": 1920}}}}, "output": "eDP-1"}}' tail -n1 "$XDG_RUNTIME_DIR/other.log"
+call output '{"position":{"x":10,"y":-20}}'; until_is "an output position" "ok" call answer
+until_is "with its pixels" '*{"Output": {"action": {"Position": {"position": {"Specific": {"x": 10, "y": -20}}}}, "output": "eDP-1"}}' tail -n1 "$XDG_RUNTIME_DIR/other.log"
+call output '"on"' "Make Model Serial"; until_is "an output name with spaces" "ok" call answer
+until_is "is not refused" '*"output": "Make Model Serial"*' tail -n1 "$XDG_RUNTIME_DIR/other.log"
+call output '"on"' "missing"; until_is "a missing output" "OutputWasMissing" call answer
+call output '{"mode":"1920x1200.5"}'; until_is "a decimal refresh without @" "*mode must be*" call answer
+call output '{"mode":"1920x1200@"}'; until_is "an empty refresh" "*mode must be*" call answer
+call output '{"mode":"1920x1200@60.0.1"}'; until_is "a broken refresh" "*mode must be*" call answer
+call output '{"scale":-1}'; until_is "a negative scale" "*scale must be*" call answer
+call output '{"scale":"1.25"}'; until_is "a scale that is not a number" "*scale must be*" call answer
+call output '{"scale":1.25,"mode":"auto"}'; until_is "two actions at once" "*one of scale*" call answer
 kill "$pid" "$far"; wait "$pid" 2> /dev/null
+unset NIRI_SOCKET
+start "$root/tests/layouts"
+call output '"on"'; until_is "without niri the callback still runs" "niri is not running" call answer
+kill "$pid"; wait "$pid" 2> /dev/null
 
 other hyprland
 HYPRLAND_INSTANCE_SIGNATURE=fake start "$root/tests/layouts"
