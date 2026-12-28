@@ -392,6 +392,12 @@ priv fn System.temperatures(mut s: System, mut l: bs.poll.Loop, all: bool) -> Ve
     if all { s.listed() } else { s.sensed() }
 }
 
+/// Millidegrees to °C, ignoring bogus readings like 0 K (-273.15 °C) from virtual drives.
+priv fn degrees(milli: f64) -> f64 {
+    let c = milli / 1000.0
+    if c > -100.0 && c < 200.0 { c } else { 0.0 }
+}
+
 /// Everything except the drives; without `all`, only the main one of each kind.
 priv fn System.read_heat(mut s: System, all: bool) needs { std.sys.Fs } {
     for e in mut s.sensors {
@@ -401,7 +407,7 @@ priv fn System.read_heat(mut s: System, all: bool) needs { std.sys.Fs } {
             continue
         }
         let n = std.num.parse_f64(line(e.path)) ?? 0.0
-        e.value = if e.fan { n } else { n / 1000.0 }
+        e.value = if e.fan { n } else { degrees(n) }
     }
     if all { return }
     let sum = 0.0
@@ -461,7 +467,7 @@ priv fn System.drive_ready(mut s: System, mut l: bs.poll.Loop, mut news: bs.valu
     let n = bs.native.Sys.read(s.drive_fd, mut buf)
     s.drive_fd = drop_fd(mut l, s.drive_fd)
     let was = s.sensors[s.drive_at].value
-    let now = if n > 0 { (std.num.parse_f64(std.text.from_utf8_lossy(buf[0..n.to_u64()]).trim()) ?? 0.0) / 1000.0 } else { 0.0 }
+    let now = if n > 0 { degrees(std.num.parse_f64(std.text.from_utf8_lossy(buf[0..n.to_u64()]).trim()) ?? 0.0) } else { 0.0 }
     s.sensors[s.drive_at].value = now
     let main = s.sensors[s.drive_at].first
     let stale = s.recalled && main

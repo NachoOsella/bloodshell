@@ -21,7 +21,11 @@ one=$((($(used) - from) * 1000000000 * 100 / $(getconf CLK_TCK) / ($(date +%s%N)
 check "processes: the share of a busy one ($count, $share% of $one%)" "1" "$((count > 5 && share > one * 7 / 10 && share <= one * 12 / 10))"
 "$bs" stats | grep services
 # The temperature of an NVMe drive arrives later than the rest, because reading it blocks.
-if grep -qsx nvme /sys/class/hwmon/hwmon*/name; then until_is "temperature of the drive" "[1-9]*" call get drive; fi
+for f in /sys/class/hwmon/hwmon*/name; do
+  [[ -r $f && $(< "$f") == nvme ]] || continue
+  temp=$(cat "${f%/name}/temp1_input" 2>/dev/null || echo 0)
+  if [[ $temp =~ ^[1-9][0-9]*$ ]]; then until_is "temperature of the drive" "[1-9]*" call get drive; break; fi
+done
 call top
 until_is "memory per program" "*:*" call get top
 call detail 0
