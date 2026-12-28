@@ -16,10 +16,6 @@ compiling. The engine is a single binary, written in [Blood](https://github.com/
 
 https://github.com/user-attachments/assets/82027aa7-6873-4ad1-b3f4-a1047daa11a2
 
-<p align="center">
-  <img src="docs/cover/bar.png" width="920" alt="A bar with workspaces, music, status and time; below it, the music menu and two notifications.">
-</p>
-
 ## Performance
 
 The same everyday configuration in both, on Intel Core Ultra 9 288V (Intel Arc) inside Hyprland at scale 1.25, as each one
