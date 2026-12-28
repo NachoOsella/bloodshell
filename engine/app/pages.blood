@@ -2352,11 +2352,11 @@ window { name = "info", view = function() return text { #monitors.list .. " moni
 "## },
 ]
 
-pub const VERSION: str = "0.1.2"
+pub const VERSION: str = "0.1.3"
 /// Of tools/luatypes.py, for the editor.
 pub const TYPES: str = r##"---@meta
 ---@diagnostic disable: missing-fields
--- What bloodshell 0.1.2 has, for the editor: lua-language-server completes the config with it. It is not run.
+-- What bloodshell 0.1.3 has, for the editor: lua-language-server completes the config with it. It is not run.
 -- Written by `bloodshell types`, that also brings it up to date after an update.
 
 ---@class bloodshell.Node
