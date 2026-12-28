@@ -10,12 +10,15 @@ check "kernel" "$(uname -r)" "$(call get kernel)"
 check "cpu with history" "[2-9] $(nproc) *" "$(call get cpu)"
 check "only what is read" "services: system.cpu system.memory system.uptime system.kernel" "$("$bs" stats | grep services)"
 check "processes off" "0 ? 0" "$(call get processes)"
+# What the kernel gave to the busy one, in % of the machine: a whole core, if nobody else wants it.
+used() { local s; s=$(< "/proc/$busy/stat"); read -r -a s <<< "${s##*) }"; echo $((s[11] + s[12])); }
 call detail 1
+from=$(used); began=$(date +%s%N)
 sleep 2
 # The share takes two readings, which are late on a busy machine.
 for _ in {1..30}; do read -r count share _ <<< "$(call get processes)"; [[ $share == "?" ]] || break; sleep 0.1; done
-one=$((100 / $(nproc)))
-check "processes: one takes a whole core ($count, $share%)" "1" "$((count > 5 && share > one * 7 / 10 && share <= one * 12 / 10))"
+one=$((($(used) - from) * 1000000000 * 100 / $(getconf CLK_TCK) / ($(date +%s%N) - began) / $(nproc)))
+check "processes: the share of a busy one ($count, $share% of $one%)" "1" "$((count > 5 && share > one * 7 / 10 && share <= one * 12 / 10))"
 "$bs" stats | grep services
 # The temperature of an NVMe drive arrives later than the rest, because reading it blocks.
 if grep -qsx nvme /sys/class/hwmon/hwmon*/name; then until_is "temperature of the drive" "[1-9]*" call get drive; fi

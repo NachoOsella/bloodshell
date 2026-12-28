@@ -59,7 +59,8 @@ start "$XDG_RUNTIME_DIR/shell"
 check "without Hyprland the first config does not complain" "" "$(cat "$XDG_RUNTIME_DIR/bs.log")"
 if [[ -x $root/build/bench/input ]]; then
   "$bs" binds sway "$XDG_RUNTIME_DIR/shell" | grep -v '^#' | while read -r line; do swaymsg -q -- "${line/exec bloodshell/exec $bs}"; done
-  call clear; input key ctrl+alt+m
+  # Without the idle notice, that would come between the two if this took long to get here.
+  call stop; call clear; input key ctrl+alt+m
   until_is "in Sway, with what binds wrote" "*down up*" call log
 fi
 finish
