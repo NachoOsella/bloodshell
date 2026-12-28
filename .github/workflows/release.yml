@@ -1,10 +1,16 @@
-# Push a tag matching engine/package.blood (vX.Y.Z). The workflow creates the release after testing the packages.
-# A manual run from a branch only builds the packages.
+# Publishes a release with tested packages for x86_64 and ARM64.
+# Called automatically from ci.yml when main advances to a new version in engine/package.blood,
+# or triggered manually by pushing a vX.Y.Z tag. A manual workflow_dispatch only builds the packages.
 name: release
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
 permissions:
   contents: read
 
@@ -18,11 +24,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Check release version
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || inputs.tag != ''
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           expected="v$(sed -n 's/^    version: "\(.*\)"/\1/p' engine/package.blood)"
-          if [[ $GITHUB_REF_NAME != "$expected" ]]; then
-            echo "::error file=engine/package.blood::Tag $GITHUB_REF_NAME does not match the package version ($expected)."
+          if [[ $TAG != "$expected" ]]; then
+            echo "::error file=engine/package.blood::Tag $TAG does not match the package version ($expected)."
             exit 1
           fi
       - run: packaging/ubuntu.sh
@@ -40,22 +48,27 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || inputs.tag != ''
     needs: build
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          pattern: dist-*
           path: dist
           merge-multiple: true
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
+          REF_TYPE: ${{ github.ref_type }}
+          TARGET_SHA: ${{ github.sha }}
         run: |
-          version=${GITHUB_REF_NAME#v}
+          version=${TAG#v}
           cd dist
           sha256sum -- * > SHA256SUMS
           # The PKGBUILD for the AUR goes with its sums already in it.
@@ -65,4 +78,8 @@ jobs:
           done
           sed -i "s/^pkgver=.*/pkgver=$version/" ../packaging/PKGBUILD
           cp ../packaging/PKGBUILD .
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes -- *
+          if [[ $REF_TYPE == tag ]]; then
+            gh release create "$TAG" --verify-tag --generate-notes -- *
+          else
+            gh release create "$TAG" --target "$TARGET_SHA" --generate-notes -- *
+          fi

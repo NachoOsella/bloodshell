@@ -6,8 +6,12 @@ and make sure it fits the engine.
 ## Branches
 
 - **`dev`** is where new features and fixes land. **Open pull requests against `dev`**, not `main`.
-- **`main`** stays releasable and is updated from `dev` when a batch of features is ready for a release.
-- Urgent security or packaging fixes may go straight to `main` and then be merged back into `dev`.
+- **`main`** stays releasable and never takes direct pushes. When `dev` has a batch of features ready to ship, bump
+  `version` in `engine/package.blood`, run `python3 tools/embed.py`, and open a pull request from `dev` to `main`.
+- **CI and releases:** GitHub Actions CI runs only on pull requests targeting `main` and on pushes to `main` (not on
+  `dev`). When `main` is updated with a new `version` in `engine/package.blood` whose `vX.Y.Z` tag does not exist yet,
+  CI runs all checks and integration tests and automatically builds and publishes the new release with updated binaries
+  and packages.
 
 Keep each pull request focused on a single feature or fix. If a change grows into two unrelated parts, split it into
 separate pull requests.
