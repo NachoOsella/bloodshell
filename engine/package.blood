@@ -1,4 +1,5 @@
-/// The whole engine. `csrc` holds the thin C layers; the reason for each one is in `docs/ffi.md`.
+/// The whole engine. `csrc` holds the thin C layers; the reason for each one is in `docs/ffi.md`. `tools/env.sh`
+/// puts the headers of this machine in `csrc/system`.
 Package {
     name: "bloodshell"
     version: "0.1.0"
@@ -51,8 +52,8 @@ Package {
                 "csrc/gen/xdg-output-unstable-v1.c",
                 "csrc/gen/xdg-shell.c",
             ]
-            include_dirs: ["csrc"]
-            c_flags: ["-std=c11", "-O2", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz", "-I/usr/include/pipewire-0.3", "-I/usr/include/spa-0.2", "-I/usr/include/glib-2.0", "-I/usr/lib/glib-2.0/include", "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include"]
+            include_dirs: ["csrc", "csrc/system"]
+            c_flags: ["-std=c11", "-O2"]
             libs: ["wayland-client", "xkbcommon"]
         }
     }

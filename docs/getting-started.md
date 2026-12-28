@@ -1,18 +1,37 @@
 # Getting started
 
-You need a Wayland compositor with `wlr-layer-shell`: Hyprland, Sway, niri or another.
+You need a Wayland compositor with `wlr-layer-shell`: Hyprland, Sway, niri or another. GNOME does not have it.
 
 ## Install
 
-You need [Blood](https://github.com/anomalyco/blood) 0.0.23 and, on Arch,
-`wayland libxkbcommon freetype2 harfbuzz fontconfig libpipewire libglvnd gcc pkgconf python`:
+Each [release](https://github.com/NachoOsella/bloodshell/releases) has these files, for x86_64 and ARM of 64 bits. They need
+glibc 2.34 or later: Debian 12, Ubuntu 22.04, Fedora 35 and what came after.
+
+| | |
+| --- | --- |
+| Arch | `PKGBUILD`, in an empty folder: `makepkg -si` |
+| Debian, Ubuntu | `sudo apt install ./bloodshell_*.deb` |
+| Fedora | `sudo dnf install ./bloodshell-*.rpm` |
+| openSUSE | `sudo zypper install --allow-unsigned-rpm ./bloodshell-*.rpm` |
+| NixOS | The flake: `inputs.bloodshell.url = "github:NachoOsella/bloodshell"`, its `nixosModules.default` and `programs.bloodshell.enable = true` |
+| Any other | From the `.tar.gz`: `sudo install -m755 bloodshell /usr/local/bin/` |
+
+### From the source
+
+`packaging/ubuntu.sh` installs what is needed on Ubuntu 24.04 and Debian 13. On another one, install
+[Blood](https://github.com/anomalyco/blood) 0.0.23 and:
+
+| | |
+| --- | --- |
+| Arch | `wayland libxkbcommon freetype2 harfbuzz fontconfig libpipewire libglvnd mesa gcc pkgconf python` |
+| Fedora | `wayland-devel libxkbcommon-devel freetype-devel harfbuzz-devel fontconfig-devel pipewire-devel libglvnd-devel mesa-libgbm-devel gcc pkgconf python3` |
 
 ```sh
 tools/build.sh
 sudo install -m755 build/bloodshell /usr/local/bin/bloodshell
 ```
 
-To try it without installing, `build/bloodshell` is enough instead of `bloodshell`.
+To try it without installing, `build/bloodshell` is enough instead of `bloodshell`. `nix build` does all of it by itself.
 
 Each service uses what the system has, only if something reads it: PipeWire for the sound, UPower for the battery, NetworkManager
 or iwd for Wi-Fi, BlueZ for Bluetooth and logind for the session. `http` uses `curl`.
@@ -32,6 +51,17 @@ bloodshell run
 It writes a bar with a menu, and an `AGENTS.md` that tells a coding agent [how to go on](agents.md) and check what it
 does. It touches nothing that was already there.
 
+### In the editor
+
+With [lua-language-server](https://luals.github.io), which VS Code, Neovim, Zed, Helix and others use, the editor completes the
+widgets, their properties and the services, shows what the documentation says of each one, and marks what is
+badly written. It reads `types/bloodshell.lua` and `.luarc.json`, that `bloodshell new` leaves next to the config. For one that
+already exists, or after an update:
+
+```sh
+bloodshell types      # in ~/.config/bloodshell, or in the folder that is given
+```
+
 ## Running an example
 
 ```sh
@@ -45,9 +75,10 @@ bloodshell run examples/full
 | [`sway`](../examples/sway/init.lua) | A taskbar at the bottom, for Sway and niri. |
 | [`widgets`](../examples/widgets/init.lua) | Rings, tabs, a calendar and the rest of the widgets, with a light and a dark theme. |
 | [`first`](../examples/first/init.lua) | What `bloodshell new` writes. |
+| [`integrations`](../examples/integrations/init.lua) | The weather, containers and failed services: the web, a command and D-Bus. |
 | [`drawing`](../examples/drawing/init.lua) | What can be drawn: gradients, shadows, turned text, shapes and blur. |
 
-Stop it with `ctrl+c`. If another bar is already running, both show; if there is another notifications program, the
+They are drawn in the [gallery](gallery.md). Stop it with `ctrl+c`. If another bar is already running, both show; if there is another notifications program, the
 notifications still go to that one.
 
 ## The first bar
@@ -100,6 +131,7 @@ From here, it's a good idea to copy something from `examples/` and change it, wi
 | Hyprland, in `hyprland.conf` | `exec-once = bloodshell run` |
 | Sway | `exec bloodshell run` |
 | niri | `spawn-at-startup "bloodshell" "run"` |
+| systemd, if the session reaches `graphical-session.target` | `systemctl --user enable --now bloodshell`, that the packages bring |
 
 ## If it crashes
 

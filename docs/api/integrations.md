@@ -4,7 +4,8 @@ What the engine does not bring, a config can reach by itself: any program on D-B
 address of the web, and services of its own that behave like the native ones. For programs there is
 [`spawn`](basics.md#processes), and for Unix sockets [`socket`](basics.md#sockets).
 
-`dbus` and `http` are loaded only if the config names them.
+`dbus` and `http` are loaded only if the config names them. A panel that uses the three:
+[`examples/integrations`](../../examples/integrations).
 
 ## `service`
 

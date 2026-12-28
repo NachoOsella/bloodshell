@@ -21,6 +21,8 @@ notifications for Wayland, in Lua. This page is what has to be known to change i
    images, `bloodshell shot --tree .` writes the place and the size of each node, and marks with `(cut)` the texts that
    do not fit.
 
+`types/bloodshell.lua` is for the editor of a person and is not run: `bloodshell docs` says the same in less space.
+
 None of the last two opens a window, touches the running bar or starts what the config runs with `exec`.
 
 ## Seeing what is not open
@@ -93,19 +95,38 @@ ipc.on("menu", "toggle", function() ui.open = not ui.open end)
 "## },
     Page { name: "getting-started", text: r##"# Getting started
 
-You need a Wayland compositor with `wlr-layer-shell`: Hyprland, Sway, niri or another.
+You need a Wayland compositor with `wlr-layer-shell`: Hyprland, Sway, niri or another. GNOME does not have it.
 
 ## Install
 
-You need [Blood](https://github.com/anomalyco/blood) 0.0.23 and, on Arch,
-`wayland libxkbcommon freetype2 harfbuzz fontconfig libpipewire libglvnd gcc pkgconf python`:
+Each [release](https://github.com/NachoOsella/bloodshell/releases) has these files, for x86_64 and ARM of 64 bits. They need
+glibc 2.34 or later: Debian 12, Ubuntu 22.04, Fedora 35 and what came after.
+
+| | |
+| --- | --- |
+| Arch | `PKGBUILD`, in an empty folder: `makepkg -si` |
+| Debian, Ubuntu | `sudo apt install ./bloodshell_*.deb` |
+| Fedora | `sudo dnf install ./bloodshell-*.rpm` |
+| openSUSE | `sudo zypper install --allow-unsigned-rpm ./bloodshell-*.rpm` |
+| NixOS | The flake: `inputs.bloodshell.url = "github:NachoOsella/bloodshell"`, its `nixosModules.default` and `programs.bloodshell.enable = true` |
+| Any other | From the `.tar.gz`: `sudo install -m755 bloodshell /usr/local/bin/` |
+
+### From the source
+
+`packaging/ubuntu.sh` installs what is needed on Ubuntu 24.04 and Debian 13. On another one, install
+[Blood](https://github.com/anomalyco/blood) 0.0.23 and:
+
+| | |
+| --- | --- |
+| Arch | `wayland libxkbcommon freetype2 harfbuzz fontconfig libpipewire libglvnd mesa gcc pkgconf python` |
+| Fedora | `wayland-devel libxkbcommon-devel freetype-devel harfbuzz-devel fontconfig-devel pipewire-devel libglvnd-devel mesa-libgbm-devel gcc pkgconf python3` |
 
 ```sh
 tools/build.sh
 sudo install -m755 build/bloodshell /usr/local/bin/bloodshell
 ```
 
-To try it without installing, `build/bloodshell` is enough instead of `bloodshell`.
+To try it without installing, `build/bloodshell` is enough instead of `bloodshell`. `nix build` does all of it by itself.
 
 Each service uses what the system has, only if something reads it: PipeWire for the sound, UPower for the battery, NetworkManager
 or iwd for Wi-Fi, BlueZ for Bluetooth and logind for the session. `http` uses `curl`.
@@ -125,6 +146,17 @@ bloodshell run
 It writes a bar with a menu, and an `AGENTS.md` that tells a coding agent [how to go on](agents.md) and check what it
 does. It touches nothing that was already there.
 
+### In the editor
+
+With [lua-language-server](https://luals.github.io), which VS Code, Neovim, Zed, Helix and others use, the editor completes the
+widgets, their properties and the services, shows what the documentation says of each one, and marks what is
+badly written. It reads `types/bloodshell.lua` and `.luarc.json`, that `bloodshell new` leaves next to the config. For one that
+already exists, or after an update:
+
+```sh
+bloodshell types      # in ~/.config/bloodshell, or in the folder that is given
+```
+
 ## Running an example
 
 ```sh
@@ -138,9 +170,10 @@ bloodshell run examples/full
 | [`sway`](../examples/sway/init.lua) | A taskbar at the bottom, for Sway and niri. |
 | [`widgets`](../examples/widgets/init.lua) | Rings, tabs, a calendar and the rest of the widgets, with a light and a dark theme. |
 | [`first`](../examples/first/init.lua) | What `bloodshell new` writes. |
+| [`integrations`](../examples/integrations/init.lua) | The weather, containers and failed services: the web, a command and D-Bus. |
 | [`drawing`](../examples/drawing/init.lua) | What can be drawn: gradients, shadows, turned text, shapes and blur. |
 
-Stop it with `ctrl+c`. If another bar is already running, both show; if there is another notifications program, the
+They are drawn in the [gallery](gallery.md). Stop it with `ctrl+c`. If another bar is already running, both show; if there is another notifications program, the
 notifications still go to that one.
 
 ## The first bar
@@ -193,6 +226,7 @@ From here, it's a good idea to copy something from `examples/` and change it, wi
 | Hyprland, in `hyprland.conf` | `exec-once = bloodshell run` |
 | Sway | `exec bloodshell run` |
 | niri | `spawn-at-startup "bloodshell" "run"` |
+| systemd, if the session reaches `graphical-session.target` | `systemctl --user enable --now bloodshell`, that the packages bring |
 
 ## If it crashes
 
@@ -587,7 +621,8 @@ What the engine does not bring, a config can reach by itself: any program on D-B
 address of the web, and services of its own that behave like the native ones. For programs there is
 [`spawn`](basics.md#processes), and for Unix sockets [`socket`](basics.md#sockets).
 
-`dbus` and `http` are loaded only if the config names them.
+`dbus` and `http` are loaded only if the config names them. A panel that uses the three:
+[`examples/integrations`](../../examples/integrations).
 
 ## `service`
 
@@ -1775,6 +1810,9 @@ Caps Lock and Num Lock are in [`system`](#system).
 
 All of them also accept the properties of [any node](nodes.md).
 
+The ones that have colors take them from the [theme](state.md#a-theme-for-everything) if it has the names `accent`,
+`line`, `ink`, `muted` or `danger`, so with a `palette` there is nothing to say. Otherwise they are the ones written here.
+
 ## `row`, `col` and `stack`
 
 In a row, in a column, and one on top of the other.
@@ -2314,6 +2352,1563 @@ window { name = "info", view = function() return text { #monitors.list .. " moni
 "## },
 ]
 
+pub const VERSION: str = "0.1.0"
+/// Of tools/luatypes.py, for the editor.
+pub const TYPES: str = r##"---@meta
+---@diagnostic disable: missing-fields
+-- What bloodshell 0.1.0 has, for the editor: lua-language-server completes the config with it. It is not run.
+-- Written by `bloodshell types`, that also brings it up to date after an update.
+
+---@class bloodshell.Node
+---@field w? any Fixed width and height. The long names are another name for the short ones.
+---@field h? any Fixed width and height. The long names are another name for the short ones.
+---@field width? any Fixed width and height. The long names are another name for the short ones.
+---@field height? any Fixed width and height. The long names are another name for the short ones.
+---@field min_w? any Limits.
+---@field max_w? any Limits.
+---@field min_h? any Limits.
+---@field max_h? any Limits.
+---@field w_frac? any A share of the parent, from 0 to 1.
+---@field h_frac? any A share of the parent, from 0 to 1.
+---@field grow? any Takes whatever is left over, in proportion to the others that also grow.
+---@field shrink? any How much it gives up when it does not fit. Texts shrink on their own; a row that contains them needs `shrink = 1`.
+---@field gap? any Space between children.
+---@field pad? any Space inside: a number or `{ top, right, bottom, left }`.
+---@field pad_x? any One side or two at a time.
+---@field pad_y? any One side or two at a time.
+---@field pad_left? any One side or two at a time.
+---@field pad_right? any One side or two at a time.
+---@field pad_top? any One side or two at a time.
+---@field pad_bottom? any One side or two at a time.
+---@field x? any Offsets it without moving the others.
+---@field y? any Offsets it without moving the others.
+---@field align? any The children, across the other axis: `start`, `center`, `end`, `stretch` or `baseline`, which lines up the texts of a row on the same line. A row starts at `center`; anything else, at `stretch`.
+---@field justify? any The children, along the axis: `start`, `center`, `end` or `between`.
+---@field align_self? any Same as `align`, for this node only.
+---@field valign? any Vertical, inside a `stack`.
+---@field wrap? any A row that continues below when it does not fit.
+---@field bg? any Background, border and text color. `color` is not passed to children.
+---@field border? any Background, border and text color. `color` is not passed to children.
+---@field color? any Background, border and text color. `color` is not passed to children.
+---@field border_width? any 1 if there is a `border`. The border is drawn inside, before the children: a child touching the edge covers it.
+---@field radius? any Rounded corners.
+---@field corners? any Which ones `radius` rounds: `"all"`, `"top"`, `"bottom"`, `"left"`, `"right"`, `"top_left"`, `"top_right"`, `"bottom_left"` or `"bottom_right"`. For a group of buttons, or a menu stuck to its bar.
+---@field style? any The name of a group of properties given with `styles`, or a list of names.
+---@field hover_bg? any With the pointer over it. Whatever is inside something that handles clicks is highlighted along with it.
+---@field hover_border? any With the pointer over it. Whatever is inside something that handles clicks is highlighted along with it.
+---@field hover_color? any With the pointer over it. Whatever is inside something that handles clicks is highlighted along with it.
+---@field press_bg? any While it is pressed.
+---@field shadow? any `{ x, y, blur, spread, color }`: the shadow of its box or, in a `text` without `bg`, of its letters. It is drawn outside the box, so the window or whoever clips it has to leave room.
+---@field rotate? any Degrees a `text`, an `image` or a `canvas` is turned, clockwise. A text takes up the space of the turned text, and with 90 and 270 it stays just as sharp; the others turn around their center, in the space they had.
+---@field blur? any `true`: the compositor blurs what is behind its box, following its `radius`. Works on Hyprland and niri, which decide how strong it is; on the others it does nothing. It goes with a translucent `bg`.
+---@field show? any `"hover"`: only visible with the pointer over it. `"idle"`: only without it. It always takes up its space.
+---@field opacity? any From 0 to 1, with everything inside it.
+---@field clip? any Does not let children draw outside. With `radius`, the round corners cut them too, inside the border.
+---@field cursor? any `default`, `pointer`, `text`, `crosshair`, `grab`, `move`, `ew` or `ns`.
+---@field animate? any Milliseconds that color, width, opacity, `x` and `y` changes take to arrive.
+---@field ease? any How it advances: `"out"` (the usual one), `"in"`, `"in_out"`, `"linear"`, or `"out_back"`, `"in_back"`, `"out_elastic"` and `"out_bounce"`, which go past the end and come back. A curve of your own is written as in CSS: `{ 0.2, 0, 0, 1 }`.
+---@field loop? any Something that never stops: `{ time, opacity, x, y, rotate, ease, back, fps }`. It goes from how the node is to those values in `time` milliseconds, and comes back; with `back = false` it starts over. `rotate` works on a `text`, an `image` or a `canvas`. It takes 30 steps per second unless `fps` says otherwise.
+---@field enter? any Where it comes from when it appears: `{ opacity = 0, x = 0, y = -6 }`. Needs `animate`.
+---@field exit? any Where it goes when its window closes.
+---@field slide? any Milliseconds it takes to settle when a neighbor appears or leaves.
+---@field countdown? any Lowers `w_frac` to 0 over those milliseconds. Stops when the pointer is over it.
+---@field on_click? fun(...): any `f(x, y, width, height)`: where it was inside the node, and the node's size.
+---@field on_right_click? fun(...): any `f(x, y, width, height)`: where it was inside the node, and the node's size.
+---@field on_middle_click? fun(...): any `f(x, y, width, height)`: where it was inside the node, and the node's size.
+---@field on_wheel? fun(...): any `f(steps, horizontal_steps)`; positive is down.
+---@field on_hover? fun(...): any `f(inside)`, when entering and leaving.
+---@field on_move? fun(...): any `f(x, y)`, from 0 to 1.
+---@field on_drag? fun(...): any `f(x, y, stage)`, from 0 to 1. The stage is `"start"`, `"move"` or `"end"`.
+---@field on_expire? fun(...): any Its `countdown` finished.
+---@field hit_left? any Pixels the click area grows by, toward each side.
+---@field hit_right? any Pixels the click area grows by, toward each side.
+---@field hit_top? any Pixels the click area grows by, toward each side.
+---@field hit_bottom? any Pixels the click area grows by, toward each side.
+---@field key? any Who it is, even if it changes place. Goes on the items of a list, so each one keeps its animation, and on the node that a `popup` hangs from.
+---@field [integer] any
+
+---@class bloodshell.of.row: bloodshell.Node
+
+---@class bloodshell.of.col: bloodshell.Node
+
+---@class bloodshell.of.stack: bloodshell.Node
+
+---@class bloodshell.of.grid: bloodshell.Node
+---@field cols? any How many columns, all the same width.
+
+---@class bloodshell.of.bar_layout: bloodshell.Node
+---@field left? any One node each. Any of them can be missing.
+---@field center? any One node each. Any of them can be missing.
+---@field right? any One node each. Any of them can be missing.
+
+---@class bloodshell.of.text: bloodshell.Node
+---@field text? any The text, if it is not given as a child.
+---@field font? any Font. `weight` goes from 100 to 900; `"normal"` is 400 and `"bold"`, 700.
+---@field size? any Font. `weight` goes from 100 to 900; `"normal"` is 400 and `"bold"`, 700.
+---@field weight? any Font. `weight` goes from 100 to 900; `"normal"` is 400 and `"bold"`, 700.
+---@field italic? any Font. `weight` goes from 100 to 900; `"normal"` is 400 and `"bold"`, 700.
+---@field text_align? any `start`, `center` or `end`.
+---@field lines? any How many lines it uses at most: 1.
+---@field elide? any `false` cuts it off without an ellipsis.
+---@field markup? any Understands `<b>`, `<i>`, `<br>` and entities; other tags are stripped.
+---@field reserve? any Reserves this text's width, so the neighbors do not move: `reserve = "100%"`.
+---@field tnum? any Numbers all take the same width. It is on by default.
+---@field leading? any Line height, in multiples of the font size, and space between letters in pixels.
+---@field tracking? any Line height, in multiples of the font size, and space between letters in pixels.
+
+---@class bloodshell.of.icon: bloodshell.Node
+
+---@class bloodshell.of.image: bloodshell.Node
+---@field src? any A path, a `file://` URL, or the `"mem:..."` that services provide. For an icon by name: `apps.icon("firefox")`.
+---@field fit? any `"cover"` fills the space and crops what is left over. With `"contain"`, the usual one, the whole image fits.
+---@field tint? any A color: of the image only its shape is kept, all in that color. For one-color icons, such as the symbolic SVG ones; `hover_color` changes it with the pointer over it. It does not apply to one that plays or is live.
+---@field play? any `true`: an animated GIF moves, as many times as it says. Otherwise its first frame is shown. It costs nothing while it cannot be seen, and it can depend on the state: `play = ui.open`.
+
+---@class bloodshell.of.preview: bloodshell.Node
+---@field window? any The `id` of one in `windows.list`.
+---@field monitor? any Or the name of a monitor.
+---@field fps? any At most how many times per second it is renewed: 10. If nothing changes, nothing is copied.
+
+---@class bloodshell.of.button: bloodshell.Node
+---@field text? any What it says. It can also have children.
+---@field color? any Font of that text.
+---@field font? any Font of that text.
+---@field size? any Font of that text.
+---@field weight? any Font of that text.
+
+---@class bloodshell.of.slider: bloodshell.Node
+---@field value? any Where it is. It does not move by itself: the config has to change it in `on_change`.
+---@field on_change? fun(...): any `f(value)` while it moves, and when it is released.
+---@field on_done? fun(...): any `f(value)` while it moves, and when it is released.
+---@field step? any How much it changes with each wheel step: 0.05.
+---@field snap? any Rounds to multiples of this value.
+---@field color? any Fill and background.
+---@field track? any Fill and background.
+---@field knob? any Width and color of a knob at the end of the fill.
+---@field knob_color? any Width and color of a knob at the end of the fill.
+---@field fill_animate? any Milliseconds the fill takes to move.
+
+---@class bloodshell.of.switch: bloodshell.Node
+---@field on? any Whether it is on.
+---@field on_toggle? fun(...): any `f(new)`.
+---@field color? any On color, off track and knob color.
+---@field track? any On color, off track and knob color.
+---@field knob_color? any On color, off track and knob color.
+
+---@class bloodshell.of.input: bloodshell.Node
+---@field text? any What it has written. If given, the config is in charge: update it in `on_change`.
+---@field placeholder? any What is shown when it is empty.
+---@field placeholder_color? any What is shown when it is empty.
+---@field password? any Shows dots and does not allow copying.
+---@field multiline? any Several lines: as many as `lines` says are seen, 4 otherwise. Enter writes one, and `ctrl+Enter` is `on_submit`.
+---@field focus? any Takes the keyboard when it appears.
+---@field on_change? fun(...): any `f(text)` on each change, and on Enter.
+---@field on_submit? fun(...): any `f(text)` on each change, and on Enter.
+---@field selection_color? any Background of the selected text.
+
+---@class bloodshell.of.meter: bloodshell.Node
+---@field value? any From 0 to 1.
+---@field color? any Fill and background.
+---@field track? any Fill and background.
+---@field vertical? any Upright.
+
+---@class bloodshell.of.graph: bloodshell.Node
+---@field points? any Heights from 0 to 1, spread across the width.
+---@field color? any Line, and fill below it.
+---@field fill? any Line, and fill below it.
+
+---@class bloodshell.of.canvas: bloodshell.Node
+---@field draw? any The list of shapes, in order.
+
+---@class bloodshell.of.scroll: bloodshell.Node
+---@field on_scroll? fun(...): any `f(y)`: how far it has scrolled, in pixels.
+---@field scroll_step? any Only calls `on_scroll` when it crosses a multiple of this size.
+---@field reveal? any `{ y, height }`: when it changes, it scrolls just enough for that stretch to be in view.
+
+---@class bloodshell.of.list: bloodshell.Node
+---@field items? any The list. If the items have `key` or `id`, each row keeps its place.
+---@field render? any `f(item, i)` builds a row.
+---@field row? any Height of each row, or `f(item, i)` if they are not all the same.
+---@field h? any Maximum height; with few rows it measures less.
+---@field gap? any Space between rows.
+---@field selected? any The number of the chosen one, which is kept in view.
+---@field w? any Width. It does not take the other node properties: they go on whatever surrounds it.
+---@field grow? any Width. It does not take the other node properties: they go on whatever surrounds it.
+
+---@class bloodshell.of.ring: bloodshell.Node
+---@field value? any From 0 to 1.
+---@field size? any Diameter, 32, and thickness, 4.
+---@field thick? any Diameter, 32, and thickness, 4.
+---@field color? any The part that is done, and the rest. `track = false` leaves the rest out.
+---@field track? any The part that is done, and the rest. `track = false` leaves the rest out.
+---@field from? any Where it starts and ends, in turns from the top: 0 and 1. From -0.35 to 0.35 it is a gauge.
+---@field to? any Where it starts and ends, in turns from the top: 0 and 1. From -0.35 to 0.35 it is a gauge.
+---@field round? any Round ends.
+
+---@class bloodshell.of.spinner: bloodshell.Node
+---@field size? any 16, 2 and white.
+---@field thick? any 16, 2 and white.
+---@field color? any 16, 2 and white.
+---@field time? any Milliseconds per turn: 900.
+
+---@class bloodshell.of.bars: bloodshell.Node
+---@field values? any A list, from 0 to 1.
+---@field w? any The space they share, and what goes between them.
+---@field h? any The space they share, and what goes between them.
+---@field gap? any The space they share, and what goes between them.
+---@field color? any Of each bar.
+---@field radius? any Of each bar.
+---@field align? any Where they grow from: `end`, the bottom, is the usual one; `center` or `start`.
+
+---@class bloodshell.of.corner: bloodshell.Node
+---@field at? any The corner that is filled: `top_left`, `top_right`, `bottom_right` or `bottom_left`.
+---@field size? any 12 and black.
+---@field color? any 12 and black.
+
+---@class bloodshell.of.divider: bloodshell.Node
+---@field thick? any 1, and a faint white.
+---@field color? any 1, and a faint white.
+---@field vertical? any Between the items of a row.
+
+---@class bloodshell.of.badge: bloodshell.Node
+---@field size? any Of the text: 10, 700 and white.
+---@field weight? any Of the text: 10, 700 and white.
+---@field color? any Of the text: 10, 700 and white.
+
+---@class bloodshell.of.tabs: bloodshell.Node
+---@field items? any Texts or nodes. They share the width.
+---@field selected? any The number of the chosen one, and `f(i)` when another is clicked.
+---@field on_select? fun(...): any The number of the chosen one, and `f(i)` when another is clicked.
+---@field active_bg? any The mark, and the text on it.
+---@field active_color? any The mark, and the text on it.
+---@field size? any Of the other texts.
+---@field color? any Of the other texts.
+
+---@class bloodshell.of.calendar: bloodshell.Node
+---@field year? any Which one. Without them, the current one.
+---@field month? any Which one. Without them, the current one.
+---@field today? any The day that is marked, `{ year, month, day }`. Without it, today.
+---@field on_pick? fun(...): any `f(day)`, when one is clicked.
+---@field sunday? any `true`: weeks start on Sunday, and `false` on Monday. Without it, as in the language of the system.
+---@field days? any The seven names, in order: `{ "Mo", "Tu", ... }`. Without them, in the language of the system.
+---@field cell? any Width and height of each day, 28, and size of its text, 12.
+---@field size? any Width and height of each day, 28, and size of its text, 12.
+---@field color? any Of the days, of the names, and of the marked day.
+---@field weak? any Of the days, of the names, and of the marked day.
+---@field active_bg? any Of the days, of the names, and of the marked day.
+---@field active_color? any Of the days, of the names, and of the marked day.
+
+---@class bloodshell.of.card: bloodshell.Node
+---@field title? any At the top.
+---@field icon? any At the top.
+---@field side? any A node at the end of the title.
+
+---@class bloodshell.of.chip: bloodshell.Node
+---@field text? any What it says. It can also have children.
+---@field icon? any What it says. It can also have children.
+---@field on? any Its menu is open, or it is active.
+---@field color? any Of the text and the icon.
+
+---@class bloodshell.of.tile: bloodshell.Node
+---@field text? any What it says.
+---@field detail? any What it says.
+---@field icon? any What it says.
+---@field on? any Whether it is on.
+---@field on_more? fun(...): any With it, there is an arrow at the end.
+---@field color? any Of the text and the icon.
+
+---@class bloodshell.of.action: bloodshell.Node
+---@field text? any What it says.
+---@field icon? any What it says.
+---@field kind? any `soft`, `accent`, `danger` or `plain`.
+---@field busy? any Something is being waited for: it turns, and cannot be clicked.
+---@field disabled? any It cannot be clicked.
+---@field color? any Of the text and the icon.
+
+---@class bloodshell.of.field: bloodshell.Node
+---@field label? any Above and below.
+---@field help? any Above and below.
+---@field error? any What is wrong with it, in the place of `help`.
+
+---@class bloodshell.of.textarea: bloodshell.Node
+---@field label? any As in `field`.
+---@field help? any As in `field`.
+---@field error? any As in `field`.
+---@field multiline? any It is always on.
+---@field lines? any How high it is: 4. What does not fit moves with the cursor.
+
+---@class bloodshell.of.setting: bloodshell.Node
+---@field text? any What it says.
+---@field help? any What it says.
+
+---@class bloodshell.of.choices: bloodshell.Node
+---@field options? any Values, or `{ value, "what is read" }`.
+---@field value? any The one that is chosen.
+---@field on_choose? fun(...): any `f(value)`.
+
+---@class bloodshell.of.tooltip: bloodshell.Node
+---@field key? any Its own one is made from the words: with two that say the same, give one.
+
+---@class bloodshell.Window
+---@field name? any Name for `bloodshell inspect`, and so a menu can say which window it hangs from.
+---@field view? any `function(monitor)` that returns the node to draw. `monitor` is one of `monitors.list`.
+---@field visible? any `function(monitor)` or a fixed value. Without it, it is always in view.
+---@field each? any `"monitor"`: one per monitor.
+---@field monitor? any Or the name of one. Without `each` or `monitor` it goes on the first one.
+---@field opacity? any From 0 to 1, or `function(monitor)`, which is followed like the view. The compositor fades the whole window and nothing is drawn again, so it is the cheap way to fade a large one. Works with `hyprland-surface-v1`, which fades its `blur` too, or `alpha-modifier-v1`; without them it does nothing.
+---@field width? any In logical pixels, or `function(monitor)`, which is checked when it opens. A missing one is measured from the content.
+---@field height? any In logical pixels, or `function(monitor)`, which is checked when it opens. A missing one is measured from the content.
+
+---@class bloodshell.AppWindow
+---@field open? any A view that reads them runs again when they change.
+---@field focused? any A view that reads them runs again when they change.
+---@field maximized? any A view that reads them runs again when they change.
+---@field fullscreen? any A view that reads them runs again when they change.
+---@field width? any A view that reads them runs again when they change.
+---@field height? any A view that reads them runs again when they change.
+---@field show fun(self): any
+---@field hide fun(self): any
+---@field set_maximized fun(self, on: any): any A request: the compositor may ignore it.
+---@field set_fullscreen fun(self, on: any): any A request: the compositor may ignore it.
+---@field minimize fun(self): any A request: the compositor may ignore it.
+---@field move fun(self): any The window follows the pointer until it is released: for your own title bar, inside `on_drag`. The edge is `"left"`, `"bottom_right"` and so on.
+---@field resize fun(self, edge: any): any The window follows the pointer until it is released: for your own title bar, inside `on_drag`. The edge is `"left"`, `"bottom_right"` and so on.
+
+---@class bloodshell.of.window: bloodshell.Window
+---@field anchor? any List of edges: `top`, `bottom`, `left`, `right`. With two opposite ones it stretches, and the compositor sets that size; with none it sits in the center.
+---@field margin? any A number or `{ top, right, bottom, left }`. Counted from the space another bar already reserved.
+---@field reserve? any `true` reserves its height, or its width if the bar is vertical, so windows do not cover it. A number reserves that amount.
+---@field layer? any `background`, `bottom`, `top` (the usual one) or `overlay`.
+---@field keyboard? any `none` (the usual one), `on_demand` or `exclusive`.
+---@field inhibit_shortcuts? any `true`: while it has the keyboard, the compositor's own shortcuts reach `on_key` instead of doing their thing. For a window that asks for a new key binding.
+---@field on_key? fun(...): any `function(key, text)`: `"a"`, `"Escape"`, `"Return"`, `"ctrl+n"`, `"shift+Tab"`. It does not receive what an `input` edits.
+---@field click_through? any `true`: clicks pass through to what is behind. `"background"`: only where nothing is drawn, so one full-screen window can hold several loose pieces.
+---@field namespace? any The name the compositor's rules see it by. Otherwise, `bloodshell`.
+
+---@class bloodshell.of.overlay: bloodshell.Window
+---@field anchor? any List of edges: `top`, `bottom`, `left`, `right`. With two opposite ones it stretches, and the compositor sets that size; with none it sits in the center.
+---@field margin? any A number or `{ top, right, bottom, left }`. Counted from the space another bar already reserved.
+---@field reserve? any `true` reserves its height, or its width if the bar is vertical, so windows do not cover it. A number reserves that amount.
+---@field layer? any `background`, `bottom`, `top` (the usual one) or `overlay`.
+---@field keyboard? any `none` (the usual one), `on_demand` or `exclusive`.
+---@field inhibit_shortcuts? any `true`: while it has the keyboard, the compositor's own shortcuts reach `on_key` instead of doing their thing. For a window that asks for a new key binding.
+---@field on_key? fun(...): any `function(key, text)`: `"a"`, `"Escape"`, `"Return"`, `"ctrl+n"`, `"shift+Tab"`. It does not receive what an `input` edits.
+---@field click_through? any `true`: clicks pass through to what is behind. `"background"`: only where nothing is drawn, so one full-screen window can hold several loose pieces.
+---@field namespace? any The name the compositor's rules see it by. Otherwise, `bloodshell`.
+
+---@class bloodshell.of.popup: bloodshell.Window
+---@field parent? any The `name` of the window it hangs from: a bar, or another menu, to make a submenu. It has to be on the same monitor: if the bar is `each`, the menu too.
+---@field anchor_to? any The `key` of the node it opens beside, or `function(monitor)`. Without it, the center.
+---@field side? any `"top"`, `"bottom"`, `"left"` or `"right"`, if the usual one does not fit the design.
+---@field align? any Which edge of the node it lines up with: `"start"`, `"center"` (the usual one) or `"end"`.
+---@field offset? any Distance from the bar's edge.
+---@field keyboard? any `true`: keys go to the menu while it is open, and a click outside closes it.
+---@field on_close? fun(...): any A click outside happened, or Escape if there is no `on_key`. Closing it is up to the config: change what `visible` reads.
+---@field on_key? fun(...): any As in `window`. With it, you also have to handle Escape.
+
+---@class bloodshell.of.app_window: bloodshell.Window
+---@field title? any What it is called, which can be a function, and what program it says it is, for the compositor's rules: `"bloodshell"`.
+---@field app_id? any What it is called, which can be a function, and what program it says it is, for the compositor's rules: `"bloodshell"`.
+---@field width? any The size it opens with. Without them, that of its content. Afterwards whoever drags its edges decides.
+---@field height? any The size it opens with. Without them, that of its content. Afterwards whoever drags its edges decides.
+---@field min_width? any How far it can be resized.
+---@field min_height? any How far it can be resized.
+---@field max_width? any How far it can be resized.
+---@field max_height? any How far it can be resized.
+---@field maximized? any It opens that way.
+---@field fullscreen? any It opens that way.
+---@field parent? any The `name` of another one it belongs to: it stays on top of it, as a question does.
+---@field visible? any As in a menu. Without `visible` it starts closed, and it opens and closes with the functions below.
+---@field on_close? fun(...): any As in a menu. Without `visible` it starts closed, and it opens and closes with the functions below.
+---@field on_key? fun(...): any As in any window. Escape does not close it.
+
+---@class bloodshell.of.toast_stack: bloodshell.Window
+---@field anchor? any List of edges: `top`, `bottom`, `left`, `right`. With two opposite ones it stretches, and the compositor sets that size; with none it sits in the center.
+---@field margin? any A number or `{ top, right, bottom, left }`. Counted from the space another bar already reserved.
+---@field reserve? any `true` reserves its height, or its width if the bar is vertical, so windows do not cover it. A number reserves that amount.
+---@field layer? any `background`, `bottom`, `top` (the usual one) or `overlay`.
+---@field keyboard? any `none` (the usual one), `on_demand` or `exclusive`.
+---@field inhibit_shortcuts? any `true`: while it has the keyboard, the compositor's own shortcuts reach `on_key` instead of doing their thing. For a window that asks for a new key binding.
+---@field on_key? fun(...): any `function(key, text)`: `"a"`, `"Escape"`, `"Return"`, `"ctrl+n"`, `"shift+Tab"`. It does not receive what an `input` edits.
+---@field click_through? any `true`: clicks pass through to what is behind. `"background"`: only where nothing is drawn, so one full-screen window can hold several loose pieces.
+---@field namespace? any The name the compositor's rules see it by. Otherwise, `bloodshell`.
+---@field items? any `function(monitor)` with the list to show. Each item carries its own `id`.
+---@field render? any `function(item, monitor)` that builds one.
+---@field gap? any Space between toasts: 6.
+---@field ms? any How long they take to enter, leave and rearrange: 200.
+---@field slide? any From how many pixels to the right they enter: 24.
+
+---@class bloodshell.of.menu: bloodshell.of.popup
+---@field items? any A list, or a function that returns it. Each one is `{ "Label", icon, detail, on, danger, disabled, stay, on_click }`, a text as a title, `"-"` as a line, or a node. `on = true` shows a mark, and with `stay` it does not close.
+---@field head? any A node before the list, or a function.
+
+---@class bloodshell.of.dialog: bloodshell.of.overlay
+---@field title? any Texts, or functions.
+---@field text? any Texts, or functions.
+---@field view? any What goes between the text and the buttons.
+---@field actions? any `{ "Label", kind, icon, disabled, stay, on_click }`. The last one is the one of Enter, and Escape closes.
+---@field width? any 360.
+
+---@class bloodshell.monitor
+---@field name? any `"eDP-1"`.
+---@field width? any In logical pixels.
+---@field height? any In logical pixels.
+---@field x? any In logical pixels.
+---@field y? any In logical pixels.
+---@field scale? any 1.25, and 60 for 60 Hz.
+---@field refresh? any 1.25, and 60 for 60 Hz.
+---@field make? any What the monitor says about itself, for a config that follows it from one port to another.
+---@field model? any What the monitor says about itself, for a config that follows it from one port to another.
+---@field description? any What the monitor says about itself, for a config that follows it from one port to another.
+
+---@class bloodshell.monitors
+---@field list? bloodshell.monitor[] The ones that are plugged in.
+
+---@class bloodshell.system.memory
+---@field used? any
+---@field total? any
+---@field ratio? any
+---@field swap_used? any
+---@field swap_total? any
+---@field [integer] bloodshell.system.memory
+
+---@class bloodshell.system.sensors
+---@field cpu? any
+---@field gpu? any
+---@field nvme? any
+---@field board? any
+---@field wifi? any
+---@field memory? any
+---@field battery? any
+---@field mhz? any
+---@field [integer] bloodshell.system.sensors
+
+---@class bloodshell.system.temperatures
+---@field chip? any
+---@field label? any
+---@field kind? any
+---@field value? any
+---@field [integer] bloodshell.system.temperatures
+
+---@class bloodshell.system.fans
+---@field chip? any
+---@field label? any
+---@field kind? any
+---@field value? any
+---@field [integer] bloodshell.system.fans
+
+---@class bloodshell.system.disk
+---@field used? any
+---@field total? any
+---@field free? any
+---@field [integer] bloodshell.system.disk
+
+---@class bloodshell.system.disks
+---@field path? any
+---@field device? any
+---@field kind? any
+---@field used? any
+---@field total? any
+---@field free? any
+---@field [integer] bloodshell.system.disks
+
+---@class bloodshell.system.processes
+---@field pid? any
+---@field name? any
+---@field cpu? any
+---@field memory? any
+---@field [integer] bloodshell.system.processes
+
+---Each part is measured separately, and only while someone reads it. Sizes in bytes.
+---@class bloodshell.system
+---@field cpu? any From 0 to 100: the total, the list per core, and the last 60 readings of the total · `cpu`, 2 s
+---@field cores? any From 0 to 100: the total, the list per core, and the last 60 readings of the total · `cpu`, 2 s
+---@field cpu_history? any From 0 to 100: the total, the list per core, and the last 60 readings of the total · `cpu`, 2 s
+---@field load? any `{ 1 min, 5 min, 15 min }` · `load`, 2 s
+---@field memory? bloodshell.system.memory `{ used, total, ratio, swap_used, swap_total }` · `memory`, 10 s, or 2 s if `load` is also read
+---@field uptime? any Seconds · `uptime`, 1 min
+---@field kernel? any The version · `kernel`, once
+---@field sensors? bloodshell.system.sensors `{ cpu, gpu, nvme, board, wifi, memory, battery, mhz }`: one of each kind, in °C, and the MHz of the processor. The ones the machine does not have are missing · `sensors`, 2 s
+---@field temperatures? bloodshell.system.temperatures Every sensor there is: `{ chip, label, kind, value }`, in °C and in turns per minute. `chip` is the name of the driver, such as `coretemp`, and `kind` one of the names of `sensors`, or empty · `thermal`, 2 s
+---@field fans? bloodshell.system.fans Every sensor there is: `{ chip, label, kind, value }`, in °C and in turns per minute. `chip` is the name of the driver, such as `coretemp`, and `kind` one of the names of `sensors`, or empty · `thermal`, 2 s
+---@field disk? bloodshell.system.disk `{ used, total, free }` of `/` · `disk`, 4 s
+---@field disks? bloodshell.system.disks One for each disk that is mounted: `{ path, device, kind, used, total, free }`, with `kind` such as `ext4`. Neither the ones on the network, which can hang, nor the images of programs · `disks`, 4 s
+---@field caps_lock? any Whether they are on, by their lights: with a keyboard without lights they stay `false` · `locks`, 1 s
+---@field num_lock? any Whether they are on, by their lights: with a keyboard without lights they stay `false` · `locks`, 1 s
+---@field processes? bloodshell.system.processes `{ pid, name, cpu, memory }`, with `cpu` as a percent of the whole machine, sorted by it. The 30 that use the most memory and, of the rest, the 30 that use the most CPU · `processes`, 4 s
+---@field top_memory fun(f: fun(...)): any Adds up the PSS of the processes per program and calls `f` with the ten largest: `{ name, memory }`.
+---@field on fun(event: string, f: fun(...)): any
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---@class bloodshell.gpu.memory
+---@field used? any
+---@field total? any
+---@field [integer] bloodshell.gpu.memory
+
+---The graphics card, as its driver tells it in `/sys`: amdgpu, i915, xe and nouveau.
+---@class bloodshell.gpu
+---@field available? any Whether there is one, `AMD`, `Intel` or `NVIDIA`, and the driver.
+---@field vendor? any Whether there is one, `AMD`, `Intel` or `NVIDIA`, and the driver.
+---@field driver? any Whether there is one, `AMD`, `Intel` or `NVIDIA`, and the driver.
+---@field busy? any From 0 to 100, °C, W and MHz. `nil` for what the driver does not say: Intel does not say `busy`.
+---@field temp? any From 0 to 100, °C, W and MHz. `nil` for what the driver does not say: Intel does not say `busy`.
+---@field watts? any From 0 to 100, °C, W and MHz. `nil` for what the driver does not say: Intel does not say `busy`.
+---@field mhz? any From 0 to 100, °C, W and MHz. `nil` for what the driver does not say: Intel does not say `busy`.
+---@field memory? bloodshell.gpu.memory `{ used, total }` in bytes, or `nil`.
+---@field asleep? any A laptop turns off the card it is not using. Then nothing is asked, because asking would wake it.
+---@field list? any All of them, with these same fields. The first ones are the one that draws the most.
+---@field on fun(event: string, f: fun(...)): any
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---@class bloodshell.brightness.list
+---@field id? any
+---@field kind? any
+---@field name? any
+---@field monitor? any
+---@field percent? any
+---@field [integer] bloodshell.brightness.list
+
+---The screen of a laptop, the monitors on a cable that speak DDC/CI, and the light of the keyboard.
+---@class bloodshell.brightness
+---@field available? any Whether there is brightness control, and its level from 0 to 100: the one of the screen of the laptop or, without one, of the first monitor.
+---@field percent? any Whether there is brightness control, and its level from 0 to 100: the one of the screen of the laptop or, without one, of the first monitor.
+---@field list? bloodshell.brightness.list All the lights: `{ id, kind, name, monitor, percent }`. `kind` is `panel`, `monitor` or `keyboard`, and `monitor` the name of its output, like the one a view of a window gets.
+---@field error? any Why the last request could not be fulfilled.
+---@field set fun(percent: any, id?: any): any From 1 to 100, and from 0 for a keyboard. Without `id`, the main one.
+---@field on fun(event: string, f: fun(...)): any
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---@class bloodshell.battery.devices
+---@field name? any
+---@field percent? any
+---@field kind? any
+---@field state? any
+---@field [integer] bloodshell.battery.devices
+
+---Through UPower.
+---@class bloodshell.battery
+---@field available? any Whether there is a battery, and its charge from 0 to 100.
+---@field percent? any Whether there is a battery, and its charge from 0 to 100.
+---@field state? any `unknown`, `charging`, `discharging`, `empty`, `full`, `pending-charge` or `pending-discharge`.
+---@field charging? any True or false.
+---@field full? any True or false.
+---@field plugged? any True or false.
+---@field on_battery? any True or false.
+---@field to_full? any Seconds left; 0 if unknown.
+---@field to_empty? any Seconds left; 0 if unknown.
+---@field rate? any W, Wh, and Wh at full charge.
+---@field energy? any W, Wh, and Wh at full charge.
+---@field capacity? any W, Wh, and Wh at full charge.
+---@field health? any From 0 to 100 relative to the factory capacity; -1 if unknown.
+---@field devices? bloodshell.battery.devices Peripherals with a battery: `{ name, percent, kind, state }`, with `kind` such as `mouse` or `headset`.
+---@field batteries? any The ones of the computer, for the laptops that have two: `{ name, model, percent, state, health, rate, energy, capacity, to_full, to_empty }`.
+---@field on fun(event: string, f: fun(...)): any
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---@class bloodshell.power.holds
+---@field app? any
+---@field profile? any
+---@field reason? any
+---@field [integer] bloodshell.power.holds
+
+---The profiles from power-profiles-daemon.
+---@class bloodshell.power
+---@field available? any Whether it is available, the profile in use, and the list of names.
+---@field profile? any Whether it is available, the profile in use, and the list of names.
+---@field profiles? any Whether it is available, the profile in use, and the list of names.
+---@field degraded? any Why `performance` cannot give its best, such as `lap-detected` or `high-operating-temperature`. Empty if it can.
+---@field holds? bloodshell.power.holds The programs that asked for a profile while they run: `{ app, profile, reason }`.
+---@field set_profile fun(name: any): any
+---@field on fun(event: string, f: fun(...)): any `error`
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---@class bloodshell.session.can
+---@field suspend? any
+---@field hibernate? any
+---@field hybrid_sleep? any
+---@field suspend_then_hibernate? any
+---@field power_off? any
+---@field reboot? any
+---@field [integer] bloodshell.session.can
+
+---The session of the user and the machine, through logind (or elogind).
+---@class bloodshell.session
+---@field available? any Whether there is a logind.
+---@field id? any Its name, `wayland` or another, and whether it is the one on the screen.
+---@field kind? any Its name, `wayland` or another, and whether it is the one on the screen.
+---@field active? any Its name, `wayland` or another, and whether it is the one on the screen.
+---@field locked? any What logind was told: `locked` is only true if the lock screen says so.
+---@field idle? any What logind was told: `locked` is only true if the lock screen says so.
+---@field can? bloodshell.session.can What this machine allows: `{ suspend, hibernate, hybrid_sleep, suspend_then_hibernate, power_off, reboot }`.
+---@field suspend fun(): any If it needs a password, polkit asks for it.
+---@field hibernate fun(): any If it needs a password, polkit asks for it.
+---@field hybrid_sleep fun(): any If it needs a password, polkit asks for it.
+---@field suspend_then_hibernate fun(): any If it needs a password, polkit asks for it.
+---@field power_off fun(): any If it needs a password, polkit asks for it.
+---@field reboot fun(): any If it needs a password, polkit asks for it.
+---@field lock fun(): any Asks for the lock: whoever listens to `on("lock")` has to do it, this config or `swayidle`.
+---@field logout fun(): any Closes the compositor, in its own words, or the session if it is another one.
+---@field inhibit fun(what: any, why: any): any It does not happen until `stop()` of what it returns is called. `what` is `"sleep"`, `"idle"`, `"shutdown"` or `"handle-lid-switch"`, or several with `:`.
+---@field on fun(event: string, f: fun(...)): any `sleep` `f(true)` just before, and `f(false)` when it is back. While something listens to `sleep`, the machine waits a moment for it, which is enough to lock. · `shutdown` `f(true)` just before, and `f(false)` when it is back. While something listens to `sleep`, the machine waits a moment for it, which is enough to lock. · `lock` Somebody asked for it: `loginctl lock-session`, or `lock()`. · `unlock` Somebody asked for it: `loginctl lock-session`, or `lock()`. · `error`
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---@class bloodshell.keyboard.layouts
+---@field name? any
+---@field code? any
+---@field [integer] bloodshell.keyboard.layouts
+
+---@class bloodshell.keyboard.index
+---@field name? any
+---@field code? any
+---@field [integer] bloodshell.keyboard.index
+
+---The layout of the keyboard, the same in Hyprland, Sway and niri. It is loaded only if the config names it.
+---@class bloodshell.keyboard
+---@field available? any `false` in another compositor.
+---@field layout? any The one in use: `"Spanish (Latin American)"` and `"latam"`.
+---@field code? any The one in use: `"Spanish (Latin American)"` and `"latam"`.
+---@field layouts? bloodshell.keyboard.layouts All of them, `{ name, code }`, and which one is in use.
+---@field index? bloodshell.keyboard.index All of them, `{ name, code }`, and which one is in use.
+---@field next fun(): any Changes it, in all the keyboards.
+---@field previous fun(): any Changes it, in all the keyboards.
+---@field set fun(index: any): any Changes it, in all the keyboards.
+---@field on fun(event: string, f: fun(...)): any
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---@class bloodshell.audio.nodes
+---@field id? any
+---@field kind? any
+---@field name? any
+---@field description? any
+---@field nick? any
+---@field app? any
+---@field title? any
+---@field icon? any
+---@field volume? any
+---@field muted? any
+---@field virtual? any
+---@field channels? any
+---@field links? any
+---@field [integer] bloodshell.audio.nodes
+
+---PipeWire, with volumes from 0 to 1.5 on the scale of the controls, where the middle sounds like half.
+---@class bloodshell.audio
+---@field available? any `false` if PipeWire is not running. It connects by itself when it appears.
+---@field volume? any Of the default output.
+---@field muted? any Of the default output.
+---@field mic_volume? any Of the default microphone.
+---@field mic_muted? any Of the default microphone.
+---@field sink? any The `id` of those two nodes, or `nil`.
+---@field source? any The `id` of those two nodes, or `nil`.
+---@field nodes? bloodshell.audio.nodes `{ id, kind, name, description, nick, app, title, icon, volume, muted, virtual, channels, links }`. `kind` is `sink`, `source`, `stream` (a program that is playing sound), `capture` (one that records) or `video` (a shared screen or camera). `title` is what it plays, if it says so; `channels` the volume of each one, left first; and `links` the `id`s of what it is connected to: the output of a program, or the programs that listen to the microphone.
+---@field error? any Why the last request failed.
+---@field set_volume fun(v: any): any The default output.
+---@field set_muted fun(on: any): any The default output.
+---@field set_mic_volume fun(v: any): any The default microphone.
+---@field set_mic_muted fun(on: any): any The default microphone.
+---@field set_node_volume fun(id: any, v: any): any Any node.
+---@field set_node_muted fun(id: any, on: any): any Any node.
+---@field set_channels fun(values: any): any One volume per channel, for the balance.
+---@field set_default fun(id: any): any Sets it as the default output or microphone.
+---@field listen fun(id: any, f?: fun(...)): any How loud it sounds: `f({ left, right })`, from 0 to 1, about 30 times per second. `f(nil)` if the node is gone. Returns something with `stop()`.
+---@field on fun(event: string, f: fun(...)): any
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---Players that speak MPRIS.
+---@class bloodshell.media
+---@field players? any The list of players. `playerctld` also appears, repeating another one.
+---@field position fun(player: any): any The seconds it is at; in a view it moves on by itself while playing.
+---@field play_pause fun(id: any): any
+---@field stop fun(id: any): any
+---@field next fun(id: any): any
+---@field previous fun(id: any): any
+---@field seek fun(id: any, seconds?: any): any Jumps to that position.
+---@field set_shuffle fun(id: any, on: any): any The mode is `None`, `Track` or `Playlist`.
+---@field set_loop fun(id: any, mode: any): any The mode is `None`, `Track` or `Playlist`.
+---@field set_volume fun(id: any, v: any): any Its own volume, from 0 to 1, and its speed, where 1 is normal.
+---@field set_rate fun(id: any, speed: any): any Its own volume, from 0 to 1, and its speed, where 1 is normal.
+---@field raise fun(id: any): any Shows its window, puts it in full screen, closes it.
+---@field set_fullscreen fun(id: any, on: any): any Shows its window, puts it in full screen, closes it.
+---@field quit fun(id: any): any Shows its window, puts it in full screen, closes it.
+---@field open fun(id: any, address: any): any Plays that file or page.
+---@field metadata fun(id: any, f?: fun(...)): any `f(table)` with everything it says about the track, under its MPRIS names, such as `xesam:genre`.
+---@field on fun(event: string, f: fun(...)): any
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---@class bloodshell.network.networks
+---@field path? any
+---@field name? any
+---@field type? any
+---@field known? any
+---@field connected? any
+---@field strength? any
+---@field [integer] bloodshell.network.networks
+
+---Wi-Fi through iwd or NetworkManager, and the rest through the kernel. If NetworkManager is running and manages the card, it is the one that is asked; the config is the same.
+---@class bloodshell.network
+---@field available? any Whether there is a Wi-Fi card, and whether it is on.
+---@field enabled? any Whether there is a Wi-Fi card, and whether it is on.
+---@field wifi_connected? any Strength goes from 0 to 1 (-100 to -50 dBm).
+---@field wired_connected? any Strength goes from 0 to 1 (-100 to -50 dBm).
+---@field ssid? any Strength goes from 0 to 1 (-100 to -50 dBm).
+---@field strength? any Strength goes from 0 to 1 (-100 to -50 dBm).
+---@field state? any `connected`, `connecting`, `disconnecting`, `disconnected`, and with iwd also `roaming`.
+---@field connectivity? any What NetworkManager found on the other side: `full`, `portal` if there is a page to accept first, `limited` or `none`. Without it, `unknown`.
+---@field interface? any Interface in use (wired first) and its IPv4.
+---@field address? any Interface in use (wired first) and its IPv4.
+---@field speed? any What the cable goes at, in megabits per second. 0 without a cable, or if the card does not say.
+---@field networks? bloodshell.network.networks `{ path, name, type, known, connected, strength }`, from strongest to weakest signal. `type` is `psk`, `open`, `8021x` or `wep`.
+---@field busy? any A request is in progress; it is scanning.
+---@field scanning? any A request is in progress; it is scanning.
+---@field down? any Bits per second of the interface traffic leaves through, the last 30 readings, and the gateway.
+---@field up? any Bits per second of the interface traffic leaves through, the last 30 readings, and the gateway.
+---@field down_history? any Bits per second of the interface traffic leaves through, the last 30 readings, and the gateway.
+---@field up_history? any Bits per second of the interface traffic leaves through, the last 30 readings, and the gateway.
+---@field gateway? any Bits per second of the interface traffic leaves through, the last 30 readings, and the gateway.
+---@field set_enabled fun(on: any): any
+---@field scan fun(): any
+---@field disconnect fun(): any
+---@field connect fun(path: any, password?: any): any With a network's `path`.
+---@field forget fun(path: any): any With a network's `path`.
+---@field on fun(event: string, f: fun(...)): any `error`
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---@class bloodshell.bluetooth.adapters
+---@field id? any
+---@field name? any
+---@field address? any
+---@field enabled? any
+---@field used? any
+---@field [integer] bloodshell.bluetooth.adapters
+
+---@class bloodshell.bluetooth.devices
+---@field id? any
+---@field name? any
+---@field address? any
+---@field icon? any
+---@field paired? any
+---@field connected? any
+---@field trusted? any
+---@field blocked? any
+---@field pairing? any
+---@field busy? any
+---@field battery? any
+---@field [integer] bloodshell.bluetooth.devices
+
+---Through BlueZ.
+---@class bloodshell.bluetooth
+---@field available? any There is an adapter, it is on, and it is scanning.
+---@field enabled? any There is an adapter, it is on, and it is scanning.
+---@field discovering? any There is an adapter, it is on, and it is scanning.
+---@field name? any What the others call this computer, whether they can see it, and whether they can ask to pair.
+---@field discoverable? any What the others call this computer, whether they can see it, and whether they can ask to pair.
+---@field pairable? any What the others call this computer, whether they can see it, and whether they can ask to pair.
+---@field adapters? bloodshell.bluetooth.adapters If there are several: `{ id, name, address, enabled, used }`. Everything else here is about the one in use, which is the first one until `use` chooses another.
+---@field use fun(id: any): any If there are several: `{ id, name, address, enabled, used }`. Everything else here is about the one in use, which is the first one until `use` chooses another.
+---@field devices? bloodshell.bluetooth.devices `{ id, name, address, icon, paired, connected, trusted, blocked, pairing, busy, battery }`. `name` is `""` if the device did not say what it is called, and `battery` is missing if it does not report it.
+---@field set_enabled fun(on: any): any
+---@field scan fun(on: any): any
+---@field set_discoverable fun(on: any): any
+---@field set_pairable fun(on: any): any
+---@field connect fun(id: any): any
+---@field disconnect fun(id: any): any
+---@field pair fun(id: any): any
+---@field cancel_pair fun(id: any): any
+---@field forget fun(id: any): any
+---@field set_trusted fun(id: any, on: any): any A trusted one connects by itself; a blocked one cannot.
+---@field set_blocked fun(id: any, on: any): any A trusted one connects by itself; a blocked one cannot.
+---@field rename fun(id: any, name: any): any What it is called here. With `""`, it goes back to its own name.
+---@field on fun(event: string, f: fun(...)): any `error` `f(message, id)`.
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---@class bloodshell.apps.list
+---@field id? any
+---@field name? any
+---@field generic? any
+---@field comment? any
+---@field icon? any
+---@field exec? any
+---@field terminal? any
+---@field keywords? any
+---@field class? any
+---@field categories? any
+---@field actions? any
+---@field [integer] bloodshell.apps.list
+
+---Installed programs, from their `.desktop` files. It updates by itself when one is installed or removed.
+---@class bloodshell.apps
+---@field list? bloodshell.apps.list `{ id, name, generic, comment, icon, exec, terminal, keywords, class, categories, actions }`, in alphabetical order and in the system language. `class` is the class of its windows, if it declares one.
+---@field launch fun(id: any, action?: any): any Opens it, or one of its `actions`, which are `{ id, name, icon }`: a private window, a new note. Terminal programs use `$TERMINAL` or the first one it finds. After a click or a key, the program gets a permission to take the focus (`XDG_ACTIVATION_TOKEN`).
+---@field icon fun(name: any): any The icon path, or `nil`. It answers right away. A full path works too.
+---@field find fun(name: any): any The program of a window or a notification: compares id, class, name and command. `nil` if there is none.
+---@field on fun(event: string, f: fun(...)): any `error` `f(id)`: that one could not be opened.
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---@class bloodshell.clipboard
+---@field text? any The copied text, up to 1 MB. Empty if it is an image.
+---@field copy fun(text: any): any Stays available even after the menu that asked for it closes, as long as bloodshell is running.
+---@field read fun(f: fun(...)): any Calls `f(text)` once, without watching for changes.
+---@field on fun(event: string, f: fun(...)): any `error`
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---bloodshell is the `org.freedesktop.Notifications` server while someone uses the service: `notifications.keep()` is a good idea. If another program already is one, `available` is false, bloodshell does not take the name from it, and bloodshell takes its place when that program exits.
+---@class bloodshell.notifications
+---@field available? any bloodshell is the server.
+---@field list? any From newest to oldest, 300 at most.
+---@field dismiss fun(id: any): any Closes it because the user chose to.
+---@field expire fun(id: any): any Closes it because it expired. The engine does not expire it by itself: that is up to the config.
+---@field invoke fun(id: any, action?: any): any Tells the program, and closes it unless it is `resident`. After a click or a key, it also gets a permission to bring its window to the front.
+---@field reply fun(id: any, text: any): any Answers a message, if `can_reply`. Closes it unless it is `resident`.
+---@field support fun(list: any): any What else your config shows, so the programs send it: see below.
+---@field on fun(event: string, f: fun(...)): any `added` `f(notification)`: one arrived, or a program replaced one. · `updated` `f(notification)`: one arrived, or a program replaced one. · `closed` `f(id, why)`, with `why` `"dismissed"`, `"expired"`, or `"closed"` by the program.
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---@class bloodshell.tray.items
+---@field id? any
+---@field name? any
+---@field title? any
+---@field tooltip? any
+---@field icon? any
+---@field pixmap? any
+---@field status? any
+---@field menu? any
+---@field only_menu? any
+---@field [integer] bloodshell.tray.items
+
+---The tray: StatusNotifierItem, with its menus.
+---@class bloodshell.tray
+---@field items? bloodshell.tray.items `{ id, name, title, tooltip, icon, pixmap, status, menu, only_menu }`.
+---@field menus? any The requested menus, by the icon's `id`.
+---@field activate fun(id: any, x: any, y: any): any Left, middle and right clicks. The program also gets the permission to bring its window to the front.
+---@field secondary fun(id: any, x: any, y: any): any Left, middle and right clicks. The program also gets the permission to bring its window to the front.
+---@field context_menu fun(id: any, x: any, y: any): any Left, middle and right clicks. The program also gets the permission to bring its window to the front.
+---@field scroll fun(id: any, steps: any): any Positive is down.
+---@field open_menu fun(id: any): any Requests the menu and leaves it in `tray.menus[id]`, kept up to date until it closes.
+---@field close_menu fun(id: any): any Requests the menu and leaves it in `tray.menus[id]`, kept up to date until it closes.
+---@field menu_click fun(id: any, item: any): any Selects the item, using its `id`.
+---@field open_submenu fun(id: any, item: any): any Reports that a submenu was opened: some programs fill it only at that point.
+---@field on fun(event: string, f: fun(...)): any
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---@class bloodshell.wm.workspaces
+---@field id? any
+---@field name? any
+---@field monitor? any
+---@field focused? any
+---@field visible? any
+---@field urgent? any
+---@field windows? any
+---@field [integer] bloodshell.wm.workspaces
+
+---@class bloodshell.wm.monitors
+---@field name? any
+---@field workspace? any
+---@field focused? any
+---@field [integer] bloodshell.wm.monitors
+
+---@class bloodshell.wm.window
+---@field title? any
+---@field app? any
+---@field [integer] bloodshell.wm.window
+
+---Workspaces and the active window in Hyprland, Sway, niri, and any compositor with `ext-workspace-v1`, such as labwc.
+---@class bloodshell.wm
+---@field kind? any `"hyprland"`, `"sway"`, `"niri"`, `"wayland"` if it is another one with the generic protocol, or `""`.
+---@field workspaces? bloodshell.wm.workspaces `{ id, name, monitor, focused, visible, urgent, windows }`. `visible` is the one shown on its monitor, even if focus is on another, and `windows` is how many windows it has. In niri, workspaces without a name use their position.
+---@field monitors? bloodshell.wm.monitors `{ name, workspace, focused }`. `workspace` is the `id` of the one being shown.
+---@field window? bloodshell.wm.window `{ title, app }` of the active window; empty if there is none.
+---@field focus_workspace fun(id: any): any Switches to that workspace. With a text argument it goes by name (in niri, `"2"` is the position) and, in Hyprland and Sway, creates it if it does not exist.
+---@field command fun(text: any): any A command in the language of the compositor: what `hyprctl dispatch` or `swaymsg` take, and in niri an action in JSON. With `"wayland"` there is none.
+---@field on fun(event: string, f: fun(...)): any
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---@class bloodshell.windows.list
+---@field id? any
+---@field title? any
+---@field app? any
+---@field active? any
+---@field monitors? any
+---@field maximized? any
+---@field minimized? any
+---@field fullscreen? any
+---@field parent? any
+---@field [integer] bloodshell.windows.list
+
+---The windows of other programs, in any compositor with `wlr-foreign-toplevel-management` (Hyprland, Sway, niri and others).
+---@class bloodshell.windows
+---@field available? any `false` if the compositor does not offer it.
+---@field list? bloodshell.windows.list `{ id, title, app, active, monitors, maximized, minimized, fullscreen, parent }`, in the order they were opened. `app` is the class, `monitors` a list of names, and `parent` the `id` of the window a dialog belongs to. Sway 1.12 leaves it empty while the window is on a workspace that is not shown.
+---@field focus fun(id: any): any Gives it focus, or asks it to close.
+---@field close fun(id: any): any Gives it focus, or asks it to close.
+---@field set_maximized fun(id: any, on: any): any Asks the compositor, which may not listen: Sway, for example, only does full screen.
+---@field set_minimized fun(id: any, on: any): any Asks the compositor, which may not listen: Sway, for example, only does full screen.
+---@field set_fullscreen fun(id: any, on: any): any Asks the compositor, which may not listen: Sway, for example, only does full screen.
+---@field on fun(event: string, f: fun(...)): any
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---@class bloodshell.hypr.monitors
+---@field name? any
+---@field x? any
+---@field y? any
+---@field width? any
+---@field height? any
+---@field scale? any
+---@field workspace? any
+---@field focused? any
+---@field fullscreen? any
+---@field [integer] bloodshell.hypr.monitors
+
+---@class bloodshell.hypr.workspaces
+---@field id? any
+---@field name? any
+---@field monitor? any
+---@field windows? any
+---@field fullscreen? any
+---@field [integer] bloodshell.hypr.workspaces
+
+---@class bloodshell.hypr.window
+---@field title? any
+---@field class? any
+---@field address? any
+---@field [integer] bloodshell.hypr.window
+
+---Hyprland only, through its two sockets.
+---@class bloodshell.hypr
+---@field available? any It is running and answered.
+---@field monitors? bloodshell.hypr.monitors `{ name, x, y, width, height, scale, workspace, focused, fullscreen }`. `workspace` is the `id` of the one being shown, and `fullscreen` says there is a fullscreen window there.
+---@field workspaces? bloodshell.hypr.workspaces `{ id, name, monitor, windows, fullscreen }`, by `id`.
+---@field windows? any All of them: `{ address, title, class, pid, workspace, workspace_name, monitor, x, y, width, height, floating, pinned, fullscreen, xwayland, focused }`. Hyprland does not report when one is moved or resized: the measurements are from the last event.
+---@field window? bloodshell.hypr.window `{ title, class, address }` of the active one.
+---@field active_workspace? any The `id` of the workspace and the name of the focused monitor.
+---@field focused_monitor? any The `id` of the workspace and the name of the focused monitor.
+---@field urgent? any The `id`s of workspaces with a window that asks for attention.
+---@field submap? any The key map in use, or `nil` if it has not changed yet.
+---@field lua? any Its config is in Lua, and then its commands are too.
+---@field dispatch fun(command: any): any Like `hyprctl dispatch`: `"togglefloating"`, or with the config in Lua `"hl.dsp.focus({workspace = 3})"`.
+---@field query fun(request: any, f?: fun(...)): any Sends the request as is to the socket (`"j/clients"`) and calls `f(text)`.
+---@field on fun(event: any, f?: fun(...)): any Any event from socket 2, by its name: `f(data)`.
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---Sway only, for what `wm` does not cover. It has its own connection, open only while something here is used, and Sway is asked only for the events that are listened to.
+---@class bloodshell.sway
+---@field available? any It is running and answered.
+---@field mode? any The mode of its keys: `"default"`, or the one that a `mode` command entered.
+---@field command fun(text: any, f?: fun(...)): any What `swaymsg` takes. `f` is optional, and gets the results: `{ success, error }` for each command.
+---@field query fun(request: any, f?: fun(...), text: any): any Asks and calls `f(answer)`, already as a table: `"get_tree"`, `"get_inputs"`, `"get_outputs"` and the rest of what `swaymsg -t` knows. `text` is only for the ones that need it, like `"send_tick"`.
+---@field on fun(event: any, f?: fun(...)): any `f(data)`, as a table: `"workspace"`, `"output"`, `"mode"`, `"window"`, `"binding"`, `"input"`, `"tick"`, `"shutdown"`, `"barconfig_update"` or `"bar_state_update"`. What each one brings is in `man 7 sway-ipc`.
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---niri only, for what `wm` does not cover. It is loaded only if the config names it, and connected while something reads it.
+---@class bloodshell.niri
+---@field available? any It is running and answered, and whether its overview is open.
+---@field overview? any It is running and answered, and whether its overview is open.
+---@field action fun(name: any, args: any): any One of its actions: `niri.action("FocusColumnLeft")`, `niri.action("SwitchLayout", { layout = "Next" })`.
+---@field query fun(name: any, f?: fun(...)): any Asks and calls `f(answer, error)`, already as a table: `"Outputs"`, `"Windows"`, `"KeyboardLayouts"`.
+---@field on fun(event: any, f?: fun(...)): any Any of its events, by its name: `f(data)`.
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---bloodshell is the session's agent while someone reads `polkit` or calls `polkit.keep()`: when a program needs permissions, the request arrives here. There can be only one per session; if there is already another one (for example `hyprpolkitagent`), `available` is false and the `"error"(text)` event arrives. The other one has to be closed before starting bloodshell.
+---@class bloodshell.polkit
+---@field available? any This is the session's agent.
+---@field request? any The current request, or `nil`.
+---@field respond fun(text: any): any Answers it, or rejects it.
+---@field cancel fun(): any Answers it, or rejects it.
+---@field on fun(event: string, f: fun(...)): any `error` Why it could not be the agent.
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---@class bloodshell.lock
+---@field active? any Locking was requested: from then until it unlocks
+---@field locked? any The compositor confirmed it covered all monitors
+---@field checking? any Enter was pressed and it is being checked
+---@field prompt? any What PAM asks for, almost always `Password:`
+---@field error? any The last thing reported. Also why locking failed
+---@field info? any The last thing reported. Also why locking failed
+---@field on fun(event: string, f: fun(...)): any
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---@class bloodshell.greetd
+---@field available? any greetd started this: `$GREETD_SOCK` exists
+---@field stage? any `idle`, `asking` if it waits for an answer, `ready` if it was accepted, and `started`
+---@field prompt? any What it asks for, almost always `Password:`. It can ask for several things, one after another
+---@field secret? any The answer must not be shown
+---@field busy? any It was asked something and has not answered
+---@field user? any The one that is logging in
+---@field info? any The last thing reported
+---@field error? any The last thing reported
+---@field login fun(user: any): any Begins. If there was another one halfway, it cancels it.
+---@field respond fun(text: any): any Answers what it asks for.
+---@field cancel fun(): any Goes back to the beginning.
+---@field launch fun(cmd: any, vars: any): any Starts the session, once it is `ready`: `cmd` is a list, or a text for `sh`, and `vars` the variables, `{ NAME = "value" }`. bloodshell closes, because greetd starts the session when the login screen ends.
+---@field on fun(event: string, f: fun(...)): any
+---@field keep fun(): any It stays on even if nothing reads it.
+
+---@class bloodshell.of.defaults
+---@field font? any
+---@field size? any
+---@field color? any
+
+---@class bloodshell.of.palette
+---@field image? any
+---@field seed? any
+---@field dark? any
+---@field write? any
+---@field on_change? fun(...): any
+
+---@class bloodshell.of.spawn
+---@field cmd? any
+---@field on_line? fun(...): any
+---@field on_exit? fun(...): any
+---@field input? any
+---@field stdin? any
+
+---@class bloodshell.of.animate
+---@field from? any
+---@field to? any
+---@field ms? any
+---@field ease? any
+---@field step fun(...): any
+---@field done fun(...): any
+
+---@class bloodshell.of.socket
+---@field path? any
+---@field on_open? fun(...): any
+---@field on_line? fun(...): any
+---@field on_close? fun(...): any
+
+---@class bloodshell.of.socket_server
+---@field path? any
+---@field on_open? fun(...): any
+---@field on_line? fun(...): any
+---@field on_close? fun(...): any
+
+---@class bloodshell.of.idle
+---@field after? any
+---@field run fun(...): any
+
+---@class bloodshell.of.shortcut
+---@field name? any
+---@field key? any
+---@field on_press? fun(...): any
+---@field on_release? fun(...): any
+
+---@class bloodshell.of.service
+---@field name? any
+---@field defaults? any
+---@field every? any
+---@field run? any
+---@field start? any
+---@field stop? any
+---@field methods? any
+
+---From an image or a color. Called again it changes only what it brings. `on_change(palette)` runs afterwards.
+---@overload fun(props: bloodshell.of.palette): any
+---@class bloodshell.palette
+---@field dark? any How it is now, for a view.
+---@field image? any How it is now, for a view.
+---@field seed? any How it is now, for a view.
+---@field colors? any The colors by their names in Material: `primary`, `surface_container`, `on_surface_variant`...
+
+---@class bloodshell.time
+---@field format fun(format: any, seconds?: any): any Without `seconds`, the current time: in a view it updates itself, every second if the format shows them, and otherwise every minute.
+---@field date fun(seconds: any): any `{ year, month, day, hour, min, sec, weekday, yday }`. `weekday` goes from 1, Monday, to 7. In a view it updates every minute.
+---@field now fun(): any Seconds since 1970, with decimals.
+---@field epoch fun(year: any, month: any, day?: any, hour?: any, minute?: any): any The seconds of a local date.
+
+---@class bloodshell.file
+---@field read fun(path: any, f?: fun(...)): any `f(text)`, or `nil` if it cannot be read.
+---@field write fun(path: any, text: any): any Replaces the whole file, and creates its folder if it is missing.
+---@field watch fun(path: any, f?: fun(...)): any `f(text)` now and every time it changes. Returns something with `stop()`.
+
+---@class bloodshell.ipc
+---@field on fun(group: any, command: any, f?: fun(...)): any Called by `bloodshell ipc call menu toggle red`. Arguments arrive as text, and what it returns is printed. Used for the compositor's keyboard shortcuts.
+---@field emit fun(group: any, event: any, ...): any Reports to whoever is waiting. `bloodshell ipc wait menu opened` prints what it brings and ends, and `bloodshell ipc listen menu opened` goes on, one line each time.
+
+---@class bloodshell.json
+---@field decode fun(text: any): any `nil` if it is malformed.
+---@field encode fun(value: any): any The other way around, with the names in order. An empty table is `{}`.
+
+---@class bloodshell.dbus
+---@field system fun(name: any, path?: any, interface?: any): any An object of a program on each bus. Without `path` it is the name with slashes, and without `interface`, the name. It connects when something is asked.
+---@field session fun(name: any, path?: any, interface?: any): any An object of a program on each bus. Without `path` it is the name with slashes, and without `interface`, the name. It connects when something is asked.
+---@field serve fun(values: any): any The other way around: other programs call this one.
+
+---@class bloodshell.http
+---@field get fun(url: any, options?: any, f?: fun(...)): any `f(reply)` when it ends. The options can be left out. They return something with `stop()`.
+---@field post fun(url: any, options?: any, f?: fun(...)): any `f(reply)` when it ends. The options can be left out. They return something with `stop()`.
+---@field put fun(url: any, options?: any, f?: fun(...)): any `f(reply)` when it ends. The options can be left out. They return something with `stop()`.
+---@field patch fun(url: any, options?: any, f?: fun(...)): any `f(reply)` when it ends. The options can be left out. They return something with `stop()`.
+---@field delete fun(url: any, options?: any, f?: fun(...)): any `f(reply)` when it ends. The options can be left out. They return something with `stop()`.
+---@field request fun(values: any): any The same, with everything in one table: `run` is `f`.
+---@field file fun(url: any): any The path of an image or a file that is brought once and stored in `paths.cache`, or `nil` until it is here. In a view it appears by itself: `image { src = http.file(url) }`.
+---@field escape fun(text: any): any To build an address by hand.
+---@field query fun(table: any): any To build an address by hand.
+
+---In a row, in a column, and one on top of the other.
+---@param props bloodshell.of.row
+---@return bloodshell.Node
+function row(props) end
+
+---In a row, in a column, and one on top of the other.
+---@param props bloodshell.of.col
+---@return bloodshell.Node
+function col(props) end
+
+---In a row, in a column, and one on top of the other.
+---@param props bloodshell.of.stack
+---@return bloodshell.Node
+function stack(props) end
+
+---@param props bloodshell.of.grid
+---@return bloodshell.Node
+function grid(props) end
+
+---Three parts, with the middle one truly centered as long as the sides allow it.
+---@param props bloodshell.of.bar_layout
+---@return bloodshell.Node
+function bar_layout(props) end
+
+---`spacer()` takes up whatever is left over; `spacer(8)` takes exactly that much.
+---@return bloodshell.Node
+function spacer() end
+
+---`text { "hello" }`. One line, cut off with an ellipsis if it does not fit.
+---@param props bloodshell.of.text
+---@return bloodshell.Node
+function text(props) end
+
+---A symbol from an icon font, centered in a square so it does not move its neighbors. It is a `text`.
+---@param props bloodshell.of.icon
+---@return bloodshell.Node
+function icon(props) end
+
+---PNG, JPEG, WebP, GIF, SVG and the PPM that `capture` writes. With only one size, the other comes from the aspect ratio.
+---@param props bloodshell.of.image
+---@return bloodshell.Node
+function image(props) end
+
+---What is on another monitor or in another window, live: for a window switcher or an overview.
+---@param props bloodshell.of.preview
+---@return bloodshell.Node
+function preview(props) end
+
+---A centered row, with the hand pointer. Otherwise it behaves like a `row`.
+---@param props bloodshell.of.button
+---@return bloodshell.Node
+function button(props) end
+
+---From 0 to 1. Handles dragging and the mouse wheel. Children go on top of the fill.
+---@param props bloodshell.of.slider
+---@return bloodshell.Node
+function slider(props) end
+
+---@param props bloodshell.of.switch
+---@return bloodshell.Node
+function switch(props) end
+
+---A field to write in. It understands the usual keys: `ctrl+a`, `ctrl+c`, `ctrl+v`, `ctrl+w`, arrows, Home and End. Its window needs `keyboard`.
+---@param props bloodshell.of.input
+---@return bloodshell.Node
+function input(props) end
+
+---A bar gauge.
+---@param props bloodshell.of.meter
+---@return bloodshell.Node
+function meter(props) end
+
+---@param props bloodshell.of.graph
+---@return bloodshell.Node
+function graph(props) end
+
+---Loose shapes, in pixels from its corner. Needs a size.
+---@param props bloodshell.of.canvas
+---@return bloodshell.Node
+function canvas(props) end
+
+---Content taller than its space, which moves with the wheel. Needs `h` or `max_h`.
+---@param props bloodshell.of.scroll
+---@return bloodshell.Node
+function scroll(props) end
+
+---For long lists: it builds only the rows that are visible.
+---@param props bloodshell.of.list
+---@return bloodshell.Node
+function list(props) end
+
+---A progress bar around a circle, with its content in the middle.
+---@param props bloodshell.of.ring
+---@return bloodshell.Node
+function ring(props) end
+
+---For what is being waited for. The engine turns it, without running Lua.
+---@param props bloodshell.of.spinner
+---@return bloodshell.Node
+function spinner(props) end
+
+---A bar for each value, such as the levels of the sound or the use of each core.
+---@param props bloodshell.of.bars
+---@return bloodshell.Node
+function bars(props) end
+
+---The piece that is missing for a bar to join the edge of the screen in a curve. Colored like the bar, it goes right below it, in a window with `click_through = "background"` and more `height` than what it reserves.
+---@param props bloodshell.of.corner
+---@return bloodshell.Node
+function corner(props) end
+
+---A line across a column or, with `vertical`, across a row.
+---@param props bloodshell.of.divider
+---@return bloodshell.Node
+function divider(props) end
+
+---A number or a word in a pill. With 0, an empty text or nothing there is no badge.
+---@param props bloodshell.of.badge
+---@return bloodshell.Node
+function badge(props) end
+
+---Several options and one chosen, with a mark that slides from one to another.
+---@param props bloodshell.of.tabs
+---@return bloodshell.Node
+function tabs(props) end
+
+---One month, by weeks.
+---@param props bloodshell.of.calendar
+---@return bloodshell.Node
+function calendar(props) end
+
+---A box for a group of things.
+---@param props bloodshell.of.card
+---@return bloodshell.Node
+function card(props) end
+
+---What goes in a bar.
+---@param props bloodshell.of.chip
+---@return bloodshell.Node
+function chip(props) end
+
+---A big button that is on or off, for a panel of quick settings.
+---@param props bloodshell.of.tile
+---@return bloodshell.Node
+function tile(props) end
+
+---A button of a window.
+---@param props bloodshell.of.action
+---@return bloodshell.Node
+function action(props) end
+
+---An `input` with its label. It takes all of its properties.
+---@param props bloodshell.of.field
+---@return bloodshell.Node
+function field(props) end
+
+---The same, with several lines. Enter writes one, and `ctrl+Enter` is `on_submit`.
+---@param props bloodshell.of.textarea
+---@return bloodshell.Node
+function textarea(props) end
+
+---What it is on one side, and what changes it on the other.
+---@param props bloodshell.of.setting
+---@return bloodshell.Node
+function setting(props) end
+
+---One of a few.
+---@param props bloodshell.of.choices
+---@return bloodshell.Node
+function choices(props) end
+
+---Some words that appear when the pointer stays on something.
+---@param props bloodshell.of.tooltip
+---@return bloodshell.Node
+function tooltip(props) end
+
+---Attached to an edge, using `wlr-layer-shell`.
+---@param props bloodshell.of.window
+---@return any
+function window(props) end
+
+---The same as `window`, with `layer = "overlay"`: above everything, even a fullscreen window.
+---@param props bloodshell.of.overlay
+---@return any
+function overlay(props) end
+
+---A menu that hangs from another window, beside one of its nodes: below a horizontal bar, and to the side of a vertical one or of another menu. If it does not fit on the screen it is shifted, or it opens on the opposite side.
+---@param props bloodshell.of.popup
+---@return any
+function popup(props) end
+
+---A normal window, like the one of any program: the compositor places it, gives it a border and lists it among the others. It is the one for settings, a welcome screen or a small tool. It belongs to no monitor.
+---@param props bloodshell.of.app_window
+---@return bloodshell.AppWindow
+function app_window(props) end
+
+---A stack of toasts: they slide in, out and rearrange with animation. It accepts what `window` accepts, and `visible` hides the whole stack.
+---@param props bloodshell.of.toast_stack
+---@return any
+function toast_stack(props) end
+
+---A `popup` with a list. The arrows and Enter go through it.
+---@param props bloodshell.of.menu
+---@return any
+function menu(props) end
+
+---A question over everything else.
+---@param props bloodshell.of.dialog
+---@return any
+function dialog(props) end
+
+---A watched table. Writing a value equal to the current one wakes nobody. A list inside it is not watched: to change it, assign a new one.
+---@generic T: table
+---@param values T
+---@return T
+function state(values) end
+
+---A part that runs again on its own, without the view that contains it. Useful for things that change often. In a list, `props.key` says which is which.
+---@generic P
+---@param view fun(props: P): any
+---@return fun(props: P): bloodshell.Node
+function component(view) end
+
+---A value of its own for this instance, which survives the view running again. It must always be called in the same order.
+---@generic T
+---@param make fun(): T
+---@return T
+function remember(make) end
+
+---Reports when what `read` returns changes. Does not call on startup. Returns something with `stop()`.
+---@param read any
+---@param functionnow any
+---@param before any
+---@return any
+function watch(read, functionnow, before) end
+
+---The font of the texts that do not say otherwise. Goes once, at the beginning.
+---@param props bloodshell.of.defaults
+---@return any
+function defaults(props) end
+
+---The names can be used as any color, with their opacity after a slash: `"accent/40"`. One can be defined in terms of another. Called again it changes the ones it brings, and everything is painted again without running the views. A number is a measure: with `gap = 8`, any property can say `gap = "gap"`. A function is worked out again each time the theme changes.
+---@param values any
+---@return any
+function theme(values) end
+
+---Properties for `style = "name"` or `style = { "one", "two" }`. What the node says itself wins, and then the last of the list. A style can have a `style` too.
+---@param values any
+---@return any
+function styles(values) end
+
+---A color between two, from 0 to 1: 0.5.
+---@param a any
+---@param b any
+---@param k? any
+---@return any
+function mix(a, b, k) end
+
+---Towards white or black, from 0 to 1: 0.1.
+---@param color any
+---@param k? any
+---@return any
+function lighten(color, k) end
+
+---Towards white or black, from 0 to 1: 0.1.
+---@param color any
+---@param k? any
+---@return any
+function darken(color, k) end
+
+---How much two colors can be told apart, from 1 to 21. A text needs 4.5.
+---@param a any
+---@param b any
+---@return any
+function contrast(a, b) end
+
+---Survives a reload, and is lost when the program closes.
+---@generic T: table
+---@param name string
+---@param defaults T
+---@return T
+function keep(name, defaults) end
+
+---It is also stored, as JSON, in `~/.local/state/bloodshell/settings.json`. The name can be a full path. It is written when something changes, and twice per second at most.
+---@generic T: table
+---@param name string
+---@param defaults T
+---@return T
+function persist(name, defaults) end
+
+---The command is a list of arguments or a shell line. With `f(output, code, errors)` it waits until the command ends; without it, the command is started and left to run.
+---@param command any
+---@param f? fun(...)
+---@return any
+function exec(command, f) end
+
+---`on_line(line)` as it writes; `on_exit(output, code, errors)` at the end. `input` is text sent to it; with `stdin = true` the input stays open. Returns something with `write(text)`, `close()` and `signal(number)`.
+---@param props bloodshell.of.spawn
+---@return any
+function spawn(props) end
+
+---Once. `timer { every = ms, run = f }` repeats. Has `stop()`.
+---@param ms any
+---@param f? fun(...)
+---@return any
+function timer(ms, f) end
+
+---Calls `step(value)` once per frame. Has `stop()`. To move a node, its `animate` property is enough.
+---@param props bloodshell.of.animate
+---@return any
+function animate(props) end
+
+---Connects. If nobody is there, `on_close(self)` is called right away: to insist, open another one from a `timer`. A path that starts with `@` is abstract. Returns something with `write(text)`, `close()` and `connected`, which a view can read.
+---@param props bloodshell.of.socket
+---@return any
+function socket(props) end
+
+---Serves. The functions receive each client, which is like the one above, and the server has `stop()`.
+---@param props bloodshell.of.socket_server
+---@return any
+function socket_server(props) end
+
+---`run(true)` when nobody has touched the keyboard or the pointer for `after` seconds, and `run(false)` when somebody comes back. It returns something with `idle`, which a view can read, and `stop()`. A program that keeps the screen on, such as a video, also counts as somebody; with `ignore_inhibitors = true` it does not.
+---@param props bloodshell.of.idle
+---@return any
+function idle(props) end
+
+---A key that works from anywhere. `key` has `Super`, `Ctrl`, `Alt` and `Shift`, with `+`, and the name of a key. No compositor lets a program take one by itself: `bloodshell binds` writes the lines for its file.
+---@param props bloodshell.of.shortcut
+---@return any
+function shortcut(props) end
+
+---While it is `true`, the screen does not turn off or lock by itself. Needs an open window.
+---@param on any
+---@return any
+function idle_inhibit(on) end
+
+---Width and height, or 0, 0.
+---@param path any
+---@return any
+function image_size(path) end
+
+---`f({ "#aabbcc", ... })` with up to `n` colors that stand out, the most common first: to take the theme from the wallpaper. It is worked out in another process, so a large image stops nothing.
+---@param path any
+---@param n any
+---@param f? fun(...)
+---@return any
+function image_colors(path, n, f) end
+
+---Reads the config again, or closes the program. With the session locked it does not close.
+---@return any
+function reload() end
+
+---Reads the config again, or closes the program. With the session locked it does not close.
+---@return any
+function quit() end
+
+---Saves what is shown on a monitor as PPM and reports with `f(ok)`.
+---@param monitor any
+---@param path? any
+---@param f? fun(...)
+---@return any
+function capture(monitor, path, f) end
+
+---`defaults` are its fields. `run(self)` goes when it starts and then every `every`: milliseconds, or a text such as `"30s"`, `"10m"` or `"2h"`. `start(self)` and `stop(self)` are for what has to be opened and closed.
+---@param definition bloodshell.of.service
+---@return any
+function service(definition) end
+
+---The variables of the environment.
+---@type table<string, string?>
+env = {}
+
+---@type bloodshell.apps
+apps = {}
+
+---@type bloodshell.audio
+audio = {}
+
+---@type bloodshell.battery
+battery = {}
+
+---@type bloodshell.bluetooth
+bluetooth = {}
+
+---@type bloodshell.brightness
+brightness = {}
+
+---@type bloodshell.clipboard
+clipboard = {}
+
+---@type bloodshell.dbus
+dbus = {}
+
+---@type bloodshell.file
+file = {}
+
+---@type bloodshell.gpu
+gpu = {}
+
+---@type bloodshell.greetd
+greetd = {}
+
+---@type bloodshell.http
+http = {}
+
+---@type bloodshell.hypr
+hypr = {}
+
+---@type bloodshell.ipc
+ipc = {}
+
+---@type bloodshell.json
+json = {}
+
+---@type bloodshell.keyboard
+keyboard = {}
+
+---@type bloodshell.lock
+lock = {}
+
+---@type bloodshell.media
+media = {}
+
+---@type bloodshell.monitors
+monitors = {}
+
+---@type bloodshell.network
+network = {}
+
+---@type bloodshell.niri
+niri = {}
+
+---@type bloodshell.notifications
+notifications = {}
+
+---@type bloodshell.palette
+palette = {}
+
+---@type bloodshell.polkit
+polkit = {}
+
+---@type bloodshell.power
+power = {}
+
+---@type bloodshell.session
+session = {}
+
+---@type bloodshell.sway
+sway = {}
+
+---@type bloodshell.system
+system = {}
+
+---@type bloodshell.time
+time = {}
+
+---@type bloodshell.tray
+tray = {}
+
+---@type bloodshell.windows
+windows = {}
+
+---@type bloodshell.wm
+wm = {}
+"##
 /// The config that `bloodshell new` writes.
 pub const FIRST: str = r##"-- A bar to start with. It reloads by itself on save. AGENTS.md says how to check it and see it.
 defaults { font = "sans-serif", size = 13, color = "text" }

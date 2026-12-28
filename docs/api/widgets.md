@@ -2,6 +2,9 @@
 
 All of them also accept the properties of [any node](nodes.md).
 
+The ones that have colors take them from the [theme](state.md#a-theme-for-everything) if it has the names `accent`,
+`line`, `ink`, `muted` or `danger`, so with a `palette` there is nothing to say. Otherwise they are the ones written here.
+
 ## `row`, `col` and `stack`
 
 In a row, in a column, and one on top of the other.

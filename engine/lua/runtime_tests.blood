@@ -194,6 +194,21 @@ test "the widgets that go apart are loaded only if they are named" {
     }
 }
 
+test "a widget without colors takes the ones of the theme, if it has them" {
+    provide { std.sys.Host } {
+        let view = "window { name = 'w', view = function() return col { switch { on = true }, meter { value = 1 }, divider {} } end }"
+        let cases: [(str, u32, u32, u32); 2] = [("", 0xffa9b665, 0xffffffff, 0x22ffffff), ("theme { accent = '#112233', line = '#445566' }", 0xff112233, 0xff112233, 0xff445566)]
+        for case in cases {
+            let rt = boot("${case.0} $view")?
+            let turn = rt.flush()?
+            let t = bs.convert.tree(mut rt.ctx, turn.trees[0].1)
+            let on = t.nodes[t.nodes[1].first.to_u64()]
+            let level = t.nodes[on.next.to_u64()]
+            assert on.bg == case.1 && t.nodes[level.first.to_u64()].bg == case.2 && t.nodes[level.next.to_u64()].bg == case.3 && rt.ctx.problems.len() == 0
+        }
+    }
+}
+
 test "component keys survive collection and reordering, including duplicate keys" {
     provide { std.sys.Host } {
         let rt = boot("local s = state { swap = false }

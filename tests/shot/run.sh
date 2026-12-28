@@ -40,6 +40,11 @@ check "the menu starts closed" bar "$(alone shot --json "$here" | json '" ".join
 check "a click opens it" "bar menu" "$(alone shot --click menu --json "$here" | json '" ".join(w["name"] for w in d["windows"])')"
 check "a command that does not exist is a problem" "*there is no group 'nope'*" "$(alone shot --ipc 'nope x' --tree "$here")"
 check "a service filled in" "*\"80%\"*" "$(alone shot --eval 'fake("battery", { available = true, percent = 80 })' --tree "$here")"
+printf 'window { name = "w", view = function() return text { system.cpu .. " " .. system.uptime } end }' > "$XDG_RUNTIME_DIR/parts.lua"
+mkdir -p "$XDG_RUNTIME_DIR/parts" && mv "$XDG_RUNTIME_DIR/parts.lua" "$XDG_RUNTIME_DIR/parts/init.lua"
+check "one that is made of parts" "*\"12 60\"*" "$(alone shot --eval 'fake("system", { cpu = 12, uptime = 60 })' --tree "$XDG_RUNTIME_DIR/parts")"
+rm -rf "$XDG_RUNTIME_DIR/new"
+check "the first config, with what an editor needs" "*types/bloodshell.lua" "$(alone new "$XDG_RUNTIME_DIR/new")"
 
 # --- the same as on the screen
 size=$(swaymsg -t get_outputs | python3 -c 'import json, sys; r = json.load(sys.stdin)[0]["rect"]; print("%dx%d" % (r["width"], r["height"]))')

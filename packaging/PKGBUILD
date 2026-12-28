@@ -1,0 +1,36 @@
+# For Arch, from the published binary: `bloodshell-bin` in the AUR. After a release, `updpkgsums` writes the sums.
+pkgname=bloodshell-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Bars, menus, notifications and overlays for Wayland, written in Lua'
+arch=(x86_64 aarch64)
+url='https://github.com/NachoOsella/bloodshell'
+license=(MIT)
+depends=(glibc wayland libxkbcommon fontconfig freetype2 harfbuzz)
+optdepends=(
+  'libpipewire: sound'
+  'libglvnd: draw with the graphics card'
+  'mesa: share buffers with the graphics card'
+  'curl: http in a config'
+  'upower: battery'
+  'power-profiles-daemon: power profiles'
+  'networkmanager: network and Wi-Fi'
+  'iwd: Wi-Fi without NetworkManager'
+  'bluez: Bluetooth'
+  'polkit: permissions'
+)
+provides=(bloodshell)
+conflicts=(bloodshell)
+source_x86_64=("$url/releases/download/v$pkgver/bloodshell-$pkgver-linux-x86_64.tar.gz")
+source_aarch64=("$url/releases/download/v$pkgver/bloodshell-$pkgver-linux-aarch64.tar.gz")
+sha256sums_x86_64=('SKIP')
+sha256sums_aarch64=('SKIP')
+
+package() {
+  cd "bloodshell-$pkgver-linux-$CARCH"
+  install -Dm755 bloodshell "$pkgdir/usr/bin/bloodshell"
+  install -Dm644 bloodshell.service "$pkgdir/usr/lib/systemd/user/bloodshell.service"
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE LICENSE.blood
+  mkdir -p "$pkgdir/usr/share/doc/bloodshell"
+  cp -r README.md examples "$pkgdir/usr/share/doc/bloodshell/"
+}

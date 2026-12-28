@@ -52,7 +52,7 @@ function mix(a, b, k)
 end
 function lighten(c, k) return mix(c, "#ffffff", k or 0.1) end
 function darken(c, k) return mix(c, "#000000", k or 0.1) end
-__inner.parts_of, __inner.join = parts_of, join
+__inner.parts_of, __inner.join, __inner.names = parts_of, join, all_named
 
 ---------------------------------------------------------------- widgets
 
@@ -63,12 +63,13 @@ local function pick(n, k, default)
   return v
 end
 local function unit(v) return v ~= v and 0 or v < 0 and 0 or v > 1 and 1 or v end
+local tone = __inner.tone
 
 -- ring { value = 0..1, size, thick, color, track, from, to, round }: progress around a circle, with its content in
 -- the middle. `from` and `to` are turns from the top: from -0.35 to 0.35 it is a gauge.
 function ring(n)
   local value, size, thick = unit(pick(n, "value", 0)), pick(n, "size", 32), pick(n, "thick", 4)
-  local color, track = pick(n, "color", "#ffffff"), pick(n, "track", "#ffffff22")
+  local color, track = pick(n, "color", tone("accent", "#ffffff")), pick(n, "track", tone("ink/13", "#ffffff22"))
   local from, to, round = pick(n, "from", 0), pick(n, "to", 1), pick(n, "round")
   local mid, radius, stop = size / 2, (size - thick) / 2, from + (to - from) * value
   local draw = {}
@@ -94,14 +95,14 @@ end
 function spinner(n)
   local size, thick = pick(n, "size", 16), pick(n, "thick", 2)
   n.w, n.h = size, size
-  n.draw = { { "arc", size / 2, size / 2, (size - thick) / 2, 0, 0.7, pick(n, "color", "#ffffff"), thick } }
+  n.draw = { { "arc", size / 2, size / 2, (size - thick) / 2, 0, 0.7, pick(n, "color", tone("accent", "#ffffff")), thick } }
   n.loop = { rotate = 360, time = pick(n, "time", 900), back = false }
   return canvas(n)
 end
 
 -- bars { values = { 0..1, ... }, w, h, gap, color, radius, align = "end" | "center" | "start" }
 function bars(n)
-  local values, gap, color = pick(n, "values", {}), pick(n, "gap", 2), pick(n, "color", "#ffffff")
+  local values, gap, color = pick(n, "values", {}), pick(n, "gap", 2), pick(n, "color", tone("accent", "#ffffff"))
   local side, radius = pick(n, "align", "end"), pick(n, "radius", 1)
   n.w, n.h = n.w or #values * (3 + gap) - gap, n.h or 16
   local each, draw = (n.w - gap * (#values - 1)) / math.max(#values, 1), {}
@@ -131,7 +132,7 @@ end
 -- divider { vertical, thick, color }: a line between two things, across the parent.
 function divider(n)
   local thick, vertical = pick(n, "thick", 1), pick(n, "vertical")
-  n.bg, n.align_self = pick(n, "color", "#ffffff22"), n.align_self or "stretch"
+  n.bg, n.align_self = pick(n, "color", tone("line", "#ffffff22")), n.align_self or "stretch"
   if vertical then n.w = thick else n.h = thick end
   return row(n)
 end
@@ -142,8 +143,8 @@ function badge(n)
   if n[1] == nil or n[1] == "" or n[1] == 0 then return nil end
   local size = pick(n, "size", 10)
   local high = math.ceil(size * 1.6)
-  n[1] = text { n[1], size = size, weight = pick(n, "weight", 700), color = pick(n, "color", "#ffffff") }
-  n.bg, n.h, n.min_w, n.radius = n.bg or "#e64553", n.h or high, n.min_w or high, n.radius or high / 2
+  n[1] = text { n[1], size = size, weight = pick(n, "weight", 700), color = pick(n, "color", tone("on_danger", "#ffffff")) }
+  n.bg, n.h, n.min_w, n.radius = n.bg or tone("danger", "#e64553"), n.h or high, n.min_w or high, n.radius or high / 2
   n.pad_x, n.justify = n.pad_x or math.ceil(size * 0.45), n.justify or "center"
   return row(n)
 end
@@ -153,7 +154,7 @@ end
 function tabs(n)
   local items, selected, choose = pick(n, "items", {}), pick(n, "selected", 1), pick(n, "on_select")
   local size, color, hot = pick(n, "size"), pick(n, "color"), pick(n, "active_color")
-  local mark, ms = pick(n, "active_bg", "#ffffff22"), pick(n, "animate", 160)
+  local mark, ms = pick(n, "active_bg", tone("ink/13", "#ffffff22")), pick(n, "animate", 160)
   n.w, n.h, n.radius = n.w or #items * 80, n.h or 28, n.radius or 8
   local each, radius = (n.w - 4) / math.max(#items, 1), math.max(n.radius - 2, 0)
   local all = { w = n.w - 4, h = n.h - 4 }
@@ -161,7 +162,7 @@ function tabs(n)
     all[i] = button { key = i, w = each, h = n.h - 4, radius = radius, on_click = choose and function() choose(i) end,
       type(item) == "table" and item or text { item, size = size, color = i == selected and hot or color, animate = ms } }
   end
-  n.bg, n.pad = n.bg or "#ffffff11", 2
+  n.bg, n.pad = n.bg or tone("ink/7", "#ffffff11"), 2
   n[1], n[2] = row { w = each, h = n.h - 4, radius = radius, bg = mark, x = (selected - 1) * each, animate = ms }, row(all)
   return stack(n)
 end
@@ -172,8 +173,8 @@ function calendar(n)
   local year, month, now = pick(n, "year"), pick(n, "month"), pick(n, "today", time.date())
   year, month = year or now.year, month or now.month
   local cell, choose, sunday = pick(n, "cell", 28), pick(n, "on_pick"), pick(n, "sunday", time.names.sunday)
-  local color, weak, size = pick(n, "color"), pick(n, "weak", "#ffffff66"), pick(n, "size", 12)
-  local mark, hot = pick(n, "active_bg", "#ffffff33"), pick(n, "active_color")
+  local color, weak, size = pick(n, "color"), pick(n, "weak", tone("muted", "#ffffff66")), pick(n, "size", 12)
+  local mark, hot = pick(n, "active_bg", tone("accent", "#ffffff33")), pick(n, "active_color", tone("on_accent"))
   local names = pick(n, "days")
   if not names then
     names = {}

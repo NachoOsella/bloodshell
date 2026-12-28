@@ -13,6 +13,8 @@ To write a config, and not the engine: [docs/agents.md](docs/agents.md).
 | `engine/csrc` | Thin C layers. Each one has its reason in [docs/ffi.md](docs/ffi.md). |
 | `vendor/lua` | The Lua VM. |
 | `tests` | Integration tests, each in a headless Sway. |
+| `packaging` | What is published in a release, for each distribution. A tag `vX.Y.Z`, equal to the version in `engine/package.blood`, publishes it. |
+| `bench/config` | The desktop that is measured, for bloodshell and for Quickshell. What changes in one changes in the other. |
 
 ## Before each commit
 
@@ -24,7 +26,8 @@ tests/all.sh               # integration; one alone: bench/lib/session.sh 1 bash
 
 - `prelude.blood` and `pages.blood` are generated: edit the `.lua` and the `.md`, and run `tools/embed.py`.
 - A property, widget, function or service field has to be in `docs/api`, and its name in the first column of a table:
-  `tools/docs.py` compares both sides and runs every example.
+  `tools/docs.py` compares both sides and runs every example. What the editor completes comes from there too.
+- When an example changes, `tools/gallery.py NAME` draws it again for `docs/gallery.md`.
 - A new property goes in `set`, in `convert.blood`, and in the list `PROPERTIES` next to it. It has to give the same
   picture with `--gpu`, and repainting a part has to give the same as repainting everything: `scene_tests.blood`.
 - To see a change: `build/bloodshell shot examples/widgets out.png`.

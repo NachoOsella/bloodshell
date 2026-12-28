@@ -6,7 +6,7 @@ local MONTHS = { "January", "February", "March", "April", "May", "June", "July",
 local function level(name, value, change)
   return row {
     gap = 12,
-    text { name, w = 58, color = theme.dim },
+    text { name, w = 72, color = theme.dim },
     slider { value = value, on_change = change, grow = 1, h = 10, radius = 5, track = theme.line, color = theme.accent, hit_top = 7, hit_bottom = 7 },
     text { math.floor(value * 100 + 0.5) .. "%", w = 38, text_align = "end", tnum = true },
   }

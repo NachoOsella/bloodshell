@@ -15,6 +15,8 @@ notifications for Wayland, in Lua. This page is what has to be known to change i
    images, `bloodshell shot --tree .` writes the place and the size of each node, and marks with `(cut)` the texts that
    do not fit.
 
+`types/bloodshell.lua` is for the editor of a person and is not run: `bloodshell docs` says the same in less space.
+
 None of the last two opens a window, touches the running bar or starts what the config runs with `exec`.
 
 ## Seeing what is not open

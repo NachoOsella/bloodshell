@@ -1,0 +1,63 @@
+# `git tag v0.1.0 && git push origin v0.1.0`: builds what is published, tries it and makes the release. By hand it only
+# builds, and leaves the files in the run.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: packaging/ubuntu.sh
+      - name: The tag is the version
+        if: github.ref_type == 'tag'
+        run: test "v$(sed -n 's/^    version:\ "\(.*\)"/\1/p' engine/package.blood)" = "$GITHUB_REF_NAME"
+      - run: packaging/bundle.sh
+      - name: The package installs, and draws
+        run: |
+          sudo apt-get install -y ./build/dist/*.deb
+          bloodshell version
+          for config in examples/*/; do bloodshell check "$config"; done
+          bloodshell shot examples/widgets "$RUNNER_TEMP/widgets.png"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-${{ matrix.runner }}
+          path: build/dist/*
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          cd dist
+          sha256sum -- * > SHA256SUMS
+          # The PKGBUILD for the AUR goes with its sums already in it.
+          for arch in x86_64 aarch64; do
+            sum=$(awk -v f="bloodshell-$version-linux-$arch.tar.gz" '$2 == f { print $1 }' SHA256SUMS)
+            sed -i "s/^sha256sums_$arch=.*/sha256sums_$arch=('$sum')/" ../packaging/PKGBUILD
+          done
+          sed -i "s/^pkgver=.*/pkgver=$version/" ../packaging/PKGBUILD
+          cp ../packaging/PKGBUILD .
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes -- *

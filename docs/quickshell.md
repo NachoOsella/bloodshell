@@ -34,8 +34,9 @@ bloodshell config is Lua, and has what this engine draws and connects to.
 ## What only bloodshell has
 
 - **Services that in Quickshell are written by hand**, almost always with a process that runs every so often:
-  [`system`](api/system.md) (CPU, memory, temperatures, disks, processes), [`brightness`](api/system.md#brightness),
-  network traffic, and the [clipboard](api/programs.md#clipboard).
+  [`system`](api/system.md) (CPU, memory, every sensor, disks, processes), [`gpu`](api/system.md#gpu),
+  [`brightness`](api/system.md#brightness), also of monitors on a cable, [`session`](api/system.md#session), the
+  [`keyboard`](api/system.md#keyboard) layout, network traffic, and the [clipboard](api/programs.md#clipboard).
 - **Wi-Fi through iwd**, without NetworkManager.
 - **Drawing without the graphics card**, or with it: Quickshell always loads a driver. Here `--cpu` avoids it, and
   if the card stops working the CPU takes over.
@@ -46,7 +47,10 @@ bloodshell config is Lua, and has what this engine draws and connects to.
 - **`toast_stack`**, `list` with thousands of rows, `bar_layout`, `calendar`, `tabs` and `ring`, already made.
 - **A config can be tried without a screen.** [`check` and `shot`](agents.md) say what is wrong, with the place, and draw
   it in an image: Quickshell needs a compositor for both.
-- **[Themes and styles](api/state.md#theme-and-styles)**: colors with a name, that change without running the views again.
+- **[Themes and styles](api/state.md#theme-and-styles)**: colors with a name, that change without running the views again, a
+  `palette` from the wallpaper that is also written for other programs, and a [kit](api/kit.md) that takes them.
+- **Any program on D-Bus, without compiling anything:** [`dbus`](api/integrations.md#dbus). In Quickshell it takes a C++ plugin or a
+  process with `gdbus`. There are also [`http`](api/integrations.md#http) and services of your own.
 
 ## What is missing here
 
@@ -55,8 +59,8 @@ Because it is part of Qt, and this engine does not have it:
 - **Shaders and effects on anything.** There are gradients, shadows, box blur and curves, but not `ShaderEffect`,
   `MultiEffect` or 3D.
 - **Video**, and animated WebP. Animated GIFs do [play](api/widgets.md#image).
-- **Ready-made controls.** Qt Quick Controls has tables and text areas; here the text field is a single
-  line, and there is no input method (IME) for writing in Chinese or Japanese.
+- **Ready-made controls.** Qt Quick Controls has tables and many more than the [kit](api/kit.md), and here there is no input method
+  (IME) for writing in Chinese or Japanese.
 - **Accessibility.** Screen readers cannot read the windows.
 - **Plugins in C++**, and libraries of components made by other people. A module is a Lua file.
 - **X11.** Only Wayland.

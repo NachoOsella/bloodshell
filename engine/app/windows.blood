@@ -64,6 +64,8 @@ pub fn App.hide(mut a: App, id: str) needs { bs.native.Wl, std.sys.Clock } {
             if w.surface == 0 || w.w == 0 || !w.app && !a.outputs.any({ o => o.name == w.monitor }) || !w.tree.leave() { a.gone.push(id.clone()) }
         }
     }
+    // One that closes before it was drawn once does not go through `draw`.
+    if a.gone.len() > 0 { a.rest_soon() }
     a.sweep()
 }
 

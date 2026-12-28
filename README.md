@@ -5,7 +5,7 @@
 <p align="center">
   <a href="docs/getting-started.md">Getting started</a> ·
   <a href="docs/api.md">API</a> ·
-  <a href="examples">Examples</a> ·
+  <a href="docs/gallery.md">Gallery</a> ·
   <a href="docs/benchmarks.md">Benchmarks</a> ·
   <a href="docs/status.md">Status</a>
 </p>
@@ -50,20 +50,22 @@ What was not measured, the method and the raw data are in the [benchmarks](docs/
 To measure it on your machine, without touching the open session:
 
 ```sh
-bench/run --dots ~/DotFiles-V4 --quick --hyprland --out bench/results/my-machine.jsonl
+bench/run --quick --hyprland --out bench/results/my-machine.jsonl
 bench/report.py bench/results/my-machine.jsonl
 ```
 
 ## Install
 
-You need a compositor with `wlr-layer-shell` and Blood 0.0.23. On Arch:
+You need a compositor with `wlr-layer-shell`: Hyprland, Sway, niri, river, labwc, Wayfire, COSMIC or KWin.
 
-```sh
-sudo pacman -S --needed wayland libxkbcommon freetype2 harfbuzz fontconfig libpipewire libglvnd gcc pkgconf python
-git clone https://github.com/NachoOsella/bloodshell && cd bloodshell
-tools/build.sh
-sudo install -m755 build/bloodshell /usr/local/bin/bloodshell
-```
+| | |
+| --- | --- |
+| Arch, Debian, Ubuntu, Fedora, openSUSE | The package of your distribution in each [release](https://github.com/NachoOsella/bloodshell/releases), for x86_64 and ARM. |
+| Any other with glibc 2.34 | The `.tar.gz` of the same page: it is one file, `bloodshell`. |
+| Nix | `nix run github:NachoOsella/bloodshell -- run` |
+| From the source | `packaging/ubuntu.sh && tools/build.sh`, and [the packages of the other distributions](docs/getting-started.md#from-the-source). |
+
+`bloodshell doctor` then tells what this machine has and how to get what it lacks.
 
 To see it running:
 
@@ -103,16 +105,21 @@ desktop.
   monitor, with native fractional scaling.
 - **Widgets.** Rows, columns, lists, text fields, sliders, tabs, rings, a calendar, images, SVG icons, charts and
   animations.
-- **Themes and styles.** Colors and sets of properties with a name. Changing the theme paints everything again without
-  running the config.
+- **Themes and styles.** Colors and sets of properties with a name, or a whole palette from the wallpaper, also for GTK and the
+  terminal. Changing the theme paints everything again without running the config.
+- **A kit.** Cards, chips, tiles, menus and dialogs that are already finished and take the colors of your theme.
+- **Open to the rest of the system.** Any program on D-Bus, any address of the web and any command, as services of your own
+  that behave like the native ones: [three of them](examples/integrations), in a file each.
 - **Drawing.** Gradients, soft shadows, text at any angle, polygons, SVG curves and background blur.
 - **Desktop.** Workspaces and windows from Hyprland, Sway, niri and others, live previews, global shortcuts, screen lock
   (experimental) and the login screen.
-- **Hardware.** Sound with its level meters, brightness, battery, Bluetooth, CPU, memory, disks, and the network with iwd
-  or NetworkManager.
+- **Hardware.** Sound with its level meters, brightness of the laptop and of monitors on a cable, battery, Bluetooth, CPU, graphics
+  card, sensors, memory, disks, and the network with iwd or NetworkManager.
 - **Apps.** Notifications, tray, music players, launcher, clipboard, screenshots and polkit permissions.
 - **Live reload.** Changes show up on save. If the new config fails, the previous one keeps running, with the file and
   the line of the error on screen.
+- **Help while writing.** The editor completes every property and service, says what each one does and marks the names that do not
+  exist, with [lua-language-server](docs/getting-started.md#in-the-editor).
 - **Made for coding agents too.** A config can be checked, drawn in an image and looked up in the documentation from the
   command line, [without a screen](docs/agents.md).
 - **Contained failures.** An error or an infinite loop in one view does not bring down the others.
@@ -153,16 +160,19 @@ Each choice, with what was measured to make it, is in [decisions](docs/decisions
 | `bloodshell run [folder]` | Runs the config. Without a folder, `~/.config/bloodshell`. |
 | `bloodshell run --cpu [folder]` | Draws with the CPU into shared memory and never loads the graphics driver. |
 | `bloodshell run --gpu [folder]` | Draws everything it can with OpenGL ES 3, even if the driver works in software. |
-| `bloodshell new [folder]` | Writes a first config, and a guide for coding agents. |
+| `bloodshell new [folder]` | Writes a first config, a guide for coding agents, and what an editor needs. |
+| `bloodshell types [folder]` | Only that last part, for a config that exists: the editor completes, explains and marks the names that are wrong. |
 | `bloodshell check [folder]` | Tests the config without opening windows. With `--json`, for a program. |
 | `bloodshell shot [folder] out.png` | Draws it in an image, without a compositor. |
 | `bloodshell docs [name]` | The documentation of this version. |
 | `bloodshell reload` | Reads it again. |
 | `bloodshell ipc call <group> <function>` | Calls a function of the config, for example from a shortcut. `ipc list` shows them all. |
 | `bloodshell ipc listen <group> <event>` | Writes what the config reports with `ipc.emit`. |
+| `bloodshell doctor` | What this machine has for each service, and how to get what it lacks. |
+| `bloodshell binds [compositor]` | The keys of the config, for the file of the compositor. |
 | `bloodshell inspect` | The tree of each window, with measurements. |
 | `bloodshell stats` | Frames, pixels, memory and Lua time per window. |
-| `bloodshell quit` | Closes it. |
+| `bloodshell quit`, `bloodshell version` | Closes it, and which one it is. |
 
 ## Compatibility
 
@@ -170,7 +180,7 @@ Each choice, with what was measured to make it, is in [decisions](docs/decisions
 | --- | --- |
 | Sway | Where all the tests run. |
 | Hyprland | Full service. The benchmarks ran inside it; the integration tests use a simulated one. |
-| niri | Experimental: workspaces, active window and monitors. |
+| niri | Experimental: workspaces, windows, keyboard layout and monitors, tested with a simulated one. |
 | labwc | Windows, and workspaces through the generic protocol. Tested without a screen. |
 
 > [!WARNING]

@@ -1,25 +1,27 @@
 #!/usr/bin/env python3
-"""Compares bloodshell with Quickshell, both with the full config, and leaves the raw data in bench/results/.
+"""Compares bloodshell with Quickshell, both with the same desktop, and leaves the raw data in bench/results/.
 
-  bench/run --dots ~/DotFiles-V4            everything, at scale 1.25 and 1
-  bench/run --dots ~/DotFiles-V4 --quick    few repetitions, to get oriented
-  bench/run --dots ~/DotFiles-V4 --only life one part: startup, cold, life, monitors, reload, pixels or long
+  bench/run                                 everything, at scale 1.25 and 1
+  bench/run --quick                         few repetitions, to get oriented
+  bench/run --only life                     one part: startup, cold, life, monitors, reload, pixels or long
+  bench/run --dots FOLDER                   other configs than the ones of bench/config, laid out like them
   bench/run --out FILE                      if the file exists, continues where it stopped
   bench/run --card                          the compositor draws with the graphics card instead of in software
   bench/run --hyprland                      Hyprland instead of Sway; it always draws with the graphics card
 
+Without Quickshell, only bloodshell is measured. QS_BIN says where it is, if it is not `qs`.
 It does not touch the open session: each run has its own compositor, buses and fake data. With --hyprland there is a
 window, empty and only one, from beginning to end: Hyprland does not start without one.
 While it runs, it is better not to use the machine. Afterwards, `bench/report.py FILE...` builds the tables.
 """
-import argparse, atexit, json, os, platform, subprocess, sys, tempfile, time
+import argparse, atexit, json, os, platform, shutil, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
 PARTS = ["startup", "cold", "life", "monitors", "reload", "pixels", "long"]
 PROGRAMS = ["bloodshell", "bloodshell-gpu", "quickshell-gl", "quickshell-vk", "quickshell-sw"]
 p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-p.add_argument("--dots", required=True, help="dotfiles folder, with quickshell/ and bloodshell/")
+p.add_argument("--dots", default="bench/config", help="folder with quickshell/ and bloodshell/ (bench/config)")
 p.add_argument("--quick", action="store_true")
 p.add_argument("--only", action="append", choices=PARTS)
 p.add_argument("--program", action="append", choices=PROGRAMS)
@@ -32,6 +34,9 @@ o = p.parse_args()
 
 parts, names, scales = o.only or PARTS, o.program or PROGRAMS, o.scale or ["1.25", "1"]
 dots = os.path.realpath(o.dots)
+if not shutil.which(os.environ.get("QS_BIN", "qs")):
+    print("Quickshell is not installed: only bloodshell is measured", file=sys.stderr)
+    names = [n for n in names if not n.startswith("quickshell")]
 for d in ("quickshell/.config/quickshell/shell.qml", "bloodshell/.config/bloodshell/init.lua"):
     if not os.path.exists(f"{dots}/{d}"):
         p.error(f"{dots}/{d} is missing")

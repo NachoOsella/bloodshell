@@ -66,7 +66,7 @@ pub fn Stage.new(c: bs.config.Config, o: Options) -> Stage needs { std.sys.Clock
                 if id == 0 { s.problems.push("--click '$name': nothing with that key or that text takes clicks") } else { let _ = s.rt.call("__dispatch", [.Num(id.to_f64())])? }
             },
             .Eval(code) => {
-                s.rt.eval("function fake(name, values) __set_service(name, values) end", "fake")?
+                s.rt.eval("fake = __fake", "fake")?
                 s.rt.eval(code, "--eval")?
             },
         }

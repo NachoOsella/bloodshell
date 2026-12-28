@@ -15,6 +15,8 @@
 #include <wayland-client.h>
 #include <wayland-egl.h>
 
+#include "plain.h"
+
 #include "wl.h"
 
 #define EGL_FUNCTIONS(X) \
@@ -222,10 +224,10 @@ static void forget(void) {
     while (fgets(line, sizeof line, f)) {
         unsigned long a, b, i;
         char m[5];
-        if (sscanf(line, "%lx-%lx %4s %*s %*s %lu", &a, &b, m, &i) == 4) {
+        if (bs_sscanf(line, "%lx-%lx %4s %*s %*s %lu", &a, &b, m, &i) == 4) {
             from = a; to = b; inode = i; own = 0;
             memcpy(mode, m, sizeof mode);
-        } else if (sscanf(line, "Private_Dirty: %lu", &kb) == 1 || sscanf(line, "Anonymous: %lu", &kb) == 1 || sscanf(line, "Swap: %lu", &kb) == 1) {
+        } else if (bs_sscanf(line, "Private_Dirty: %lu", &kb) == 1 || bs_sscanf(line, "Anonymous: %lu", &kb) == 1 || bs_sscanf(line, "Swap: %lu", &kb) == 1) {
             own += kb;
         } else if (!strncmp(line, "VmFlags:", 8) && inode && !own && mode[0] == 'r' && mode[1] == '-' && mode[3] == 'p') {
             madvise((void *)from, to - from, MADV_DONTNEED);

@@ -23,7 +23,7 @@ overlay {
     return row {
       pad_x = 18, h = 46, gap = 14, bg = theme.bg, border = theme.line, radius = 23,
       animate = 140, enter = { opacity = 0, y = 8 }, exit = { opacity = 0 },
-      text { osd.name, w = 60 },
+      text { osd.name, w = 74 },
       meter { value = osd.value, grow = 1, h = 6, radius = 3, track = theme.line, color = theme.accent, animate = 80 },
       text { math.floor(osd.value * 100 + 0.5) .. "%", w = 38, text_align = "end", tnum = true },
     }

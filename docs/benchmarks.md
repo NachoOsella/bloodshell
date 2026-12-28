@@ -316,9 +316,14 @@ Both programs show the same content on the same machine, alternating the order. 
 
 ```sh
 tools/build.sh
-bench/run --dots ~/DotFiles-V4 --hyprland --out bench/results/my-machine.jsonl
-bench/report.py --docs bench/results/my-machine.jsonl
+bench/run --hyprland --out bench/results/my-machine.jsonl
+bench/report.py bench/results/my-machine.jsonl
 ```
+
+It measures [bench/config](../bench/config): a desktop of twelve menus written twice, for bloodshell and for Quickshell, that
+looks the same in both. The numbers of this page come from another one, the everyday config of the maintainer, that is not in
+this repository: they do not compare with yours. `--dots FOLDER` measures any other pair laid out in the same way, and without
+Quickshell installed only bloodshell is measured. `report.py --docs` writes the results in this page.
 
 It takes between five and six hours. If it stops, the same command picks up where it left off. `--quick` gives an idea in
 half an hour, `--only life` measures one part and `--program bloodshell` one program. On Arch you need:

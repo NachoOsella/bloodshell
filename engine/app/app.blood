@@ -581,7 +581,7 @@ priv fn App.run_tweens(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.
 }
 
 /// Something large ended: a menu, or loading the config.
-priv fn App.rest_soon(mut a: App) needs { std.sys.Clock } { a.rest_at = .Some(std.sys.Clock.now() + REST_WAIT) }
+pub fn App.rest_soon(mut a: App) needs { std.sys.Clock } { a.rest_at = .Some(std.sys.Clock.now() + REST_WAIT) }
 
 /// Gives back to the system what is free, once, some time after the last large thing. The graphics driver too, if
 /// nothing draws with it.

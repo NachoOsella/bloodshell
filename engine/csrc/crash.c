@@ -14,6 +14,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "plain.h"
+
 #define NOTE "BLOODSHELL_CRASHED="
 // If it crashes before this, it would do it again: it ends, as any other program does.
 enum { TRAP = 101, YOUNG = 10, MAX_ENV = 4096, MAX_ARGS = 64 };
@@ -126,7 +128,7 @@ int32_t bs_crash_child(int32_t n) {
     text[len] = 0;
     char *at = text, *end;
     for (;; n--) {
-        long pid = strtol(at, &end, 10);
+        long pid = bs_strtol(at, &end, 10);
         if (end == at) return -1;
         if (n == 0) return (int32_t)pid;
         at = end;

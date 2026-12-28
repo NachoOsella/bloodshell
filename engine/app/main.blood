@@ -6,6 +6,7 @@ priv const USAGE: str = "usage:
                                                  graphics card if there is one: --cpu never loads its driver,
                                                  --gpu uses it even if it draws in software
   bloodshell new [folder]                        writes a first config, and a guide for whoever writes the rest
+  bloodshell types [folder]                      what an editor needs to complete and check the config; again after an update
   bloodshell check [--json] [folder]             checks the config without opening windows
   bloodshell shot [options] [folder] [file.png]  draws it in an image, without a compositor. `shot --help`
   bloodshell docs [page | name]                  this version's documentation, whole or what it says of a name
@@ -18,7 +19,8 @@ priv const USAGE: str = "usage:
   bloodshell stats                               frames, pixels, memory and Lua time per window
   bloodshell inspect [--json]                    the tree of each window
   bloodshell reload                              reads the config again
-  bloodshell quit                                closes it"
+  bloodshell quit                                closes it
+  bloodshell version"
 
 priv fn config_dir(args: [str]) -> str needs { std.sys.Env } {
     if args.len() > 1 { return args[1].clone() }
@@ -184,6 +186,7 @@ pub fn main() -> u8 {
             },
             "shot" => shot(args),
             "new" => bs.manual.begin(config_dir(args)),
+            "types" => bs.manual.types(config_dir(args)),
             "docs" => bs.manual.show(if args.len() > 1 { args[1].clone() } else { "" }),
             "ipc" => if args.len() >= 4 && args[1] == "call" || args.len() == 2 && args[1] == "list" { ask(args.view_of()[1..args.len()]) } else if args.len() == 4 && (args[1] == "wait" || args[1] == "listen") {
                 let there = try { bs.ipc.listen(bs.ipc.path(), args.view_of()[1..args.len()])? } catch { std.sys.IoError { .. } => true }
@@ -209,6 +212,10 @@ pub fn main() -> u8 {
             "doctor" => bs.doctor.run(),
             "binds" => bs.doctor.binds(config_dir(args.view_of()[std.num.min(1, args.len())..args.len()]), if args.len() > 1 { args[1].clone() } else { "" }),
             "stats" | "reload" | "quit" => ask([verb]),
+            "version" | "--version" => {
+                say("bloodshell ${bs.pages.VERSION}")
+                0
+            },
             "help" | "--help" | "-h" => {
                 say(USAGE)
                 0

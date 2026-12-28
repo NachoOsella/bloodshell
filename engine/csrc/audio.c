@@ -21,6 +21,8 @@
 #include <spa/pod/iter.h>
 #include <spa/pod/parser.h>
 
+#include "plain.h"
+
 #define FUNCTIONS(X) X(pw_init) X(pw_loop_new) X(pw_loop_destroy) X(pw_context_new) X(pw_context_destroy) \
     X(pw_context_load_module) X(pw_context_connect) X(pw_core_disconnect) X(pw_proxy_destroy) \
     X(pw_proxy_add_object_listener) X(pw_properties_new) X(pw_log_set_level) X(pw_stream_new) X(pw_stream_add_listener) \
@@ -123,8 +125,8 @@ static void node_info(void *data, const struct pw_node_info *info) {
     set_text(&o->text[TEXT_TITLE], spa_dict_lookup(d, PW_KEY_MEDIA_NAME));
     set_text(&o->text[TEXT_ICON], spa_dict_lookup(d, PW_KEY_APP_ICON_NAME));
     o->n.is_virtual = (v = spa_dict_lookup(d, PW_KEY_NODE_VIRTUAL)) && spa_atob(v);
-    o->device = (v = spa_dict_lookup(d, PW_KEY_DEVICE_ID)) ? (uint32_t)atoi(v) : SPA_ID_INVALID;
-    o->port = (v = spa_dict_lookup(d, "card.profile.device")) ? atoi(v) : -1;
+    o->device = (v = spa_dict_lookup(d, PW_KEY_DEVICE_ID)) ? (uint32_t)(int)bs_strtol(v, NULL, 10) : SPA_ID_INVALID;
+    o->port = (v = spa_dict_lookup(d, "card.profile.device")) ? (int)bs_strtol(v, NULL, 10) : -1;
 }
 static void node_param(void *data, int seq, uint32_t id, uint32_t index, uint32_t next, const struct spa_pod *param) {
     if (id == SPA_PARAM_Props) set_level(&((Object *)data)->level, parse_level(param));
@@ -182,7 +184,7 @@ static void global(void *data, uint32_t id, uint32_t perms, const char *type, ui
         const char *from = spa_dict_lookup(props, PW_KEY_LINK_OUTPUT_NODE), *to = spa_dict_lookup(props, PW_KEY_LINK_INPUT_NODE);
         Link *k = from && to ? calloc(1, sizeof *k) : NULL;
         if (!k) return;
-        *k = (Link){A.links, id, (uint32_t)atoi(from), (uint32_t)atoi(to)};
+        *k = (Link){A.links, id, (uint32_t)(int)bs_strtol(from, NULL, 10), (uint32_t)(int)bs_strtol(to, NULL, 10)};
         A.links = k;
         A.dirty = 1;
         return;

@@ -395,6 +395,35 @@ there is a request: a process of 5 ms and 0 bytes at rest. The options, which ca
 compositor would put them. `tests/shot` compares the image with the one of Sway, also with a menu open. It does not
 receive code from outside through the socket of the running bar: `--eval` only exists there, in a process of its own.
 
+## The headers are copied into the package
+
+Every distribution has the headers of FreeType or PipeWire somewhere else, and `pkg-config` knows where. Blood does not ask it,
+only takes folders inside of the package, and hides `CPATH` from the C compiler. So `tools/env.sh` copies what `pkg-config`
+names into `engine/csrc/system`, and again only when a version changes. With that the same source builds on Ubuntu, for ARM
+and inside of Nix, where nothing is in `/usr/include`.
+
+## The published binary is for any processor
+
+Blood builds for processors of the last ten years (x86-64-v3) unless told otherwise, and on an older one the binary dies with an
+illegal instruction. What is published uses `BLOOD_CPU=generic`: `shot` of `examples/drawing` takes 53.9 ms against 50.2, and of
+`examples/full` 37.9 against 38.1. Who builds it for their own machine gets the other one.
+
+It asks for glibc 2.34 and no more, from 2021. Building in an old container would do the same, but Blood would have to run there.
+Only two functions asked for a newer one, and `engine/csrc/plain.h` calls them by their old name. `packaging/bundle.sh` stops if
+one appears again. There is no static binary: the graphics drivers are loaded from the system, and they bring its libc.
+
+## What the editor knows comes from the documentation
+
+`bloodshell types` writes annotations for lua-language-server, and `tools/luatypes.py` makes them from the tables of `docs/api`:
+there is no second list to keep up to date, and `tools/docs.py` already compares the first one with the engine. Most fields are
+`any`. A property usually takes a number and also the name of a measure, and a type that is wrong once is worse than none;
+the names, that is where most mistakes are, are all checked. It is 84 KB inside of the program, that nobody reads into memory until
+it is asked for.
+
+With this, the kit, D-Bus, the web and the rest of what was added for other machines, a bar that uses none of it
+(`examples/minimal`, on the CPU, in the container) starts in the same 7 to 13 ms and has 1.6 MB of its own against 1.5. The part of the
+program that is read from the disk, which the system can drop, goes from 6.0 to 6.7 MB.
+
 ## The opacity of a window is the compositor's
 
 `opacity` on a node paints it again on every step. On a window it is one number sent to the compositor, and only the

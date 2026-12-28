@@ -419,6 +419,11 @@ local function pick(n, k, default)
   return v
 end
 local function unit(v) return v ~= v and 0 or v < 0 and 0 or v > 1 and 1 or v end
+-- The color of a widget that was not given one: the name if the theme has it, and otherwise what goes with any.
+local function tone(name, other)
+  local names = __inner.names
+  return names and names[name:match("^[%w_]+")] and name or other
+end
 
 -- An icon from a symbol font, centered in a square so it does not move its neighbors.
 function icon(n)
@@ -435,9 +440,9 @@ end
 function meter(n)
   if n.style then dress(n) end
   local value, vertical = unit(pick(n, "value", 0)), pick(n, "vertical")
-  local fill = { t = "row", bg = pick(n, "color", "#ffffff"), radius = n.radius, animate = n.animate }
+  local fill = { t = "row", bg = pick(n, "color", tone("accent", "#ffffff")), radius = n.radius, animate = n.animate }
   if vertical then fill.w_frac, fill.h_frac = 1, value else fill.w_frac = value end
-  n.bg = pick(n, "track", n.bg)
+  n.bg = pick(n, "track", n.bg or tone("line"))
   n.h = n.h or (not vertical and 6 or nil)
   n[#n + 1] = fill
   return stack(n)
@@ -449,9 +454,9 @@ function slider(n)
   if n.style then dress(n) end
   local value, step = unit(pick(n, "value", 0)), pick(n, "step", 0.05)
   local change, done = pick(n, "on_change"), pick(n, "on_done")
-  local knob, color = pick(n, "knob"), pick(n, "color", "#ffffff")
+  local knob, color = pick(n, "knob"), pick(n, "color", tone("accent", "#ffffff"))
   local snap = pick(n, "snap")
-  n.bg = pick(n, "track", n.bg)
+  n.bg = pick(n, "track", n.bg or tone("line"))
   n.h = n.h or 20
   n.cursor = n.cursor or "pointer"
   local function round(v) if snap then v = math.floor(v / snap + 0.5) * snap end; return unit(v) end
@@ -474,7 +479,7 @@ function switch(n)
   if n.style then dress(n) end
   local on, toggle = pick(n, "on"), pick(n, "on_toggle")
   local w, h = n.w or 34, n.h or 18
-  local color, track, dot = pick(n, "color", "#a9b665"), pick(n, "track", "#504945"), pick(n, "knob_color", "#ffffff")
+  local color, track, dot = pick(n, "color", tone("accent", "#a9b665")), pick(n, "track", tone("line", "#504945")), pick(n, "knob_color", on and tone("on_accent", "#ffffff") or tone("ink", "#ffffff"))
   local ms, side = n.animate or 120, h - 6
   n.w, n.h, n.animate = w, h, ms
   n.bg = on and color or track
@@ -946,6 +951,13 @@ function __set_service(name, values)
   end
 end
 
+-- The `fake` of `bloodshell shot`. `system` and others are made of parts, and any of them can have the field.
+function __fake(name, values)
+  for each in pairs(services) do
+    if each == name or each:sub(1, #name + 1) == name .. "." then __set_service(each, values) end
+  end
+end
+
 -- For `bloodshell check`: what each window was given, and what was read from a service that does not have it.
 function __review()
   local specs, lost = {}, {}
@@ -1064,7 +1076,7 @@ function reload() effect { op = "reload" } end
 function quit() effect { op = "quit" } end
 
 -- For the pieces that go apart, in extras.lua.
-__inner = { effect = effect, outside = outside, release = release, same = same, own = own_service, span = span, dress = dress }
+__inner = { effect = effect, outside = outside, release = release, same = same, own = own_service, span = span, dress = dress, tone = tone }
 
 local ipc_groups = {}
 ipc = {}

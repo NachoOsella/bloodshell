@@ -1,0 +1,17 @@
+# systemctl --user enable --now bloodshell
+[Unit]
+Description=Bars, menus and notifications of the desktop
+Documentation=https://github.com/NachoOsella/bloodshell
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+ExecStart=/usr/bin/bloodshell run
+ExecReload=/usr/bin/bloodshell reload
+Restart=on-failure
+# What the bar opens stays open when it closes.
+KillMode=process
+
+[Install]
+WantedBy=graphical-session.target
