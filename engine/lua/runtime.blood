@@ -47,6 +47,8 @@ pub fn Runtime.set_kept(mut r: Runtime, v: lua.Value) fails { lua.Error } { r.vm
 pub fn Runtime.load(mut r: Runtime, modules: [Module], main: str) needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
     if uses(modules, main, bs.lua.COLORS_NAMES) { r.eval(bs.lua.COLORS, "colors")? }
     if uses(modules, main, bs.lua.WIDGETS_NAMES) { r.eval(bs.lua.WIDGETS, "widgets")? }
+    if uses(modules, main, bs.lua.BUS_NAMES) { r.eval(bs.lua.BUS, "dbus")? }
+    if uses(modules, main, bs.lua.WEB_NAMES) { r.eval(bs.lua.WEB, "http")? }
     provide { bs.host.Natives } {
         for m in modules {
             // On the same line as the code, so the line numbers in errors match.

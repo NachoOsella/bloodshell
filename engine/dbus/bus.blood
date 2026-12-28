@@ -4,7 +4,7 @@ namespace bs.dbus
 
 /// Who a reply belongs to.
 @derive(Copy, Eq, Show)
-pub enum Who { Bus, Battery, Power, Media, Notes, Bluetooth, Tray, Network, Polkit }
+pub enum Who { Bus, Battery, Power, Media, Notes, Bluetooth, Tray, Network, Polkit, Calls }
 
 /// What to remember about a request to understand its reply.
 pub struct Ask { pub who: Who, pub what: str, pub arg: str = "" }
@@ -45,6 +45,7 @@ pub fn Bus.new(owner: bs.poll.Owner) -> Bus {
     Bus { owner, stream: bs.poll.Stream.new(-1), phase: .Off, serial: 0, waits: [], name: "", retry_at: .None, delay: FIRST_DELAY, blocked: false, trouble: "" }
 }
 pub fn Bus.is_up(b: Bus) -> bool { b.phase is .Up }
+pub fn Bus.is_off(b: Bus) -> bool { b.phase is .Off }
 
 /// `%2f` in an address is `/`.
 priv fn unescape(v: str) -> str {

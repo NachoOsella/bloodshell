@@ -1,0 +1,165 @@
+/// Values between Lua and the bus, for what the config asks on its own. Lua has a single kind of number and of
+/// text, so the type goes apart, as a signature; without one, it is guessed.
+namespace bs.dbus
+
+/// The values of `args`, one for each type of `sig`. An empty `sig` is guessed.
+pub fn from_lua_all(args: [lua.Value], sig: str) -> Vec<Val> fails { Bad } {
+    let out: Vec<Val> = []
+    if sig.len() == 0 {
+        for v in args { out.push(guess(v, 0)?) }
+        return out
+    }
+    let types = std.bytes.of_str(sig)
+    let k: u64 = 0
+    while k < types.len() {
+        let end = type_end(types, k, 0)?
+        if out.len() >= args.len() { fail Bad { why: "'$sig' asks for more values than the ${args.len()} given" } }
+        out.push(from_lua(args[out.len()], types[k..end], 0)?)
+        k = end
+    }
+    if out.len() < args.len() { fail Bad { why: "'$sig' has fewer types than the ${args.len()} values given" } }
+    out
+}
+
+priv fn whole(n: f64) -> bool { n - n == 0.0 && n.floor() == n && n.abs() <= 9007199254740992.0 }
+
+priv fn guess(v: lua.Value, depth: u32) -> Val fails { Bad } {
+    if depth > MAX_DEPTH { fail Bad { why: "a table contains itself" } }
+    match v {
+        .Bool(on) => b(on),
+        .Num(n) => if !whole(n) { d(n) } else if n.abs() <= 2147483647.0 { i(n.to_i32()) } else { x(n.to_i64()) },
+        .Str(_) => s(clean(v)?),
+        .Table(entries) => {
+            let list = bs.value.items(v)
+            if list.len() == entries.len() && list.len() > 0 {
+                let items: Vec<Val> = []
+                let sig = ""
+                let same = true
+                for e in list {
+                    let one = guess(e, depth + 1)?
+                    if sig.len() == 0 { sig = one.sig() }
+                    same = same && one.sig() == sig
+                    items.push(one)
+                }
+                if same { return .Array { sig, items } }
+                let loose: Vec<Val> = []
+                for e in move items { loose.push(variant(move e)) }
+                return .Array { sig: "v", items: loose }
+            }
+            let fields: Vec<(str, Val)> = []
+            for e in entries { fields.push((clean(e.key)?, guess(e.value, depth + 1)?)) }
+            dict(fields)
+        },
+        _ => fail Bad { why: "there is a value that cannot be sent" },
+    }
+}
+
+/// The bus closes the connection on a text it does not accept.
+priv fn clean(v: lua.Value) -> str fails { Bad } {
+    let t = bs.convert.text(v)
+    if t.contains("\0") { fail Bad { why: "a text with a zero inside: send it as `ay`" } }
+    t
+}
+
+priv fn from_lua(v: lua.Value, sig: [u8], depth: u32) -> Val fails { Bad } {
+    if depth > MAX_DEPTH { fail Bad { why: "a table contains itself" } }
+    let name = std.text.from_utf8_lossy(sig)
+    match sig[0] {
+        's' => return s(clean(v)?),
+        'o' => {
+            let t = clean(v)?
+            if !is_path(t) { fail Bad { why: "'$t' is not the path of an object" } }
+            return o(t)
+        },
+        'g' => return .Text { code: 'g', text: clean(v)? },
+        'v' => return if v is .Table(entries) && entries.len() == 2 && bs.convert.field(v, "sig") is .Some(kind) && bs.convert.field(v, "value") is .Some(inner) {
+            let types = std.bytes.of_str(bs.convert.text(kind))
+            if types.len() == 0 || type_end(types, 0, 0)? != types.len() { fail Bad { why: "`sig` of a variant is a single type" } }
+            variant(from_lua(inner, types, depth + 1)?)
+        } else { variant(guess(v, depth + 1)?) },
+        'b' => return b(bs.convert.truthy(v)),
+        '(' => {
+            let list = bs.value.items(v)
+            let out: Vec<Val> = []
+            let k: u64 = 1
+            while k < sig.len() - 1 {
+                let end = type_end(sig, k, 0)?
+                if out.len() >= list.len() { fail Bad { why: "'$name' has more fields than the table given" } }
+                out.push(from_lua(list[out.len()], sig[k..end], depth + 1)?)
+                k = end
+            }
+            return .Struct(out)
+        },
+        'a' => {
+            let elem = std.text.from_utf8_lossy(sig[1..sig.len()])
+            if elem == "y" && v is .Str(_) { return .Bytes(bs.convert.bytes(v).to_vec()) }
+            let .Table(entries) = v else { fail Bad { why: "'$name' is a table" } }
+            let items: Vec<Val> = []
+            if sig[1] == '{' {
+                let split = type_end(sig, 2, 0)?
+                for e in entries { items.push(.Entry([from_lua(e.key, sig[2..split], depth + 1)?, from_lua(e.value, sig[split..sig.len() - 1], depth + 1)?])) }
+            } else { for e in bs.value.items(v) { items.push(from_lua(e, sig[1..sig.len()], depth + 1)?) } }
+            if elem == "y" {
+                let bytes: Vec<u8> = []
+                for e in items { bytes.push(std.num.clamp(e.num(), 0.0, 255.0).to_u8()) }
+                return .Bytes(bytes)
+            }
+            return .Array { sig: elem, items }
+        },
+        _ => {},
+    }
+    let .Num(n) = v else { fail Bad { why: "'$name' is a number" } }
+    if sig[0] == 'd' { return d(n) }
+    let range: (f64, f64) = match sig[0] {
+        'y' => (0.0, 255.0),
+        'n' => (-32768.0, 32767.0),
+        'q' => (0.0, 65535.0),
+        'i' => (-2147483648.0, 2147483647.0),
+        'u' => (0.0, 4294967295.0),
+        't' => (0.0, 9007199254740992.0),
+        'x' => (-9007199254740992.0, 9007199254740992.0),
+        _ => fail Bad { why: "bloodshell cannot send '$name'" },
+    }
+    if !whole(n) || n < range.0 || n > range.1 { fail Bad { why: "${bs.convert.text(v)} does not fit in '$name'" } }
+    .Num { code: sig[0], bits: signed(n.to_i64()) }
+}
+
+/// The same value for Lua, with everything: the bytes as a text, and dictionaries with any key.
+pub fn Val.to_lua(v: Val) -> lua.Value {
+    match v.open() {
+        .Num { code, .. } => if code == 'b' { .Bool(v.yes()) } else { .Num(v.num()) },
+        .Text { text, .. } => bs.value.s(text),
+        .Bytes(data) => .Str(data.clone()),
+        .Array { sig, items } if sig.starts_with("{") => {
+            let out: Vec<lua.Entry> = []
+            for e in items { if e is .Entry(kv) && kv.len() == 2 { out.push(lua.Entry { key: kv[0].to_lua(), value: kv[1].to_lua() }) } }
+            .Table(out)
+        },
+        .Array { items, .. } | .Struct(items) | .Entry(items) | .Variant(items) => {
+            let out: Vec<lua.Value> = []
+            for e in items { out.push(e.to_lua()) }
+            bs.value.list(out)
+        },
+    }
+}
+pub fn to_lua_all(body: [Val]) -> lua.Value {
+    let out: Vec<lua.Value> = []
+    for v in body { out.push(v.to_lua()) }
+    bs.value.list(out)
+}
+
+test "values go from Lua to the bus with their type" {
+    let args: Vec<lua.Value> = [bs.value.s("hi"), .Num(7.0), bs.value.list([.Num(1.0), .Num(2.0)]), bs.value.obj([("k", .Bool(true))]), bs.value.list([bs.value.s("a"), .Num(3.0)])]
+    let typed = from_lua_all(args, "suaya{sv}(sn)")?
+    assert sigs(typed) == "suaya{sv}(sn)"
+    assert bs.value.items(to_lua_all(typed))[2] == bs.value.s("\u{1}\u{2}")
+    let guessed = from_lua_all(args, "")?
+    assert sigs(guessed) == "siaia{sv}av"
+    let far = from_lua_all([.Num(-1.0)], "x")?
+    assert far[0].num() == -1.0 && far[0].to_lua() == .Num(-1.0)
+}
+test "what does not fit is said, and not sent" {
+    for bad in [("u", lua.Value.Num(-1.0)), ("y", lua.Value.Num(256.0)), ("i", lua.Value.Num(1.5)), ("o", bs.value.s("x")), ("s", bs.value.s("a\0b")), ("as", bs.value.s("a")), ("a{", bs.value.s("a")), ("ss", bs.value.s("a"))] {
+        assert (try from_lua_all([bad.1.clone()], bad.0)).is_err()
+    }
+}

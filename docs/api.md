@@ -20,6 +20,7 @@ For the first bar: [getting started](getting-started.md). Full configs: [`exampl
 | [Nodes](api/nodes.md) | Sizes, colors, animation and the events any node accepts |
 | [Widgets](api/widgets.md) | `row`, `text`, `button`, `slider`, `input`, `list`, `ring`, `tabs`, `calendar` and the rest |
 | [Basics](api/basics.md) | Processes, files, time, IPC and utilities |
+| [Integrations](api/integrations.md) | `service`, `dbus` and `http`: to reach what has no service here |
 | [Services](api/services.md) | How to use all of them, and which page each one is on |
 | [System](api/system.md) | `system`, `brightness`, `battery`, `power` |
 | [Sound](api/sound.md) | `audio`, `media` |

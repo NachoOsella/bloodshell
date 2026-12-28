@@ -90,7 +90,7 @@ def table(text):
 
 
 real, inner = {}, {}
-for name, rest in re.findall(r'^\s*(?:local )?\w+ = service\("(\w+)", (.*?\}\)|nil, .*?\}\))$', lua, re.M | re.S):
+for name, rest in re.findall(r'^\s*(?:local )?\w+ = native\("(\w+)", (.*?\}\)|nil, .*?\}\))$', lua, re.M | re.S):
     methods, rest = ({}, rest[5:]) if rest.startswith("nil") else table(rest)
     real[name] = set(methods) | set(table(rest)[0])
 for name, rest in re.findall(r'^(\w+) = group\("\w+", (.*?\}?\))$', lua, re.M | re.S):
@@ -134,8 +134,8 @@ for name in set(found) & set(real):
 # ---------------------------------------------------------------- standalone functions
 functions = set(re.findall(r"^function ([a-z]\w*(?:\.\w+)?)\(", lua, re.M)) | {"json.decode", "json.encode"}
 functions -= {n for n in functions if n.split(".")[0] in {"methods_of"}} | {"same"} | set(widgets) | set(sections("windows"))
-documented = listed(read("docs/api/state.md")) | listed(read("docs/api/basics.md"))
-compare("state.md and basics.md", documented, functions | {"component", "env.HOME"})
+documented = set().union(*(listed(read(f"docs/api/{page}.md")) for page in ("state", "basics", "integrations")))
+compare("state.md, basics.md and integrations.md", documented, functions | {"component", "env.HOME"})
 
 # ---------------------------------------------------------------- examples
 binary = root / "build/bloodshell"

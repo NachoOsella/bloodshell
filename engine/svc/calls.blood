@@ -1,0 +1,239 @@
+/// What the config asks of D-Bus on its own, for the programs that have no service here: calls, signals, and names
+/// where the config answers. It shares the connections of the services.
+namespace bs.calls
+
+/// Requests from other programs that the config has not answered yet.
+priv const MAX_OPEN: u64 = 256
+/// Whoever calls waits this long for the config.
+priv const PATIENCE: u64 = 25_000_000_000
+
+/// A name that somebody follows, and who has it now.
+priv struct Name { system: bool, name: str, owner: str = "", uses: u64 = 0 }
+priv struct Ear { handler: u32, system: bool, dest: str, path: str, iface: str, member: str }
+/// Where the config answers: a name of its own and a path.
+priv struct Door { handler: u32, system: bool, name: str, path: str }
+@derive(Copy)
+priv struct Asked { handler: u32, system: bool }
+priv struct Waiting { system: bool, to: bs.dbus.To, body: Vec<bs.dbus.Val>, handler: u32, patience: u64 }
+priv struct Open { token: u32, system: bool, msg: bs.dbus.Msg, due: u64 }
+
+pub struct Calls {
+    priv names: Vec<Name>
+    priv ears: Vec<Ear>
+    priv doors: Vec<Door>
+    priv asked: Vec<Asked>
+    /// Asked before there was a connection.
+    priv waiting: Vec<Waiting>
+    priv open: Vec<Open>
+    priv token: u32
+}
+pub fn Calls.new() -> Calls { Calls { names: [], ears: [], doors: [], asked: [], waiting: [], open: [], token: 0 } }
+
+pub fn Calls.uses(c: Calls, system: bool) -> bool {
+    c.ears.any({ x => x.system == system }) || c.doors.any({ x => x.system == system }) || c.asked.any({ x => x.system == system }) || c.waiting.any({ x => x.system == system })
+}
+
+priv fn failed(mut news: bs.value.News, handler: u32, why: str) {
+    if handler != 0 { news.call(handler, [.Nil, bs.value.s(why)]) }
+}
+priv fn ask(what: str, arg: str) -> bs.dbus.Ask { bs.dbus.Ask { who: .Calls, what: what.clone(), arg: arg.clone() } }
+
+/// A name, path or member with nothing in it that would change the meaning of a rule.
+priv fn plain(t: str) -> bool {
+    for k in 0..t.len() {
+        let c = t.byte(k)
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.' || c == '/' || c == ':') { return false }
+    }
+    t.len() <= 255
+}
+
+priv fn Ear.rule(e: Ear) -> str {
+    let out = "type='signal'"
+    if e.dest.len() > 0 { out.push(",sender='${e.dest}'") }
+    if e.path.len() > 0 { out.push(",path='${e.path}'") }
+    if e.iface.len() > 0 { out.push(",interface='${e.iface}'") }
+    if e.member.len() > 0 { out.push(",member='${e.member}'") }
+    out
+}
+priv fn owner_rule(name: str) -> str { "type='signal',sender='${bs.dbus.SELF}',member='NameOwnerChanged',arg0='$name'" }
+
+/// `call` { handler, dest, path, iface, member, sig, args, ms }, `watch` { handler, dest, path, iface, member },
+/// `serve` { handler, name, path }, `answer` { token, sig, args, error }, `emit` { path, iface, member, sig, args }
+/// and `stop` { handler }. Returns what is wrong with the request.
+pub fn Calls.call(mut c: Calls, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, system: bool, method: str, e: lua.Value, mut news: bs.value.News) -> str needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    let handler = bs.convert.field_num(e, "handler", 0.0).to_u32()
+    let to = bs.dbus.To { dest: bs.convert.field_text(e, "dest"), path: bs.convert.field_text(e, "path"), iface: bs.convert.field_text(e, "iface"), member: bs.convert.field_text(e, "member") }
+    let body: Vec<bs.dbus.Val> = []
+    if method == "call" || method == "answer" || method == "emit" {
+        let given = if bs.convert.field(e, "args") is .Some(v) { bs.value.items(v) } else { [] }
+        body = bs.dbus.from_lua_all(given, bs.convert.field_text(e, "sig")) catch { bs.dbus.Bad { why } => {
+            failed(mut news, handler, why)
+            if method == "answer" { c.answer(mut b, mut l, e, [], "org.freedesktop.DBus.Error.Failed") }
+            return if handler == 0 { "dbus: ${to.member}: $why" } else { "" }
+        } }
+    }
+    if method != "answer" && method != "stop" && !(plain(to.dest) && plain(to.iface) && plain(to.member) && (to.path.len() == 0 || bs.dbus.is_path(to.path))) {
+        failed(mut news, handler, "a name or a path is badly written")
+        return if handler == 0 { "dbus: a name or a path is badly written: ${to.dest} ${to.path}" } else { "" }
+    }
+    match method {
+        "call" => {
+            let patience = (std.num.clamp(bs.convert.field_num(e, "ms", 25000.0), 1.0, 600000.0).to_f64() * 1.0e6).to_u64()
+            let one = Waiting { system, to, body, handler, patience }
+            if b.is_up() { c.send(mut b, mut l, one) } else if b.is_off() { failed(mut news, handler, "there is no connection to the bus") } else { c.waiting.push(one) }
+        },
+        "watch" => {
+            let ear = Ear { handler, system, dest: to.dest, path: to.path, iface: to.iface, member: to.member }
+            if ear.dest.len() > 0 { c.follow(mut b, mut l, system, ear.dest) }
+            if b.is_up() { b.listen(mut l, ear.rule(), true) }
+            // It may be known already from another one.
+            for n in c.names { if n.system == system && n.name == ear.dest && n.owner.len() > 0 { news.call(handler, [bs.value.s("owner"), .Bool(true)]) } }
+            c.ears.push(ear)
+        },
+        "serve" => {
+            let door = Door { handler, system, name: bs.convert.field_text(e, "name"), path: to.path }
+            if b.is_up() && door.name.len() > 0 { b.ask_bus(mut l, "RequestName", [bs.dbus.s(door.name), bs.dbus.u(4)], ask("name", "$handler")) }
+            c.doors.push(door)
+        },
+        "answer" => c.answer(mut b, mut l, e, move body, bs.convert.field_text(e, "error")),
+        "emit" => b.signal(mut l, to, move body),
+        "stop" => c.stop(mut b, mut l, handler),
+        _ => {},
+    }
+    ""
+}
+
+priv fn Calls.send(mut c: Calls, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, move w: Waiting) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    if w.handler == 0 { return b.tell(mut l, w.to, w.body) }
+    c.asked.push(Asked { handler: w.handler, system: w.system })
+    b.call(mut l, w.to, w.body, ask("call", "${w.handler}"), w.patience)
+}
+
+/// To know which signals are of a name: they come with the number of whoever has it.
+priv fn Calls.follow(mut c: Calls, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, system: bool, name: str) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    for n in mut c.names {
+        if n.system == system && n.name == name {
+            n.uses += 1
+            return
+        }
+    }
+    c.names.push(Name { system, name: name.clone(), uses: 1 })
+    if b.is_up() { find(mut b, mut l, name) }
+}
+priv fn find(mut b: bs.dbus.Bus, mut l: bs.poll.Loop, name: str) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    b.listen(mut l, owner_rule(name), true)
+    b.ask_bus(mut l, "GetNameOwner", [bs.dbus.s(name)], ask("owner", name))
+}
+
+priv fn Calls.stop(mut c: Calls, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, handler: u32) needs { bs.native.Sys, std.sys.Poll } {
+    if c.ears.find_index({ e => e.handler == handler }) is .Some(i) {
+        let e = c.ears.swap_remove(i) catch { std.NotFound {} => return }
+        if b.is_up() { b.listen(mut l, e.rule(), false) }
+        let idle = false
+        for n in mut c.names {
+            if n.system != e.system || n.name != e.dest { continue }
+            n.uses -= 1
+            idle = n.uses == 0
+        }
+        if idle {
+            if b.is_up() { b.listen(mut l, owner_rule(e.dest), false) }
+            c.names.retain { n => n.uses > 0 }
+        }
+    }
+    if c.doors.find_index({ d => d.handler == handler }) is .Some(i) {
+        let d = c.doors.swap_remove(i) catch { std.NotFound {} => return }
+        if b.is_up() && d.name.len() > 0 { b.own(mut l, "ReleaseName", [bs.dbus.s(d.name)]) }
+    }
+    c.asked.retain { a => a.handler != handler }
+    c.waiting.retain { w => w.handler != handler }
+}
+
+/// Everything is asked again to the bus that has just answered.
+pub fn Calls.up(mut c: Calls, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, system: bool) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    for n in c.names.clone() { if n.system == system { find(mut b, mut l, n.name) } }
+    for e in c.ears { if e.system == system { b.listen(mut l, e.rule(), true) } }
+    for d in c.doors { if d.system == system && d.name.len() > 0 { b.ask_bus(mut l, "RequestName", [bs.dbus.s(d.name), bs.dbus.u(4)], ask("name", "${d.handler}")) } }
+    let all = std.mem.replace(mut c.waiting, [])
+    for w in move all { if w.system == system { c.send(mut b, mut l, w) } else { c.waiting.push(w) } }
+}
+
+/// The connection dropped, or there was none.
+pub fn Calls.lost(mut c: Calls, system: bool, mut news: bs.value.News) {
+    for a in c.asked { if a.system == system { failed(mut news, a.handler, "the bus closed the connection") } }
+    for w in c.waiting { if w.system == system { failed(mut news, w.handler, "there is no connection to the bus") } }
+    c.asked.retain { a => a.system != system }
+    c.waiting.retain { w => w.system != system }
+    c.open.retain { o => o.system != system }
+    for n in mut c.names {
+        if n.system != system || n.owner.len() == 0 { continue }
+        n.owner = ""
+        for e in c.ears { if e.system == system && e.dest == n.name { news.call(e.handler, [bs.value.s("owner"), .Bool(false)]) } }
+    }
+}
+
+pub fn Calls.reply(mut c: Calls, system: bool, a: bs.dbus.Ask, m: bs.dbus.Msg, mut news: bs.value.News) {
+    match a.what {
+        "owner" => if m.kind != bs.dbus.ERROR { c.owned(system, a.arg, m.arg(0).str(), mut news) },
+        "name" => {
+            let handler = std.num.parse_u64(a.arg) ?? 0
+            // 1 is that it is ours, and 4 that it already was.
+            let got = m.kind != bs.dbus.ERROR && (m.arg(0).id() == 1 || m.arg(0).id() == 4)
+            news.call(handler.to_u32(), [bs.value.s("name"), .Bool(got)])
+        },
+        _ => {
+            let handler = (std.num.parse_u64(a.arg) ?? 0).to_u32()
+            let .Some(i) = c.asked.find_index({ x => x.handler == handler }) else { return }
+            let _ = c.asked.swap_remove(i) catch { std.NotFound {} => return }
+            if m.kind == bs.dbus.ERROR {
+                let why = m.arg(0).str()
+                news.call(handler, [.Nil, bs.value.s(if why.len() > 0 { why } else { m.error.clone() }), bs.value.s(m.error)])
+            } else { news.call(handler, [bs.dbus.to_lua_all(m.body)]) }
+        },
+    }
+}
+
+priv fn Calls.owned(mut c: Calls, system: bool, name: str, owner: str, mut news: bs.value.News) {
+    for n in mut c.names {
+        if n.system != system || n.name != name || n.owner == owner { continue }
+        n.owner = owner.clone()
+        for e in c.ears { if e.system == system && e.dest == name { news.call(e.handler, [bs.value.s("owner"), .Bool(owner.len() > 0)]) } }
+    }
+}
+
+pub fn Calls.signal(mut c: Calls, system: bool, m: bs.dbus.Msg, mut news: bs.value.News) {
+    if bs.dbus.owner_change(m) is .Some(x) { c.owned(system, x.0, x.1, mut news) }
+    for e in c.ears {
+        if e.system != system || e.path.len() > 0 && e.path != m.path || e.iface.len() > 0 && e.iface != m.iface || e.member.len() > 0 && e.member != m.member { continue }
+        if e.dest.len() > 0 && e.dest != m.sender && !c.names.any({ n => n.system == system && n.name == e.dest && n.owner == m.sender }) { continue }
+        news.call(e.handler, [bs.value.s("signal"), bs.value.s(m.member), bs.dbus.to_lua_all(m.body), bs.value.s(m.path), bs.value.s(m.iface)])
+    }
+}
+
+/// A request for something the config serves. Returns `false` if it was not for here.
+pub fn Calls.method(mut c: Calls, system: bool, m: bs.dbus.Msg, mut news: bs.value.News) -> bool needs { std.sys.Clock } {
+    let .Some(i) = c.doors.find_index({ d => d.system == system && d.path == m.path }) else { return false }
+    if c.open.len() >= MAX_OPEN { return false }
+    c.token = c.token.wrapping_add(1)
+    c.open.push(Open { token: c.token, system, msg: m.clone(), due: std.sys.Clock.now() + PATIENCE })
+    news.call(c.doors[i].handler, [bs.value.s("call"), bs.value.s(m.member), bs.dbus.to_lua_all(m.body), bs.value.s(m.iface), .Num(c.token.to_f64())])
+    true
+}
+priv fn Calls.answer(mut c: Calls, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, e: lua.Value, move body: Vec<bs.dbus.Val>, error: str) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    let token = bs.convert.field_num(e, "token", 0.0).to_u32()
+    let now = std.sys.Clock.now()
+    if c.open.find_index({ o => o.token == token }) is .Some(i) {
+        let o = c.open.swap_remove(i) catch { std.NotFound {} => return }
+        if error.len() > 0 { b.refuse(mut l, o.msg, if error.contains(".") && plain(error) { error.clone() } else { "org.freedesktop.DBus.Error.Failed" }, bs.convert.field_text(e, "why")) } else { b.reply(mut l, o.msg, move body) }
+    }
+    // The ones the config forgot: whoever called has already given up.
+    c.open.retain { o => o.due > now }
+}
+
+/// Another config is starting: nothing of the previous one stays.
+pub fn Calls.renew(mut c: Calls, mut system: bs.dbus.Bus, mut session: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    let all: Vec<(u32, bool)> = []
+    for e in c.ears { all.push((e.handler, e.system)) }
+    for d in c.doors { all.push((d.handler, d.system)) }
+    for h in all { if h.1 { c.stop(mut system, mut l, h.0) } else { c.stop(mut session, mut l, h.0) } }
+    c = Calls.new()
+}

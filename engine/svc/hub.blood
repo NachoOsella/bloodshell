@@ -152,8 +152,8 @@ pub fn Hub.snapshot(mut h: Hub, mut news: bs.value.News) needs { bs.native.Sys, 
 }
 
 /// Another config is starting: what the previous one declared does not count.
-pub fn Hub.renew(mut h: Hub) needs { bs.native.Sys } {
-    h.desk.renew()
+pub fn Hub.renew(mut h: Hub, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    h.desk.renew(mut l)
     h.audio.renew()
     h.sway.renew()
 }

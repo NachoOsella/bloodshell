@@ -353,6 +353,12 @@ appears in the config, on its own. With a config that does not use them, startup
 before having them: 39.2 ms and 3.1 MB in the container. The program does grow, by
 0.4 MB on disk.
 
+## The web is reached with `curl`
+
+Blood has TLS, but it says itself that nobody has reviewed it, and it would go in the same process that reads passwords
+for polkit and the lock. `curl` is on every distribution, is kept up to date by it, and only costs something while
+there is a request: a process of 5 ms and 0 bytes at rest. The options, which can carry a key, go through its input.
+
 ## A config is tried with the same code that draws it
 
 `shot` does not imitate anything: the windows are measured, built and drawn by what the bar uses, and it only adds where a

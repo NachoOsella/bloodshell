@@ -250,7 +250,7 @@ end
 -- A service lives in Blood. Reading a value inside a view or a `watch` starts it; when
 -- nobody else reads it, it stops. `methods` are the requests it accepts.
 local services, methods_of = {}, {}
-local function service(name, methods, defaults)
+local function native(name, methods, defaults)
   local values, cells, cell, set = store(name)
   for k, v in pairs(defaults or {}) do values[k] = v end
   local known, events = {}, {}
@@ -282,7 +282,55 @@ local function service(name, methods, defaults)
     __newindex = function(_, k) error(name .. "." .. tostring(k) .. " is read-only", 2) end,
   })
 end
-__effect, __service, __native = effect, service, true
+__effect = effect
+
+-- Milliseconds of a number, or of a text such as "30s", "10m" or "2h".
+local SPAN = { ms = 1, s = 1000, m = 60000, h = 3600000, d = 86400000 }
+local function span(v)
+  if type(v) ~= "string" then return v end
+  local n, unit = v:match("^([%d.]+)(%a+)$")
+  if not n or not SPAN[unit] then error("'" .. v .. "' is not a time: it is written \"30s\", \"10m\" or \"2h\"", 3) end
+  return tonumber(n) * SPAN[unit]
+end
+
+-- service { name, defaults = { temp = 0 }, every = "10m", run = f(self), start = f(self), stop = f(self), methods = { ... } }
+-- One written in Lua, that behaves like the ones of the engine: it starts when somebody reads it and stops when nobody
+-- does. Only its own functions can write in it, through `self`.
+local own, next_own = {}, 1
+function __own_service(spec)
+  local name = spec.name or "service " .. next_own
+  next_own = next_own + 1
+  if services[name] then error("there is already a service called '" .. name .. "'", 3) end
+  local out = native(name, nil, spec.defaults)
+  local s, known = services[name], methods_of[name]
+  -- `loose`: its fields are not known from the start.
+  s.loose = spec.loose
+  local self = setmetatable({}, {
+    __index = function(_, k) local v = s.values[k]; if v == nil then v = known[k] end; return v end,
+    __newindex = function(_, k, v) s.set(k, v) end,
+  })
+  function known.emit(event, ...) __event(name, event, ...) end
+  local again
+  local function guard(f)
+    if not f then return end
+    local ok, e = pcall(f, self)
+    if not ok then effect { op = "error", message = tostring(e), window = name } end
+  end
+  function known.refresh() guard(spec.run) end
+  for k, f in pairs(spec.methods or {}) do known[k] = function(...) return f(self, ...) end end
+  own[name] = function(on)
+    if on then
+      guard(spec.start)
+      guard(spec.run)
+      if spec.every and spec.run then again = timer { every = spec.every, run = known.refresh } end
+    else
+      if again then again:stop(); again = nil end
+      guard(spec.stop)
+    end
+  end
+  return out, self
+end
+function service(spec) return (__own_service(spec)) end
 
 ---------------------------------------------------------------- nodes
 
@@ -742,6 +790,25 @@ end
 ---------------------------------------------------------------- turns
 
 local running = {}
+-- Starts and stops the services written in Lua. Says whether there was any.
+local function settle()
+  local due
+  for name in pairs(moved) do
+    if own[name] then
+      due = due or {}
+      due[#due + 1] = name
+    end
+  end
+  for _, name in ipairs(due or {}) do
+    moved[name] = nil
+    local used = services_used[name] == "always" or (readers[name] or 0) > 0
+    if used ~= (running[name] or false) then
+      running[name] = used or nil
+      own[name](used)
+    end
+  end
+  return due ~= nil
+end
 -- Outside __flush, so that work done is not lost if a view gets stuck in an infinite loop.
 local trees, pending = {}, {}
 
@@ -751,7 +818,8 @@ function __flush()
   if dirty_count == 0 and #effects == 0 and #dead_parts == 0 and not base and not __theme
       and not next(moved) and not next(changed_parts) and not next(trees) then return end
   local rounds = 0
-  while dirty_count > 0 do
+  -- Starting one of the services written in Lua can change what somebody reads.
+  while dirty_count > 0 or settle() do
     rounds = rounds + 1
     if rounds > 50 then error("the config keeps changing its own state without stopping while drawing", 0) end
     local batch = dirty
@@ -878,7 +946,7 @@ function __review()
   end
   for name, s in pairs(services) do
     for k in pairs(s.cells) do
-      if s.values[k] == nil and s.optional ~= k then
+      if s.values[k] == nil and s.optional ~= k and not s.loose then
         local all = {}
         for other in pairs(s.values) do all[#all + 1] = other end
         for other in pairs(methods_of[name] or {}) do all[#all + 1] = other end
@@ -944,7 +1012,7 @@ function timer(a, f)
     if not again then handlers[t.id] = nil; t.id = nil end
     spec.run()
   end)
-  effect { op = "timer", id = t.id, ms = spec.every or spec.after, again = again }
+  effect { op = "timer", id = t.id, ms = span(spec.every or spec.after), again = again }
   return t
 end
 
@@ -984,6 +1052,9 @@ paths = setmetatable({}, { __index = function(_, k) return places[k] and places[
 
 function reload() effect { op = "reload" } end
 function quit() effect { op = "quit" } end
+
+-- For the pieces that go apart, in extras.lua.
+__inner = { effect = effect, outside = outside, release = release, same = same, own = __own_service, span = span }
 
 local ipc_groups = {}
 ipc = {}
@@ -1249,7 +1320,7 @@ end
 
 ---------------------------------------------------------------- time and data
 
-local minute, second = service("minute", nil, { at = __time() - __time() % 60 }), service("second", nil, { at = __time() })
+local minute, second = native("minute", nil, { at = __time() - __time() % 60 }), native("second", nil, { at = __time() })
 time = {}
 -- Local time with the strftime marks. Inside a view it updates by itself: every second if the
 -- format shows them, otherwise every minute. With `at` (seconds since 1970) it is a fixed date.
@@ -1272,7 +1343,7 @@ function time.now() return __time() end
 function time.epoch(year, month, day, hour, min) return __epoch(year, month, day or 1, hour or 0, min or 0) end
 
 -- What Hyprland, Sway, niri and the ones with ext-workspace-v1 have in common.
-wm = service("wm", { "focus_workspace", "command" }, { kind = "", workspaces = {}, monitors = {}, window = { title = "", app = "" } })
+wm = native("wm", { "focus_workspace", "command" }, { kind = "", workspaces = {}, monitors = {}, window = { title = "", app = "" } })
 
 json = { decode = function(text) return __json(text) end, encode = function(value) return __json_text(value) end }
 
@@ -1280,9 +1351,9 @@ json = { decode = function(text) return __json(text) end, encode = function(valu
 -- `parts` says which fields each one has, with its initial value; Blood knows it as "name.part".
 -- The methods and the `defaults` fields belong to the main service, "name".
 local function group(name, parts, methods, defaults)
-  local main, where = service(name, methods, defaults), {}
+  local main, where = native(name, methods, defaults), {}
   for part, fields in pairs(parts) do
-    local s = service(name .. "." .. part, nil, fields)
+    local s = native(name .. "." .. part, nil, fields)
     for k in pairs(fields) do where[k] = s end
   end
   local out = {}
@@ -1319,9 +1390,9 @@ system = group("system", {
   processes = { processes = {} },
 }, { "top_memory" })
 
-brightness = service("brightness", { "set" }, { available = false, percent = 0, error = "" })
+brightness = native("brightness", { "set" }, { available = false, percent = 0, error = "" })
 
-audio = service("audio", { "set_volume", "set_muted", "set_mic_volume", "set_mic_muted", "set_node_volume", "set_node_muted", "set_default", "set_channels" },
+audio = native("audio", { "set_volume", "set_muted", "set_mic_volume", "set_mic_muted", "set_node_volume", "set_node_muted", "set_default", "set_channels" },
   { available = false, volume = 0, muted = false, mic_volume = 0, mic_muted = false, nodes = {}, error = "" })
 -- listen(id, f({ left, right })): how loud it sounds, about 30 times per second, until it is stopped.
 function methods_of.audio.listen(id, f)
@@ -1338,7 +1409,7 @@ function methods_of.audio.listen(id, f)
 end
 
 do
-  local service = service("apps", { "launch" }, { list = {} })
+  local service = native("apps", { "launch" }, { list = {} })
   local values = services.apps.values
   local folders, icons, count, index, seen = nil, {}, 0, {}, nil
   local extra = {}
@@ -1387,11 +1458,11 @@ end
 
 ---------------------------------------------------------------- D-Bus services
 
-battery = service("battery", nil, { available = false, percent = 0, state = "unknown", charging = false, plugged = false, full = false,
+battery = native("battery", nil, { available = false, percent = 0, state = "unknown", charging = false, plugged = false, full = false,
   to_full = 0, to_empty = 0, health = -1, rate = 0, energy = 0, capacity = 0, on_battery = false, devices = {}, batteries = {} })
-power = service("power", { "set_profile" }, { available = false, profile = "", profiles = {}, degraded = "", holds = {} })
+power = native("power", { "set_profile" }, { available = false, profile = "", profiles = {}, degraded = "", holds = {} })
 
-media = service("media", { "play_pause", "next", "previous", "stop", "seek", "set_shuffle", "set_loop", "set_volume", "set_rate",
+media = native("media", { "play_pause", "next", "previous", "stop", "seek", "set_shuffle", "set_loop", "set_volume", "set_rate",
   "set_fullscreen", "raise", "quit", "open", "metadata" }, { players = {} })
 -- Where a player is, in seconds. In a view it advances by itself while playing.
 function methods_of.media.position(p)
@@ -1403,14 +1474,14 @@ function methods_of.media.position(p)
   return p.length > 0 and math.min(at, p.length) or at
 end
 
-notifications = service("notifications", { "dismiss", "expire", "invoke", "reply", "support" }, { available = false, list = {} })
-bluetooth = service("bluetooth", { "set_enabled", "scan", "connect", "disconnect", "pair", "forget", "cancel_pair",
+notifications = native("notifications", { "dismiss", "expire", "invoke", "reply", "support" }, { available = false, list = {} })
+bluetooth = native("bluetooth", { "set_enabled", "scan", "connect", "disconnect", "pair", "forget", "cancel_pair",
   "set_trusted", "set_blocked", "rename", "set_discoverable", "set_pairable", "use" },
   { adapters = {}, available = false, enabled = false, discovering = false, discoverable = false, pairable = false, name = "", devices = {} })
-tray = service("tray", { "activate", "secondary", "context_menu", "scroll", "open_menu", "open_submenu", "menu_click", "close_menu" },
+tray = native("tray", { "activate", "secondary", "context_menu", "scroll", "open_menu", "open_submenu", "menu_click", "close_menu" },
   { items = {}, menus = {} })
 
-polkit = service("polkit", { "respond", "cancel" }, { available = false })
+polkit = native("polkit", { "respond", "cancel" }, { available = false })
 -- Before any request, `polkit.request` is nil. Blood sends `false`: a nil does not travel in a table.
 services.polkit.optional = "request"
 
@@ -1419,16 +1490,16 @@ network = group("network", { traffic = { down = 0, up = 0, down_history = {}, up
   { "set_enabled", "scan", "connect", "disconnect", "forget" },
   { available = false, enabled = false, wifi_connected = false, wired_connected = false, ssid = "", strength = 0, interface = "",
     address = "", speed = 0, networks = {}, busy = false, scanning = false, state = "", connectivity = "unknown" })
-clipboard = service("clipboard", { "copy", "read" }, { text = "" })
+clipboard = native("clipboard", { "copy", "read" }, { text = "" })
 -- What text fields use.
 function __paste() clipboard.read(function(text) if text ~= "" then effect { op = "insert", text = text } end end) end
 function __copy(text) clipboard.copy(text) end
 
-windows = service("windows", { "focus", "close", "set_maximized", "set_minimized", "set_fullscreen" }, { available = false, list = {} })
+windows = native("windows", { "focus", "close", "set_maximized", "set_minimized", "set_fullscreen" }, { available = false, list = {} })
 
 ---------------------------------------------------------------- screen lock
 
-lock = service("lock", nil, { active = false, locked = false, checking = false, prompt = "", error = "", info = "" })
+lock = native("lock", nil, { active = false, locked = false, checking = false, prompt = "", error = "", info = "" })
 do
   local lock, ready = lock, false
   -- lock_screen { experimental = true, view = f(monitor) }: what is shown while the session is locked.

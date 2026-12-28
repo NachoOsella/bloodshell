@@ -14,13 +14,14 @@ pub struct Desk {
     priv network: bs.network.Network
     priv tray: bs.tray.Tray
     priv polkit: bs.polkit.Polkit
+    priv calls: bs.calls.Calls
 }
 
 pub fn Desk.new() -> Desk {
     Desk {
         system: bs.dbus.Bus.new(.SystemBus), session: bs.dbus.Bus.new(.SessionBus), on: [],
         battery: bs.battery.Battery.new(), power: bs.power.Power.new(), media: bs.media.Media.new(), notes: bs.notes.Notes.new(),
-        bluetooth: bs.bluetooth.Bluetooth.new(), network: bs.network.Network.new(), tray: bs.tray.Tray.new(), polkit: bs.polkit.Polkit.new(),
+        bluetooth: bs.bluetooth.Bluetooth.new(), network: bs.network.Network.new(), tray: bs.tray.Tray.new(), polkit: bs.polkit.Polkit.new(), calls: bs.calls.Calls.new(),
     }
 }
 
@@ -51,8 +52,13 @@ pub fn Desk.set(mut d: Desk, mut l: bs.poll.Loop, name: str, on: bool, mut news:
     }
     d.on.retain { x => x != name }
     d.down(mut l, name, mut news)
-    let system = false
-    let session = false
+    d.rest(mut l)
+}
+
+/// Closes the connections that nobody uses.
+priv fn Desk.rest(mut d: Desk, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    let system = d.calls.uses(true)
+    let session = d.calls.uses(false)
     for x in d.on { if on_system(x) { system = true } else { session = true } }
     if !system { d.system.close(mut l) }
     if !session { d.session.close(mut l) }
@@ -128,7 +134,10 @@ pub fn Desk.ready(mut d: Desk, mut l: bs.poll.Loop, owner: bs.poll.Owner, mut ne
     let got = if system { d.system.ready(mut l) } else { d.session.ready(mut l) }
     d.route(mut l, system, got, mut news)
     let is = if system { d.system.is_up() } else { d.session.is_up() }
+    if !is && (if system { d.system.is_off() } else { d.session.is_off() }) { d.calls.lost(system, mut news) }
+    if is && was { return d.rest(mut l) }
     if was == is { return }
+    if is { if system { d.calls.up(mut d.system, mut l, true) } else { d.calls.up(mut d.session, mut l, false) } }
     for name in d.on.clone() {
         if on_system(name) != system { continue }
         if is { d.up(mut l, name) } else { d.lost(mut l, name, mut news) }
@@ -146,6 +155,7 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
                 .Network => d.network.reply(mut d.system, mut l, ask, g.msg, mut news),
                 .Tray => d.tray.reply(mut d.session, mut l, ask, g.msg, mut news),
                 .Polkit => d.polkit.reply(mut d.system, mut l, ask, g.msg, mut news),
+                .Calls => d.calls.reply(system, ask, g.msg, mut news),
                 _ => {},
             }
             continue
@@ -154,6 +164,7 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
             d.method(mut l, system, g.msg, mut news)
             continue
         }
+        d.calls.signal(system, g.msg, mut news)
         for name in d.on.clone() {
             if on_system(name) != system { continue }
             match name {
@@ -172,7 +183,10 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
 }
 
 /// Another config is starting.
-pub fn Desk.renew(mut d: Desk) { d.notes.renew() }
+pub fn Desk.renew(mut d: Desk, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    d.notes.renew()
+    d.calls.renew(mut d.system, mut d.session, mut l)
+}
 
 /// The kernel reported that the network changed.
 pub fn Desk.links(mut d: Desk, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Fs } { d.network.changed(mut news) }
@@ -186,13 +200,21 @@ priv fn Desk.method(mut d: Desk, mut l: bs.poll.Loop, system: bool, m: bs.dbus.M
     if !system && d.on.contains("tray") && d.tray.method(mut d.session, mut l, m) { return }
     if system && d.on.contains("network") && d.network.method(mut d.system, mut l, m) { return }
     if system && d.on.contains("polkit") && d.polkit.method(mut d.system, mut l, m, mut news) { return }
+    if d.calls.method(system, m, mut news) { return }
     let why = "bloodshell has no ${m.iface}.${m.member} in ${m.path}"
     if system { d.system.refuse(mut l, m, UNKNOWN, why) } else { d.session.refuse(mut l, m, UNKNOWN, why) }
 }
 priv const UNKNOWN: str = "org.freedesktop.DBus.Error.UnknownMethod"
 
-pub fn Desk.call(mut d: Desk, mut l: bs.poll.Loop, service: str, method: str, args: [lua.Value], mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+pub fn Desk.call(mut d: Desk, mut l: bs.poll.Loop, service: str, method: str, args: [lua.Value], mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env } {
     match service {
+        "dbus.system" | "dbus.session" => if args.len() > 0 {
+            let system = service == "dbus.system"
+            if system { d.system.open(mut l) } else { d.session.open(mut l) }
+            let wrong = if system { d.calls.call(mut d.system, mut l, true, method, args[0], mut news) } else { d.calls.call(mut d.session, mut l, false, method, args[0], mut news) }
+            if wrong.len() > 0 { news.wrong.push(wrong) }
+            if method == "stop" { d.rest(mut l) }
+        },
         "power" => if method == "set_profile" { d.power.choose(mut d.system, mut l, bs.convert.text_at(args, 0)) },
         "media" => d.media.call(mut d.session, mut l, method, args, mut news),
         "notifications" => d.notes.call(mut d.session, mut l, method, args, mut news),
@@ -214,9 +236,11 @@ pub fn Desk.tick(mut d: Desk, mut l: bs.poll.Loop, mut news: bs.value.News) need
     if (d.system.deadline() ?? std.u64.MAX) <= now {
         let got = d.system.tick(mut l)
         d.route(mut l, true, got, mut news)
+        if d.system.is_off() { d.calls.lost(true, mut news) }
     }
     if (d.session.deadline() ?? std.u64.MAX) <= now {
         let got = d.session.tick(mut l)
         d.route(mut l, false, got, mut news)
+        if d.session.is_off() { d.calls.lost(false, mut news) }
     }
 }

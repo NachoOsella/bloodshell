@@ -1,5 +1,5 @@
--- What is not loaded unless the config names it: `colors` and `widgets` go apart, and one that uses neither
--- does not pay for them. The names are found by tools/embed.py.
+-- What is not loaded unless the config names it: each piece goes apart, and one that uses none does not pay for
+-- them. The names are found by tools/embed.py.
 
 ---------------------------------------------------------------- colors
 
@@ -184,4 +184,328 @@ function calendar(n)
       text { day, size = size, color = on and hot or color } }
   end
   return grid(n)
+end
+
+---------------------------------------------------------------- bus
+
+local effect, outside, release = __inner.effect, __inner.outside, __inner.release
+
+dbus = {}
+local PROPS, followed = "org.freedesktop.DBus.Properties", 0
+local function send(bus, method, e) effect { op = "call", service = "dbus." .. bus, method = method, args = { e } } end
+
+-- dbus.system(name, path, interface) and dbus.session(...): an object of another program. Nothing is asked until it is
+-- used. Without a path it is the name with slashes, which is what most of them use.
+local function object(bus, dest, path, iface)
+  path = path or "/" .. dest:gsub("%.", "/"):gsub("-", "_")
+  local known = {}
+  -- call("Method", { arguments, sig = "types" }, f(reply, error)): one value comes alone, several in a list.
+  function known.call(member, args, f)
+    if type(args) == "function" then args, f = {}, args end
+    args = args or {}
+    local id
+    id = outside(function(all, why, name)
+      release(id)
+      -- An error that nobody waits for is still seen.
+      if not f then return all or effect { op = "error", message = "dbus: " .. dest .. " " .. member .. ": " .. why } end
+      if not all then return f(nil, why, name) end
+      if #all > 1 then f(all) elseif all[1] == nil then f(true) else f(all[1]) end
+    end)
+    local values = {}
+    for i, v in ipairs(args) do values[i] = v end
+    send(bus, "call", { handler = id, dest = dest, path = path, iface = args.interface or iface, member = member, sig = args.sig, args = values, ms = args.ms and __inner.span(args.ms) })
+  end
+  -- on("Signal", f(...)). "*" hears all of them, with the name first.
+  function known.on(member, f)
+    local all = member == "*"
+    local id = outside(function(kind, name, args)
+      if kind ~= "signal" then return end
+      if all then f(name, unpack(args)) else f(unpack(args)) end
+    end)
+    send(bus, "watch", { handler = id, dest = dest, path = path, iface = iface, member = not all and member or nil })
+    return { stop = function()
+      if not id then return end
+      send(bus, "stop", { handler = id })
+      release(id)
+      id = nil
+    end }
+  end
+  function known.get(name, f) known.call("Get", { iface or dest, name, sig = "ss", interface = PROPS }, f) end
+  function known.set(name, value, sig, f)
+    known.call("Set", { iface or dest, name, sig and { sig = sig, value = value } or value, sig = "ssv", interface = PROPS }, f)
+  end
+  function known.at(other, face) return object(bus, dest, other, face or iface) end
+
+  -- `available` and `props` are a service: they are followed while somebody reads them.
+  local live
+  local function follow()
+    if live then return live end
+    local ear
+    followed = followed + 1
+    live = __inner.own {
+      name = "dbus " .. dest .. " " .. path .. " " .. followed, loose = true,
+      defaults = { available = false, all = {} },
+      start = function(self)
+        local function put(values)
+          local all = {}
+          for k, v in pairs(self.all) do all[k] = v end
+          for k, v in pairs(values) do all[k] = v; self["." .. k] = v end
+          self.all = all
+        end
+        ear = outside(function(kind, member, args)
+          if kind == "owner" then
+            self.available = member
+            if member then
+              known.call("GetAll", { iface or dest, sig = "s", interface = PROPS }, function(all) if all and all ~= true then put(all) end end)
+            else
+              for k in pairs(self.all) do self["." .. k] = nil end
+              self.all = {}
+            end
+          elseif kind == "signal" and args[1] == (iface or dest) then
+            put(args[2] or {})
+            for _, name in ipairs(args[3] or {}) do known.get(name, function(v) if v ~= nil then put { [name] = v } end end) end
+          end
+        end)
+        send(bus, "watch", { handler = ear, dest = dest, path = path, iface = PROPS, member = "PropertiesChanged" })
+      end,
+      stop = function(self)
+        send(bus, "stop", { handler = ear })
+        release(ear)
+        self.available = false
+      end,
+    }
+    return live
+  end
+  -- props.Name is one of them, and props() all of them in a table.
+  known.props = setmetatable({}, {
+    __index = function(_, k) return follow()["." .. k] end,
+    __call = function() return follow().all end,
+    __newindex = function(_, k) error("to change '" .. tostring(k) .. "', use set", 2) end,
+  })
+  function known.keep() follow().keep() end
+  return setmetatable({}, {
+    __index = function(_, k) if k == "available" then return follow().available end; return known[k] end,
+    __newindex = function(_, k) error("dbus: " .. tostring(k) .. " is read-only", 2) end,
+  })
+end
+function dbus.system(dest, path, interface) return object("system", dest, path, interface) end
+function dbus.session(dest, path, interface) return object("session", dest, path, interface) end
+
+local function escape(s) return (tostring(s):gsub("[&<>\"]", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;" })) end
+-- "sa{sv}" as { "s", "a{sv}" }.
+local function types(sig)
+  local out, at = {}, 1
+  while at <= #sig do
+    local from, depth = at, 0
+    while sig:sub(at, at) == "a" do at = at + 1 end
+    repeat
+      local c = sig:sub(at, at)
+      depth = depth + ((c == "(" or c == "{") and 1 or (c == ")" or c == "}") and -1 or 0)
+      at = at + 1
+    until depth <= 0 or at > #sig
+    out[#out + 1] = sig:sub(from, at - 1)
+  end
+  return out
+end
+
+-- dbus.serve { name, path, interface, methods = { Hello = { takes = "s", gives = "s", run = f } }, props = { ... } }:
+-- the other way around, other programs ask here. What `run` returns is the answer, and `nil, "why"` an error.
+function dbus.serve(spec)
+  local bus = spec.bus or "session"
+  local path = spec.path or "/" .. spec.name:gsub("%.", "/"):gsub("-", "_")
+  local face, methods, props = spec.interface or spec.name, spec.methods or {}, {}
+  for k, v in pairs(spec.props or {}) do props[k] = v end
+  local now = state { owned = false }
+  local function introspect()
+    local out = { '<node><interface name="' .. escape(face) .. '">' }
+    for name, m in pairs(methods) do
+      out[#out + 1] = '<method name="' .. escape(name) .. '">'
+      if type(m) == "table" then
+        for _, t in ipairs(types(m.takes or "")) do out[#out + 1] = '<arg direction="in" type="' .. escape(t) .. '"/>' end
+        for _, t in ipairs(types(m.gives or "")) do out[#out + 1] = '<arg direction="out" type="' .. escape(t) .. '"/>' end
+      end
+      out[#out + 1] = "</method>"
+    end
+    return table.concat(out) .. "</interface></node>"
+  end
+  local id
+  id = outside(function(kind, member, args, from, token)
+    if kind == "name" then now.owned = member; return end
+    if kind ~= "call" then return end
+    local function answer(sig, ...) send(bus, "answer", { token = token, sig = sig, args = { ... } }) end
+    local function refuse(why, name) send(bus, "answer", { token = token, error = name or "org.freedesktop.DBus.Error.Failed", why = tostring(why) }) end
+    local m = methods[member]
+    if from == "org.freedesktop.DBus.Introspectable" then return answer("s", introspect()) end
+    if from == PROPS then
+      if member == "GetAll" then return answer("a{sv}", props) end
+      if member == "Get" and props[args[2]] ~= nil then return answer("v", props[args[2]]) end
+      return refuse("it cannot be read or changed", "org.freedesktop.DBus.Error.InvalidArgs")
+    end
+    if not m or from ~= "" and from ~= face then return refuse("there is no " .. member, "org.freedesktop.DBus.Error.UnknownMethod") end
+    local run, takes = m, nil
+    if type(m) == "table" then run, takes = m.run, m.takes end
+    if takes and #args ~= #types(takes) then return refuse(member .. " expects " .. takes, "org.freedesktop.DBus.Error.InvalidArgs") end
+    local out = { pcall(run, unpack(args)) }
+    if not out[1] then
+      effect { op = "error", message = tostring(out[2]) }
+      return refuse(out[2])
+    end
+    if out[2] == nil and out[3] ~= nil then return refuse(out[3]) end
+    answer(type(m) == "table" and m.gives or nil, unpack(out, 2))
+  end)
+  send(bus, "serve", { handler = id, name = spec.name, path = path })
+  local self = {}
+  function self.emit(member, args)
+    args = args or {}
+    local values = {}
+    for i, v in ipairs(args) do values[i] = v end
+    send(bus, "emit", { path = path, iface = face, member = member, sig = args.sig, args = values })
+  end
+  -- change { Name = value }: a new value, that whoever follows it hears about.
+  function self.change(values)
+    for k, v in pairs(values) do props[k] = v end
+    send(bus, "emit", { path = path, iface = PROPS, member = "PropertiesChanged", sig = "sa{sv}as", args = { face, values, {} } })
+  end
+  function self.stop()
+    if not id then return end
+    send(bus, "stop", { handler = id })
+    release(id)
+    id, now.owned = nil, false
+  end
+  return setmetatable({}, { __index = function(_, k) if k == "owned" then return now.owned end; return self[k] end })
+end
+
+---------------------------------------------------------------- web
+
+http = {}
+
+-- A value inside the options that curl reads: it goes through its input, so no other program sees it in the list of
+-- processes, where the arguments are.
+local function quoted(v)
+  v = tostring(v)
+  if v:find("%z") then error("http: a zero inside a text", 0) end
+  return '"' .. v:gsub('[\\"\n\r\t]', { ["\\"] = "\\\\", ['"'] = '\\"', ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }) .. '"'
+end
+local function hexed(c) return string.format("%%%02X", c:byte()) end
+-- http.escape("a b&c") for what goes inside an address.
+function http.escape(s) return (tostring(s):gsub("[^%w%-._~]", hexed)) end
+-- http.query { q = "a b", n = 2 }: "n=2&q=a%20b", in order.
+function http.query(t)
+  local names, out = {}, {}
+  for k in pairs(t) do names[#names + 1] = tostring(k) end
+  table.sort(names)
+  for _, k in ipairs(names) do out[#out + 1] = http.escape(k) .. "=" .. http.escape(t[k]) end
+  return table.concat(out, "&")
+end
+
+-- The headers come before the body, one block for each redirection; the last one is the good one.
+local function split(out, size)
+  local headers = {}
+  for line in out:sub(1, size):gmatch("([^\r\n]*)\r?\n") do
+    if line:find("^HTTP/") then headers = {} end
+    local k, v = line:match("^([^:]+):%s*(.-)%s*$")
+    if k then headers[k:lower()] = headers[k:lower()] and headers[k:lower()] .. ", " .. v or v end
+  end
+  return headers, out:sub(size + 1)
+end
+
+-- `json` is read only if somebody asks for it.
+local lazy = { __index = function(r, k)
+  if k ~= "json" then return nil end
+  local v = json.decode(rawget(r, "text") or "")
+  rawset(r, "json", v)
+  return v
+end }
+
+-- http.request { url, method, headers, query, json, form, body, timeout, save, on_line, run = f(reply) }
+-- `reply` has ok, status, text, json, headers and error. Returns something with stop().
+function http.request(spec)
+  local url = spec.url
+  if type(url) ~= "string" or not url:find("^https?://[^%s%c]+$") then error("http: '" .. tostring(url) .. "' is not an address: it starts with http:// or https://", 2) end
+  if spec.query then url = url .. (url:find("?", 1, true) and "&" or "?") .. http.query(spec.query) end
+  local headers = {}
+  for k, v in pairs(spec.headers or {}) do headers[k] = tostring(v) end
+  local body = spec.body
+  local function default(name, value)
+    for k in pairs(headers) do if k:lower() == name:lower() then return end end
+    headers[name] = value
+  end
+  if spec.json ~= nil then
+    body = json.encode(spec.json)
+    default("Content-Type", "application/json")
+  elseif spec.form then body = http.query(spec.form) end
+  local options = { "url = " .. quoted(url) }
+  if spec.method then options[#options + 1] = "request = " .. quoted(spec.method:upper()) end
+  if body then
+    if not spec.json and not spec.form then default("Content-Type", "application/octet-stream") end
+    options[#options + 1] = "data-raw = " .. quoted(body)
+  end
+  for k, v in pairs(headers) do
+    if (k .. v):find("[\r\n]") then error("http: a header has a line break", 2) end
+    options[#options + 1] = "header = " .. quoted(v == "" and k .. ";" or k .. ": " .. v)
+  end
+  local seconds = spec.timeout and __inner.span(spec.timeout) / 1000 or not spec.on_line and 30 or nil
+  local cmd = { "curl", "-q", "--config", "-", "--silent", "--show-error", "--globoff", "--compressed", "--suppress-connect-headers",
+    "--proto", "=http,https", "--proto-redir", "=http,https", "--connect-timeout", "15", "--write-out", "%{stderr}\n%{http_code} %{size_header}" }
+  local function option(...) for _, v in ipairs { ... } do cmd[#cmd + 1] = v end end
+  -- `follow` is for the ones that are only allowed some addresses: each one is looked at before going there.
+  if not spec.follow then option("--location", "--max-redirs", "10") end
+  if seconds then option("--max-time", string.format("%.3f", seconds)) end
+  if spec.save then option("--output", spec.save, "--create-dirs") end
+  if spec.on_line then option("--no-buffer") else option("--dump-header", "-") end
+  local job
+  job = spawn { cmd = cmd, input = table.concat(options, "\n"), on_line = spec.on_line, on_exit = function(out, code, err)
+    local notes, status, size = (err or ""):match("^(.-)\n?(%d+) (%d+)%s*$")
+    local reply = setmetatable({ status = tonumber(status) or 0, headers = {}, text = "" }, lazy)
+    if not spec.on_line then reply.headers, reply.text = split(out, tonumber(size) or 0) end
+    if code ~= 0 then
+      reply.error = code == 127 and "curl is not installed" or (notes or err or ""):gsub("^curl: %(%d+%) ", ""):gsub("%s+$", "")
+      if reply.error == "" then reply.error = "curl ended with " .. tostring(code) end
+    elseif reply.status >= 400 then reply.error = "the server answered " .. reply.status end
+    reply.ok = code == 0 and reply.status >= 200 and reply.status < 300
+    if spec.follow and code == 0 and reply.status >= 300 and reply.status < 400 and reply.headers.location then return spec.follow(reply, job) end
+    if spec.run and not job.stopped then spec.run(reply) end
+  end }
+  return { stop = function() job.stopped = true; job:signal() end }
+end
+
+local function short(method, url, options, f)
+  if type(options) == "function" then options, f = {}, options end
+  local spec = {}
+  for k, v in pairs(options or {}) do spec[k] = v end
+  spec.url, spec.run = url, f or spec.run
+  spec.method = spec.method or method
+  return http.request(spec)
+end
+-- http.get(url, options, f(reply)), and the same with post, put, patch and delete. The options are the ones of request.
+function http.get(url, options, f) return short(nil, url, options, f) end
+function http.post(url, options, f) return short("POST", url, options, f) end
+function http.put(url, options, f) return short("PUT", url, options, f) end
+function http.patch(url, options, f) return short("PATCH", url, options, f) end
+function http.delete(url, options, f) return short("DELETE", url, options, f) end
+
+-- http.file(url): the path of a file that is brought once, or nil until it is here. In a view it appears by itself.
+local files = state {}
+local function named(url)
+  local a, b = 5381, 52711
+  for i = 1, #url do
+    local c = url:byte(i)
+    a, b = (a * 33 + c) % 4294967296, (b * 31 + c) % 4294967296
+  end
+  return string.format("%08x%08x", a, b) .. (url:match("^[^?#]*(%.%w%w%w?%w?)$") or url:match("^[^?#]*(%.%w%w%w?%w?)[?#]") or "")
+end
+function http.file(url)
+  if not url or url == "" then return end
+  local path = files[url]
+  if path == nil then
+    path = paths.cache .. "/http/" .. named(url)
+    if __read(path) then files[url] = path; return path end
+    files[url] = false
+    http.get(url, { save = path .. ".part" }, function(r)
+      if not r.ok then return end
+      exec({ "mv", "-f", path .. ".part", path }, function(_, code) if code == 0 then files[url] = path end end)
+    end)
+    return nil
+  end
+  return path or nil
 end

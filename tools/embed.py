@@ -19,7 +19,7 @@ def lua():
     out = HEAD.format("prelude.lua and extras.lua", "bs.lua") + f"pub const PRELUDE: str = {raw(read('prelude.lua'))}\n"
     # Each section of extras.lua, with the names that make it be loaded.
     for title, body in re.findall(r"^-{20,} (\w+)\n(.*?)(?=^-{20,}|\Z)", read("extras.lua"), re.M | re.S):
-        names = re.findall(r"^function (\w+)\(", body, re.M)
+        names = sorted(set(re.findall(r"^function (\w+)[.(]", body, re.M)))
         words = ", ".join(f'"{n}"' for n in names)
         out += f"\npub const {title.upper()}: str = {raw(body.strip() + chr(10))}\n"
         out += f"pub const {title.upper()}_NAMES: [str; {len(names)}] = [{words}]\n"

@@ -176,6 +176,7 @@ priv fn App.deliver(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Std
     for v in move news.values { let _ = a.call("__set_service", [bs.value.s(v.0), bs.value.obj(move v.1)]) }
     for e in news.events { let _ = a.call("__event", e.1) }
     for c in move news.calls { a.dispatch(c.0, move c.1) }
+    for w in news.wrong { a.report(w) }
 }
 
 priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
@@ -360,7 +361,7 @@ priv fn App.reload(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Cloc
     a.captures.clear()
     bs.native.Wl.session_clear()
     a.sockets.clear(mut a.poll)
-    a.hub.renew()
+    a.hub.renew(mut a.poll)
     a.tweens.clear()
     for w in a.watched { a.files.remove(w.0) }
     a.watched.clear()

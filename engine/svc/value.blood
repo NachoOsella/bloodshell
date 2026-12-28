@@ -92,9 +92,11 @@ pub struct News {
     pub calls: Vec<(u32, Vec<lua.Value>)>
     /// Pixels that are stored under a name "mem:..."; without pixels, the name is forgotten.
     pub images: Vec<(str, Option<bs.pixels.Img>)>
+    /// What the config asked for and is badly written.
+    pub wrong: Vec<str>
 }
-pub fn News.new() -> News { News { values: [], events: [], calls: [], images: [] } }
-pub fn News.is_empty(x: News) -> bool { x.values.len() == 0 && x.events.len() == 0 && x.calls.len() == 0 && x.images.len() == 0 }
+pub fn News.new() -> News { News { values: [], events: [], calls: [], images: [], wrong: [] } }
+pub fn News.is_empty(x: News) -> bool { x.values.len() == 0 && x.events.len() == 0 && x.calls.len() == 0 && x.images.len() == 0 && x.wrong.len() == 0 }
 
 /// Publishes values of a service. Lua only runs again what reads something different.
 pub fn News.set(mut x: News, service: str, move fields: Vec<(str, lua.Value)>) {
