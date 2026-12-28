@@ -26,7 +26,7 @@ end }
 LUA
 said=$(alone check "$out/bad")
 check "it fails" 1 "$(alone check "$out/bad" > /dev/null; echo $?)"
-for line in "unknown property 'colr'; did you mean 'color'" "there is no color 'acent' in the theme; did you mean 'accent'" "\`w\` is a number, not '50%'" "\`align\` does not know 'middel'" \
+for line in "unknown property 'colr'; did you mean 'color'" "there is no color 'acent' in the theme; did you mean 'accent'" "\`w\` is a number or a measure of the theme, not '50%'" "\`align\` does not know 'middel'" \
   "\`shadow\` has no field 'blurr'; did you mean 'blur'" "\`ease\` does not know 'fast'" "'#12345' is not a color" "unknown window property 'widht'; did you mean 'width'" "\`anchor\` does not know 'topp'" \
   "the service \`battery\` has no 'percnt'; did you mean 'percent'" "x: row key='k'"; do
   check "it says: $line" "*$line*" "$said"

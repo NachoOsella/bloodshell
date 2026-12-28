@@ -97,15 +97,23 @@ pub fn App.sweep(mut a: App) needs { bs.native.Wl } {
     for serial in a.pictures.keep(used) { a.painter.drop_picture(serial) }
 }
 
+/// The window a menu hangs from. Without `parent`, the one that has the node of `anchor_to`: a plugin does not know in
+/// which one it was put.
+priv fn parent_of(windows: [bs.window.Window], w: bs.window.Window) -> Option<u64> {
+    let name = bs.convert.field_text(w.spec, "parent")
+    let key = bs.convert.field_text(w.spec, "anchor_to")
+    if name.len() == 0 { return windows.find_index({ p => p.id != w.id && (p.app || p.monitor == w.monitor) && p.surface != 0 && !p.closing && p.tree.find(key).is_some() }) }
+    let want = "$name@${w.monitor}"
+    windows.find_index({ p => bs.convert.field_text(p.spec, "name") == name && (p.app || p.monitor == w.monitor) || p.id == want })
+}
+
 /// The windows a menu hangs from: its parent, the parent of that one, and so on.
 pub fn App.parents(a: App, i: u64) -> Vec<u64> {
     let out: Vec<u64> = []
     let at = i
     for _step in 0..8 {
         if !a.windows[at].popup { break }
-        let name = bs.convert.field_text(a.windows[at].spec, "parent")
-        let monitor = a.windows[at].monitor.clone()
-        let .Some(up) = a.windows.find_index({ p => (p.app || p.monitor == monitor) && bs.convert.field_text(p.spec, "name") == name }) else { break }
+        let .Some(up) = parent_of(a.windows, a.windows[at]) else { break }
         if up == i || out.contains(up) { break }
         out.push(up)
         at = up
@@ -199,36 +207,28 @@ test "a menu lines up with the edge asked for and grows away from it" {
 
 /// Where a menu hangs: beside the `anchor_to` node of the `parent` window.
 pub fn popup_spec(windows: [bs.window.Window], w: bs.window.Window) -> Option<(u64, bs.native.PopupSpec)> {
-    let name = bs.convert.field_text(w.spec, "parent")
-    let want = "$name@${w.monitor}"
     let key = bs.convert.field_text(w.spec, "anchor_to")
-    for i in 0..windows.len() {
-        let p = windows[i]
-        if p.surface == 0 || p.w == 0 || p.closing { continue }
-        // Without `parent`, the one that has the node: a plugin does not know in which window it is.
-        let has = name.len() == 0 && !p.popup && p.monitor == w.monitor && p.tree.find(key).is_some()
-        if has || name.len() > 0 && (bs.convert.field_text(p.spec, "name") == name && (p.app || p.monitor == w.monitor) || p.id == want) {
-            let side = side_of(w, p)
-            let beside = side == "left" || side == "right"
-            let box = p.tree.find(key) ?? bs.tree.Box { x: if beside { 0.0 } else { p.w.to_f32() * 0.5 }, y: if beside { p.h.to_f32() * 0.5 } else { 0.0 }, w: 1.0, h: 1.0 }
-            let at = bs.native.PopupSpec {
-                ax: std.num.max(box.x, 0.0).to_i32(), ay: std.num.max(box.y, 0.0).to_i32(), aw: std.num.max(box.w, 1.0).to_i32(), ah: std.num.max(box.h, 1.0).to_i32(),
-                w: w.ask_w, h: w.ask_h,
-                // Over a normal window the compositor itself reports the click outside.
-                grab: if p.app && bs.convert.field_true(w.spec, "keyboard") { 1 } else { 0 },
-            }
-            // The box covers the thickness of the bar: the menu always opens flush against its edge.
-            if p.app {} else if beside {
-                at.ax = 0
-                at.aw = p.w
-            } else {
-                at.ay = 0
-                at.ah = p.h
-            }
-            return .Some((i, hang(side, bs.convert.field_text(w.spec, "align"), at, bs.convert.field_num(w.spec, "offset", 0.0).to_i32())))
-        }
+    let .Some(i) = parent_of(windows, w) else { return .None }
+    let p = windows[i]
+    if p.surface == 0 || p.w == 0 || p.closing { return .None }
+    let side = side_of(w, p)
+    let beside = side == "left" || side == "right"
+    let box = p.tree.find(key) ?? bs.tree.Box { x: if beside { 0.0 } else { p.w.to_f32() * 0.5 }, y: if beside { p.h.to_f32() * 0.5 } else { 0.0 }, w: 1.0, h: 1.0 }
+    let at = bs.native.PopupSpec {
+        ax: std.num.max(box.x, 0.0).to_i32(), ay: std.num.max(box.y, 0.0).to_i32(), aw: std.num.max(box.w, 1.0).to_i32(), ah: std.num.max(box.h, 1.0).to_i32(),
+        w: w.ask_w, h: w.ask_h,
+        // Over a normal window the compositor itself reports the click outside.
+        grab: if p.app && bs.convert.field_true(w.spec, "keyboard") { 1 } else { 0 },
     }
-    .None
+    // The box covers the thickness of the bar: the menu always opens flush against its edge.
+    if p.app {} else if beside {
+        at.ax = 0
+        at.aw = p.w
+    } else {
+        at.ay = 0
+        at.ah = p.h
+    }
+    .Some((i, hang(side, bs.convert.field_text(w.spec, "align"), at, bs.convert.field_num(w.spec, "offset", 0.0).to_i32())))
 }
 
 /// Creates a normal window. Its first size is the one the config asks for or the one of its content.

@@ -155,6 +155,9 @@ pub struct Node {
     pub points: Vec<f32> = []
     pub fill: u32 = 0
     pub password: bool = false
+    /// A field with several lines, and the first one that is seen.
+    pub multiline: bool = false
+    pub first_row: u32 = 0
     pub focus: bool = false
     /// The config set `text` on a field: that value wins.
     pub bound: bool = false
@@ -268,6 +271,12 @@ pub fn Node.style(n: Node, scale: f32) -> bs.text.Style {
         family: n.family.clone(), size: (n.size * scale * 64.0 + 0.5).to_i32(),
         weight: n.weight, italic: n.italic, tnum: n.tnum, tracking: (n.tracking * scale * 64.0).to_i32(),
     }
+}
+
+/// The height of each line of a field with several, in logical pixels.
+pub fn Node.row_height(n: Node, mut fonts: bs.text.Cache, scale: f32) -> f32 needs { bs.native.Type } {
+    let id = fonts.line(n.style(scale), "Ag")
+    bs.text.pitch(fonts.at(id).ascent + fonts.at(id).descent, n.leading, scale)
 }
 
 /// What is seen of an `Input` with a password.
@@ -582,6 +591,12 @@ priv fn Tree.measure(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, av
 
 priv fn Tree.measure_text(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, at: u64, inner: f32) -> (f32, f32) needs { bs.native.Type } {
     let style = t.nodes[at].style(ctx.scale)
+    if t.nodes[at].multiline {
+        // As high as the lines that are asked for: what is written moves inside.
+        let id = fonts.line(style, "Ag")
+        let rows = if t.nodes[at].lines > 1 { t.nodes[at].lines } else { 4 }
+        return (if inner < 100000.0 { inner } else { 200.0 }, (bs.text.pitch(fonts.at(id).ascent + fonts.at(id).descent, t.nodes[at].leading, ctx.scale) * rows.to_f32()).ceil())
+    }
     let max = (std.num.min(inner, 100000.0) * ctx.scale * 64.0).to_i32()
     let text = t.nodes[at].visible_text()
     let lines = t.nodes[at].lines

@@ -1,0 +1,321 @@
+/// `bloodshell add` and the rest: plugins come from git, the exact version stays written in `plugins.lock`, and before
+/// anything is installed it says what the plugin asks for.
+namespace bs.store
+
+priv const INDEX: str = "https://raw.githubusercontent.com/NachoOsella/bloodshell/main/plugins/index.json"
+
+pub struct Wrong { pub why: str }
+
+priv fn say(text: str) needs { std.sys.Stdio } {
+    let line = "$text\n"
+    std.sys.Stdio.write_out(line) ?? ()
+}
+
+/// What a program writes, or why it failed.
+priv fn run(program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Wrong } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => fail Wrong { why: "$program is not installed" } }
+    // `git` goes through `env`.
+    if !(out.status is .Code(0)) { fail Wrong { why: "${if program == "env" { "git" } else { program.clone() }}: ${std.text.from_utf8_lossy(out.stderr).trim()}" } }
+    std.text.from_utf8_lossy(out.stdout).trim().clone()
+}
+/// Without asking for a password: a repository that does not exist looks like a private one.
+priv fn git(args: [str]) -> str needs { std.sys.Process } fails { Wrong } {
+    let all: Vec<str> = ["GIT_TERMINAL_PROMPT=0", "git", "-c", "advice.detachedHead=false"]
+    for a in args { all.push(a.clone()) }
+    run("env", all)?
+}
+
+/// Where a plugin comes from.
+priv struct Source { url: str, path: str = "", ref: str = "" }
+
+priv fn is_url(t: str) -> bool { t.starts_with("https://") || t.starts_with("http://") || t.starts_with("ssh://") || t.starts_with("git@") || t.starts_with("file://") }
+
+/// The list of known plugins: `{ "ana/weather": { url, path, description } }`.
+priv fn index() -> lua.Value needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Wrong } {
+    let from = std.sys.Env.var("BLOODSHELL_INDEX") ?? INDEX
+    let text = if from.starts_with("/") { std.sys.Fs.read_text(from) catch { std.sys.IoError { .. } | std.Malformed { .. } => fail Wrong { why: "could not read $from" } } } else { run("curl", ["-qfsSL", "--proto", "=https", "--max-time", "15", "--", from])? }
+    bs.value.parse(text)
+}
+
+/// `ana/weather`, `ana/weather@v1.2`, or the address of a repository, with `#branch` if it is not the main one.
+priv fn find(what: str) -> Source needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Wrong } {
+    if is_url(what) {
+        let at = what.find("#") catch { std.NotFound {} => return Source { url: what.clone() } }
+        return Source { url: what[0..at].clone(), ref: what[at + 1..what.len()].clone() }
+    }
+    let at = (try what.find("@")).ok() ?? what.len()
+    let id = what[0..at].clone()
+    let ref = if at < what.len() { what[at + 1..what.len()].clone() } else { "" }
+    if !bs.plugins.is_id(id) { fail Wrong { why: "'$what' is not the name of a plugin (owner/name), an address or a folder" } }
+    let known: Option<lua.Value> = (try index()).ok()
+    if known is .Some(all) && bs.convert.field(all, id) is .Some(e) {
+        let tag = bs.convert.field_text(e, "ref")
+        return Source { url: bs.convert.field_text(e, "url"), path: bs.convert.field_text(e, "path"), ref: if ref.len() > 0 { ref } else { tag } }
+    }
+    Source { url: "https://github.com/$id", ref }
+}
+
+/// What a plugin says of itself: its id, a version, and what it asks for.
+priv struct Card { id: str, version: str, about: str, wants: Vec<str> }
+
+/// Reads and runs the plugin of a folder. That does nothing outside of Lua: what it asks for is not carried out.
+priv fn card(dir: str) -> Card needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { Wrong } {
+    let main = std.sys.Fs.read_text("$dir/plugin.lua") catch { std.sys.IoError { .. } | std.Malformed { .. } => fail Wrong { why: "there is no plugin.lua in it" } }
+    let id = bs.plugins.id_of(main)
+    if id.len() == 0 { fail Wrong { why: "its plugin.lua does not say an id such as \"ana/weather\"" } }
+    let .Some(p) = bs.plugins.read(id, dir) else { fail Wrong { why: "could not read its plugin.lua" } }
+    let v = try {
+        let rt = bs.runtime.Runtime.new("monospace")?
+        rt.set_env(std.sys.Env.vars(), dir)?
+        rt.load([], "", [p])?
+        rt.call("__plugin_card", [bs.value.s(id)])?
+    } catch { lua.Error { message, .. } => fail Wrong { why: message } }
+    let error = bs.convert.field_text(v, "error")
+    if error.len() > 0 { fail Wrong { why: error } }
+    let wants: Vec<str> = []
+    if bs.convert.field(v, "wants") is .Some(list) { for w in bs.value.items(list) { wants.push(bs.convert.text(w)) } }
+    Card { id, version: bs.convert.field_text(v, "version"), about: bs.convert.field_text(v, "description"), wants }
+}
+
+priv fn show(c: Card) needs { std.sys.Stdio } {
+    say("${c.id}${if c.version.len() > 0 { " ${c.version}" } else { "" }}${if c.about.len() > 0 { ": ${c.about}" } else { "" }}")
+    if c.wants.len() == 0 { say("  asks for nothing") }
+    for w in c.wants { say("  $w") }
+}
+/// Without anybody to answer, the answer is no.
+priv fn agreed(question: str) -> bool needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("$question [y/N] ") ?? ()
+    let line = std.bytes.Bytes.new()
+    while line.len() == 0 || line.view_of()[line.len() - 1] != '\n' {
+        let n = std.sys.Stdio.read_in(mut line) catch { std.sys.IoError { .. } => 0 }
+        if n == 0 { break }
+    }
+    line.len() > 0 && (line.view_of()[0] == 'y' || line.view_of()[0] == 'Y')
+}
+
+priv fn write_lock(dir: str, move all: Vec<(str, bs.plugins.Lock)>) needs { std.sys.Fs } fails { Wrong } {
+    all.sort_by { a, b => a.0.cmp(b.0) }
+    let out = "{"
+    for i in 0..all.len() {
+        let l = all[i].1
+        let fields: Vec<(str, str)> = [("url", l.url.clone())]
+        if l.path.len() > 0 { fields.push(("path", l.path.clone())) }
+        if l.ref.len() > 0 { fields.push(("ref", l.ref.clone())) }
+        fields.push(("commit", l.commit.clone()))
+        out.push("${if i > 0 { "," } else { "" }}\n  \"${all[i].0}\": { ")
+        for k in 0..fields.len() {
+            let text = ""
+            bs.value.to_json(bs.value.s(fields[k].1), 0, mut text)
+            out.push("${if k > 0 { ", " } else { "" }}\"${fields[k].0}\": $text")
+        }
+        out.push(" }")
+    }
+    out.push(if all.len() > 0 { "\n}\n" } else { "}\n" })
+    if !bs.app.write_file("$dir/plugins.lock", std.bytes.of_str(out), true) { fail Wrong { why: "could not write $dir/plugins.lock" } }
+}
+
+/// A folder of ours where a repository is brought before looking at it.
+priv fn desk() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let dir = "${bs.plugins.data_dir()}/.new-${std.sys.Process.pid()}"
+    std.sys.Fs.remove_tree(dir) ?? ()
+    std.sys.Fs.make_dir_all(bs.plugins.data_dir()) ?? ()
+    dir
+}
+
+/// Brings `s`, or exactly its `commit`, and returns which one it is.
+priv fn bring(s: Source, commit: str, into: str) -> str needs { std.sys.Process } fails { Wrong } {
+    if !is_url(s.url) { fail Wrong { why: "'${s.url}' is not an address" } }
+    if s.path.contains("..") || s.path.starts_with("/") { fail Wrong { why: "'${s.path}' is not a folder of the repository" } }
+    if commit.len() > 0 {
+        let _ = git(["init", "--quiet", "--", into.clone()])?
+        let _ = git(["-C", into.clone(), "fetch", "--quiet", "--depth=1", "--end-of-options", s.url.clone(), commit.clone()])?
+        let _ = git(["-C", into.clone(), "checkout", "--quiet", "FETCH_HEAD"])?
+    } else if s.ref.len() > 0 { let _ = git(["clone", "--quiet", "--depth=1", "--branch=${s.ref}", "--", s.url.clone(), into.clone()])? } else { let _ = git(["clone", "--quiet", "--depth=1", "--", s.url.clone(), into.clone()])? }
+    git(["-C", into.clone(), "rev-parse", "HEAD"])?
+}
+priv fn folder(into: str, path: str) -> str { if path.len() > 0 { "$into/$path" } else { into.clone() } }
+
+/// What was cloned: the folder of the plugin, that of the whole repository, and which commit it is.
+priv struct Brought { from: str, into: str, commit: str }
+/// Puts it in its place.
+priv fn place(id: str, i: Brought) needs { std.sys.Env, std.sys.Fs } fails { Wrong } {
+    let to = "${bs.plugins.data_dir()}/$id"
+    try {
+        std.sys.Fs.write("${i.from}/.commit", std.bytes.of_str(i.commit))?
+        if std.sys.Fs.exists("${i.into}/.git")? { std.sys.Fs.remove_tree("${i.into}/.git")? }
+        if std.sys.Fs.exists(to)? { std.sys.Fs.remove_tree(to)? }
+        std.sys.Fs.make_dir_all(std.path.parent(to) ?? bs.plugins.data_dir())?
+        std.sys.Fs.rename(i.from, to)?
+    } catch { std.sys.IoError { .. } => fail Wrong { why: "could not write in $to" } }
+}
+
+/// If the bar is running, it takes the change right away.
+priv fn tell() needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
+    let _: Option<(bool, str)> = try { bs.ipc.ask(bs.ipc.path(), ["reload"])? } catch { std.sys.IoError { .. } => .None }
+}
+
+priv fn add(dir: str, what: str, yes: bool) needs { std.sys.Host, bs.native.Sys } fails { Wrong } {
+    if what.starts_with("/") || what.starts_with(".") { return link(dir, what)? }
+    let s = find(what)?
+    let into = desk()
+    try {
+        let commit = bring(s, "", into)?
+        let from = folder(into, s.path)
+        let c = card(from)?
+        show(c)
+        let lock = bs.plugins.read_lock(dir)
+        for l in lock { if l.0 == c.id && l.1.url != s.url { say("  it takes the place of the one from ${l.1.url}") } }
+        if !yes && !agreed("Install it from ${s.url}?") { fail Wrong { why: "nothing was installed" } }
+        place(c.id, Brought { from: from.clone(), into: into.clone(), commit: commit.clone() })?
+        lock.retain { l => l.0 != c.id }
+        lock.push((c.id.clone(), bs.plugins.Lock { url: s.url.clone(), path: s.path.clone(), ref: s.ref.clone(), commit }))
+        write_lock(dir, lock)?
+        say("${c.id} was installed")
+    } catch { Wrong { why } => {
+        std.sys.Fs.remove_tree(into) ?? ()
+        fail Wrong { why }
+    } }
+    std.sys.Fs.remove_tree(into) ?? ()
+    tell()
+}
+
+/// A folder of this computer is linked, not copied: that is how one is written.
+priv fn link(dir: str, what: str) needs { std.sys.Host, bs.native.Sys } fails { Wrong } {
+    let from = std.sys.Fs.resolve(what) catch { std.sys.IoError { .. } => fail Wrong { why: "there is no folder $what" } }
+    let c = card(from)?
+    show(c)
+    let to = "$dir/plugins/${c.id}"
+    if (std.sys.Fs.read_link(to) ?? "") != from {
+        if std.sys.Fs.exists(to) ?? false { fail Wrong { why: "$to is already there" } }
+        try {
+            std.sys.Fs.make_dir_all(std.path.parent(to) ?? dir)?
+            std.sys.Fs.symlink(from, to)?
+        } catch { std.sys.IoError { .. } => fail Wrong { why: "could not write $to" } }
+    }
+    say("$to -> $from")
+    tell()
+}
+
+/// Brings what `plugins.lock` says and is not here: for a config that arrives to another computer.
+priv fn install(dir: str) needs { std.sys.Host, bs.native.Sys } fails { Wrong } {
+    let count: u64 = 0
+    for l in bs.plugins.read_lock(dir) {
+        let here = std.sys.Fs.read_text("${bs.plugins.data_dir()}/${l.0}/.commit") ?? ""
+        if here == l.1.commit { continue }
+        let into = desk()
+        let s = Source { url: l.1.url.clone(), path: l.1.path.clone(), ref: l.1.ref.clone() }
+        let commit = bring(s, l.1.commit, into)?
+        if commit != l.1.commit { fail Wrong { why: "${l.0}: it came with another version, $commit" } }
+        place(l.0, Brought { from: folder(into, s.path), into: into.clone(), commit: commit.clone() })?
+        std.sys.Fs.remove_tree(into) ?? ()
+        say("${l.0} was installed")
+        count += 1
+    }
+    if count == 0 { say("everything in plugins.lock is installed") } else { tell() }
+}
+
+priv fn update(dir: str, only: str, yes: bool) needs { std.sys.Host, bs.native.Sys } fails { Wrong } {
+    let lock = bs.plugins.read_lock(dir)
+    if only.len() > 0 && !lock.any({ l => l.0 == only }) { fail Wrong { why: "'$only' is not in plugins.lock" } }
+    let changed = false
+    for l in mut lock {
+        if only.len() > 0 && l.0 != only { continue }
+        let into = desk()
+        let s = Source { url: l.1.url.clone(), path: l.1.path.clone(), ref: l.1.ref.clone() }
+        let commit = bring(s, "", into)?
+        if commit == l.1.commit { say("${l.0} has nothing new") } else {
+            let from = folder(into, s.path)
+            let c = card(from)?
+            let before: Option<Card> = (try card("${bs.plugins.data_dir()}/${l.0}")).ok()
+            let same = before is .Some(b) && b.wants == c.wants && c.id == l.0
+            // What it already had was accepted once.
+            if !same { show(c) }
+            if c.id == l.0 && (same || yes || agreed("It asks for something else than before. Update it?")) {
+                place(l.0, Brought { from: from.clone(), into: into.clone(), commit: commit.clone() })?
+                l.1.commit = commit
+                changed = true
+                say("${l.0} was updated${if c.version.len() > 0 { " to ${c.version}" } else { "" }}")
+            } else { say("${l.0} stays as it was") }
+        }
+        std.sys.Fs.remove_tree(into) ?? ()
+    }
+    if changed {
+        write_lock(dir, lock)?
+        tell()
+    }
+}
+
+priv fn remove(dir: str, id: str) needs { std.sys.Host, bs.native.Sys } fails { Wrong } {
+    if !bs.plugins.is_id(id) { fail Wrong { why: "'$id' is not the name of a plugin" } }
+    let lock = bs.plugins.read_lock(dir)
+    let own = "$dir/plugins/$id"
+    if (std.sys.Fs.read_link(own) ?? "").len() > 0 {
+        std.sys.Fs.remove(own) catch { std.sys.IoError { .. } => fail Wrong { why: "could not remove $own" } }
+        say("$own was unlinked")
+    } else if lock.any({ l => l.0 == id }) {
+        lock.retain { l => l.0 != id }
+        write_lock(dir, lock)?
+        std.sys.Fs.remove_tree("${bs.plugins.data_dir()}/$id") ?? ()
+        say("$id was removed")
+    } else if std.sys.Fs.exists(own) ?? false { fail Wrong { why: "$own is yours and not installed from anywhere: delete the folder if you do not want it" } } else { fail Wrong { why: "'$id' is not installed" } }
+    tell()
+}
+
+priv fn list(dir: str) needs { std.sys.Host } {
+    let lock = bs.plugins.read_lock(dir)
+    let all = bs.plugins.all(dir)
+    for p in all {
+        let from = if p.dir.starts_with(dir) { "from the config" } else { "" }
+        for l in lock { if l.0 == p.id && from.len() == 0 { from = "${l.1.url}${if l.1.ref.len() > 0 { "#${l.1.ref}" } else { "" }} ${l.1.commit[0..std.num.min(l.1.commit.len(), 10)]}" } }
+        let c: Result<Card, Wrong> = try card(p.dir)
+        match move c {
+            .Ok(c) => {
+                show(c)
+                say("  $from")
+            },
+            .Err(e) => say("${p.id}: ${e.why}\n  $from"),
+        }
+    }
+    for l in lock { if !all.any({ p => p.id == l.0 }) { say("${l.0}: in plugins.lock but not here. `bloodshell add` brings it") } }
+    if all.len() == 0 && lock.len() == 0 { say("there are none. `bloodshell search` lists the known ones") }
+}
+
+priv fn search(word: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Wrong } {
+    let found = false
+    if index()? is .Table(entries) {
+        for e in entries {
+            let line = "${bs.convert.text(e.key)}: ${bs.convert.field_text(e.value, "description")}"
+            if !line.lower().contains(word.lower()) { continue }
+            say(line)
+            found = true
+        }
+    }
+    if !found { fail Wrong { why: "nothing with '$word'" } }
+}
+
+/// The commands of the command line. `dir` is the folder of the config.
+pub fn command(dir: str, verb: str, args: [str]) -> u8 needs { std.sys.Host, bs.native.Sys } {
+    let yes = false
+    let names: Vec<str> = []
+    for a in args { if a == "--yes" || a == "-y" { yes = true } else { names.push(a.clone()) } }
+    try {
+        match verb {
+            "add" => if names.len() == 0 { install(dir)? } else { for n in names { add(dir, n, yes)? } },
+            "remove" => for n in names { remove(dir, n)? },
+            "update" => if names.len() == 0 { update(dir, "", yes)? } else { for n in names { update(dir, n, yes)? } },
+            "search" => search(if names.len() > 0 { names[0].clone() } else { "" })?,
+            _ => list(dir),
+        }
+        0
+    } catch { Wrong { why } => {
+        std.sys.Stdio.eprintln(why)
+        1
+    } }
+}
+
+test "the id is read as it is written" {
+    assert bs.plugins.id_of("local valid = \"x/y\"\nreturn plugin {\n  id = \"ana/weather\", api = 1 }") == "ana/weather"
+    assert bs.plugins.id_of("return plugin {id='a/b'}") == "a/b" && bs.plugins.id_of("return plugin { id = name }") == ""
+}

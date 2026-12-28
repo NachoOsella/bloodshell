@@ -124,7 +124,7 @@ pub fn App.button(mut a: App, button: i32, down: bool) needs { bs.native.Wl, std
             a.windows[i].touch()
             if n.kind is .Input && a.windows[i].typed.is_none() {
                 a.windows[i].edit.focus(n)
-                a.windows[i].edit.click(fx - n.pad_l)
+                a.windows[i].edit.click(fx - n.pad_l, fy - n.pad_t)
             }
             if n.on.drag != 0 && button == LEFT {
                 a.input.drag = id
@@ -199,7 +199,7 @@ priv fn App.key_target(a: App) -> Option<u64> {
     a.at_surface(a.input.keys)
 }
 
-pub fn App.key(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+pub fn App.key(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.Type, bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     if ev.b == 0 {
         if a.input.repeat is .Some((held, _)) && held.x == ev.x { a.input.repeat = .None }
         return
@@ -212,18 +212,19 @@ pub fn App.key(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.Wl,
     a.press(ev, text)
 }
 
-pub fn App.repeat_key(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+pub fn App.repeat_key(mut a: App) needs { bs.native.Type, bs.native.Wl, bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     if a.input.repeat is .Some((ev, text)) && std.sys.Clock.now() >= a.input.repeat_at {
         a.input.repeat_at = std.sys.Clock.now() + 1_000_000_000 / std.num.max(a.input.rate, 1)
         if a.lock.on { a.lock_press(ev) } else { a.press(ev, text.clone()) }
     }
 }
 
-priv fn App.press(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+priv fn App.press(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.Type, bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let .Some(i) = a.key_target() else { return }
     let name = bs.keys.name(ev.a.to_u32(), ev.c, text)
     if name.len() == 0 { return }
     // The focused field keeps what it edits; the rest goes to `on_key`.
+    a.windows[i].edit.hurry(mut a.fonts)
     match a.windows[i].edit.key(name, text, ev.c) {
         .Ignored => {},
         .Moved => {

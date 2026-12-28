@@ -313,6 +313,7 @@ priv fn Window.place(mut w: Window, mut fonts: bs.text.Cache, now_ms: f64) -> bo
         w.stats.layouts += 1
         if w.typed is .Some(n) { w.tree.mask(n) } else { w.edit.show(mut w.tree, mut fonts, scale) }
         w.tree.layout(mut fonts, bs.tree.Ctx { scale }, w.w.to_f32(), w.h.to_f32())
+        w.edit.settle(mut w.tree, mut fonts, scale)
         w.laid = true
         w.look.reshaped = false
     }

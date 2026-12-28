@@ -42,7 +42,7 @@ In logical pixels. What is not set comes from the content.
 
 ## Look
 
-Colors are `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"`, `"transparent"` or a name of the [`theme`](state.md#theme-and-styles). A
+A measure can be a name of the theme too: `gap = "gap_l"`. Colors are `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"`, `"transparent"` or a name of the [`theme`](state.md#theme-and-styles). A
 slash gives how opaque it is, from 0 to 100: `"accent/40"`. `bg`, `border`, `color` and the `fill` of a
 `graph` also accept a gradient: a list of colors, spread evenly, with `angle` in degrees (90 goes to the right; 180,
 the usual one, down) or `radial = true`.

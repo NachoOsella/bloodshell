@@ -91,7 +91,7 @@ pub fn start(c: bs.config.Config, kept: lua.Value) -> bs.runtime.Runtime needs {
     let rt = bs.runtime.Runtime.new("monospace")?
     rt.set_env(std.sys.Env.vars(), c.dir)?
     rt.set_kept(kept)?
-    rt.load_all(c.modules, c.plugins, c.main)?
+    rt.load(c.modules, c.main, c.plugins)?
     rt
 }
 
@@ -238,7 +238,8 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
         "file_read" => a.news.call(handler, [read_file(path)]),
         "file_write" => {
             let bytes = if bs.convert.field(e, "text") is .Some(v) { bs.convert.bytes(v).to_vec() } else { [] }
-            if !write_file(path, bytes, bs.convert.field_true(e, "whole")) { a.report("could not write $path") }
+            let whole = bs.convert.field_true(e, "whole")
+            if !write_file(path, bytes, whole) { a.report("could not write $path") } else if whole { let _ = bs.native.Sys.own(std.bytes.of_str(path)) }
         },
         "socket" => a.sockets.open(mut a.poll, id, path, handler, bs.convert.field_true(e, "framed"), mut a.news),
         "socket_server" => if !a.sockets.serve(mut a.poll, id, path, handler) { log("could not serve $path: another program does, or it cannot be created") },
@@ -268,7 +269,7 @@ priv fn read_file(path: str) -> lua.Value needs { std.sys.Fs } {
     try { .Str(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .Nil }
 }
 
-/// Creates the folder if it is missing. `whole`: nobody can read it half written.
+/// Creates the folder if it is missing, for this user alone, as the XDG specification asks. `whole`: nobody can read it half written.
 pub fn write_file(path: str, bytes: Vec<u8>, whole: bool) -> bool needs { std.sys.Fs } {
     for _try in 0..2 {
         let ok = try {
@@ -278,7 +279,7 @@ pub fn write_file(path: str, bytes: Vec<u8>, whole: bool) -> bool needs { std.sy
         if ok { return true }
         let at: u64 = 1
         while at < path.len() {
-            if path.byte(at) == '/' { std.sys.Fs.create_dir(path[0..at].clone()) ?? () }
+            if path.byte(at) == '/' { std.sys.Fs.create_dir_mode(path[0..at].clone(), 0o700) ?? () }
             at += 1
         }
     }
@@ -328,10 +329,13 @@ pub fn App.reload_soon(mut a: App) needs { std.sys.Clock } {
 }
 
 /// Writes what `persist` had pending and returns what `keep` leaves for the next config.
-priv fn App.leave(mut a: App) -> lua.Value needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+priv fn App.leave(mut a: App) -> lua.Value needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let out = a.call("__leave", [])
     if bs.convert.field(out, "files") is .Some(files) {
-        for f in bs.value.items(files) { let _ = write_file(bs.convert.field_text(f, "path"), std.bytes.of_str(bs.convert.field_text(f, "text")), true) }
+        for f in bs.value.items(files) {
+            let path = bs.convert.field_text(f, "path")
+            if write_file(path, std.bytes.of_str(bs.convert.field_text(f, "text")), true) { let _ = bs.native.Sys.own(std.bytes.of_str(path)) }
+        }
     }
     if bs.convert.field(out, "kept") is .Some(v) { return v.to_owned() }
     .Nil
@@ -410,7 +414,7 @@ priv fn output_text(id: u32, which: i32) -> str needs { bs.native.Wl } {
     std.text.from_utf8_lossy(buf[0..n.to_u64()])
 }
 
-priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll } {
+priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Type, bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll } {
     match ev.kind {
         bs.native.EV_OUTPUT => {
             let more: [i32; 5] = [0, 0, 0, 0, 0]

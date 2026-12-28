@@ -1,0 +1,5 @@
+{{colors.source_color.default.hex}} {{mode}} {{ colors.scrim.dark.rgba | set_alpha: 0.5 }} {{colors.on_primary.light.hsl}} {{colors.on_primary.light.red}}
+<* for name, value in colors *>
+{{name}}={{value.default.hex_stripped}}
+<* endfor *>
+end

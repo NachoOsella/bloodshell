@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2317  # the text of `eval`, and what `until_is` calls
 # Plugins: their places, settings and permissions, and that one that fails takes nobody else down.
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/../lib.sh"

@@ -157,7 +157,7 @@ switch { on = bluetooth.enabled, on_toggle = bluetooth.set_enabled, color = "#a9
 
 ## `input`
 
-A single-line field. It understands the usual keys: `ctrl+a`, `ctrl+c`, `ctrl+v`, `ctrl+w`, arrows, Home and End.
+A field to write in. It understands the usual keys: `ctrl+a`, `ctrl+c`, `ctrl+v`, `ctrl+w`, arrows, Home and End.
 Its window needs `keyboard`.
 
 ```lua
@@ -169,6 +169,7 @@ input { placeholder = "Search", focus = true, w = 200, h = 32, pad_x = 10, bg = 
 | `text` | What it has written. If given, the config is in charge: update it in `on_change`. |
 | `placeholder`, `placeholder_color` | What is shown when it is empty. |
 | `password` | Shows dots and does not allow copying. |
+| `multiline` | Several lines: as many as `lines` says are seen, 4 otherwise. Enter writes one, and `ctrl+Enter` is `on_submit`. |
 | `focus` | Takes the keyboard when it appears. |
 | `on_change`, `on_submit` | `f(text)` on each change, and on Enter. |
 | `selection_color` | Background of the selected text. |

@@ -3,7 +3,7 @@ namespace bs.pages
 
 pub struct Page { pub name: str, pub text: str }
 
-pub const ALL: [Page; 17] = [
+pub const ALL: [Page; 19] = [
     Page { name: "agents", text: r##"# Writing a config, for agents
 
 This folder is the config of a [bloodshell](https://github.com/NachoOsella/bloodshell) desktop: bars, menus and
@@ -549,7 +549,7 @@ terminal open on another TTY the first time.
 "## },
     Page { name: "integrations", text: r##"# Integrations
 
-What the engine does not bring, a config or a [plugin](integrations.md) can reach by itself: any program on D-Bus, any
+What the engine does not bring, a config or a [plugin](plugins.md) can reach by itself: any program on D-Bus, any
 address of the web, and services of its own that behave like the native ones. For programs there is
 [`spawn`](basics.md#processes), and for Unix sockets [`socket`](basics.md#sockets).
 
@@ -662,6 +662,182 @@ used; `headers`, with their names in lower case; and `error`, a text to show.
 
 It uses `curl`, only `http` and `https`, and follows up to 10 redirections. What is sent goes through its input, not
 its arguments, so a key in a header does not show up in the list of processes.
+"## },
+    Page { name: "kit", text: r##"# Kit
+
+Pieces that are already finished, with the colors and the measures of the [theme](state.md#a-theme-for-everything): what
+a plugin needs to look like the rest of the shell, and a config to start without drawing anything. They are nodes like
+the others, and any property that is given wins: `card { pad = 4, bg = "raised" }`.
+
+An `icon` is a letter of an icon font, the path of an image, or a node.
+
+## `card`
+
+A box for a group of things.
+
+```lua
+card { title = "Night", icon = "☾", w = 300, setting { "Warmer colors", switch { on = true } } }
+```
+
+| | |
+| --- | --- |
+| `title`, `icon` | At the top. |
+| `side` | A node at the end of the title. |
+
+## `chip`
+
+What goes in a bar.
+
+```lua
+chip { "21°", icon = "☀", on_click = function() print("menu") end }
+```
+
+| | |
+| --- | --- |
+| `text`, `icon` | What it says. It can also have children. |
+| `on` | Its menu is open, or it is active. |
+| `color` | Of the text and the icon. |
+
+## `tile`
+
+A big button that is on or off, for a panel of quick settings.
+
+```lua
+tile { "Wi-Fi", detail = "home", icon = "W", on = true, w = 180, on_click = function() print("off") end, on_more = function() print("list") end }
+```
+
+| | |
+| --- | --- |
+| `text`, `detail`, `icon` | What it says. |
+| `on` | Whether it is on. |
+| `on_more` | With it, there is an arrow at the end. |
+| `color` | Of the text and the icon. |
+
+## `action`
+
+A button of a window.
+
+```lua
+action { "Save", kind = "accent", on_click = function() print("saved") end }
+```
+
+| | |
+| --- | --- |
+| `text`, `icon` | What it says. |
+| `kind` | `soft`, `accent`, `danger` or `plain`. |
+| `busy` | Something is being waited for: it turns, and cannot be clicked. |
+| `disabled` | It cannot be clicked. |
+| `color` | Of the text and the icon. |
+
+## `field`
+
+An [`input`](widgets.md#input) with its label. It takes all of its properties.
+
+```lua
+field { label = "City", placeholder = "Where", help = "As in a letter", w = 240, on_submit = print }
+```
+
+| | |
+| --- | --- |
+| `label`, `help` | Above and below. |
+| `error` | What is wrong with it, in the place of `help`. |
+
+## `textarea`
+
+The same, with several lines. Enter writes one, and `ctrl+Enter` is `on_submit`.
+
+```lua
+textarea { label = "Notes", lines = 6, w = 300, text = "one\ntwo", on_change = print }
+```
+
+| | |
+| --- | --- |
+| `label`, `help`, `error` | As in `field`. |
+| `multiline` | It is always on. |
+| `lines` | How high it is: 4. What does not fit moves with the cursor. |
+
+## `setting`
+
+What it is on one side, and what changes it on the other.
+
+```lua
+setting { "Night light", help = "Warmer colors", w = 300, switch { on = true } }
+```
+
+| | |
+| --- | --- |
+| `text`, `help` | What it says. |
+
+## `choices`
+
+One of a few.
+
+```lua
+choices { options = { "low", { "high", "Very high" } }, value = "low", on_choose = function(v) print(v) end }
+```
+
+| | |
+| --- | --- |
+| `options` | Values, or `{ value, "what is read" }`. |
+| `value` | The one that is chosen. |
+| `on_choose` | `f(value)`. |
+
+## `tooltip`
+
+Some words that appear when the pointer stays on something.
+
+```lua
+tooltip { "Turns the screen off", action { "Off" } }
+```
+
+| | |
+| --- | --- |
+| `key` | Its own one is made from the words: with two that say the same, give one. |
+
+## `menu`
+
+A [`popup`](windows.md#popup) with a list. The arrows and Enter go through it.
+
+```lua
+local ui = state { open = false }
+window { name = "bar", anchor = { "top", "left", "right" }, height = 32, view = function()
+  return row { chip { key = "more", "More", on = ui.open, on_click = function() ui.open = not ui.open end } }
+end }
+menu {
+  name = "more", parent = "bar", anchor_to = "more",
+  visible = function() return ui.open end, on_close = function() ui.open = false end,
+  items = { "Session", { "Lock", icon = "L", on_click = function() print("lock") end }, "-", { "Quit", danger = true, on_click = quit } },
+}
+```
+
+It takes everything a `popup` does except `view`, and:
+
+| | |
+| --- | --- |
+| `items` | A list, or a function that returns it. Each one is `{ "Label", icon, detail, on, danger, disabled, stay, on_click }`, a text as a title, `"-"` as a line, or a node. `on = true` shows a mark, and with `stay` it does not close. |
+| `head` | A node before the list, or a function. |
+
+## `dialog`
+
+A question over everything else.
+
+```lua
+local ui = state { asking = true }
+dialog {
+  name = "delete", title = "Delete it?", text = "It cannot be undone.",
+  visible = function() return ui.asking end, on_close = function() ui.asking = false end,
+  actions = { { "Cancel" }, { "Delete", kind = "danger", on_click = function() print("gone") end } },
+}
+```
+
+It takes everything an `overlay` does, and:
+
+| | |
+| --- | --- |
+| `title`, `text` | Texts, or functions. |
+| `view` | What goes between the text and the buttons. |
+| `actions` | `{ "Label", kind, icon, disabled, stay, on_click }`. The last one is the one of Enter, and Escape closes. |
+| `width` | 360. |
 "## },
     Page { name: "lock", text: r##"# Screen lock
 
@@ -873,7 +1049,7 @@ In logical pixels. What is not set comes from the content.
 
 ## Look
 
-Colors are `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"`, `"transparent"` or a name of the [`theme`](state.md#theme-and-styles). A
+A measure can be a name of the theme too: `gap = "gap_l"`. Colors are `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"`, `"transparent"` or a name of the [`theme`](state.md#theme-and-styles). A
 slash gives how opaque it is, from 0 to 100: `"accent/40"`. `bg`, `border`, `color` and the `fill` of a
 `graph` also accept a gradient: a list of colors, spread evenly, with `angle` in degrees (90 goes to the right; 180,
 the usual one, down) or `radial = true`.
@@ -992,6 +1168,144 @@ socket `/run/polkit/agent-helper.socket` that replaces it since polkit 127. It d
 `inspect`, logs or arguments, it cannot be copied from the field, and an `input` with `password` and no `text` is
 cleared when submitted. The engine overwrites with zeros the copy it writes; the ones in the Lua machine are freed
 but not overwritten, so it is best to pass the password straight to `respond` and not keep it in a `state`.
+"## },
+    Page { name: "plugins", text: r##"# Plugins
+
+A piece of a shell that somebody else can put in theirs: a folder with a `plugin.lua`. It says what it is called, what
+it needs from outside, what can be set, and where it goes.
+
+## Using them
+
+```sh
+bloodshell search weather     # the known ones
+bloodshell add ana/weather    # says what it asks for, and installs it if you answer yes
+bloodshell add https://codeberg.org/ana/weather.git#v2
+bloodshell update             # brings what is new; if one asks for more than before, it asks again
+bloodshell remove ana/weather
+```
+
+The version of each one stays in `plugins.lock`, next to `init.lua`: take it with your config, and `bloodshell add`
+without a name installs the same ones on another computer. The config says where they are seen:
+
+```lua
+plugins { ["ana/weather"] = { city = "Córdoba" }, ["ana/dock"] = false }
+
+window {
+  name = "bar", each = "monitor", anchor = { "top", "left", "right" }, height = 32, reserve = true,
+  view = function(monitor)
+    return bar_layout { h = 32, bg = "bg", center = text { time.format("%H:%M") }, right = slot { "bar.right", gap = 6, info = { monitor = monitor.name } } }
+  end,
+}
+ipc.on("settings", "plugins", function() plugins.show() end)
+```
+
+| | |
+| --- | --- |
+| `slot "bar.right"` | Everything the plugins have for that place, in a row, or nothing. It also takes a table: `slot { "bar.right", gap, vertical, order = { ids }, only = { ids }, except = { ids }, info = { ... }, wrap = f(node, id) }`, and the properties of any node. `info` is what the plugin receives. |
+| `contributions(name)` | What they have for a place that is not drawn as it is, such as `launcher`: a list of `{ id, run }`. |
+| `plugins { [id] = { setting = value } }` | The settings that the config fixes, or `false` for one that is not wanted. What is chosen in the window wins. |
+| `plugins.show(id)` | The window with all of them, made from what each one says. Also `bloodshell ipc call plugins show`. |
+| `plugins.list` | For a window of your own: `id`, `name`, `description`, `version`, `author`, `icon`, `on`, `error`, `needs` in words, `settings` with their `value`, and `dir`. |
+| `plugins.set(id, name, value)`, `plugins.enable(id, on)` | What the window does. `set` returns `false` if the value does not fit. |
+
+What is chosen is stored in `~/.local/state/bloodshell/plugins.json`.
+
+## Making one
+
+```sh
+bloodshell plugin new ana/weather
+bloodshell run weather        # alone, in a shell that has every place, and it follows each change
+bloodshell add ./weather      # links it into your config
+```
+
+```lua
+plugins {}
+-- plugin.lua
+local function now() return time.format("%H:%M") end
+local mine = {
+  id = "ana/clock", api = 1, name = "Clock", version = "1.0.0",
+  needs = { services = { "clipboard" } },
+  settings = { big = { type = "switch", default = false, label = "Bigger" } },
+  slots = { ["bar.right"] = function(info) return chip { text = now(), size = settings.big and 16 or 13 } end },
+}
+-- return plugin(mine)
+```
+
+| | |
+| --- | --- |
+| `plugin { ... }` | What `plugin.lua` returns. |
+
+| Field | |
+| --- | --- |
+| `id` | `"owner/name"`: the owner is the one of the repository. |
+| `api` | `1`: the version of what is written here. A plugin that asks for a newer one is not loaded, and says so. |
+| `name`, `description`, `version`, `author`, `home`, `license`, `icon` | For whoever looks at it. |
+| `slots` | `{ [place] = function(info) }`, or `{ view = f, order = -1 }` to go before others. |
+| `needs` | [What it uses from outside](#what-it-can-reach). |
+| `settings` | [What can be chosen](#settings). |
+| `provides` | `{ brightness = { ... } }`: takes the place of one of the engine's services, with what [`service`](integrations.md#service) takes. For hardware or programs that the engine does not know. |
+
+The files next to it load with `require "part"`, and `paths.plugin` is its folder, for images. It is drawn best with
+the [kit](kit.md) and the [colors of the theme](state.md#a-theme-for-everything): that way it looks like the shell it is
+put in.
+
+## Places
+
+A config can have any place it wants, but these mean the same everywhere:
+
+| Place | `info`, and what is returned |
+| --- | --- |
+| `bar.left`, `bar.center`, `bar.right` | `{ monitor, height, vertical }`. A `chip`, or something as high as it. |
+| `control.tiles` | `{ width }`. A `tile`, for the panel of quick settings. |
+| `desktop` | `{ monitor }`. A `card`, over the wallpaper. |
+| `launcher` | It is not drawn: it receives what has been written, and returns a list of `{ label, detail, icon, on_click }`. |
+
+Windows of its own work as in a config. A `popup` or `menu` without `parent` hangs from whichever window has the node
+of `anchor_to`, because the plugin does not know which one that is.
+
+## Settings
+
+| `type` | |
+| --- | --- |
+| `text`, `path`, `color` | |
+| `secret` | Shown as dots. It is stored as text in a file that only the user can read. |
+| `number` | With `min` and `max` it is a slider, in steps of `step`. |
+| `switch` | |
+| `choice` | One of `options = { "a", { "b", "What is read" } }`. |
+
+All of them take `default`, `label`, `help`, `placeholder` and `order`. The plugin reads them in `settings.name`, and a
+view that reads one runs again when it changes.
+
+## What it can reach
+
+Each plugin has its own globals: it does not see those of the config, nor those of another plugin, and what it changes
+in `string` or `table` is only its own. It stores things in folders of its own: `persist`, `paths.state`, `paths.cache`
+and `paths.data`. The rest has to be in `needs`, or using it is an error that says which line is missing:
+
+| `needs` | |
+| --- | --- |
+| `http = { "api.open-meteo.com", "*.example.org" }` | Hosts it asks. Redirections to others are not followed. |
+| `dbus = { "org.freedesktop.login1", "org.kde.*" }` | Names it talks to. |
+| `exec = { "nvidia-smi" }` | Programs it runs. A command written as a text runs `sh`. `true` is any. |
+| `files = { "~/Notes" }` | Folders and files outside its own. |
+| `services = { "network" }` | Services of the engine. |
+| `env = { "EDITOR" }` | Variables. `HOME`, `LANG` and `XDG_*` are always there. |
+| `screen = true` | `capture`. |
+
+An entry that starts with `$` is a setting: `http = { "$server" }` allows the address that the user writes.
+
+**It is a fence, not a wall.** It keeps an honest plugin honest, and tells you what one does before you install it. But
+a plugin with `exec` can do whatever you can, and nobody has tried to break the rest on purpose. Install the ones whose
+author you would trust with a program.
+
+If a plugin fails, in a view, in a function or in an endless loop, it is turned off, the reason shows in the window and in
+the log, and the rest of the shell goes on.
+
+## Sharing it
+
+A repository with `plugin.lua` at its root is enough: `bloodshell add owner/name` looks for it in GitHub. To be found by
+`search`, or if it is in a folder or somewhere else, add a line to
+[`plugins/index.json`](../../plugins/index.json) with a pull request. There is no server: it is that file.
 "## },
     Page { name: "programs", text: r##"# Programs
 
@@ -1303,12 +1617,60 @@ ipc.on("theme", "light", function() theme { base = "#eff1f5", ink = "#4c4f69" } 
 
 | | |
 | --- | --- |
-| `theme { name = color }` | The names can be used as any color, with their opacity after a slash: `"accent/40"`. One can be defined in terms of another. Called again it changes the ones it brings, and everything is painted again without running the views. With [`image_colors`](basics.md#everything-else), it comes from the wallpaper. |
+| `theme { name = color }` | The names can be used as any color, with their opacity after a slash: `"accent/40"`. One can be defined in terms of another. Called again it changes the ones it brings, and everything is painted again without running the views. A number is a measure: with `gap = 8`, any property can say `gap = "gap"`. A function is worked out again each time the theme changes. |
 | `styles { name = { ... } }` | Properties for `style = "name"` or `style = { "one", "two" }`. What the node says itself wins, and then the last of the list. A style can have a `style` too. |
 | `mix(a, b, k)` | A color between two, from 0 to 1: 0.5. |
 | `lighten(color, k)`, `darken(color, k)` | Towards white or black, from 0 to 1: 0.1. |
+| `contrast(a, b)` | How much two colors can be told apart, from 1 to 21. A text needs 4.5. |
 
-`theme`, `mix`, `lighten` and `darken` are loaded only if the config names them.
+They are loaded only if the config names them.
+
+## A theme for everything
+
+The [kit](kit.md) and the [plugins](plugins.md) do not know your colors: they use these names. A `theme` that gives some
+of them changes how all of that looks, and the ones it does not give are worked out from those.
+
+| Name | |
+| --- | --- |
+| `bg`, `surface`, `raised` | What is behind, a box on it, and something on the box. |
+| `ink`, `muted`, `line` | Text, text that matters less, and borders. |
+| `accent`, `on_accent`, `soft`, `on_soft` | What is active, and a quieter version, each with what is read on it. |
+| `danger`, `on_danger`, `warning`, `success`, `shadow` | |
+| `radius_s`, `radius`, `radius_l` | 6, 12 and 20. |
+| `gap_s`, `gap`, `gap_l` | 4, 8 and 16. |
+| `size_s`, `size`, `size_l` | Of the text: 11, 13 and 17. |
+
+`palette` makes all the colors from one, or from the wallpaper, for light and for dark, so that what goes on top of
+something can always be read. It can also write them for the other programs:
+
+```lua
+palette { seed = "#8839ef", dark = true, write = { "gtk", "kitty" } }
+ipc.on("theme", "toggle", function() palette { dark = not palette.dark } end)
+ipc.on("theme", "wallpaper", function(path) palette { image = path } end)
+```
+
+| | |
+| --- | --- |
+| `palette { image, seed, dark, write, on_change }` | From an image or a color. Called again it changes only what it brings. `on_change(palette)` runs afterwards. |
+| `palette.dark`, `palette.image`, `palette.seed` | How it is now, for a view. |
+| `palette.colors` | The colors by their names in Material: `primary`, `surface_container`, `on_surface_variant`... |
+
+Each entry of `write` makes a file that is written only if it changes, and nothing of yours is touched: it is that
+program's config that has to include it.
+
+| Entry | File, and the line for its config |
+| --- | --- |
+| `"gtk"` | `gtk-3.0/bloodshell.css` and `gtk-4.0/bloodshell.css`. In `gtk.css`: `@import url("bloodshell.css");` |
+| `"kitty"` | `kitty/bloodshell.conf`. `include bloodshell.conf` |
+| `"hyprland"` | `hypr/bloodshell.conf`. `source = bloodshell.conf`, and then `$primary`. There is a `.lua` too. |
+| `"sway"` | `sway/bloodshell`. `include bloodshell`, and then `$primary` |
+| `"css"` | `bloodshell/colors.css`, with `--primary` and the rest. |
+| `{ from = file, to = file, run = command }` | A template of yours, relative to the config. `run` goes after writing: `{ "pkill", "-USR1", "kitty" }`. |
+
+Templates are those of [matugen](https://github.com/InioX/matugen): `{{colors.primary.default.hex}}`, with `default`,
+`dark` or `light`, and `hex`, `hex_stripped`, `rgb`, `rgba`, `hsl`, `red`, `green` or `blue`. Also `{{image}}`, `{{mode}}`,
+`<* for name, value in colors *>` with `<* endfor *>`, and the filters `set_alpha`, `lighten`, `darken` and
+`set_lightness`. Its conditions are not understood.
 
 ## What survives
 
@@ -1570,7 +1932,7 @@ switch { on = bluetooth.enabled, on_toggle = bluetooth.set_enabled, color = "#a9
 
 ## `input`
 
-A single-line field. It understands the usual keys: `ctrl+a`, `ctrl+c`, `ctrl+v`, `ctrl+w`, arrows, Home and End.
+A field to write in. It understands the usual keys: `ctrl+a`, `ctrl+c`, `ctrl+v`, `ctrl+w`, arrows, Home and End.
 Its window needs `keyboard`.
 
 ```lua
@@ -1582,6 +1944,7 @@ input { placeholder = "Search", focus = true, w = 200, h = 32, pad_x = 10, bg = 
 | `text` | What it has written. If given, the config is in charge: update it in `on_change`. |
 | `placeholder`, `placeholder_color` | What is shown when it is empty. |
 | `password` | Shows dots and does not allow copying. |
+| `multiline` | Several lines: as many as `lines` says are seen, 4 otherwise. Enter writes one, and `ctrl+Enter` is `on_submit`. |
 | `focus` | Takes the keyboard when it appears. |
 | `on_change`, `on_submit` | `f(text)` on each change, and on Enter. |
 | `selection_color` | Background of the selected text. |
@@ -1998,4 +2361,73 @@ popup {
 }
 
 ipc.on("menu", "toggle", function() ui.menu = not ui.menu end)
+"##
+/// The plugin that `bloodshell plugin new` writes, and the shell where one is tried.
+pub const PLUGIN: str = r##"-- `bloodshell run .` shows it alone, with every place there is, and follows each change on save.
+-- `bloodshell add .` puts it in your config, and `bloodshell docs plugins` tells the rest.
+local open = state { on = false }
+
+local function now() return time.format(settings.seconds and "%H:%M:%S" or "%H:%M") end
+
+menu {
+  name = "menu", anchor_to = "clock",
+  visible = function() return open.on end,
+  on_close = function() open.on = false end,
+  items = function()
+    return { time.format("%A, %d %B"), { "Copy the time", detail = now(), on_click = function() clipboard.copy(now()) end } }
+  end,
+}
+
+return plugin {
+  id = "you/clock", api = 1, name = "Clock", version = "0.1.0", author = "You",
+  description = "The time in the bar, with a menu.",
+  -- What it uses from outside. What is not here is not given to it, and whoever installs it reads this first.
+  needs = { services = { "clipboard" } },
+  -- `settings.seconds`. The window to change them is made from here.
+  settings = { seconds = { type = "switch", default = false, label = "Show the seconds" } },
+  slots = {
+    ["bar.right"] = function() return chip { key = "clock", text = now(), on = open.on, on_click = function() open.on = not open.on end } end,
+  },
+}
+"##
+pub const STAND: str = r##"-- What runs when `run`, `check` or `shot` is given the folder of a plugin: a shell with all the places there are.
+defaults { font = "sans-serif", size = 13, color = "ink" }
+local ui = state { tiles = true, query = "" }
+
+window {
+  name = "bar", each = "monitor", anchor = { "top", "left", "right" }, height = 36, reserve = true,
+  view = function(monitor)
+    local info = { monitor = monitor.name, height = 36, vertical = false }
+    return bar_layout { h = 36, pad_x = 8, bg = "bg",
+      left = slot { "bar.left", gap = 4, info = info }, center = slot { "bar.center", gap = 4, info = info },
+      right = row { gap = 4, align = "center", slot { "bar.right", gap = 4, info = info }, chip { "Panel", on = ui.tiles, on_click = function() ui.tiles = not ui.tiles end },
+        chip { "Settings", on_click = function() plugins.show() end } } }
+  end,
+}
+
+window {
+  name = "panel", anchor = { "top", "right" }, margin = 8, width = 380, visible = function() return ui.tiles and slot { "control.tiles" } ~= nil end,
+  view = function()
+    return col { bg = "surface", radius = "radius_l", pad = "gap_l", align = "stretch",
+      slot { "control.tiles", vertical = true, gap = "gap", align = "stretch", info = { width = 348 } } }
+  end,
+}
+
+window { name = "desktop", layer = "bottom", visible = function() return slot { "desktop" } ~= nil end, view = function() return slot { "desktop", gap = "gap_l", info = {} } end }
+
+window {
+  name = "launcher", anchor = { "bottom" }, margin = 40, width = 480, keyboard = "on_demand",
+  visible = function() return #contributions "launcher" > 0 end,
+  view = function()
+    local n = { bg = "surface", radius = "radius_l", pad = "gap_l", gap = "gap", align = "stretch",
+      field { placeholder = "What the plugins find", text = ui.query, focus = true, on_change = function(t) ui.query = t end } }
+    for _, c in ipairs(contributions "launcher") do
+      for _, r in ipairs(c.run(ui.query) or {}) do
+        n[#n + 1] = row { h = 36, pad_x = 10, gap = 10, radius = "radius_s", align = "center", hover_bg = "raised", cursor = "pointer", on_click = r.on_click,
+          type(r.icon) == "table" and r.icon or r.icon and icon { r.icon, size = 15 } or nil, text { r.label or "", size = "size", grow = 1 }, r.detail and text { r.detail, size = "size_s", color = "muted" } or nil }
+      end
+    end
+    return col(n)
+  end,
+}
 "##

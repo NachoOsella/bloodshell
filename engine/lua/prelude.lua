@@ -1074,7 +1074,7 @@ function reload() effect { op = "reload" } end
 function quit() effect { op = "quit" } end
 
 -- For the pieces that go apart, in extras.lua.
-__inner = { effect = effect, outside = outside, release = release, same = same, own = own_service, span = span, looks = looks, as_guest = as_guest, state = make_state }
+__inner = { effect = effect, outside = outside, release = release, same = same, own = own_service, span = span, looks = looks, dress = dress, as_guest = as_guest, state = make_state }
 
 -- What is asked, declared or watched after `mark()` can be taken back: it is how a plugin that fails leaves nothing.
 function __inner.mark()

@@ -47,14 +47,23 @@ pub fn Runtime.set_env(mut r: Runtime, vars: Vec<(str, str)>, dir: str) fails { 
 /// What the previous config left for this one.
 pub fn Runtime.set_kept(mut r: Runtime, v: lua.Value) fails { lua.Error } { r.vm.set_global("__kept", v)? }
 
-pub fn Runtime.load(mut r: Runtime, modules: [Module], main: str) needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } { r.load_all(modules, [], main)? }
 
-pub fn Runtime.load_all(mut r: Runtime, modules: [Module], plugins: [Plugin], main: str) needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
-    if named(modules, plugins, main, bs.lua.COLORS_NAMES) { r.eval(bs.lua.COLORS, "colors")? }
-    if named(modules, plugins, main, bs.lua.WIDGETS_NAMES) { r.eval(bs.lua.WIDGETS, "widgets")? }
+pub fn Runtime.load(mut r: Runtime, modules: [Module], main: str, plugins: [Plugin]) needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
+    // The kit is made of the ones above, and a plugin is written with it.
+    let host = plugins.len() > 0 || named(modules, plugins, main, bs.lua.HOST_NAMES)
+    let kit = host || named(modules, plugins, main, bs.lua.KIT_NAMES) || named(modules, plugins, main, bs.lua.TIP_NAMES)
+    let look = kit || named(modules, plugins, main, bs.lua.LOOK_NAMES)
+    if look || named(modules, plugins, main, bs.lua.COLORS_NAMES) { r.eval(bs.lua.COLORS, "colors")? }
+    if kit || named(modules, plugins, main, bs.lua.WIDGETS_NAMES) { r.eval(bs.lua.WIDGETS, "widgets")? }
+    if look { r.eval(bs.lua.LOOK, "palette")? }
+    if kit { r.eval(bs.lua.KIT, "kit")? }
+    if named(modules, plugins, main, bs.lua.TIP_NAMES) { r.eval(bs.lua.TIP, "tooltip")? }
     if named(modules, plugins, main, bs.lua.BUS_NAMES) { r.eval(bs.lua.BUS, "dbus")? }
     if named(modules, plugins, main, bs.lua.WEB_NAMES) { r.eval(bs.lua.WEB, "http")? }
-    if plugins.len() > 0 || named(modules, plugins, main, bs.lua.HOST_NAMES) { r.eval(bs.lua.HOST, "plugins")? }
+    if host {
+        r.eval(bs.lua.HOST, "plugins")?
+        r.eval(bs.lua.PANEL, "panel")?
+    }
     for p in plugins { r.bring(p)? }
     provide { bs.host.Natives } {
         for m in modules {
@@ -163,7 +172,7 @@ pub fn Runtime.flush(mut r: Runtime) -> Turn needs { std.sys.Clock, std.sys.Fs }
                     let _ = r.ctx.parts.remove(bs.convert.num(it.value).to_u32())
                 },
                 "theme" => {
-                    r.ctx.names.insert(bs.convert.text(it.key), bs.convert.hex_color(bs.convert.bytes(it.value)) ?? 0)
+                    if it.value is .Num(n) { r.ctx.sizes.insert(bs.convert.text(it.key), n.to_f32()) } else { r.ctx.names.insert(bs.convert.text(it.key), bs.convert.hex_color(bs.convert.bytes(it.value)) ?? 0) }
                     turn.recolored = true
                 },
                 "base" => match bs.convert.text(it.key) {

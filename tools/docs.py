@@ -32,7 +32,7 @@ def listed(text):
     for cell in re.findall(r"^\| (`.*?) \|", re.sub(r"```.*?```", "", text, flags=re.S), re.M):
         for code in re.findall(r"`([^`]+)`", cell):
             event = re.match(r'on\("(\w+)"', code)
-            shape = code.startswith("{")  # the shapes of a canvas are not properties
+            shape = code[0] in "{\""  # the shapes of a canvas are not properties, nor are the values of one
             if not shape:
                 out.add("on." + event[1] if event else re.match(r"[\w.]+", code)[0])
     return out
@@ -42,6 +42,8 @@ def listed(text):
 body = convert[convert.index("priv fn set("):convert.index("pub fn hex(")]
 props = {n for names in re.findall(r'^        ((?:"\w+"(?: \| )?)+) =>', body, re.M) for n in re.findall(r"\w+", names)} - {"t", "id"}
 widgets = sections("widgets")
+kit = {n: body for n, body in sections("kit").items() if n not in ("menu", "dialog")}
+widgets |= kit
 # What is suggested when a name is badly written. It also has the ones that only a widget understands.
 suggested = set(re.findall(r'"(\w+)"', re.search(r"const PROPERTIES.*?= \[(.*?)\]", convert, re.S)[1]))
 problems.extend(f"PROPERTIES, in convert.blood: `{n}` is missing" for n in sorted(props - suggested))
@@ -52,7 +54,9 @@ kinds = set(re.findall(r'^        "(\w+)" => \.Some', convert, re.M)) - {"bar"}
 own = {}
 for name, code in re.findall(r"^(?:function (?=\w+\(n\))|(?=list = ))(\w+)(.*?)^end", lua, re.M | re.S):
     own[name] = set(re.findall(r'pick\(n, "(\w+)"', code)) | (set(re.findall(r"\b[np]\.(\w+)", code)) - {"t"})
-compare("widgets.md", set(widgets), kinds | set(own) | {"spacer"})
+for name in ("field", "textarea"):
+    own[name] = own.get(name, set()) | set(re.findall(r'pick\(n, "(\w+)"', lua[lua.index("local function entry("):lua.index("-- field {")]))
+compare("widgets.md and kit.md", set(widgets), kinds | set(own) | {"spacer"})
 for name, text in widgets.items():
     names = own.get(name, set())
     # `list` is a component: it accepts no properties other than its own.
@@ -133,8 +137,12 @@ for name in set(found) & set(real):
 
 # ---------------------------------------------------------------- standalone functions
 functions = set(re.findall(r"^function ([a-z]\w*(?:\.\w+)?)\(", lua, re.M)) | {"json.decode", "json.encode"}
-functions -= {n for n in functions if n.split(".")[0] in {"methods_of"}} | {"same"} | set(widgets) | set(sections("windows"))
+functions -= {n for n in functions if n.split(".")[0] in {"methods_of"}} | {"same"} | set(sections("kit")) | set(widgets) | set(sections("windows"))
+tokens = lua[lua.index("\ntheme {\n  bg"):]
+functions |= set(re.findall(r"(\w+) = ", tokens[: tokens.index("\n}")]))
+functions = {n.replace("calls.", "plugins.") for n in functions} | {"plugin", "plugins", "plugins.list", "palette", "palette.colors", "palette.dark", "palette.image", "palette.seed"}
 documented = set().union(*(listed(read(f"docs/api/{page}.md")) for page in ("state", "basics", "integrations")))
+documented |= {n for n in listed(read("docs/api/plugins.md")) if n in functions}
 compare("state.md, basics.md and integrations.md", documented, functions | {"component", "env.HOME"})
 
 # ---------------------------------------------------------------- examples

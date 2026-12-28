@@ -12,11 +12,24 @@ pub struct Edit {
     pub on: bs.tree.Handlers = bs.tree.Handlers {}
     /// It is a password: it is not copied.
     pub secret: bool = false
+    /// It has several lines: Enter is written.
+    pub multi: bool = false
+    /// Lines that the cursor has to go up or down, until it is known where each one starts. `EDGE` is the end of its own.
+    pub step: i32 = 0
+    /// Where it was before going up or down, so that a short line on the way does not move it.
+    pub column: Option<i32> = .None
+    pub first_row: u32 = 0
     /// The text is set by Lua. Otherwise, a password is erased when sent.
     bound: bool = false
     /// Where the click happened, until it is known which letter it corresponds to.
     pub click_x: Option<f32> = .None
+    pub click_y: f32 = 0.0
+    /// How the field with several lines was the last time it was put in its place.
+    pub last: Option<Place> = .None
 }
+/// What says where each line is cut: the width, in 1/64 of a pixel, how high each one is and how many are seen.
+pub struct Place { pub style: bs.text.Style, pub wide: i32, pub high: f32, pub seen: u32, pub scale: f32 }
+priv const EDGE: i32 = 1000
 
 pub enum Outcome { Ignored, Moved, Changed, Submit, Paste, Copy(str) }
 
@@ -29,6 +42,10 @@ pub fn Edit.focus(mut e: Edit, n: bs.tree.Node) {
     e.on = n.on
     e.secret = n.password
     e.bound = n.bound
+    e.multi = n.multiline
+    e.first_row = 0
+    e.last = .None
+    e.step = 0
 }
 /// What is sent.
 pub fn Edit.take(mut e: Edit) -> str {
@@ -40,7 +57,10 @@ pub fn Edit.take(mut e: Edit) -> str {
     }
     text
 }
-pub fn Edit.click(mut e: Edit, x: f32) { e.click_x = .Some(x) }
+pub fn Edit.click(mut e: Edit, x: f32, y: f32 = 0.0) {
+    e.click_x = .Some(x)
+    e.click_y = y
+}
 
 /// Catches up with a new tree: the field may have disappeared, or Lua may have changed its
 /// text. If none is focused, it takes the first one that asks for `focus`.
@@ -52,6 +72,7 @@ pub fn Edit.sync(mut e: Edit, t: bs.tree.Tree) {
             e.on = t.nodes[i].on
             e.secret = t.nodes[i].password
             e.bound = t.nodes[i].bound
+            e.multi = t.nodes[i].multiline
             if t.nodes[i].bound && t.nodes[i].text != e.text {
                 e.text = t.nodes[i].text.clone()
                 e.caret = e.text.len()
@@ -71,6 +92,7 @@ pub fn Edit.show(mut e: Edit, mut t: bs.tree.Tree, mut fonts: bs.text.Cache, sca
     for n in mut t.nodes {
         if n.id != e.id || !(n.kind is .Input) { continue }
         n.text = e.text.clone()
+        if n.multiline { continue }
         if e.click_x is .Some(x) {
             e.click_x = .None
             e.all = false
@@ -88,6 +110,73 @@ pub fn Edit.show(mut e: Edit, mut t: bs.tree.Tree, mut fonts: bs.text.Cache, sca
         }
         n.caret = e.caret.to_i32()
         n.all_marked = e.all
+    }
+}
+
+/// The place in `line` closest to `want`, in 1/64 of a pixel.
+priv fn nearest(line: bs.text.Line, len: u64, want: i32) -> u64 {
+    for g in line.glyphs { if want < g.x + g.advance / 2 { return g.cluster.to_u64() } }
+    len
+}
+pub fn row_of(rows: [(u64, u64)], caret: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..rows.len() { if rows[i].0 <= caret { out = i } }
+    out
+}
+/// Moves the cursor of a field with several lines, now that it is known where each one is cut.
+priv fn Edit.walk(mut e: Edit, p: Place, mut fonts: bs.text.Cache) needs { bs.native.Type } {
+    let style = p.style.clone()
+    let rows = fonts.rows(style, e.text, p.wide)
+    let high = p.high
+    let seen = p.seen
+    let to: Option<(u64, i32)> = .None
+    if e.click_x is .Some(x) {
+        e.click_x = .None
+        e.all = false
+        let row = std.num.min(std.num.max(e.click_y / high, 0.0).to_u64() + e.first_row.to_u64(), rows.len() - 1)
+        to = .Some((row, (x * p.scale * 64.0).to_i32()))
+    } else if e.step != 0 {
+        let row = row_of(rows, e.caret)
+        let id = fonts.line(style, e.text[rows[row].0..e.caret].clone())
+        let x = e.column ?? fonts.at(id).width
+        if e.step == EDGE { e.caret = last_of(e.text, rows, row) } else if e.step == 0 - EDGE { e.caret = rows[row].0 } else {
+            e.column = .Some(x)
+            let next = row.to_i64() + e.step.to_i64()
+            if next >= 0 && next < rows.len().to_i64() { to = .Some((next.to_u64(), x)) }
+        }
+        e.step = 0
+    }
+    if to is .Some((row, x)) {
+        let id = fonts.line(style, e.text[rows[row].0..rows[row].1].clone())
+        e.caret = std.num.min(rows[row].0 + nearest(fonts.at(id), rows[row].1 - rows[row].0, x), last_of(e.text, rows, row))
+    }
+    let now = row_of(rows, e.caret).to_u32()
+    e.first_row = std.num.min(std.num.clamp(e.first_row, if now + 1 > seen { now + 1 - seen } else { 0 }, now), if rows.len().to_u32() > seen { rows.len().to_u32() - seen } else { 0 })
+}
+/// The last place of a line: where the next one starts is already the next one.
+priv fn last_of(text: str, rows: [(u64, u64)], row: u64) -> u64 { if row + 1 < rows.len() && rows[row + 1].0 == rows[row].1 { back(text, rows[row].1) } else { rows[row].1 } }
+
+/// After the layout: where a field with several lines cuts them depends on its width.
+pub fn Edit.settle(mut e: Edit, mut t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32) needs { bs.native.Type } {
+    if e.id == 0 || !e.multi { return }
+    for n in mut t.nodes {
+        if n.id != e.id || !(n.kind is .Input) || !n.multiline { continue }
+        let high = n.row_height(mut fonts, scale)
+        let now = Place { style: n.style(scale), wide: ((n.rw - n.pad_l - n.pad_r) * scale * 64.0).to_i32(), high, seen: std.num.max(((n.rh - n.pad_t - n.pad_b) / high + 0.01).to_u32(), 1), scale }
+        e.walk(now, mut fonts)
+        e.last = .Some(now)
+        n.caret = e.caret.to_i32()
+        n.all_marked = e.all
+        n.first_row = e.first_row
+    }
+}
+
+/// A key that comes before the frame of the one that moved the cursor needs to know where it is.
+pub fn Edit.hurry(mut e: Edit, mut fonts: bs.text.Cache) needs { bs.native.Type } {
+    if e.step == 0 && e.click_x.is_none() || !e.multi { return }
+    if std.mem.replace(mut e.last, .None) is .Some(p) {
+        e.walk(p, mut fonts)
+        e.last = .Some(p)
     }
 }
 
@@ -151,8 +240,8 @@ priv fn Edit.cut(mut e: Edit, from: u64, to: u64) -> Outcome {
 pub fn Edit.insert(mut e: Edit, text: str) -> bool {
     if e.id == 0 || text.len() == 0 { return false }
     if e.all { let _ = e.cut(0, 0) }
-    // A field is a single line.
-    let clean = text.replace("\r", "").replace("\n", " ")
+    let clean = text.replace("\r", "")
+    if !e.multi { clean = clean.replace("\n", " ") }
     e.text = "${e.text[0..e.caret]}$clean${e.text[e.caret..e.text.len()]}"
     e.caret += clean.len()
     true
@@ -168,6 +257,17 @@ priv fn Edit.go(mut e: Edit, to: u64) -> Outcome {
 pub fn Edit.key(mut e: Edit, name: str, text: str, mods: i32) -> Outcome {
     if e.id == 0 { return .Ignored }
     let end = e.text.len()
+    if e.multi {
+        let step: i32 = match name { "Up" => -1, "Down" => 1, "Home" => 0 - EDGE, "End" => EDGE, _ => 0 }
+        if step != 0 {
+            e.step = step
+            return e.go(e.caret)
+        }
+        if name == "ctrl+Return" || name == "ctrl+KP_Enter" { return .Submit }
+        if name == "Return" || name == "KP_Enter" || name == "shift+Return" { return if e.insert("\n") { .Changed } else { .Ignored } }
+    }
+    // Any other key: from here on, the column is another one.
+    e.column = .None
     match name {
         "Return" | "KP_Enter" => .Submit,
         "BackSpace" | "shift+BackSpace" => e.cut(back(e.text, e.caret), e.caret),
@@ -190,6 +290,17 @@ pub fn Edit.key(mut e: Edit, name: str, text: str, mods: i32) -> Outcome {
         "ctrl+c" => if e.all && !e.secret { .Copy(e.text.clone()) } else { .Ignored },
         _ => if text.len() > 0 && text.byte(0) >= 32 && text.byte(0) != 127 && mods & 14 == 0 && e.insert(text) { .Changed } else { .Ignored },
     }
+}
+
+test "a field with several lines keeps them" {
+    let e = Edit { id: 1, multi: true }
+    let _ = e.key("a", "a", 0)
+    assert e.key("Return", "\r", 0) is .Changed
+    assert e.insert("b\r\nc") && e.text == "a\nb\nc" && e.caret == 5
+    assert e.key("ctrl+Return", "", 2) is .Submit && e.key("Up", "", 0) is .Moved
+    let rows: [(u64, u64); 3] = [(0, 4), (4, 7), (8, 8)]
+    assert row_of(rows, 3) == 0 && row_of(rows, 4) == 1 && row_of(rows, 7) == 1 && row_of(rows, 8) == 2
+    assert last_of("abc def\n", rows, 0) == 3 && last_of("abc def\n", rows, 1) == 7
 }
 
 test "a password is not copied and is erased when sent" {

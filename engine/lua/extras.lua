@@ -7,6 +7,8 @@ local named, all_named = state {}
 
 -- Red, green, blue and opacity, from 0 to 255, of a color written in any of the ways a node accepts.
 local function parts_of(c, depth)
+  -- Worked out from the others, each time.
+  if type(c) == "function" then c = c() end
   local name, part = tostring(c):match("^(.-)/([%d.]+)$")
   name = name or tostring(c)
   local r, g, b, a
@@ -31,13 +33,14 @@ local function join(r, g, b, a)
 end
 
 -- theme { bg = "#1e1e2e", accent = "#89b4fa", hot = "accent" }: colors with a name, for any property. Called again,
--- it changes the ones it brings, and the windows are painted again without running their views.
+-- it changes the ones it brings, and the windows are painted again without running their views. A number is a measure:
+-- `gap = 8` for `gap = "gap"`.
 function theme(t)
   if t then
     for k, v in pairs(t) do named[k] = v end
     -- All of them: one may be the name of another that has just changed.
     __theme = {}
-    for k, v in pairs(all_named) do __theme[k] = join(parts_of(v)) end
+    for k, v in pairs(all_named) do __theme[k] = type(v) == "number" and v or join(parts_of(v)) end
   end
   return named
 end
@@ -49,6 +52,7 @@ function mix(a, b, k)
 end
 function lighten(c, k) return mix(c, "#ffffff", k or 0.1) end
 function darken(c, k) return mix(c, "#000000", k or 0.1) end
+__inner.parts_of, __inner.join = parts_of, join
 
 ---------------------------------------------------------------- widgets
 
@@ -184,6 +188,516 @@ function calendar(n)
       text { day, size = size, color = on and hot or color } }
   end
   return grid(n)
+end
+
+---------------------------------------------------------------- look
+
+-- The names that everything ready-made uses: the pieces of the kit, and the plugins, that do not know the config they
+-- go in. A theme that gives only some of them gets the others worked out from those.
+local parts_of, join = __inner.parts_of, __inner.join
+local function light(c)
+  local r, g, b = parts_of(c)
+  local function line(v) v = v / 255; return v <= 0.04045 and v / 12.92 or ((v + 0.055) / 1.055) ^ 2.4 end
+  return 0.2126 * line(r) + 0.7152 * line(g) + 0.0722 * line(b)
+end
+-- How much two colors can be told apart, from 1 to 21. A text needs 4.5.
+function contrast(a, b)
+  a, b = light(a), light(b)
+  if a < b then a, b = b, a end
+  return (a + 0.05) / (b + 0.05)
+end
+local function over(name) return function() return contrast(name, "#ffffff") > contrast(name, "#111111") and "#ffffff" or "#111111" end end
+local function between(a, b, k) return function() return mix(a, b, k) end end
+theme {
+  bg = "#111318", surface = between("bg", "ink", 0.05), raised = between("surface", "ink", 0.08), ink = "#e2e2e9",
+  muted = between("ink", "surface", 0.35), line = between("surface", "ink", 0.15),
+  accent = "#adc6ff", on_accent = over("accent"), soft = between("surface", "accent", 0.25), on_soft = "ink",
+  danger = "#ffb4ab", on_danger = over("danger"), warning = "#f0c062", success = "#8fd79b", shadow = "#00000066",
+  radius_s = 6, radius = 12, radius_l = 20, gap_s = 4, gap = 8, gap_l = 16, size_s = 11, size = 13, size_l = 17,
+}
+
+---------------- a theme from one color
+
+local function cbrt(v) return v < 0 and -((-v) ^ (1 / 3)) or v ^ (1 / 3) end
+local function line(v) v = v / 255; return v <= 0.04045 and v / 12.92 or ((v + 0.055) / 1.055) ^ 2.4 end
+local function curve(v) return (v <= 0.0031308 and v * 12.92 or 1.055 * v ^ (1 / 2.4) - 0.055) * 255 end
+-- OKLCH: lightness, how vivid it is and its hue. Two colors with the same lightness look just as light.
+local function lch(c)
+  local r, g, b = parts_of(c)
+  r, g, b = line(r), line(g), line(b)
+  local l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+  local m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+  local s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+  local x = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+  local y = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+  return 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, math.sqrt(x * x + y * y), math.atan2(y, x)
+end
+local function rgb(L, C, h)
+  local x, y = C * math.cos(h), C * math.sin(h)
+  local l, m, s = L + 0.3963377774 * x + 0.2158037573 * y, L - 0.1055613458 * x - 0.0638541728 * y, L - 0.0894841775 * x - 1.2914855480 * y
+  l, m, s = l * l * l, m * m * m, s * s * s
+  return 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+end
+-- The color of a hue with a tone from 0 to 100, which is the L* of CIE. With 50 between two tones, the contrast is
+-- always more than 4.5: that is why the tones say what goes with what, and not the color.
+local function tone(h, C, t)
+  local want = t > 8 and ((t + 16) / 116) ^ 3 or t / 903.3
+  if t <= 0 then return "#000000" elseif t >= 100 then return "#ffffff" end
+  local low, high = 0, C
+  local r, g, b
+  -- As vivid as it can be at that lightness.
+  for i = 1, 9 do
+    local c, L = i == 1 and C or (low + high) / 2, cbrt(want)
+    for _ = 1, 4 do
+      r, g, b = rgb(L, c, h)
+      L = L * cbrt(want / math.max(0.2126 * r + 0.7152 * g + 0.0722 * b, 1e-5))
+    end
+    r, g, b = rgb(L, c, h)
+    if math.min(r, g, b) >= -0.0005 and math.max(r, g, b) <= 1.0005 then
+      if i == 1 then break end
+      low = c
+    else high = c end
+  end
+  local function fit(v) return curve(v < 0 and 0 or v > 1 and 1 or v) end
+  return join(fit(r), fit(g), fit(b), 255)
+end
+
+-- The names of Material: they are the ones that matugen's templates use.
+local TONES = {
+  -- name = { hue, tone in dark, tone in light }
+  primary = { "p", 80, 40 }, on_primary = { "p", 20, 100 }, primary_container = { "p", 30, 90 }, on_primary_container = { "p", 90, 10 },
+  secondary = { "s", 80, 40 }, on_secondary = { "s", 20, 100 }, secondary_container = { "s", 30, 90 }, on_secondary_container = { "s", 90, 10 },
+  tertiary = { "t", 80, 40 }, on_tertiary = { "t", 20, 100 }, tertiary_container = { "t", 30, 90 }, on_tertiary_container = { "t", 90, 10 },
+  error = { "e", 80, 40 }, on_error = { "e", 20, 100 }, error_container = { "e", 30, 90 }, on_error_container = { "e", 90, 10 },
+  background = { "n", 6, 98 }, on_background = { "n", 90, 10 }, surface = { "n", 6, 98 }, on_surface = { "n", 90, 10 },
+  surface_dim = { "n", 6, 87 }, surface_bright = { "n", 24, 98 }, surface_container_lowest = { "n", 4, 100 }, surface_container_low = { "n", 10, 96 },
+  surface_container = { "n", 12, 94 }, surface_container_high = { "n", 17, 92 }, surface_container_highest = { "n", 22, 90 },
+  surface_variant = { "v", 30, 90 }, on_surface_variant = { "v", 80, 30 }, outline = { "v", 60, 50 }, outline_variant = { "v", 30, 80 },
+  inverse_surface = { "n", 90, 20 }, inverse_on_surface = { "n", 20, 95 }, inverse_primary = { "p", 40, 80 }, surface_tint = { "p", 80, 40 },
+  shadow = { "n", 0, 0 }, scrim = { "n", 0, 0 }, warning = { "w", 82, 40 }, success = { "g", 80, 40 },
+}
+local MINE = {
+  bg = "surface", surface = "surface_container", raised = "surface_container_highest", ink = "on_surface", muted = "on_surface_variant",
+  line = "outline_variant", accent = "primary", on_accent = "on_primary", soft = "primary_container", on_soft = "on_primary_container",
+  danger = "error", on_danger = "on_error", warning = "warning", success = "success",
+}
+local function roles(seed)
+  local _, C, h = lch(seed)
+  -- A gray gives grays.
+  local vivid = C < 0.02 and C or math.min(math.max(C, 0.09), 0.19)
+  local hues = {
+    p = { h, vivid }, s = { h, vivid / 3 }, t = { h + math.pi / 3, vivid / 1.8 }, n = { h, math.min(vivid / 8, 0.012) }, v = { h, math.min(vivid / 5, 0.022) },
+    e = { 0.45, 0.19 }, w = { 1.45, 0.13 }, g = { 2.6, 0.13 },
+  }
+  local dark, bright = { source_color = join(parts_of(seed)) }, { source_color = join(parts_of(seed)) }
+  for name, t in pairs(TONES) do
+    local hue = hues[t[1]]
+    dark[name], bright[name] = tone(hue[1], hue[2], t[2]), tone(hue[1], hue[2], t[3])
+  end
+  return dark, bright
+end
+-- The most vivid of the ones that take up a good part of the image.
+local function seed_of(list)
+  local best, most = list[1], 0
+  for i, c in ipairs(list) do
+    local L, C = lch(c)
+    local score = C * (1 - (i - 1) / (#list * 1.6)) * (L > 0.25 and L < 0.95 and 1 or 0.4)
+    if score > most then best, most = c, score end
+  end
+  return best
+end
+
+---------------- the same theme for the other programs
+
+local function number(c, i) return math.floor(select(i, parts_of(c)) + 0.5) end
+local FORMS = {
+  hex = function(c) return c end,
+  hex_stripped = function(c) return c:sub(2) end,
+  rgb = function(c) return ("rgb(%d, %d, %d)"):format(number(c, 1), number(c, 2), number(c, 3)) end,
+  rgba = function(c, a) return ("rgba(%d, %d, %d, %s)"):format(number(c, 1), number(c, 2), number(c, 3), a or 1) end,
+  red = function(c) return number(c, 1) end, green = function(c) return number(c, 2) end, blue = function(c) return number(c, 3) end,
+  hsl = function(c)
+    local r, g, b = number(c, 1) / 255, number(c, 2) / 255, number(c, 3) / 255
+    local high, low = math.max(r, g, b), math.min(r, g, b)
+    local d, l = high - low, (high + low) / 2
+    local h = d == 0 and 0 or high == r and (g - b) / d % 6 or high == g and (b - r) / d + 2 or (r - g) / d + 4
+    return ("hsl(%d, %d%%, %d%%)"):format(h * 60 + 0.5, (d == 0 and 0 or d / (1 - math.abs(2 * l - 1))) * 100 + 0.5, l * 100 + 0.5)
+  end,
+}
+-- `{{colors.primary.default.hex}}`, with `dark`, `light` or `default`, and `<* for name, value in colors *>`: what
+-- matugen understands, except for its conditions.
+local function filled(source, p)
+  local sets = { dark = p.all.dark, light = p.all.light, default = p.dark and p.all.dark or p.all.light }
+  local function value(e, extra)
+    local what, filter = e:match("^%s*(.-)%s*|%s*(.-)%s*$")
+    what = what or e:match("^%s*(.-)%s*$")
+    if what == "image" then return p.image or "" elseif what == "mode" then return p.dark and "dark" or "light" elseif what == "is_dark_mode" then return tostring(p.dark) end
+    if extra and extra[what] then return extra[what] end
+    local name, set, form = what:match("^colors%.([%w_]+)%.(%w+)%.([%w_]+)$")
+    if not name and extra then set, form = what:match("^" .. extra.item .. "%.(%w+)%.([%w_]+)$"); name = set and extra.name end
+    local c = sets[set] and sets[set][name]
+    if not c or not FORMS[form] then error("a template has '{{" .. e .. "}}', which means nothing here", 0) end
+    local alpha
+    if filter then
+      local f, k = filter:match("^([%w_]+)%s*:%s*(%-?[%d.]+)$")
+      k = tonumber(k)
+      if f == "set_alpha" then alpha = k
+      elseif f == "lighten" then c = lighten(c, k / 100) elseif f == "darken" then c = darken(c, k / 100)
+      elseif f == "set_lightness" then local _, C, h = lch(c); c = tone(h, C, k)
+      else error("a template uses '| " .. filter .. "', which does not exist here", 0) end
+    end
+    if alpha and form == "hex" then return c .. ("%02x"):format(math.floor(alpha * 255 + 0.5)) end
+    return tostring(FORMS[form](c, alpha))
+  end
+  source = source:gsub("<%*%s*for%s+([%w_]+)%s*,%s*([%w_]+)%s+in%s+colors%s*%*>\n?(.-)<%*%s*endfor%s*%*>\n?", function(key, item, body)
+    local names, out = {}, {}
+    for name in pairs(sets.default) do names[#names + 1] = name end
+    table.sort(names)
+    for i, name in ipairs(names) do out[i] = body:gsub("{{(.-)}}", function(e) return value(e, { [key] = name, item = item, name = name }) end) end
+    return table.concat(out)
+  end)
+  return (source:gsub("{{(.-)}}", function(e) return value(e) end))
+end
+
+local function each(line) return "<* for name, value in colors *>\n" .. line .. "\n<* endfor *>\n" end
+local GTK = {}
+for line in ([[accent_color primary|accent_bg_color primary|accent_fg_color on_primary|window_bg_color surface|window_fg_color on_surface
+view_bg_color surface_container_low|view_fg_color on_surface|headerbar_bg_color surface_container|headerbar_fg_color on_surface
+card_bg_color surface_container|card_fg_color on_surface|popover_bg_color surface_container_high|popover_fg_color on_surface
+dialog_bg_color surface_container_high|dialog_fg_color on_surface|sidebar_bg_color surface_container|sidebar_fg_color on_surface
+destructive_color error|destructive_bg_color error|destructive_fg_color on_error|error_color error|warning_color warning|success_color success
+theme_bg_color surface|theme_fg_color on_surface|theme_base_color surface_container_low|theme_text_color on_surface
+theme_selected_bg_color primary|theme_selected_fg_color on_primary]]):gmatch("[^|\n]+") do
+  local name, role = line:match("^(%S+) (%S+)$")
+  GTK[#GTK + 1] = "@define-color " .. name .. " {{colors." .. role .. ".default.hex}};"
+end
+local function c(role) return "{{colors." .. role .. ".default.hex}}" end
+-- Each one is a file of its own, that the program's config has to include: nobody's file is written over.
+local READY = {
+  gtk = { { "~/.config/gtk-3.0/bloodshell.css", table.concat(GTK, "\n") .. "\n" }, { "~/.config/gtk-4.0/bloodshell.css", table.concat(GTK, "\n") .. "\n" } },
+  kitty = { { "~/.config/kitty/bloodshell.conf", table.concat({
+    "foreground " .. c "on_surface", "background " .. c "surface", "cursor " .. c "primary", "cursor_text_color " .. c "on_primary",
+    "selection_background " .. c "primary_container", "selection_foreground " .. c "on_primary_container", "url_color " .. c "tertiary",
+    "active_tab_background " .. c "primary", "active_tab_foreground " .. c "on_primary", "inactive_tab_background " .. c "surface_container",
+    "inactive_tab_foreground " .. c "on_surface_variant", "color0 " .. c "surface_container_high", "color8 " .. c "outline",
+    "color1 " .. c "error", "color9 " .. c "error", "color2 " .. c "success", "color10 " .. c "success", "color3 " .. c "warning", "color11 " .. c "warning",
+    "color4 " .. c "primary", "color12 " .. c "primary", "color5 " .. c "tertiary", "color13 " .. c "tertiary", "color6 " .. c "secondary",
+    "color14 " .. c "secondary", "color7 " .. c "on_surface_variant", "color15 " .. c "on_surface" }, "\n") .. "\n" } },
+  hyprland = { { "~/.config/hypr/bloodshell.conf", each "${{name}} = rgb({{value.default.hex_stripped}})" },
+    { "~/.config/hypr/bloodshell.lua", "return {\n" .. each '  {{name}} = "rgb({{value.default.hex_stripped}})",' .. "}\n" } },
+  sway = { { "~/.config/sway/bloodshell", each "set ${{name}} {{value.default.hex}}" } },
+  css = { { "~/.config/bloodshell/colors.css", ":root {\n" .. each "  --{{name}}: {{value.default.hex}};" .. "}\n" } },
+}
+local function home(path) return (path:gsub("^~", env.HOME or "~")) end
+local function store(to, source, p, run)
+  local ok, text = pcall(filled, source, p)
+  if not ok then return __inner.effect { op = "error", message = "palette: " .. to .. ": " .. text } end
+  file.read(home(to), function(before)
+    if before == text then return end
+    file.write(home(to), text)
+    if run then exec(run) end
+  end)
+end
+local function export(p)
+  for _, w in ipairs(p.write or {}) do
+    if type(w) == "string" then
+      if not READY[w] then
+        local known = {}
+        for k in pairs(READY) do known[#known + 1] = k end
+        table.sort(known)
+        error("palette: there is no '" .. w .. "': it is one of " .. table.concat(known, ", ") .. ", or { from = file, to = file }", 0)
+      end
+      for _, f in ipairs(READY[w]) do store(f[1], f[2], p) end
+    else
+      local from = home(w.from)
+      if from:sub(1, 1) ~= "/" then from = paths.config .. "/" .. from end
+      file.read(from, function(source)
+        if source then store(w.to, source, p, w.run) else __inner.effect { op = "error", message = "palette: there is no file '" .. from .. "'" } end
+      end)
+    end
+  end
+end
+
+-- palette { image = "wall.jpg", dark = true, write = { "gtk", "kitty" } }, or with `seed = "#8839ef"`: the whole theme
+-- from one color. Called again it changes only what it is told. `palette.dark`, `palette.colors` and the rest can be read.
+local current, turn = state { dark = true }, 0
+palette = setmetatable({}, { __index = function(_, k) return current[k] end, __newindex = function() error("palette { ... } is a function", 2) end,
+  __call = function(_, spec)
+    for k in pairs(spec) do if k ~= "image" and k ~= "seed" and k ~= "dark" and k ~= "write" and k ~= "on_change" then error("palette: `" .. tostring(k) .. "` does not exist", 2) end end
+    if spec.image then current.image = home(spec.image) end
+    for _, k in ipairs { "write", "on_change", "dark" } do if spec[k] ~= nil then current[k] = spec[k] end end
+    turn = turn + 1
+    local mine = turn
+    local function apply(seed)
+      if mine ~= turn then return end
+      if seed ~= current.seed or not current.all then
+        local dark, bright = roles(seed)
+        current.seed, current.all = seed, { dark = dark, light = bright }
+      end
+      local now = current.dark and current.all.dark or current.all.light
+      current.colors = now
+      local named = {}
+      for name, role in pairs(MINE) do named[name] = now[role] end
+      named.shadow = current.dark and "#00000080" or "#00000033"
+      theme(named)
+      export(current)
+      if current.on_change then current.on_change(current) end
+    end
+    if spec.seed then return apply(join(parts_of(spec.seed))) end
+    if spec.image then
+      return image_colors(current.image, 12, function(list)
+        if #list == 0 then return __inner.effect { op = "error", message = "palette: '" .. current.image .. "' cannot be read as an image" } end
+        apply(seed_of(list))
+      end)
+    end
+    if current.seed then apply(current.seed) end
+  end })
+
+---------------------------------------------------------------- kit
+
+-- Pieces that are already finished, with the colors and the measures of the theme. They are nodes like the rest: any
+-- property that is given wins over the ready one.
+local function pick(n, k, default)
+  local v = n[k]
+  n[k] = nil
+  if v == nil then return default end
+  return v
+end
+local function fill(n, t) for k, v in pairs(t) do if n[k] == nil then n[k] = v end end; return n end
+local function dressed(n)
+  if n.style then __inner.dress(n) end
+  return n
+end
+-- Its children, without the gaps that an `and` leaves.
+local function inside(n)
+  local top, out = 0, {}
+  for k in pairs(n) do if type(k) == "number" and k > top then top = k end end
+  for i = 1, top do
+    if n[i] then out[#out + 1] = n[i] end
+    n[i] = nil
+  end
+  return out
+end
+-- A letter of an icon font, a file, or a node.
+local function sign(i, color, size)
+  if i == nil or i == "" or type(i) == "table" then return i ~= "" and i or nil end
+  if i:sub(1, 1) == "/" then return image { src = i, w = size, h = size } end
+  return icon { i, size = size, color = color }
+end
+
+-- card { title, icon, side, ... }: a box for a group of things. `side` goes at the end of the title.
+function card(n)
+  n = dressed(n)
+  local title, mark, side, all = pick(n, "title"), pick(n, "icon"), pick(n, "side"), inside(n)
+  if title or mark or side then
+    n[1] = row { gap = "gap", align = "center", sign(mark, "accent", 16), text { title or "", size = "size", weight = 700, color = "ink", grow = 1 }, side }
+  end
+  for _, child in ipairs(all) do n[#n + 1] = child end
+  if n.on_click then fill(n, { hover_bg = "raised", cursor = "pointer", animate = 120 }) end
+  return col(fill(n, { bg = "surface", radius = "radius", pad = "gap_l", gap = "gap" }))
+end
+
+-- action { "Save", icon, kind = "accent" | "soft" | "danger" | "plain", busy, disabled, on_click }
+local KINDS = { accent = { "accent", "on_accent" }, soft = { "raised", "ink" }, danger = { "danger", "on_danger" }, plain = { "transparent", "accent" } }
+function action(n)
+  n = dressed(n)
+  local kind = pick(n, "kind", "soft")
+  local look = KINDS[kind] or error("the `kind` of an action is accent, soft, danger or plain, not '" .. tostring(kind) .. "'", 2)
+  local label, mark, busy, off = pick(n, "text", n[1]), pick(n, "icon"), pick(n, "busy"), pick(n, "disabled")
+  local color = pick(n, "color", look[2])
+  if type(n[1]) ~= "table" then n[1] = nil end
+  if type(label) == "table" then label = nil end
+  local all = inside(n)
+  n[1] = busy and spinner { size = 14, color = color } or sign(mark, color, 14)
+  n[#n + 1] = label and text { label, size = "size", weight = 600, color = color } or nil
+  for _, child in ipairs(all) do n[#n + 1] = child end
+  if off or busy then n.on_click, n.opacity, n.cursor = nil, n.opacity or off and 0.45 or nil, "default" end
+  if n.on_click then fill(n, { hover_bg = kind == "plain" and "raised" or mix(look[1], look[2], 0.1), press_bg = mix(kind == "plain" and "raised" or look[1], look[2], 0.2) }) end
+  return button(fill(n, { h = 32, pad_x = 14, radius = "radius", gap = 6, bg = look[1], animate = 100 }))
+end
+
+-- chip { "21°", icon, on, on_click }: what goes in a bar.
+function chip(n)
+  if type(n) ~= "table" then n = { n } end
+  n = dressed(n)
+  local label, mark, on = pick(n, "text"), pick(n, "icon"), pick(n, "on")
+  local color = pick(n, "color", on and "on_soft" or "ink")
+  local all = inside(n)
+  n[1] = sign(mark, color, 14)
+  if label ~= nil then table.insert(all, 1, label) end
+  for _, child in ipairs(all) do
+    n[#n + 1] = type(child) == "table" and child or child ~= "" and child and text { tostring(child), size = "size", color = color } or nil
+  end
+  if n.on_click then fill(n, { hover_bg = "raised", cursor = "pointer" }) end
+  return row(fill(n, { h = 24, pad_x = "gap", gap = 6, radius = "radius_s", align = "center", bg = on and "soft" or nil, animate = 100 }))
+end
+
+-- tile { "Wi-Fi", detail = "home", icon, on, on_click, on_more }: a big button that is on or off.
+function tile(n)
+  n = dressed(n)
+  local label, detail, mark, on, more = pick(n, "text", n[1]), pick(n, "detail"), pick(n, "icon"), pick(n, "on"), pick(n, "on_more")
+  if type(n[1]) ~= "table" then n[1] = nil end
+  if type(label) == "table" then label = nil end
+  local color = pick(n, "color", on and "on_accent" or "ink")
+  local all = inside(n)
+  n[1] = sign(mark, color, 18)
+  n[#n + 1] = col { grow = 1, w = 0, justify = "center", label and text { label, size = "size", weight = 600, color = color } or nil,
+    detail and detail ~= "" and text { detail, size = "size_s", color = on and "on_accent/75" or "muted" } or nil }
+  for _, child in ipairs(all) do n[#n + 1] = child end
+  if more then n[#n + 1] = button { w = 24, h = 24, radius = 12, hover_bg = color .. "/15", on_click = more, text { "›", size = 16, color = color } } end
+  if n.on_click then fill(n, { hover_bg = on and mix("accent", "on_accent", 0.1) or mix("raised", "ink", 0.08), cursor = "pointer" }) end
+  return row(fill(n, { h = 52, pad_x = 14, gap = 12, radius = "radius_l", align = "center", bg = on and "accent" or "raised", animate = 140 }))
+end
+
+local function entry(n, high)
+  n = dressed(n)
+  local label, help, wrong, wide, grow, key = pick(n, "label"), pick(n, "help"), pick(n, "error"), pick(n, "w"), pick(n, "grow"), n.key
+  if wrong == "" then wrong = nil end
+  n.w_frac = 1
+  local box = input(fill(n, { h = high, pad_x = 10, bg = "bg", radius = "radius_s", border = wrong and "danger" or "line", hover_border = "muted",
+    color = "ink", size = "size", placeholder_color = "muted", selection_color = "accent/40", cursor = "text" }))
+  return col { key = key and key .. "-field", gap = "gap_s", w = wide, grow = grow, align = "stretch",
+    label and text { label, size = "size_s", weight = 600, color = "muted" } or nil, box,
+    (wrong or help) and text { wrong or help, size = "size_s", lines = 3, color = wrong and "danger" or "muted" } or nil }
+end
+-- field { label, help, error, ... } and textarea { lines, ... }: an `input` with its label.
+function field(n) return entry(n, 34) end
+function textarea(n)
+  n.multiline = true
+  return entry(fill(n, { lines = 4, pad_y = 8 }))
+end
+
+-- setting { "Night light", help, control }: what it is on one side, and what changes it on the other.
+function setting(n)
+  n = dressed(n)
+  local label, help = pick(n, "text"), pick(n, "help")
+  if label == nil and type(n[1]) ~= "table" then label = table.remove(n, 1) end
+  local all = inside(n)
+  n[1] = col { grow = 1, w = 0, text { label or "", size = "size", color = "ink" }, help and text { help, size = "size_s", lines = 3, color = "muted" } or nil }
+  for _, child in ipairs(all) do n[#n + 1] = child end
+  return row(fill(n, { min_h = 36, gap = "gap_l", align = "center" }))
+end
+
+-- choices { options = { "a", { "b", "Another" } }, value, on_choose = f(value) }: one of a few.
+function choices(n)
+  n = dressed(n)
+  local options, value, choose = pick(n, "options", {}), pick(n, "value"), pick(n, "on_choose")
+  for i, o in ipairs(options) do
+    local v, label = o, o
+    if type(o) == "table" then v, label = o[1], o[2] or o[1] end
+    local on = v == value
+    n[i] = button { key = tostring(v), h = 28, pad_x = 12, radius = 14, bg = on and "accent" or "raised", hover_bg = not on and mix("raised", "ink", 0.1) or nil, animate = 120,
+      on_click = choose and function() choose(v) end, text { label, size = "size", weight = on and 600 or 400, color = on and "on_accent" or "ink" } }
+  end
+  return row(fill(n, { gap = 6, wrap = true }))
+end
+
+---------------- windows
+
+local function call(v, ...) if type(v) == "function" then return v(...) end; return v end
+
+-- menu { name, anchor_to, visible, items, on_close }: a `popup` with a list, that the arrows go through too. Each item is
+-- { "Label", icon, detail, on, danger, disabled, stay, on_click }, "-" for a line, or a node.
+function menu(spec)
+  local items, at = pick(spec, "items", {}), state { on = 0 }
+  local function run(item)
+    if type(item) ~= "table" or item.t or item.disabled or not item.on_click then return end
+    if not item.stay and spec.on_close then spec.on_close() end
+    item.on_click()
+  end
+  local visible = spec.visible
+  spec.visible = function(m)
+    local open = visible == nil or call(visible, m)
+    if not open then at.on = 0 end
+    return open
+  end
+  local head = pick(spec, "head")
+  spec.view = function(m)
+    local n = { bg = "surface", radius = "radius", pad = 6, gap = 2, border = "line", align = "stretch", min_w = 160 }
+    if head then n[1] = call(head, m) end
+    for i, item in ipairs(call(items, m)) do
+      local out = item
+      if item == "-" then out = row { h = 9, align = "center", pad_x = 6, row { h = 1, grow = 1, bg = "line" } }
+      elseif type(item) ~= "table" then out = row { pad_x = 10, h = 26, align = "center", text { item, size = "size_s", weight = 700, color = "muted" } }
+      elseif not item.t then
+        local color = item.danger and "danger" or "ink"
+        out = row { h = 32, pad_x = 10, gap = 10, radius = "radius_s", align = "center", bg = at.on == i and "raised" or nil, opacity = item.disabled and 0.45 or nil,
+          hover_bg = not item.disabled and item.on_click and "raised" or nil, cursor = item.on_click and "pointer" or nil, on_click = function() run(item) end,
+          sign(item.icon, color, 15), text { item[1] or "", size = "size", color = color, grow = 1 },
+          item.detail and text { item.detail, size = "size_s", color = "muted" } or nil,
+          item.on ~= nil and text { item.on and "✓" or " ", w = 14, size = "size", color = "accent" } or nil }
+      end
+      n[#n + 1] = out
+    end
+    return col(n)
+  end
+  local other = spec.on_key
+  spec.on_key = function(key, typed)
+    local list = call(items)
+    if key == "Escape" then if spec.on_close then spec.on_close() end
+    elseif key == "Down" or key == "Up" then
+      local step, i = key == "Down" and 1 or -1, at.on
+      for _ = 1, #list do
+        i = (i + step - (i == 0 and step == -1 and -1 or 0) - 1) % #list + 1
+        if type(list[i]) == "table" and list[i].on_click and not list[i].disabled then at.on = i; break end
+      end
+    elseif key == "Return" and at.on > 0 then run(list[at.on])
+    elseif other then other(key, typed) end
+  end
+  return popup(fill(spec, { keyboard = true, offset = 6 }))
+end
+
+-- dialog { name, title, text, view, actions = { { "Delete", kind = "danger", on_click = f } }, visible, on_close }: a
+-- question over everything else. The last action is the one of Enter.
+function dialog(spec)
+  local title, words, view, actions, wide = pick(spec, "title"), pick(spec, "text"), spec.view, pick(spec, "actions", {}), pick(spec, "width", 360)
+  local function close() if spec.on_close then spec.on_close() end end
+  local function run(a) if not a.stay then close() end; if a.on_click then a.on_click() end end
+  spec.view = function(m)
+    local buttons = { gap = "gap", justify = "end" }
+    for i, a in ipairs(call(actions, m)) do
+      buttons[i] = action { a[1], icon = a.icon, kind = a.kind or "plain", disabled = a.disabled, on_click = function() run(a) end }
+    end
+    local head, body = call(title, m), call(words, m)
+    return row { w_frac = 1, h_frac = 1, align = "center", justify = "center", bg = "#00000073", on_click = close,
+      col { w = wide, pad = 20, gap = "gap_l", radius = "radius_l", bg = "surface", align = "stretch", on_click = function() end, cursor = "default",
+        enter = { opacity = 0, y = 12 }, animate = 160,
+        head and text { head, size = "size_l", weight = 700, color = "ink", lines = 3 } or nil,
+        body and text { body, size = "size", lines = 12, color = "muted" } or nil,
+        view and view(m) or nil, #buttons > 0 and row(buttons) or nil } }
+  end
+  local other = spec.on_key
+  spec.on_key = function(key, typed)
+    if key == "Escape" then return close() end
+    local list = call(actions)
+    if key == "Return" and #list > 0 and not list[#list].disabled then return run(list[#list]) end
+    if other then other(key, typed) end
+  end
+  return overlay(fill(spec, { anchor = { "top", "bottom", "left", "right" }, keyboard = "exclusive" }))
+end
+
+---------------------------------------------------------------- tip
+
+local tip = state { key = "", text = "", open = false }
+local waiting
+popup { name = "tooltip", offset = 6, anchor_to = function() return tip.key end, visible = function() return tip.open end, view = function()
+  return row { bg = "raised", radius = "radius_s", border = "line", pad_x = 8, pad_y = 4, max_w = 320, text { tip.text, size = "size_s", color = "ink", lines = 6 } }
+end }
+-- tooltip { "What it is", node }: some words that appear when the pointer stays on it.
+function tooltip(n)
+  local words = table.remove(n, 1)
+  if type(words) ~= "string" and type(words) ~= "number" then error('tooltip { "words", node }', 2) end
+  n.key = n.key or "tip:" .. words
+  local other = n.on_hover
+  n.on_hover = function(on)
+    if waiting then waiting:stop(); waiting = nil end
+    if on then
+      waiting = timer(tip.open and 60 or 500, function() waiting = nil; tip.key, tip.text, tip.open = n.key, tostring(words), true end)
+    else tip.open = false end
+    if other then other(on) end
+  end
+  return row(n)
 end
 
 ---------------------------------------------------------------- bus
@@ -535,11 +1049,11 @@ local SERVICES = set_of("wm", "hypr", "sway", "system", "brightness", "audio", "
   "bluetooth", "tray", "polkit", "network", "clipboard", "windows", "lock", "session", "keyboard", "gpu")
 local FREE = set_of("state", "component", "remember", "watch", "row", "col", "stack", "grid", "scroll", "text", "image", "graph", "input",
   "canvas", "spacer", "bar_layout", "button", "icon", "meter", "slider", "switch", "list", "ring", "bars", "spinner", "tabs", "badge",
-  "divider", "corner", "calendar", "card", "tile", "menu", "dialog", "tooltip", "textarea", "field", "preview", "mix", "lighten", "darken",
+  "divider", "corner", "calendar", "card", "tile", "chip", "action", "setting", "choices", "tooltip", "textarea", "field", "contrast", "preview", "mix", "lighten", "darken",
   "monitors", "timer", "animate", "idle", "idle_inhibit", "image_size", "slot", "contributions", "print", "pcall", "xpcall", "error",
   "assert", "type", "tostring", "tonumber", "next", "pairs", "ipairs", "select", "unpack", "rawget", "rawequal", "collectgarbage")
 local COPIED = set_of("string", "table", "math", "bit", "json", "time")
-local CONFIG = set_of("theme", "defaults", "quit", "reload", "lock_screen", "greetd", "plugins")
+local CONFIG = set_of("theme", "palette", "defaults", "quit", "reload", "lock_screen", "greetd", "plugins")
 
 -- An entry that starts with `$` is a setting: the address of a server is chosen by whoever installs the plugin.
 local function entries(p, kind)
@@ -701,7 +1215,7 @@ function MAKE.ipc(p)
   function out.emit(event, ...) base.ipc.emit(p.id, event, ...) end
   return out
 end
-for _, kind in ipairs { "window", "popup", "overlay", "app_window", "toast_stack" } do
+for _, kind in ipairs { "window", "popup", "overlay", "app_window", "toast_stack", "menu", "dialog" } do
   MAKE[kind] = function(p) return function(spec)
     if spec.name then p.windows[spec.name] = true; spec.name = p.id .. ":" .. spec.name end
     if spec.parent and p.windows[spec.parent] then spec.parent = p.id .. ":" .. spec.parent end
@@ -732,7 +1246,7 @@ local function dressed(p, make)
   end
 end
 local WORN = set_of("row", "col", "stack", "grid", "scroll", "text", "image", "graph", "input", "canvas", "bar_layout", "button", "icon",
-  "meter", "slider", "switch", "ring", "bars", "spinner", "badge", "divider", "corner", "card", "tile", "textarea", "field")
+  "meter", "slider", "switch", "ring", "bars", "spinner", "badge", "divider", "corner", "card", "tile", "chip", "action", "setting", "choices", "textarea", "field")
 -- The tables of the engine are everybody's: their behavior is not changed from here.
 function MAKE.setmetatable(p) return function(t, m)
   if getmetatable(t) ~= nil and not p.metas[getmetatable(t)] then error("that table is not yours", 2) end
@@ -993,6 +1507,9 @@ ipc.on("plugins", "list", function()
   for i, p in ipairs(plugins.list) do out[i] = p.id .. "\t" .. (p.error ~= "" and "failed: " .. p.error or p.on and "on" or "off") end
   return table.concat(out, "\n")
 end)
+-- The window is in the next section, which is written with the kit.
+function calls.show(id) inner.show_plugins(id) end
+ipc.on("plugins", "show", function(id) plugins.show(id) end)
 ipc.on("plugins", "enable", function(id) plugins.enable(id, true) end)
 ipc.on("plugins", "disable", function(id) plugins.enable(id, false) end)
 ipc.on("plugins", "set", function(id, name, value)
@@ -1005,3 +1522,91 @@ ipc.on("plugins", "set", function(id, name, value)
   end
   return plugins.set(id, name, value) and "" or "that value does not fit"
 end)
+
+---------------------------------------------------------------- panel
+
+-- plugins.show(): a window with the plugins that there are, what each one asks for, and its settings. It is made from
+-- what each one says in `settings`: nobody has to draw it.
+local ui = state { id = "", wrong = "", wrong_at = "" }
+local waiting = {}
+local function change(id, name, value)
+  if plugins.set(id, name, value) then ui.wrong, ui.wrong_at = "", "" else ui.wrong, ui.wrong_at = "That does not fit here", id .. "/" .. name end
+end
+-- A text is tried when the typing stops: each letter could be a request.
+local function later(id, name, value)
+  local key = id .. "/" .. name
+  if waiting[key] then waiting[key]:stop() end
+  waiting[key] = timer(600, function() waiting[key] = nil; change(id, name, value) end)
+end
+local function control(id, s)
+  local label, key = s.label or s.name:gsub("_", " "):gsub("^%l", string.upper), id .. "/" .. s.name
+  local function set(v) change(id, s.name, v) end
+  if s.type == "switch" then
+    return setting { key = key, label, help = s.help, switch { on = s.value, on_toggle = set, color = "accent", track = "line", knob_color = s.value and "on_accent" or "ink" } }
+  elseif s.type == "choice" then
+    return col { key = key, gap = 6, align = "stretch", text { label, size = "size_s", weight = 600, color = "muted" }, choices { options = s.options, value = s.value, on_choose = set },
+      s.help and text { s.help, size = "size_s", lines = 3, color = "muted" } or nil }
+  elseif s.type == "number" and s.min and s.max then
+    local value, width = s.value or s.min, s.max - s.min
+    local function at(v) v = s.min + v * width; local step = s.step or 1; return math.floor(v / step + 0.5) * step end
+    return setting { key = key, label, help = s.help, text { ("%g"):format(value), size = "size", color = "muted" },
+      slider { value = (value - s.min) / width, w = 160, h = 8, radius = 4, color = "accent", track = "line", step = (s.step or 1) / width, on_change = function(v) set(at(v)) end } }
+  end
+  local shown = s.value == nil and "" or tostring(s.value)
+  local mine = remember(function() return state { text = shown, from = shown } end)
+  if mine.from ~= shown then mine.text, mine.from = shown, shown end
+  return field { key = key, label = label, help = s.help, error = ui.wrong_at == key and ui.wrong or nil, password = s.type == "secret", placeholder = s.placeholder,
+    text = mine.text, on_change = function(v)
+      mine.text = v
+      if s.type == "number" then later(id, s.name, tonumber(v) or v) else later(id, s.name, v) end
+    end }
+end
+local control_part = component(function(p) return control(p.id, p.s) end)
+local function heading(words) return text { words, size = "size_s", weight = 700, color = "muted" } end
+
+local details = component(function(props)
+  local p = props.plugin
+  local by = p.version .. (p.version ~= "" and p.author ~= "" and " · " or "") .. p.author
+  local n = { key = p.id, gap = "gap_l", align = "stretch",
+    row { gap = "gap_l", align = "center",
+      col { grow = 1, w = 0, gap = 2, text { p.name, size = "size_l", weight = 700, color = "ink" }, text { p.id .. (by ~= "" and "  " .. by or ""), size = "size_s", color = "muted" } },
+      switch { on = p.on, on_toggle = function(on) plugins.enable(p.id, on) end, color = "accent", track = "line", knob_color = p.on and "on_accent" or "ink" } },
+    p.description ~= "" and text { p.description, size = "size", lines = 6, color = "ink" } or nil }
+  if p.error ~= "" then
+    n[#n + 1] = row { bg = "danger/15", border = "danger/50", radius = "radius_s", pad = 10, text { "It was turned off: " .. p.error, size = "size_s", lines = 8, color = "danger" } }
+  end
+  if #p.settings > 0 then
+    local all = { gap = 14, align = "stretch", heading "Settings" }
+    for _, s in ipairs(p.settings) do all[#all + 1] = control_part { key = p.id .. "/" .. s.name, id = p.id, s = s } end
+    n[#n + 1] = card(all)
+  end
+  local asks = { gap = 4, align = "stretch", heading "What it says it does" }
+  for _, w in ipairs(p.needs) do asks[#asks + 1] = text { "• " .. w, size = "size", lines = 3, color = "ink" } end
+  if #p.needs == 0 then asks[2] = text { "Nothing outside its own place.", size = "size", color = "ink" } end
+  n[#n + 1] = card(asks)
+  return col(n)
+end)
+
+local frame = app_window { name = "plugins", title = "Plugins", width = 760, height = 560, min_width = 560, min_height = 320, view = function()
+  local list = plugins.list
+  if #list == 0 then
+    return col { bg = "bg", w_frac = 1, h_frac = 1, align = "center", justify = "center", gap = "gap", text { "There are no plugins yet", size = "size_l", weight = 700, color = "ink" },
+      text { "bloodshell search, and bloodshell add <name>", size = "size", color = "muted" } }
+  end
+  local chosen = list[1]
+  for _, p in ipairs(list) do if p.id == ui.id then chosen = p end end
+  local side = { w = 220, pad = "gap", gap = 2, bg = "surface", align = "stretch", h_frac = 1 }
+  for _, p in ipairs(list) do
+    local on = p == chosen
+    side[#side + 1] = row { key = p.id, h = 40, pad_x = 10, gap = 10, radius = "radius_s", align = "center", cursor = "pointer", bg = on and "raised" or nil, hover_bg = "raised",
+      on_click = function() ui.id = p.id end,
+      row { w = 8, h = 8, radius = 4, bg = p.error ~= "" and "danger" or p.on and "success" or "line" },
+      text { p.name, size = "size", weight = on and 600 or 400, color = "ink", grow = 1, w = 0 } }
+  end
+  return row { bg = "bg", w_frac = 1, h_frac = 1, align = "stretch", scroll { w = 220, h_frac = 1, bg = "surface", col(side) },
+    scroll { grow = 1, h_frac = 1, col { pad = 24, align = "stretch", details { key = chosen.id, plugin = chosen } } } }
+end }
+function __inner.show_plugins(id)
+  if id and id ~= "" then ui.id = id end
+  frame:show()
+end

@@ -3,14 +3,11 @@
 namespace bs.plugins
 
 /// One line of `plugins.lock`.
-@derive(std.Json)
 pub struct Lock {
     /// Where it was cloned from, and the folder inside.
     pub url: str
-    @std.Json(omit_empty)
     pub path: str = ""
     /// The branch or tag that `update` follows. Empty is the main one.
-    @std.Json(omit_empty)
     pub ref: str = ""
     pub commit: str
 }
@@ -34,6 +31,25 @@ pub fn is_id(id: str) -> bool {
         if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') { return false }
     }
     slashes == 1 && id.len() <= 100
+}
+
+/// The value of `id = "..."`, as it is written in the file.
+pub fn id_of(source: str) -> str {
+    let from: u64 = 0
+    while (try source.find_from("id", from)).ok() is .Some(at) {
+        from = at + 2
+        let i = from
+        while i < source.len() && source.byte(i) == ' ' { i += 1 }
+        if i >= source.len() || source.byte(i) != '=' || at > 0 && !" \t\n{,".contains(source[at - 1..at]) { continue }
+        i += 1
+        while i < source.len() && source.byte(i) == ' ' { i += 1 }
+        if i >= source.len() || source.byte(i) != '"' && source.byte(i) != '\'' { continue }
+        let end = i + 1
+        while end < source.len() && source.byte(end) != source.byte(i) { end += 1 }
+        let id = source[i + 1..end].clone()
+        if is_id(id) { return id }
+    }
+    ""
 }
 
 pub fn read_lock(dir: str) -> Vec<(str, Lock)> needs { std.sys.Fs } {

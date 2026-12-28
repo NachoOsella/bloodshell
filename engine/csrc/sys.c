@@ -227,6 +227,15 @@ int32_t bs_read_later(const uint8_t *path, size_t len) {
     return p[0];
 }
 
+// Only for this user: what `persist` stores can have a password in it.
+int32_t bs_own(const uint8_t *path, size_t len) {
+    char p[4096];
+    if (len >= sizeof p) return -1;
+    memcpy(p, path, len);
+    p[len] = 0;
+    return chmod(p, 0600);
+}
+
 int32_t bs_disk(const uint8_t *path, size_t len, int64_t *out, size_t n) {
     char p[4096];
     struct statvfs s;

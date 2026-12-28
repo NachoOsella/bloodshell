@@ -367,6 +367,25 @@ pub fn Cache.wrap(mut c: Cache, s: Style, text: str, max: i32, max_lines: u64) -
     out
 }
 
+/// Where each line of a text that is being written starts and ends, in bytes. Nothing is left out: the spaces where
+/// it was cut stay at the end of their line, and a line break belongs to none.
+pub fn Cache.rows(mut c: Cache, s: Style, text: str, max: i32) -> Vec<(u64, u64)> needs { bs.native.Type } {
+    let out: Vec<(u64, u64)> = []
+    let at: u64 = 0
+    for para in text.split("\n") {
+        let end = at + para.len()
+        while true {
+            let stop = at + c.fit(s, text[at..end].clone(), max)
+            while stop < end && text.byte(stop) == ' ' { stop += 1 }
+            out.push((at, stop))
+            at = stop
+            if at >= end { break }
+        }
+        at = end + 1
+    }
+    out
+}
+
 /// How many bytes of `text` fit in a line, cutting at a space if possible.
 priv fn Cache.fit(mut c: Cache, s: Style, text: str, max: i32) -> u64 needs { bs.native.Type } {
     let id = c.line(s, text)

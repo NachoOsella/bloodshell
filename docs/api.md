@@ -16,10 +16,12 @@ For the first bar: [getting started](getting-started.md). Full configs: [`exampl
 | --- | --- |
 | [Windows](api/windows.md) | `window`, `popup`, `overlay` and `toast_stack` |
 | [For agents](agents.md) | How to write, check and see a config without a screen |
-| [State](api/state.md) | `state`, `component`, `remember`, `watch`, `defaults`, `theme`, `styles` |
+| [State](api/state.md) | `state`, `component`, `remember`, `watch`, `defaults`, `theme`, `palette`, `styles` |
 | [Nodes](api/nodes.md) | Sizes, colors, animation and the events any node accepts |
 | [Widgets](api/widgets.md) | `row`, `text`, `button`, `slider`, `input`, `list`, `ring`, `tabs`, `calendar` and the rest |
 | [Basics](api/basics.md) | Processes, files, time, IPC and utilities |
+| [Kit](api/kit.md) | `card`, `chip`, `tile`, `field`, `menu`, `dialog` and other pieces that are already finished |
+| [Plugins](api/plugins.md) | Installing them, giving them a place, and making one |
 | [Integrations](api/integrations.md) | `service`, `dbus` and `http`: to reach what has no service here |
 | [Services](api/services.md) | How to use all of them, and which page each one is on |
 | [System](api/system.md) | `system`, `brightness`, `battery`, `power` |

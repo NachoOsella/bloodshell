@@ -353,6 +353,25 @@ appears in the config, on its own. With a config that does not use them, startup
 before having them: 39.2 ms and 3.1 MB in the container. The program does grow, by
 0.4 MB on disk.
 
+## A plugin has its own globals, in the same Lua
+
+A Lua for each plugin would be a real wall, but each one would load the whole API again, and a view could not go inside
+the row of another one. Here each file runs with its own `_ENV`, that gives it only what its `needs` say, and copies of `string` and
+`table`. What that does not stop is said in the documentation: it is not presented as security. It costs nothing to a
+config without plugins, and a plugin that fails is turned off because each view, function and timer remembers whose it is.
+
+In the container, a config without plugins starts in the same 8 ms as before having them and with the same memory of its
+own, 1.5 MB. With one plugin, the kit and the window of settings, it starts in 12 ms.
+
+A plugin is not asked for what it needs while it runs. It is said before installing it, and again only if an update asks
+for more: a window that appears each time teaches to say yes.
+
+## The theme of a wallpaper is made in Lua
+
+Each color is given a tone, the L* of CIE, and 50 between two tones is always a contrast of more than 4.5: what goes on
+top of what can be read with any image. The hue and how vivid it is come from OKLCH, that has no hue that turns another
+one when it gets darker. The names are the ones of Material because there are hundreds of templates that use them.
+
 ## The web is reached with `curl`
 
 Blood has TLS, but it says itself that nobody has reviewed it, and it would go in the same process that reads passwords

@@ -13,6 +13,8 @@ pub struct Ctx {
     pub color: u32
     /// The colors that have a name.
     pub names: Map<str, u32>
+    /// The measures that have one.
+    pub sizes: Map<str, f32>
     pub problems: Vec<str>
     /// What was already reported, so that a view that runs all the time does not say it all the time.
     priv told: Vec<str>
@@ -21,7 +23,7 @@ pub struct Ctx {
 }
 
 pub fn Ctx.new(family: str) -> Ctx {
-    Ctx { parts: Map.new(), family: family.clone(), size: 14.0, color: 0xffffffff, names: Map.new(), problems: [], told: [], fresh: [] }
+    Ctx { parts: Map.new(), family: family.clone(), size: 14.0, color: 0xffffffff, names: Map.new(), sizes: Map.new(), problems: [], told: [], fresh: [] }
 }
 
 pub fn num(v: lua.Value) -> f32 {
@@ -293,21 +295,22 @@ priv fn Ctx.report(mut ctx: Ctx, t: bs.tree.Tree, node: u32, what: str) {
 }
 /// A measure. A text there is almost always a percentage, which is written another way.
 priv fn Ctx.dim(mut ctx: Ctx, name: str, v: lua.Value) -> f32 {
+    if v is .Str(_) && ctx.sizes.get_cloned(text(v)) is .Some(n) { return n }
     if v is .Str(_) | .Table(_) {
         let more = if text(v).ends_with("%") { ": a part of the parent is `w_frac` or `h_frac`, from 0 to 1" } else { "" }
-        ctx.complain("`$name` is a number, not ${if v is .Str(_) { "'${text(v)}'" } else { "a table" }}$more")
+        ctx.complain("`$name` is a number or a measure of the theme, not ${if v is .Str(_) { "'${text(v)}'" } else { "a table" }}$more")
     }
     dim(v)
 }
 
 priv const KINDS: [str; 11] = ["row", "col", "stack", "grid", "bar", "scroll", "text", "image", "graph", "canvas", "input"]
 /// To suggest the right one. `tools/docs.py` checks that none is missing.
-priv const PROPERTIES: [str; 117] = [
+priv const PROPERTIES: [str; 118] = [
     "align", "align_self", "animate", "bg", "blur", "border", "border_width", "center", "clip", "color",
     "cols", "corners", "countdown", "cursor", "draw", "ease", "elide", "enter", "exit", "fill", "fill_animate", "fit",
     "focus", "font", "fps", "gap", "grow", "h", "h_frac", "height", "hit_bottom", "hit_left", "hit_right", "hit_top",
     "hover_bg", "hover_border", "hover_color", "italic", "items", "justify", "key", "knob", "knob_color", "leading",
-    "left", "lines", "loop", "markup", "max_h", "max_w", "min_h", "min_w", "monitor", "on", "on_change", "on_click",
+    "left", "lines", "loop", "markup", "max_h", "max_w", "min_h", "min_w", "monitor", "multiline", "on", "on_change", "on_click",
     "on_done", "on_drag", "on_expire", "on_hover", "on_middle_click", "on_move", "on_right_click", "on_scroll",
     "on_submit", "on_toggle", "on_wheel", "opacity", "pad", "pad_bottom", "pad_left", "pad_right", "pad_top", "pad_x",
     "pad_y", "password", "placeholder", "placeholder_color", "play", "points", "press_bg", "radius", "render",
@@ -385,7 +388,7 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
         "h" | "height" => n.h = ctx.dim(name, v),
         "key" => n.key = text(v),
         "gap" => n.gap = ctx.dim(name, v),
-        "pad" => pad(mut n, v),
+        "pad" => pad(mut ctx, mut n, v),
         "pad_x" => {
             n.pad_l = ctx.dim(name, v)
             n.pad_r = ctx.dim(name, v)
@@ -484,6 +487,7 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
         "placeholder_color" => n.hint_fg = ctx.color_of(v),
         "selection_color" => n.mark_bg = ctx.color_of(v),
         "password" => n.password = truthy(v),
+        "multiline" => n.multiline = truthy(v),
         "focus" => n.focus = truthy(v),
         "on_click" => n.on.click = num(v).to_u32(),
         "on_right_click" => n.on.right = num(v).to_u32(),
@@ -626,16 +630,17 @@ priv fn polygon(list: [lua.Value]) -> Vec<f32> {
 }
 
 /// `pad = 8`, or `pad = { top, right, bottom, left }`.
-priv fn pad(mut n: bs.tree.Node, v: lua.Value) {
+priv fn pad(mut ctx: Ctx, mut n: bs.tree.Node, v: lua.Value) {
     let p: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
     if v is .Table(list) {
         let i: u64 = 0
         for e in list {
-            if i < 4 { p[i] = dim(e.value) }
+            if i < 4 { p[i] = ctx.dim("pad", e.value) }
             i += 1
         }
     } else {
-        p = [dim(v), dim(v), dim(v), dim(v)]
+        let all = ctx.dim("pad", v)
+        p = [all, all, all, all]
     }
     n.pad_t = p[0]
     n.pad_r = p[1]

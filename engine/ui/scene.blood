@@ -497,6 +497,7 @@ priv fn around(x0: f32, y0: f32, x1: f32, y1: f32, half: f32) -> bs.paint.Rect {
 priv fn emit_input(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner: bs.paint.Rect, up: bs.paint.Rect, opacity: f32, mut out: Vec<Item>) needs { bs.native.Type } {
     let clip = up.intersect(inner)
     let style = n.style(scale)
+    if n.multiline { return emit_lines(n, mut fonts, scale, inner, clip, opacity, mut out) }
     let empty = n.text.len() == 0
     let shown = if empty { n.hint.clone() } else { n.visible_text() }
     let id = fonts.line(style, shown)
@@ -529,6 +530,37 @@ priv fn emit_input(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner:
     if n.caret >= 0 {
         let thick = std.num.max((scale + 0.25).to_i32(), 1)
         push(mut out, Item { what: .Fill, rect: bs.paint.Rect { x: x + (at >> 6), y: top, w: thick, h: high }, clip, color: fade(n.now_fg, opacity) })
+    }
+}
+
+/// A field with several lines. Only the ones that are seen are drawn.
+priv fn emit_lines(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner: bs.paint.Rect, clip: bs.paint.Rect, opacity: f32, mut out: Vec<Item>) needs { bs.native.Type } {
+    let style = n.style(scale)
+    let empty = n.text.len() == 0
+    let text = if empty { n.hint.clone() } else { n.text.clone() }
+    let color = if empty { if n.hint_fg != 0 { n.hint_fg } else { fade(n.now_fg, 0.5) } } else { n.now_fg }
+    let rows = fonts.rows(style, text, inner.w * 64)
+    let step = n.row_height(mut fonts, scale) * scale
+    let marked = if n.caret >= 0 { bs.edit.row_of(rows, if empty { 0 } else { n.caret.to_u64() }) } else { std.u64.MAX }
+    for i in n.first_row.to_u64()..rows.len() {
+        let top = inner.y + ((i - n.first_row.to_u64()).to_f32() * step).to_i32()
+        if top >= inner.bottom() { break }
+        let shown = text[rows[i].0..rows[i].1].clone()
+        let id = fonts.line(style, shown)
+        let high = (fonts.at(id).ascent + fonts.at(id).descent + 63) >> 6
+        let width = (fonts.at(id).width >> 6) + 1
+        let base = (fonts.at(id).ascent + 32) >> 6
+        if n.all_marked && !empty { push(mut out, Item { what: .Fill, rect: bs.paint.Rect { x: inner.x, y: top, w: width, h: high }, clip, color: fade(n.mark_bg, opacity) }) }
+        if shown.len() > 0 {
+            let pad = high / 3 + 1
+            let rect = bs.paint.Rect { x: inner.x - pad, y: top - pad, w: width + pad * 2, h: high + pad * 2 }
+            push(mut out, Item { what: .Text, rect, clip, color: fade(color, opacity), text: shown.clone(), style: .Some(style.clone()), tx: inner.x * 64, ty: top + base })
+        }
+        if i == marked {
+            let k = fonts.line(style, if empty { "" } else { text[rows[i].0..n.caret.to_u64()].clone() })
+            let thick = std.num.max((scale + 0.25).to_i32(), 1)
+            push(mut out, Item { what: .Fill, rect: bs.paint.Rect { x: std.num.min(inner.x + (fonts.at(k).width >> 6), inner.right() - thick), y: top, w: thick, h: high }, clip, color: fade(n.now_fg, opacity) })
+        }
     }
 }
 
