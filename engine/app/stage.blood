@@ -103,7 +103,7 @@ priv fn Stage.settle(mut s: Stage) needs { std.sys.Clock, std.sys.Fs, bs.native.
         for e in turn.effects {
             let id = bs.convert.field_text(e, "window")
             match bs.convert.field_text(e, "op") {
-                "error" => s.problems.push(bs.convert.field_text(e, "message")),
+                "error" | "warn" => s.problems.push(bs.convert.field_text(e, "message")),
                 "show" => {
                     s.windows.retain { w => w.id != id }
                     let w = bs.window.Window.new(id, e)

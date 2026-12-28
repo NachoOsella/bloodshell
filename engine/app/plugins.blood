@@ -1,0 +1,84 @@
+/// Plugins on disk. The ones of `plugins/ana/weather` inside the config are read as they are, and the ones that
+/// `bloodshell add` installed are in the data folder, with their version in `plugins.lock`, next to `init.lua`.
+namespace bs.plugins
+
+/// One line of `plugins.lock`.
+@derive(std.Json)
+pub struct Lock {
+    /// Where it was cloned from, and the folder inside.
+    pub url: str
+    @std.Json(omit_empty)
+    pub path: str = ""
+    /// The branch or tag that `update` follows. Empty is the main one.
+    @std.Json(omit_empty)
+    pub ref: str = ""
+    pub commit: str
+}
+
+pub fn data_dir() -> str needs { std.sys.Env } {
+    let base = std.sys.Env.var("XDG_DATA_HOME") ?? ""
+    if base.len() == 0 { base = "${std.sys.Env.var("HOME") ?? ""}/.local/share" }
+    "$base/bloodshell/plugins"
+}
+
+/// "ana/weather": two names, with nothing that could take it out of its folder.
+pub fn is_id(id: str) -> bool {
+    let slashes: u64 = 0
+    for k in 0..id.len() {
+        let c = id.byte(k)
+        if c == '/' {
+            if k == 0 || k + 1 == id.len() { return false }
+            slashes += 1
+            continue
+        }
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') { return false }
+    }
+    slashes == 1 && id.len() <= 100
+}
+
+pub fn read_lock(dir: str) -> Vec<(str, Lock)> needs { std.sys.Fs } {
+    let out: Vec<(str, Lock)> = []
+    let text = std.sys.Fs.read_text("$dir/plugins.lock") catch { std.sys.IoError { .. } | std.Malformed { .. } => return out }
+    if bs.value.parse(text) is .Table(entries) {
+        for e in entries {
+            let id = bs.convert.text(e.key)
+            if is_id(id) { out.push((id, Lock { url: bs.convert.field_text(e.value, "url"), path: bs.convert.field_text(e.value, "path"), ref: bs.convert.field_text(e.value, "ref"), commit: bs.convert.field_text(e.value, "commit") })) }
+        }
+    }
+    out
+}
+
+/// The whole code of the plugin of a folder.
+pub fn read(id: str, dir: str) -> Option<bs.runtime.Plugin> needs { std.sys.Fs } {
+    let main = std.sys.Fs.read_text("$dir/plugin.lua") catch { std.sys.IoError { .. } | std.Malformed { .. } => return .None }
+    let modules = bs.config.required(dir, main)
+    modules.push(bs.runtime.Module { name: "plugin", source: main })
+    .Some(bs.runtime.Plugin { id: id.clone(), dir: dir.clone(), modules })
+}
+
+/// The ones of the config first: that way a copy that is being changed wins over the installed one.
+pub fn all(dir: str) -> Vec<bs.runtime.Plugin> needs { std.sys.Fs, std.sys.Env } {
+    let out: Vec<bs.runtime.Plugin> = []
+    let owners: Vec<str> = []
+    for o in std.sys.Fs.list("$dir/plugins") ?? [] { owners.push(o.name.clone()) }
+    owners.sort()
+    for owner in owners {
+        let names: Vec<str> = []
+        for n in std.sys.Fs.list("$dir/plugins/$owner") ?? [] { names.push(n.name.clone()) }
+        names.sort()
+        for name in names {
+            let id = "$owner/$name"
+            if is_id(id) && read(id, "$dir/plugins/$id") is .Some(p) { out.push(p) }
+        }
+    }
+    for l in read_lock(dir) {
+        if out.any({ p => p.id == l.0 }) { continue }
+        if read(l.0, "${data_dir()}/${l.0}") is .Some(p) { out.push(p) }
+    }
+    out
+}
+
+test "an id cannot leave its folder" {
+    assert is_id("ana/weather") && is_id("a-1/b_2")
+    for bad in ["weather", "ana/", "/x", "a/b/c", "../x", "a/..", "a/b c", ""] { assert !is_id(bad) }
+}

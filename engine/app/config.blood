@@ -5,14 +5,23 @@ pub struct Config {
     pub dir: str
     pub main: str
     pub modules: Vec<bs.runtime.Module>
+    pub plugins: Vec<bs.runtime.Plugin>
     /// Tells its text apart from another one's, once it is no longer kept.
     priv print: u64
 }
 
-pub fn read(dir: str) -> Option<Config> needs { std.sys.Fs } {
+pub fn read(dir: str) -> Option<Config> needs { std.sys.Fs, std.sys.Env } {
     let main = std.sys.Fs.read_text("$dir/init.lua") catch {
         std.sys.IoError { .. } | std.Malformed { .. } => return .None,
     }
+    let modules = required(dir, main)
+    let plugins = bs.plugins.all(dir)
+    let print = print_of(main, modules, plugins)
+    .Some(Config { dir: dir.clone(), main, modules, plugins, print })
+}
+
+/// Every module of `dir` that `main` asks for, and the ones that those ask for.
+pub fn required(dir: str, main: str) -> Vec<bs.runtime.Module> needs { std.sys.Fs } {
     let out: Vec<bs.runtime.Module> = []
     let queue: Vec<str> = [main.clone()]
     let at: u64 = 0
@@ -39,36 +48,47 @@ pub fn read(dir: str) -> Option<Config> needs { std.sys.Fs } {
         }
         at += 1
     }
-    let print = print_of(main, out)
-    .Some(Config { dir: dir.clone(), main, modules: out, print })
+    out
 }
 
-priv fn print_of(main: str, modules: [bs.runtime.Module]) -> u64 {
+priv fn print_of(main: str, modules: [bs.runtime.Module], plugins: [bs.runtime.Plugin]) -> u64 {
     let print = bs.text.hash(0, main)
     for m in modules { print = bs.text.hash(bs.text.hash(print, m.name), m.source) }
+    for p in plugins {
+        print = bs.text.hash(bs.text.hash(print, p.id), p.dir)
+        for m in p.modules { print = bs.text.hash(bs.text.hash(print, m.name), m.source) }
+    }
     print
 }
 
-pub fn Config.same(a: Config, b: Config) -> bool { a.modules.len() == b.modules.len() && a.print == b.print }
+pub fn Config.same(a: Config, b: Config) -> bool { a.modules.len() == b.modules.len() && a.plugins.len() == b.plugins.len() && a.print == b.print }
 
 /// Lets go of the text of the files: once they have run, it is only needed to know if they changed.
 pub fn Config.forget(mut c: Config) {
     c.main = ""
     for m in mut c.modules { m.source = "" }
+    for p in mut c.plugins { for m in mut p.modules { m.source = "" } }
 }
 
 /// The folders that hold config files.
 pub fn Config.dirs(c: Config) -> Vec<str> {
     let out: Vec<str> = [c.dir.clone()]
-    for m in c.modules {
+    folders(c.dir, c.modules, mut out)
+    for p in c.plugins {
+        if !out.contains(p.dir) { out.push(p.dir.clone()) }
+        folders(p.dir, p.modules, mut out)
+    }
+    out
+}
+priv fn folders(root: str, modules: [bs.runtime.Module], mut out: Vec<str>) {
+    for m in modules {
         let path = m.name.replace(".", "/")
         let end = path.len()
         while end > 0 && path.byte(end - 1) != '/' { end -= 1 }
         if end == 0 { continue }
-        let dir = "${c.dir}/${path[0..end - 1]}"
+        let dir = "$root/${path[0..end - 1]}"
         if !out.contains(dir) { out.push(dir) }
     }
-    out
 }
 
 /// The names that appear in `require("name")`. With `require("menus." .. x)` it returns `menus.`, which
@@ -101,7 +121,7 @@ test "finds the modules that are required" {
 
 priv fn made(main: str, name: str, source: str) -> Config {
     let modules = [bs.runtime.Module { name: name.clone(), source: source.clone() }].to_vec()
-    Config { dir: "", main: main.clone(), print: print_of(main, modules), modules }
+    Config { dir: "", main: main.clone(), print: print_of(main, modules, []), modules, plugins: [] }
 }
 
 test "without its text, a config still knows if it changed" {

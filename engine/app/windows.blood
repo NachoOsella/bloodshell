@@ -205,7 +205,9 @@ pub fn popup_spec(windows: [bs.window.Window], w: bs.window.Window) -> Option<(u
     for i in 0..windows.len() {
         let p = windows[i]
         if p.surface == 0 || p.w == 0 || p.closing { continue }
-        if bs.convert.field_text(p.spec, "name") == name && (p.app || p.monitor == w.monitor) || p.id == want {
+        // Without `parent`, the one that has the node: a plugin does not know in which window it is.
+        let has = name.len() == 0 && !p.popup && p.monitor == w.monitor && p.tree.find(key).is_some()
+        if has || name.len() > 0 && (bs.convert.field_text(p.spec, "name") == name && (p.app || p.monitor == w.monitor) || p.id == want) {
             let side = side_of(w, p)
             let beside = side == "left" || side == "right"
             let box = p.tree.find(key) ?? bs.tree.Box { x: if beside { 0.0 } else { p.w.to_f32() * 0.5 }, y: if beside { p.h.to_f32() * 0.5 } else { 0.0 }, w: 1.0, h: 1.0 }

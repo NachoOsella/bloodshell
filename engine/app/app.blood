@@ -91,7 +91,7 @@ pub fn start(c: bs.config.Config, kept: lua.Value) -> bs.runtime.Runtime needs {
     let rt = bs.runtime.Runtime.new("monospace")?
     rt.set_env(std.sys.Env.vars(), c.dir)?
     rt.set_kept(kept)?
-    rt.load(c.modules, c.main)?
+    rt.load_all(c.modules, c.plugins, c.main)?
     rt
 }
 
@@ -258,7 +258,8 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
             a.watched.retain { w => w.0 != handler }
         },
         "insert" => a.insert(bs.convert.field_text(e, "text")),
-        "error" => a.report(bs.convert.field_text(e, "message")),
+        // A `warn` is about a plugin: it does not stop the config from loading.
+        "error" | "warn" => a.report(bs.convert.field_text(e, "message")),
         _ => {},
     }
 }

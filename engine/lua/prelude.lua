@@ -138,9 +138,19 @@ local function attempt(o, where, ...)
   return nil, false
 end
 
+-- A plugin that draws inside the view of another. If it gets stuck, it is the one to blame, and not that view.
+local guest
+local function as_guest(who, f, ...)
+  local before = guest
+  guest = who
+  local ok, out = pcall(f, ...)
+  guest = before
+  return ok, out
+end
+
 -- watch(function() return audio.volume end, function(new, previous) ... end)
 -- Runs the second function when what the first one returns changes, not at startup.
-local same
+local same, watchers
 function watch(get, f)
   local last, first = nil, true
   local o = new_owner(function()
@@ -158,6 +168,7 @@ function watch(get, f)
     end
   end)
   o.watcher = true
+  if watchers then watchers[#watchers + 1] = o end
   mark(o)
   return { stop = function() kill(o) end }
 end
@@ -297,12 +308,14 @@ end
 -- One written in Lua, that behaves like the ones of the engine: it starts when somebody reads it and stops when nobody
 -- does. Only its own functions can write in it, through `self`.
 local own, next_own = {}, 1
-function __own_service(spec)
+local function own_service(spec)
   local name = spec.name or "service " .. next_own
   next_own = next_own + 1
-  if services[name] then error("there is already a service called '" .. name .. "'", 3) end
-  local out = native(name, nil, spec.defaults)
+  -- `instead`: it takes the place of the one of the engine, with its name, its fields and its requests.
+  if services[name] and not spec.instead then error("there is already a service called '" .. name .. "'", 3) end
+  local out = not services[name] and native(name, nil, spec.defaults) or nil
   local s, known = services[name], methods_of[name]
+  if not out then for k, v in pairs(spec.defaults or {}) do s.set(k, v) end end
   -- `loose`: its fields are not known from the start.
   s.loose = spec.loose
   local self = setmetatable({}, {
@@ -330,7 +343,7 @@ function __own_service(spec)
   end
   return out, self
 end
-function service(spec) return (__own_service(spec)) end
+function service(spec) return (own_service(spec)) end
 
 ---------------------------------------------------------------- nodes
 
@@ -494,9 +507,10 @@ function defaults(t) base = t end
 ---------------------------------------------------------------- components
 
 local parts, next_part = {}, 1
-local changed_parts = {}
+local changed_parts, round = {}, 0
 
 local function run_part(p)
+  p.round = round
   p.tree = execute(p, p.props) or {}
   changed_parts[p.id] = p
 end
@@ -820,7 +834,7 @@ function __flush()
   local rounds = 0
   -- Starting one of the services written in Lua can change what somebody reads.
   while dirty_count > 0 or settle() do
-    rounds = rounds + 1
+    rounds, round = rounds + 1, round + 1
     if rounds > 50 then error("the config keeps changing its own state without stopping while drawing", 0) end
     local batch = dirty
     dirty, dirty_count = {}, 0
@@ -867,7 +881,7 @@ function __flush()
       end
     end
     for o in pairs(batch) do
-      if o.up and not o.dead and not changed_parts[o.id] then
+      if o.up and not o.dead and o.round ~= round then
         if dirty[o] then dirty[o] = nil; dirty_count = dirty_count - 1 end
         local tree, ok = attempt(o, "component", o.props)
         if ok then
@@ -912,7 +926,13 @@ function __recover(message)
   local left = pending
   if not stuck then error(message, 0) end
   for o in pairs(left) do if not o.done and o ~= stuck then mark(o) end end
-  effect { op = "error", message = message, window = stuck.window and stuck.window.id }
+  if not guest then effect { op = "error", message = message, window = stuck.window and stuck.window.id } end
+  if guest then
+    local who = guest
+    guest = nil
+    who.fail(message)
+    mark(stuck)
+  end
   stuck = nil
   return __flush()
 end
@@ -1054,7 +1074,21 @@ function reload() effect { op = "reload" } end
 function quit() effect { op = "quit" } end
 
 -- For the pieces that go apart, in extras.lua.
-__inner = { effect = effect, outside = outside, release = release, same = same, own = __own_service, span = span }
+__inner = { effect = effect, outside = outside, release = release, same = same, own = own_service, span = span, looks = looks, as_guest = as_guest, state = make_state }
+
+-- What is asked, declared or watched after `mark()` can be taken back: it is how a plugin that fails leaves nothing.
+function __inner.mark()
+  local asked, windows, before = #effects, #declared, watchers
+  watchers = {}
+  local mine = watchers
+  return function(back)
+    watchers = before
+    if not back then return end
+    for i = #effects, asked + 1, -1 do effects[i] = nil end
+    for i = #declared, windows + 1, -1 do declared[i] = nil end
+    for _, o in ipairs(mine) do kill(o) end
+  end
+end
 
 local ipc_groups = {}
 ipc = {}

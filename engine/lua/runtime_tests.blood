@@ -67,12 +67,15 @@ test "a service written in Lua starts and stops like the others" {
     provide { std.sys.Host } {
         let rt = boot("s = state { open = false }; log = ''
             local far = service { name = 'far', defaults = { n = 0 }, every = '2s', stop = function() log = log .. 'stop ' end, run = function(self) self.n = self.n + 1; log = log .. 'run ' end }
-            local near = service { defaults = { n = 0 }, run = function(self) self.n = far.n end, start = function() far.keep() end }
-            window { name = 'w', visible = function() return s.open end, view = function() return text { near.n } end }
+            local near = service { defaults = { n = 0 }, run = function(self) self.n = 1 end, start = function() far.keep() end }
+            local part = component(function() seen = near.n; return text { near.n } end)
+            window { name = 'w', visible = function() return s.open end, view = function() return part() end }
             function set(v) s.open = v end")?
         assert rt.flush()?.effects.len() == 0 && field(mut rt, "log")? == bs.value.s("")
         let _ = rt.call("set", [.Bool(true)])?
         let turn = rt.flush()?
+        // What it says as soon as it starts reaches a part that had just been drawn.
+        assert field(mut rt, "seen")? == .Num(1.0)
         assert has(turn, "timer", "ms", "2000") && !has(turn, "service", "on", "true")
         assert field(mut rt, "log")? == bs.value.s("run ")
         let _ = rt.call("set", [.Bool(false)])?

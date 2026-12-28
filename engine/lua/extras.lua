@@ -469,20 +469,21 @@ function http.request(spec)
   return { stop = function() job.stopped = true; job:signal() end }
 end
 
-local function short(method, url, options, f)
+local function short(ask, method, url, options, f)
   if type(options) == "function" then options, f = {}, options end
   local spec = {}
   for k, v in pairs(options or {}) do spec[k] = v end
   spec.url, spec.run = url, f or spec.run
   spec.method = spec.method or method
-  return http.request(spec)
+  return ask(spec)
 end
+__inner.short = short
 -- http.get(url, options, f(reply)), and the same with post, put, patch and delete. The options are the ones of request.
-function http.get(url, options, f) return short(nil, url, options, f) end
-function http.post(url, options, f) return short("POST", url, options, f) end
-function http.put(url, options, f) return short("PUT", url, options, f) end
-function http.patch(url, options, f) return short("PATCH", url, options, f) end
-function http.delete(url, options, f) return short("DELETE", url, options, f) end
+function http.get(url, options, f) return short(http.request, nil, url, options, f) end
+function http.post(url, options, f) return short(http.request, "POST", url, options, f) end
+function http.put(url, options, f) return short(http.request, "PUT", url, options, f) end
+function http.patch(url, options, f) return short(http.request, "PATCH", url, options, f) end
+function http.delete(url, options, f) return short(http.request, "DELETE", url, options, f) end
 
 -- http.file(url): the path of a file that is brought once, or nil until it is here. In a view it appears by itself.
 local files = state {}
@@ -509,3 +510,498 @@ function http.file(url)
   end
   return path or nil
 end
+
+
+---------------------------------------------------------------- host
+
+-- Plugins: folders with a plugin.lua, that somebody else wrote. Each one runs with its own globals, sees only what its
+-- `needs` say, and if it fails it is the only one that goes away.
+local inner, effect = __inner, __inner.effect
+-- What there was before the config: it can have globals with the same names.
+local base = {}
+for k, v in pairs(_G) do base[k] = v end
+local order, by_id, given = {}, {}, {}
+-- What was chosen in the settings: { ["ana/weather"] = { off = true, set = { city = "x" } } }.
+local stored = persist(paths.state .. "/plugins.json", {})
+local shelf = state { list = {}, slots = {} }
+
+local function set_of(...) local out = {}; for _, k in ipairs { ... } do out[k] = true end; return out end
+local function copy(t) local out = {}; for k, v in pairs(t) do out[k] = v end; return out end
+local function names(list) return type(list) == "table" and list or list and { list } or {} end
+
+---------------- what it can do
+
+local SERVICES = set_of("wm", "hypr", "sway", "system", "brightness", "audio", "apps", "battery", "power", "media", "notifications",
+  "bluetooth", "tray", "polkit", "network", "clipboard", "windows", "lock", "session", "keyboard", "gpu")
+local FREE = set_of("state", "component", "remember", "watch", "row", "col", "stack", "grid", "scroll", "text", "image", "graph", "input",
+  "canvas", "spacer", "bar_layout", "button", "icon", "meter", "slider", "switch", "list", "ring", "bars", "spinner", "tabs", "badge",
+  "divider", "corner", "calendar", "card", "tile", "menu", "dialog", "tooltip", "textarea", "field", "preview", "mix", "lighten", "darken",
+  "monitors", "timer", "animate", "idle", "idle_inhibit", "image_size", "slot", "contributions", "print", "pcall", "xpcall", "error",
+  "assert", "type", "tostring", "tonumber", "next", "pairs", "ipairs", "select", "unpack", "rawget", "rawequal", "collectgarbage")
+local COPIED = set_of("string", "table", "math", "bit", "json", "time")
+local CONFIG = set_of("theme", "defaults", "quit", "reload", "lock_screen", "greetd", "plugins")
+
+-- An entry that starts with `$` is a setting: the address of a server is chosen by whoever installs the plugin.
+local function entries(p, kind)
+  local out = {}
+  for _, e in ipairs(names(p.needs[kind])) do
+    e = tostring(e)
+    if e:sub(1, 1) == "$" then e = tostring(p.settings[e:sub(2)] or "") end
+    if e ~= "" then out[#out + 1] = e end
+  end
+  return out
+end
+local function host_of(url)
+  local host = url:match("^https?://([%w%.%-]+)$") or url:match("^https?://([%w%.%-]+)[:/?#]")
+  return host and host:lower()
+end
+local function home(path) return (path:gsub("^~", env.HOME or "~")) end
+local function inside(path, folder) return path == folder or path:sub(1, #folder + 1) == folder:gsub("/$", "") .. "/" end
+
+local TESTS = {
+  services = function(p, name)
+    for _, e in ipairs(entries(p, "services")) do if e == name then return true end end
+    return p.provides[name] ~= nil
+  end,
+  exec = function(p, name)
+    if p.needs.exec == true then return true end
+    for _, e in ipairs(entries(p, "exec")) do if e == name then return true end end
+  end,
+  http = function(p, url)
+    local host = host_of(url)
+    if not host then return false end
+    for _, e in ipairs(entries(p, "http")) do
+      e = host_of(e) or e:lower():gsub(":%d+$", "")
+      if e == host or e:sub(1, 2) == "*." and host:sub(-#e + 1) == e:sub(2) then return true end
+    end
+  end,
+  dbus = function(p, name)
+    for _, e in ipairs(entries(p, "dbus")) do
+      if e == name or e:sub(-2) == ".*" and name:sub(1, #e - 1) == e:sub(1, -2) then return true end
+    end
+  end,
+  files = function(p, path)
+    if path:sub(1, 1) ~= "/" or (path .. "/"):find("/../", 1, true) then return false end
+    if inside(path, p.dir) then return true end
+    for _, k in ipairs { "state", "cache", "data" } do if inside(path, p.paths[k]) then return true end end
+    for _, e in ipairs(entries(p, "files")) do if inside(path, home(e)) then return true end end
+  end,
+  env = function(p, name) for _, e in ipairs(entries(p, "env")) do if e == name then return true end end end,
+  screen = function(p) return p.needs.screen == true end,
+}
+-- What was used while the file runs is looked at when it says its `needs`, at the end.
+local function allow(p, kind, what)
+  if not p.needs then p.early[#p.early + 1] = { kind, what }; return end
+  if TESTS[kind](p, what) then return end
+  local fix = kind == "screen" and "screen = true" or kind .. ' = { "' .. (kind == "http" and host_of(what) or what) .. '" }'
+  error(p.id .. " uses " .. (kind == "screen" and "the screen" or "'" .. what .. "'") .. " and does not say so: needs = { " .. fix .. " }", 0)
+end
+
+---------------- its globals
+
+local function program(cmd)
+  if type(cmd) == "table" then return tostring(cmd[1]) end
+  -- A line can have anything inside.
+  return "sh"
+end
+
+local MAKE = {}
+function MAKE.exec(p) return function(cmd, f) allow(p, "exec", program(cmd)); return base.exec(cmd, f) end end
+function MAKE.spawn(p) return function(spec) allow(p, "exec", program(spec.cmd)); return base.spawn(spec) end end
+function MAKE.http(p)
+  local out = { escape = base.http.escape, query = base.http.query }
+  function out.request(spec)
+    allow(p, "http", tostring(spec.url))
+    if spec.save then allow(p, "files", spec.save) end
+    spec = copy(spec)
+    local hops = 0
+    -- Each redirection is another address, that has to be allowed too.
+    function spec.follow(reply, job)
+      if job.stopped then return end
+      hops = hops + 1
+      local to, from = reply.headers.location, spec.url
+      if to:sub(1, 2) == "//" then to = from:match("^https?:") .. to
+      elseif to:sub(1, 1) == "/" then to = from:match("^https?://[^/?#]+") .. to end
+      if hops > 10 or not TESTS.http(p, to) then
+        reply.error = hops > 10 and "too many redirections" or "it was sent to " .. to .. ", which is not in its needs"
+        if spec.run then spec.run(reply) end
+        return
+      end
+      if host_of(to) ~= host_of(from) then spec.headers = nil end
+      if reply.status < 307 then spec.method, spec.json, spec.form, spec.body = nil, nil, nil, nil end
+      spec.url, spec.query = to, nil
+      base.http.request(spec)
+    end
+    return base.http.request(spec)
+  end
+  for name, verb in pairs { get = false, post = "POST", put = "PUT", patch = "PATCH", delete = "DELETE" } do
+    out[name] = function(url, options, f) return inner.short(out.request, verb or nil, url, options, f) end
+  end
+  function out.file(url) if url and url ~= "" then allow(p, "http", url) end; return base.http.file(url) end
+  return out
+end
+function MAKE.dbus(p)
+  local out = {}
+  for _, bus in ipairs { "system", "session" } do
+    out[bus] = function(name, ...) allow(p, "dbus", name); return base.dbus[bus](name, ...) end
+  end
+  function out.serve(spec) allow(p, "dbus", spec.name); return base.dbus.serve(spec) end
+  return out
+end
+function MAKE.file(p)
+  local out = {}
+  for name, f in pairs(base.file) do out[name] = function(path, ...) allow(p, "files", path); return f(path, ...) end end
+  return out
+end
+function MAKE.image_colors(p) return function(path, ...) allow(p, "files", path); return base.image_colors(path, ...) end end
+function MAKE.capture(p) return function(monitor, path, f) allow(p, "screen"); allow(p, "files", path); return base.capture(monitor, path, f) end end
+function MAKE.session_lock(p) return function() allow(p, "services", "lock"); return base.session_lock() end end
+for _, name in ipairs { "socket", "socket_server" } do
+  MAKE[name] = function(p) return function(spec) allow(p, "files", spec.path); return base[name](spec) end end
+end
+function MAKE.env(p)
+  return setmetatable({}, { __index = function(_, k)
+    if k ~= "HOME" and k ~= "USER" and k ~= "LANG" and not k:find("^LC_") and not k:find("^XDG_") then allow(p, "env", k) end
+    return env[k]
+  end })
+end
+function MAKE.paths(p) return copy(p.paths) end
+function MAKE.settings(p) return p.settings end
+function MAKE.require(p)
+  return function(name)
+    local m = p.modules[name]
+    if not m then error("could not find the module '" .. tostring(name) .. "' in " .. p.id, 2) end
+    if m.done == nil then
+      m.done = false
+      local v = m.run(p.env)
+      m.done, m.value = true, v == nil and true or v
+    elseif not m.done then error("the modules require each other: '" .. name .. "'", 2) end
+    return m.value
+  end
+end
+-- Its names do not collide with the ones of the config or of another plugin.
+function MAKE.persist(p) return function(name, defaults)
+  if name:sub(1, 1) == "/" then allow(p, "files", name) else name = p.paths.state .. "/" .. name .. ".json" end
+  return base.persist(name, defaults)
+end end
+function MAKE.keep(p) return function(name, defaults) return base.keep(p.id .. ":" .. name, defaults) end end
+function MAKE.service(p) return function(spec)
+  spec = copy(spec)
+  spec.name = p.id .. ":" .. (spec.name or #p.services + 1)
+  p.services[#p.services + 1] = spec.name
+  return base.service(spec)
+end end
+function MAKE.shortcut(p) return function(spec) spec = copy(spec); spec.name = p.id .. "/" .. spec.name; return base.shortcut(spec) end end
+function MAKE.ipc(p)
+  local out = {}
+  function out.on(name, f, more)
+    if more then error("in a plugin it is ipc.on(name, function): the group is its id", 2) end
+    base.ipc.on(p.id, name, f)
+  end
+  function out.emit(event, ...) base.ipc.emit(p.id, event, ...) end
+  return out
+end
+for _, kind in ipairs { "window", "popup", "overlay", "app_window", "toast_stack" } do
+  MAKE[kind] = function(p) return function(spec)
+    if spec.name then p.windows[spec.name] = true; spec.name = p.id .. ":" .. spec.name end
+    if spec.parent and p.windows[spec.parent] then spec.parent = p.id .. ":" .. spec.parent end
+    local visible = spec.visible
+    if kind ~= "app_window" or visible ~= nil then
+      spec.visible = function(m)
+        if not p.now.alive then return false end
+        if type(visible) == "function" then return visible(m) end
+        return visible == nil or visible
+      end
+    end
+    return base[kind](spec)
+  end end
+end
+-- The styles of a plugin are its own; the ones of the config can also be worn.
+function MAKE.styles(p) return function(t) for k, v in pairs(t) do p.looks[k] = v end end end
+local function dressed(p, make)
+  local function find(name) return type(name) == "string" and p.looks[name] or name end
+  return function(n)
+    if type(n) == "table" and n.style then
+      if type(n.style) == "table" and n.style[1] then
+        local out = {}
+        for i, name in ipairs(n.style) do out[i] = find(name) end
+        n.style = out
+      else n.style = find(n.style) end
+    end
+    return make(n)
+  end
+end
+local WORN = set_of("row", "col", "stack", "grid", "scroll", "text", "image", "graph", "input", "canvas", "bar_layout", "button", "icon",
+  "meter", "slider", "switch", "ring", "bars", "spinner", "badge", "divider", "corner", "card", "tile", "textarea", "field")
+-- The tables of the engine are everybody's: their behavior is not changed from here.
+function MAKE.setmetatable(p) return function(t, m)
+  if getmetatable(t) ~= nil and not p.metas[getmetatable(t)] then error("that table is not yours", 2) end
+  if m then p.metas[m] = true end
+  return setmetatable(t, m)
+end end
+function MAKE.rawset(p) return function(t, k, v)
+  if getmetatable(t) ~= nil and not p.metas[getmetatable(t)] then error("that table is not yours", 2) end
+  return rawset(t, k, v)
+end end
+function MAKE.plugin(p) return function(m)
+  if type(m) ~= "table" then error("plugin { id = ..., slots = ... }", 2) end
+  p.manifest = m
+  return p
+end end
+
+local function globals(p)
+  return setmetatable({}, { __index = function(t, k)
+    if CONFIG[k] then error(tostring(k) .. " belongs to the config: a plugin does not have it", 2) end
+    if SERVICES[k] then allow(p, "services", k); return base[k] end
+    local v
+    if MAKE[k] then v = MAKE[k](p)
+    elseif WORN[k] and base[k] then v = dressed(p, base[k])
+    elseif COPIED[k] then v = copy(base[k])
+    elseif FREE[k] then v = base[k] end
+    if v ~= nil then rawset(t, k, v) end
+    return v
+  end })
+end
+
+---------------- loading
+
+local TYPES = { text = "string", secret = "string", path = "string", color = "string", number = "number", switch = "boolean" }
+local function fits(s, v)
+  if s.type == "choice" then
+    for _, o in ipairs(s.options) do if (type(o) == "table" and o[1] or o) == v then return true end end
+    return false
+  end
+  return type(v) == TYPES[s.type] and (s.type ~= "number" or v >= (s.min or v) and v <= (s.max or v))
+end
+local KNOWN = set_of("id", "api", "name", "description", "version", "author", "icon", "needs", "settings", "slots", "provides", "home", "license")
+local function accept(p, m)
+  for k in pairs(m) do if not KNOWN[k] then error("plugin: `" .. tostring(k) .. "` does not exist", 0) end end
+  if m.id ~= p.id then error("the id of the plugin is '" .. tostring(m.id) .. "' and it is installed as '" .. p.id .. "'", 0) end
+  if m.api ~= 1 then error(type(m.api) == "number" and m.api > 1 and "it needs a newer bloodshell: this one has api = 1" or "plugin: `api = 1` is missing", 0) end
+  p.provides = m.provides or {}
+  p.schema = {}
+  for k, s in pairs(m.settings or {}) do
+    if not TYPES[s.type] and s.type ~= "choice" then error("settings." .. k .. ": the type is text, secret, number, switch, choice, color or path", 0) end
+    if s.type == "choice" and type(s.options) ~= "table" then error("settings." .. k .. ": `options` is missing", 0) end
+    s = copy(s)
+    s.name = k
+    p.schema[#p.schema + 1] = s
+    if p.settings[k] ~= nil and not fits(s, p.settings[k]) then p.settings[k] = nil end
+    if p.settings[k] == nil then p.settings[k] = s.default end
+  end
+  table.sort(p.schema, function(a, b) return (a.order or 1000) < (b.order or 1000) or (a.order or 1000) == (b.order or 1000) and a.name < b.name end)
+  for kind in pairs(m.needs or {}) do if not TESTS[kind] then error("needs." .. tostring(kind) .. " does not exist: " .. "http, dbus, exec, files, services, env, screen", 0) end end
+  p.needs = m.needs or {}
+  for _, e in ipairs(p.early) do allow(p, e[1], e[2]) end
+  p.early = {}
+end
+
+-- What it asks for, in words: for whoever is about to install it.
+local function wants(p)
+  local out, needs = {}, p.needs or {}
+  local function say(text, list) if #names(list) > 0 then out[#out + 1] = text .. table.concat(names(list), ", ") end end
+  if needs.exec == true then out[#out + 1] = "runs any program" else say("runs programs: ", needs.exec) end
+  say("connects to: ", needs.http)
+  say("talks on D-Bus with: ", needs.dbus)
+  say("reads and writes: ", needs.files)
+  say("reads variables: ", needs.env)
+  if needs.screen then out[#out + 1] = "sees the screen" end
+  say("uses: ", needs.services)
+  local taken = {}
+  for name in pairs(p.provides or {}) do taken[#taken + 1] = name end
+  table.sort(taken)
+  say("takes the place of: ", taken)
+  for _, s in ipairs(names(needs.services)) do
+    if s == "hypr" or s == "sway" or s == "wm" or s == "apps" then out[#out + 1] = "can start programs through `" .. s .. "`" end
+  end
+  return out
+end
+
+-- The list that views read, and what goes in each slot.
+local function show()
+  local all, slots = {}, {}
+  for i, p in ipairs(order) do
+    local m, fields = p.manifest or {}, {}
+    for j, s in ipairs(p.schema or {}) do
+      fields[j] = copy(s)
+      fields[j].value = p.settings[s.name]
+    end
+    all[i] = { id = p.id, name = m.name or p.id:match("([^/]*)$"), description = m.description or "", version = m.version or "", author = m.author or "",
+      icon = m.icon or "", on = not p.off, error = p.error or "", needs = wants(p), settings = fields, dir = p.dir }
+    if not p.off and not p.error then
+      for name, e in pairs(m.slots or {}) do
+        if type(e) == "function" then e = { view = e } end
+        slots[name] = slots[name] or {}
+        table.insert(slots[name], { plugin = p, id = p.id, view = e.view or e[1], order = e.order or 0, at = i })
+      end
+    end
+  end
+  for _, list in pairs(slots) do table.sort(list, function(a, b) return a.order < b.order or a.order == b.order and a.at < b.at end) end
+  shelf.list, shelf.slots = all, slots
+end
+
+local function fail(p, why)
+  if p.error then return end
+  p.error, p.now.alive = tostring(why), false
+  effect { op = "warn", message = p.id .. " was turned off: " .. p.error }
+  show()
+end
+
+function __plugin_add(id, dir)
+  local p = { id = id, dir = dir, modules = {}, early = {}, services = {}, windows = {}, looks = {}, metas = {}, provides = {}, now = state { alive = true } }
+  p.fail = function(why) fail(p, why) end
+  p.paths = { plugin = dir, config = paths.config, runtime = paths.runtime }
+  for _, k in ipairs { "state", "cache", "data" } do p.paths[k] = paths[k] .. "/plugins/" .. id end
+  p.paths.data = paths.data .. "/plugin-data/" .. id
+  order[#order + 1], by_id[id] = p, p
+end
+function __plugin_code(id, name, run) by_id[id].modules[name] = { run = run } end
+function __plugin_broken(id, why) fail(by_id[id], why) end
+
+-- After the config, which says what it wants of each one.
+function __plugin_start(id)
+  local p = by_id[id]
+  if p.error or p.env then return end
+  local mine, chosen = given[id], stored[id] or {}
+  p.off = chosen.off
+  if p.off == nil then p.off = mine == false end
+  local values = type(mine) == "table" and copy(mine) or {}
+  for k, v in pairs(chosen.set or {}) do values[k] = v end
+  p.settings = state(values)
+  p.env = globals(p)
+  local done = inner.mark()
+  p.undo = done
+  local ok, why = inner.as_guest(p, function()
+    if p.env.require("plugin") ~= p then error("plugin.lua has to end with `return plugin { ... }`", 0) end
+    accept(p, p.manifest)
+    if not p.off then
+      for name, spec in pairs(p.provides) do
+        if not SERVICES[name] then error("provides." .. name .. " is not a service", 0) end
+        spec = copy(spec)
+        spec.name, spec.instead = name, true
+        inner.own(spec)
+      end
+    end
+  end)
+  p.undo = nil
+  done(not ok or p.off)
+  if not ok then return fail(p, why) end
+  show()
+end
+-- It was cut in the middle: an endless loop.
+function __plugin_cut(id, why)
+  local p = by_id[id]
+  if p.undo then p.undo(true); p.undo = nil end
+  fail(p, why)
+end
+function __plugin_card(id)
+  local p, m = by_id[id], by_id[id].manifest or {}
+  return { id = id, name = m.name or id, version = m.version or "", description = m.description or "", wants = wants(p), error = p.error }
+end
+
+---------------- for the config
+
+-- plugins { ["ana/weather"] = { city = "Córdoba" }, ["ana/dock"] = false }: what the config wants of each one. What is
+-- chosen later in the settings wins. `plugins.list` has all of them.
+plugins = {}
+local calls = {}
+setmetatable(plugins, {
+  __call = function(_, t) for k, v in pairs(t) do if type(k) == "string" then given[k] = v end end end,
+  __index = function(_, k) if k == "list" then return shelf.list end; return calls[k] end,
+  __newindex = function(_, k) error("plugins." .. tostring(k) .. " is read-only", 2) end,
+})
+local function choose(id, change)
+  local now = copy(stored[id] or {})
+  now.set = copy(now.set or {})
+  change(now)
+  stored[id] = now
+end
+-- set("ana/weather", "city", "Rosario"), and with nil it goes back to what the config says.
+function calls.set(id, name, value)
+  local p = by_id[id]
+  local s
+  for _, one in ipairs(p and p.schema or {}) do if one.name == name then s = one end end
+  if not s then error("'" .. tostring(id) .. "' has no setting called '" .. tostring(name) .. "'", 2) end
+  if value ~= nil and not fits(s, value) then return false end
+  choose(id, function(c) c.set[name] = value end)
+  if value == nil then value = type(given[id]) == "table" and given[id][name] or nil end
+  if value == nil then value = s.default end
+  p.settings[name] = value
+  show()
+  return true
+end
+function calls.enable(id, on)
+  if not by_id[id] then error("there is no plugin called '" .. tostring(id) .. "'", 2) end
+  choose(id, function(c) c.off = not on end)
+  reload()
+end
+
+local function entry_list(name, spec)
+  local out, rank = {}, {}
+  local only, except = spec.only and set_of(unpack(names(spec.only))), set_of(unpack(names(spec.except)))
+  for i, id in ipairs(names(spec.order)) do rank[id] = i end
+  for i, e in ipairs(shelf.slots[name] or {}) do
+    if not except[e.id] and (not only or only[e.id]) then out[#out + 1] = { e = e, at = rank[e.id] or 1000 + i } end
+  end
+  table.sort(out, function(a, b) return a.at < b.at end)
+  for i, x in ipairs(out) do out[i] = x.e end
+  return out
+end
+local guarded = component(function(props)
+  local p = props.entry.plugin
+  if not p.now.alive then return {} end
+  local ok, out = inner.as_guest(p, props.entry.view, props.info)
+  if ok then return out or {} end
+  fail(p, out)
+  return {}
+end)
+-- slot "bar.right", or slot { "bar.right", gap = 8, vertical = true, order = { ids }, only = { ids }, except = { ids },
+-- info = { ... }, wrap = f(node, id) }: here goes what the plugins have for that place, or nothing.
+function slot(place)
+  local n = type(place) == "string" and { place } or place
+  local name, info, wrap = n[1], n.info or {}, n.wrap
+  local list = entry_list(name, n)
+  if #list == 0 then return nil end
+  n[1], n.info, n.wrap, n.order, n.only, n.except = nil, nil, nil, nil, nil, nil
+  local make = n.vertical and base.col or base.row
+  n.vertical = nil
+  if n.align == nil and make == base.row then n.align = "center" end
+  info.slot = name
+  for i, e in ipairs(list) do
+    local node = guarded { key = e.id, entry = e, info = info }
+    n[i] = wrap and wrap(node, e.id) or node
+  end
+  return make(n)
+end
+-- contributions "launcher": the functions that the plugins have for something that is not drawn. If one fails, it
+-- returns nil and that plugin is turned off.
+function contributions(name)
+  local out = {}
+  for i, e in ipairs(entry_list(name, {})) do
+    out[i] = { id = e.id, run = function(...)
+      if not e.plugin.now.alive then return nil end
+      local ok, v = inner.as_guest(e.plugin, e.view, ...)
+      if ok then return v end
+      fail(e.plugin, v)
+    end }
+  end
+  return out
+end
+base.slot, base.contributions = slot, contributions
+ipc.on("plugins", "list", function()
+  local out = {}
+  for i, p in ipairs(plugins.list) do out[i] = p.id .. "\t" .. (p.error ~= "" and "failed: " .. p.error or p.on and "on" or "off") end
+  return table.concat(out, "\n")
+end)
+ipc.on("plugins", "enable", function(id) plugins.enable(id, true) end)
+ipc.on("plugins", "disable", function(id) plugins.enable(id, false) end)
+ipc.on("plugins", "set", function(id, name, value)
+  for _, p in ipairs(plugins.list) do
+    for _, s in ipairs(p.id == id and p.settings or {}) do
+      if s.name == name then
+        if s.type == "number" then value = tonumber(value) elseif s.type == "switch" then value = value == "true" end
+      end
+    end
+  end
+  return plugins.set(id, name, value) and "" or "that value does not fit"
+end)

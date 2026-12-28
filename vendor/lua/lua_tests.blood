@@ -3010,3 +3010,22 @@ test "calls pass, drop and fill arguments and results in place" {
         return kept[1](10) + kept[2](10) + kept[1](1) + (type(nil) == 'nil' and 1 or 0)"
     assert_ok_int(src, 11 + 12 + 12 + 1, Limits { max_steps: 100_000 })
 }
+
+test "a local called _ENV holds the names that are not locals" {
+    let src = "x = 1; seen = 0
+        local function run(_ENV)
+            local kept = x                    -- read
+            x = 5; y, z = 6, 7                -- written, one and several
+            function f(n) return n + x end    -- and functions
+            t = {}; function t.a.b() end
+        end
+        local function deep(_ENV) return function() q = (q or 0) + 1; return q + (function() return q end)() end end
+        local e = { x = 2, t = { a = {} } }
+        local ok = pcall(run, e)
+        assert(x == 1 and y == nil and f == nil)
+        assert(e.x == 5 and e.y == 6 and e.z == 7 and e.f(1) == 6)
+        local d = {}; local g = deep(d); g(); assert(g() == 4 and d.q == 2 and q == nil)
+        do local _ENV = { assert = assert }; assert(x == nil) end
+        return ok and 0 or x"
+    assert_ok_int(src, 1, Limits { max_steps: 100_000 })
+}
