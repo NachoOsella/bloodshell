@@ -1,5 +1,5 @@
-/// Hyprland through its two sockets. The events one says that something changed and already brings the urgent
-/// things (which desktop is active); the rest is asked again only once per burst of events.
+/// Hyprland through its two sockets. The events one says that something changed, and the rest is asked again only
+/// once per burst of events. A change of desktop waits for that answer, so that the bar is drawn once and not twice.
 namespace bs.hypr
 
 priv const QUERY: str = "[[BATCH]]j/monitors;j/workspaces;j/activewindow"
@@ -18,6 +18,11 @@ pub struct Hypr {
     /// Something happened while a query was in flight.
     dirty: bool
     fields: Vec<(str, lua.Value)>
+    /// The changes of desktop, as (monitor, desktop), that wait for the query, and what was said since the first one.
+    moves: Vec<(str, lua.Value)>
+    late: bs.value.News
+    /// They already waited for a second query.
+    again: bool
     /// Windows that asked for attention and have not been looked at yet.
     urgent: Vec<str>
     /// Somebody reads `hypr.windows`, and the last list.
@@ -31,7 +36,7 @@ pub struct Hypr {
 @derive(Copy)
 priv enum Language { Unknown, Asked, Classic, Lua }
 
-pub fn Hypr.new() -> Hypr { Hypr { dir: "", events: bs.poll.Stream.new(-1), asks: [], next: 1, dirty: false, fields: [], urgent: [], all: false, windows: [], language: .Unknown, held: [] } }
+pub fn Hypr.new() -> Hypr { Hypr { dir: "", events: bs.poll.Stream.new(-1), asks: [], next: 1, dirty: false, fields: [], moves: [], late: bs.value.News.new(), again: false, urgent: [], all: false, windows: [], language: .Unknown, held: [] } }
 
 priv fn find_dir() -> str needs { std.sys.Env } {
     let sig = std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") ?? ""
@@ -93,6 +98,9 @@ pub fn Hypr.stop(mut h: Hypr, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sy
     }
     h.events = bs.poll.Stream.new(-1)
     h.dirty = false
+    h.moves.clear()
+    h.late = bs.value.News.new()
+    h.again = false
     if h.language is .Asked { return }
     h.language = .Unknown
 }
@@ -113,14 +121,11 @@ pub fn Hypr.ask(mut h: Hypr, mut l: bs.poll.Loop, text: str, handler: u32) needs
     h.asks.push(Ask { id, stream: s, handler })
 }
 
+priv fn Hypr.asking(h: Hypr) -> bool { h.asks.any({ a => a.handler == 0 }) }
+
 priv fn Hypr.refresh(mut h: Hypr, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
-    for a in h.asks {
-        if a.handler == 0 {
-            h.dirty = true
-            return
-        }
-    }
-    h.dirty = false
+    h.dirty = h.asking()
+    if h.dirty { return }
     h.ask(mut l, if h.urgent.len() > 0 || h.all { "$QUERY;j/clients" } else { QUERY }, 0)
 }
 
@@ -129,12 +134,14 @@ pub fn Hypr.ready(mut h: Hypr, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: b
         if h.events.fd < 0 { return }
         let alive = h.events.fill()
         let any = false
-        for line in h.events.lines() { any = h.event(line, mut news) || any }
-        if !alive {
-            h.stop(mut l)
-            return
-        }
-        if any { h.refresh(mut l) }
+        let lines = h.events.lines()
+        for line in lines { if move_in(line) is .Some(m) { h.moves.push(m) } }
+        // Whoever listens to an event finds the desktop already changed: they wait together.
+        for line in lines { any = if h.moves.len() > 0 { hear(mut h.urgent, line, mut h.late) } else { h.event(line, mut news) } || any }
+        if any && alive { h.refresh(mut l) }
+        // Without a query on its way nobody is going to bring the rest.
+        if !alive || !h.asking() { h.guess(mut news) }
+        if !alive { h.stop(mut l) }
         return
     }
     let at: Option<u64> = .None
@@ -158,8 +165,22 @@ pub fn Hypr.ready(mut h: Hypr, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: b
         return
     }
     if h.events.fd < 0 { return }
-    let docs = if h.all || h.urgent.len() > 0 { bs.value.pick(done.stream.input, SEEN_ALL) } else { bs.value.pick(done.stream.input, SEEN) }
-    let old = std.mem.replace(mut h.fields, state_of_docs(docs))
+    // It may be from before the change of desktop. Only once: with events without end it would never be shown.
+    if h.dirty && h.moves.len() > 0 && !h.again {
+        h.again = true
+        h.refresh(mut l)
+        if h.asking() { return }
+    }
+    h.learned(done.stream.input, mut news)
+    if h.dirty { h.refresh(mut l) }
+}
+
+/// Publishes what is new in the answer to the query, along with what was waiting for it.
+priv fn Hypr.learned(mut h: Hypr, reply: [u8], mut news: bs.value.News) {
+    let docs = if h.all || h.urgent.len() > 0 { bs.value.pick(reply, SEEN_ALL) } else { bs.value.pick(reply, SEEN) }
+    let state = state_of_docs(docs)
+    if state.len() == 0 { return h.guess(mut news) }
+    let old = std.mem.replace(mut h.fields, state)
     h.fields.push(("urgent", h.calling_docs(docs)))
     // Most of it is the same as the last time, and comparing it here is much cheaper than in Lua.
     let new: Vec<(str, lua.Value)> = []
@@ -169,11 +190,12 @@ pub fn Hypr.ready(mut h: Hypr, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: b
         if !known { new.push((f.0.clone(), f.1.clone())) }
     }
     if new.len() > 0 { news.set("hypr", new) }
+    h.moves.clear()
+    h.release(mut news)
     if h.all {
         h.windows = windows_of_docs(mut docs)
         h.show_windows(mut news)
     }
-    if h.dirty { h.refresh(mut l) }
 }
 
 pub fn Hypr.snapshot(h: Hypr, mut news: bs.value.News) {
@@ -220,22 +242,44 @@ priv fn quiet(name: str) -> bool {
     match name { "activelayout" | "openlayer" | "closelayer" | "bell" | "screencast" | "screencastv2" | "minimized" | "pin" => true, _ => false }
 }
 
-/// A line `name>>data`. Returns whether the state has to be asked again.
+/// Publishes all that a line `name>>data` says. Returns whether the state has to be asked again.
 priv fn Hypr.event(mut h: Hypr, line: str, mut news: bs.value.News) -> bool {
+    let any = hear(mut h.urgent, line, mut news)
+    if move_in(line) is .Some(m) { h.visit(m.0, m.1, mut news) }
+    any
+}
+/// The same without the change of desktop.
+priv fn hear(mut urgent: Vec<str>, line: str, mut news: bs.value.News) -> bool {
     let cut = line.find(">>") catch { std.NotFound {} => return false }
     let name = line[0..cut].clone()
     let data = line[cut + 2..line.len()].clone()
     news.emit("hypr", name, [bs.value.s(data)])
-    // The bar changes desktop without waiting for the query.
     match name {
-        "workspacev2" => h.visit("", number(part(data, 0, 2)), mut news),
-        "focusedmonv2" => h.visit(part(data, 0, 2), number(part(data, 1, 2)), mut news),
-        "urgent" => h.urgent.push(data),
-        "activewindowv2" | "closewindow" => h.urgent.retain { a => a != data },
+        "urgent" => urgent.push(data),
+        "activewindowv2" | "closewindow" => urgent.retain { a => a != data },
         "submap" => news.set("hypr", [("submap", bs.value.s(data))]),
         _ => {},
     }
     !quiet(name)
+}
+
+/// The monitor, or "" for the focused one, and the desktop it goes to, if the line says so.
+priv fn move_in(line: str) -> Option<(str, lua.Value)> {
+    if line.starts_with("workspacev2>>") { return .Some(("", number(part(line[13..line.len()], 0, 2)))) }
+    if line.starts_with("focusedmonv2>>") { return .Some((part(line[14..line.len()], 0, 2), number(part(line[14..line.len()], 1, 2)))) }
+    .None
+}
+
+/// What waited is published without the answer: only with what the events say.
+priv fn Hypr.guess(mut h: Hypr, mut news: bs.value.News) {
+    for m in std.mem.replace(mut h.moves, []) { h.visit(m.0, m.1, mut news) }
+    h.release(mut news)
+}
+priv fn Hypr.release(mut h: Hypr, mut news: bs.value.News) {
+    h.again = false
+    let late = std.mem.replace(mut h.late, bs.value.News.new())
+    for v in move late.values { news.values.push(move v) }
+    for e in move late.events { news.events.push(move e) }
 }
 
 /// The monitor `name`, or the focused one if it is empty, goes on to show the desktop `id`. It leaves what
@@ -430,6 +474,28 @@ test "switching desktop publishes what the query answers later" {
     let _ = h.event("focusedmonv2>>b,6", mut news)
     assert bs.convert.field_text(bs.value.obj(h.fields.clone()), "focused_monitor") == "b"
     assert bs.convert.field_num(bs.value.obj(h.fields.clone()), "active_workspace", 0.0) == 6.0
+}
+
+test "a change of desktop is published once, with the answer or without it" {
+    let reply = "[{\"name\":\"a\",\"focused\":true,\"activeWorkspace\":{\"id\":2}}]\n\n\n[{\"id\":2}]\n\n\n{\"title\":\"x\"}"
+    let after = "[{\"name\":\"a\",\"focused\":true,\"activeWorkspace\":{\"id\":3}}]\n\n\n[{\"id\":2},{\"id\":3}]\n\n\n{}"
+    for answer in [after, "unknown request"] {
+        let h = Hypr.new()
+        h.fields = state_of(reply)
+        let line = "workspacev2>>3,3"
+        assert hear(mut h.urgent, line, mut h.late)
+        if move_in(line) is .Some(m) { h.moves.push(m) }
+        assert bs.convert.field_num(bs.value.obj(h.fields.clone()), "active_workspace", 0.0) == 2.0
+        let news = bs.value.News.new()
+        h.learned(std.bytes.of_str(answer), mut news)
+        assert news.values.len() == 1 && news.events.len() == 1
+        assert bs.convert.field_num(bs.value.obj(h.fields.clone()), "active_workspace", 0.0) == 3.0
+        assert h.moves.len() == 0 && h.late.is_empty()
+        h.learned(std.bytes.of_str(answer), mut news)
+        assert news.values.len() == 1 && news.events.len() == 1
+    }
+    assert move_in("focusedmonv2>>b,6") is .Some(m) && m.0 == "b" && m.1 == .Num(6.0)
+    assert move_in("workspace>>3") is .None
 }
 
 test "a batch answer is split into documents and builds the state" {

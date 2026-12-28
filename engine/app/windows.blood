@@ -292,8 +292,98 @@ pub fn App.tell_app(mut a: App, i: u64) needs { bs.native.Wl, std.sys.Clock, std
     ])])
 }
 
+/// A surface that was left taller than its content. That one takes `h`, and it shrinks at `due` if it is still so.
+priv struct Held { id: str, surface: u32, h: i32, due: u64 }
+/// Another size means other buffers, here and in the compositor. In a stack of toasts, one that leaves is almost always
+/// followed by one that arrives: shrinking waits until it has been still for this long. Only on the card: with 20 toasts
+/// in a row it halves the work of the compositor, and drawing on the CPU it costs a little more.
+priv const HOLD_WAIT: u64 = 300_000_000
+
+/// Whether nobody can tell that the surface is taller than its content: it is stuck to the top and the root, that
+/// fills it, neither shows nor pushes anything down.
+priv fn slack(w: bs.window.Window) -> bool {
+    if !w.on_card() || w.popup || w.app || w.closing || w.typed.is_some() || w.want_h >= 0.0 || w.ask_h >= w.h { return false }
+    let bits = bs.convert.anchors(w.spec)
+    if bits & 3 != 1 || w.ask_w != w.w && bits & 12 != 12 || bs.convert.field(w.spec, "reserve").is_some() { return false }
+    w.tree.nodes.len() > 0 && top_only(w.tree, 0)
+}
+priv fn top_only(t: bs.tree.Tree, i: u32) -> bool {
+    let n = t.nodes[i.to_u64()]
+    if n.on != (bs.tree.Handlers {}) || n.effects.len() > 0 || n.blur { return false }
+    if (n.bg | n.hover_bg | n.press_bg | n.border | n.hover_border | n.now_bg | n.now_border) != 0 { return false }
+    // A window is a stack with the view inside.
+    let stack = n.kind is .Stack
+    if !stack && !(n.kind is .Col && n.justify is .Start) { return false }
+    let at = n.first
+    while at != bs.tree.NONE {
+        let c = t.nodes[at.to_u64()]
+        let fits = if !stack { c.grow <= 0.0 } else if c.h_frac >= 0.0 { false } else {
+            match c.v_align ?? n.align { .Start => true, .Stretch => c.h < 0.0 && top_only(t, at), _ => false }
+        }
+        if !fits { return false }
+        at = c.next
+    }
+    true
+}
+priv fn tops(move view: bs.tree.Node, grow: f32) -> bool {
+    let t = bs.tree.Tree.new()
+    let root = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { kind: .Stack })
+    let up = t.add(root, bs.tree.NONE, move view)
+    let _ = t.add(up, bs.tree.NONE, bs.tree.Node { bg: 0xff282828, grow })
+    top_only(t, 0)
+}
+test "only a column that does not show can be taller than its content" {
+    assert tops(bs.tree.Node { gap: 8.0 }, 0.0) && !tops(bs.tree.Node {}, 1.0)
+    assert !tops(bs.tree.Node { bg: 0xff282828 }, 0.0) && !tops(bs.tree.Node { border: 0xff504945 }, 0.0)
+    assert !tops(bs.tree.Node { justify: .End }, 0.0) && !tops(bs.tree.Node { kind: .Row }, 0.0)
+    assert !tops(bs.tree.Node { h: 40.0 }, 0.0) && !tops(bs.tree.Node { v_align: .Some(.End) }, 0.0)
+}
+
+/// What is left over at the bottom does not take clicks. It goes with the next frame: its content just changed.
+priv fn take_clicks(w: bs.window.Window, h: i32) needs { bs.native.Wl } {
+    // In these two they are already set by what is drawn, or by nobody.
+    if w.sieve() || bs.convert.field_true(w.spec, "click_through") { return }
+    bs.native.Wl.surf_input(w.surface, [0, 0, w.w, h])
+}
+
+/// Shrinks the surfaces whose content has settled.
+priv fn App.release_held(mut a: App) needs { bs.native.Wl, std.sys.Clock } {
+    if a.held.len() == 0 { return }
+    let now = std.sys.Clock.now()
+    let left: Vec<Held> = []
+    for h in move std.mem.replace(mut a.held, []) {
+        let .Some(i) = a.windows.find_index({ w => w.surface == h.surface && w.id == h.id }) else { continue }
+        let w = a.windows[i]
+        if w.resizing || w.ask_h > w.h { continue }
+        if w.waiting || w.closing {
+            left.push(move h)
+        } else if w.ask_h == w.h {
+            // Full again. It is not forgotten: the window believes that it already asked for the other size. And asking
+            // for the one it has would get no answer.
+            if h.h != w.h { take_clicks(w, w.h) }
+            left.push(Held { id: h.id.clone(), surface: h.surface, h: w.h, due: std.u64.MAX })
+        } else if w.ask_h != h.h {
+            take_clicks(w, w.ask_h)
+            left.push(Held { id: h.id.clone(), surface: h.surface, h: w.ask_h, due: now + HOLD_WAIT })
+        } else if now < h.due && slack(w) {
+            left.push(move h)
+        } else {
+            a.windows[i].resizing = true
+            bs.native.Wl.surf_layer_apply(h.surface, layer_spec(a.outputs, a.windows[i]))
+        }
+    }
+    a.held = left
+}
+
+/// When the next one is due. One that waits for its frame is woken up by it.
+pub fn App.held_due(a: App) -> u64 {
+    let first = std.u64.MAX
+    for h in a.held { if a.windows.any({ w => w.surface == h.surface && !w.waiting && !w.closing }) { first = std.num.min(first, h.due) } }
+    first
+}
+
 /// Measures what changed and creates or resizes the surfaces that are needed.
-pub fn App.arrange(mut a: App, now_ms: f64) needs { bs.native.Wl, bs.native.Type, std.sys.Fs } {
+pub fn App.arrange(mut a: App, now_ms: f64) needs { bs.native.Wl, bs.native.Type, std.sys.Fs, std.sys.Clock } {
     for i in 0..a.windows.len() {
         // A menu checks where its button ended up: the bar is laid out first.
         if a.windows[i].popup && a.windows[i].dirty {
@@ -325,9 +415,14 @@ pub fn App.arrange(mut a: App, now_ms: f64) needs { bs.native.Wl, bs.native.Type
                     a.windows[i].surface = bs.native.Wl.surf_popup(parent, spec)
                     bs.native.Wl.surf_free(old)
                 }
+            } else if slack(a.windows[i]) {
+                let w = a.windows[i]
+                if !a.held.any({ h => h.surface == w.surface && h.id == w.id }) { a.held.push(Held { id: w.id.clone(), surface: w.surface, h: -1, due: 0 }) }
+                a.windows[i].resizing = false
             } else {
                 bs.native.Wl.surf_layer_apply(a.windows[i].surface, layer_spec(a.outputs, a.windows[i]))
             },
         }
     }
+    a.release_held()
 }

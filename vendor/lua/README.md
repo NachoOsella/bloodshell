@@ -21,6 +21,16 @@ the file and line. Local changes:
 - The code, constants, captures and lines of all the functions are in four lists (`Span`), not in four lists per
   function, and an instruction takes 8 bytes, not 12. Common pairs (`LocalField`, `UpvalField`, `GlobalField`,
   `LocalIndex`, `LocalJumpIfFalse`, `EqConst`) run fused in one 8-byte instruction while keeping jumps and lines aligned.
+- A constructor makes its table with the room it needs, and one more for what the prelude adds to each widget.
+  `name = v` keeps the name in the instruction (`SetInitName`), and a small table does not look for a name or an element
+  that cannot be there yet (`SetInitNew`, `SetInitItem`).
+- `t.k = v` and `t[k] = v`, as the only target, wait on the stack (`SetField`, `SetTable`) and not in hidden locals.
+- Looking up a name or a number has its own loop, without the comparison of any key with any other. The element `i` of a
+  list is looked for first in its entry `i - 1`. Two more pairs and a constant operand run fused (`JumpIfTrue`,
+  `InitConst`, `ArithConst`), and a step of `pairs` jumps back to the body by itself.
+- Metamethods are called on the stack (`call_meta`), and `tostring` of a number or a string does not go through lists.
+- A collection changes the entries in their place if none went away, and writes the index of a table again in the same
+  list. It does not read the code of the functions that make no other function.
 - `Vm.trim()`: a collection that also leaves every list with the room it uses.
 
 The rest is the original. Its documentation follows below.

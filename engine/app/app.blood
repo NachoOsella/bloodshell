@@ -55,6 +55,8 @@ pub struct App {
     /// Surfaces that get the compositor's own shortcuts too.
     deaf: Vec<u32>
     lives: Vec<Live>
+    /// Surfaces that are still taller than their content.
+    held: Vec<Held>
     sockets: bs.sockets.Sockets
     /// The next reload happens even if the files are the same.
     insist: bool
@@ -65,6 +67,8 @@ pub struct App {
     outputs_changed: bool
     /// When to read the config again, after the editor finishes saving.
     reload_at: Option<u64>
+    /// Before that, it is tried: most saves are already whole.
+    try_at: Option<u64>
     /// Last error, so it is not repeated on every frame.
     last_error: str
     quit: bool
@@ -79,7 +83,10 @@ pub struct App {
 }
 
 priv const ERROR_WINDOW: str = "!error"
+/// Without news of the files for this long, whoever was saving them has finished.
 priv const RELOAD_WAIT: u64 = 60_000_000
+/// A save is one write or one rename: after this long without another, the config is usually whole.
+priv const RELOAD_TRY: u64 = 10_000_000
 /// Two seconds: whoever closes a menu may open another one.
 priv const REST_WAIT: u64 = 2_000_000_000
 
@@ -345,23 +352,39 @@ priv fn App.leave(mut a: App) -> lua.Value needs { bs.native.Wl, bs.native.Sys, 
 }
 
 /// Reads the config again. If the new one fails at any step, the current one keeps running.
-priv fn App.reload(mut a: App) needs { bs.native.Type, bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
-    let .Some(next) = bs.config.read(a.config.dir) else { return a.report("could not read ${a.config.dir}/init.lua") }
+/// Not being `sure` that the files are whole, it says nothing about what fails: it will be read again.
+priv fn App.reload(mut a: App, sure: bool) needs { bs.native.Type, bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
+    let .Some(next) = bs.config.read(a.config.dir) else {
+        if sure { a.report("could not read ${a.config.dir}/init.lua") }
+        return
+    }
     if next.same(a.config) && a.last_error.len() == 0 && !a.insist { return }
-    a.insist = false
+    if !sure && !next.whole() { return }
+    if sure { a.insist = false }
     let known = bs.value.News.new()
     a.hub.snapshot(mut known)
     a.lock.publish(mut known)
     let kept = a.leave()
-    let rt: bs.runtime.Runtime = start(next, kept) catch { e => return a.report(e.message) }
+    let rt: bs.runtime.Runtime = start(next, kept) catch { e => {
+        if sure { a.report(e.message) }
+        return
+    } }
     let turn: bs.runtime.Turn = try {
         let _ = rt.call("__monitors", [monitors(a.outputs)])?
         for v in known.values { let _ = rt.call("__set_service", [bs.value.s(v.0), bs.value.obj(v.1.clone())])? }
         rt.flush()?
-    } catch { e => return a.report(e.message) }
+    } catch { e => {
+        if sure { a.report(e.message) }
+        return
+    } }
     for e in turn.effects {
-        if bs.convert.field_text(e, "op") == "error" { return a.report(bs.convert.field_text(e, "message")) }
+        if bs.convert.field_text(e, "op") == "error" {
+            if sure { a.report(bs.convert.field_text(e, "message")) }
+            return
+        }
     }
+    a.insist = false
+    a.reload_at = .None
     a.clear_error()
     a.procs.orphan()
     a.timers.clear()
@@ -610,12 +633,12 @@ priv fn App.rest(mut a: App) needs { bs.native.Wl, bs.native.Type, bs.native.Sys
 
 /// How long it can sleep. With no timers or reload pending, until something happens.
 priv fn App.sleep(a: App) -> Option<u64> needs { std.sys.Clock } {
-    let first = std.num.min(a.reload_at ?? std.u64.MAX, a.input.deadline() ?? std.u64.MAX)
+    let first = std.num.min(std.num.min(a.reload_at ?? std.u64.MAX, a.try_at ?? std.u64.MAX), a.input.deadline() ?? std.u64.MAX)
     first = std.num.min(first, std.num.min(a.hub.deadline() ?? std.u64.MAX, a.rest_at ?? std.u64.MAX))
     for t in a.timers { first = std.num.min(first, t.due) }
     // One that is covered is not told about its last frame: until then there is nothing to wake up for.
     for w in a.windows { if w.resume_at > 0.0 && !w.waiting { first = std.num.min(first, (w.resume_at * 1.0e6).to_u64() + 1000) } }
-    first = std.num.min(first, std.num.min(a.next_step(), a.live_due()))
+    first = std.num.min(first, std.num.min(a.next_step(), std.num.min(a.live_due(), a.held_due())))
     for w in a.windows { if w.closing { first = std.num.min(first, (w.leave_by * 1.0e6).to_u64() + 1_000_000) } }
     if first == std.u64.MAX { return .None }
     let now = std.sys.Clock.now()
@@ -633,7 +656,9 @@ priv fn App.wake(mut a: App, w: bs.poll.Wake) needs { bs.native.Wl, bs.native.Sy
         .SocketDoor => a.sockets.accept(w.id, mut a.news),
         .Files => for target in a.files.ready() {
             if target == 0 {
-                a.reload_at = .Some(std.sys.Clock.now() + RELOAD_WAIT)
+                let now = std.sys.Clock.now()
+                a.reload_at = .Some(now + RELOAD_WAIT)
+                a.try_at = .Some(now + RELOAD_TRY)
                 continue
             }
             for f in a.watched { if f.0 == target { a.news.call(target, [read_file(f.1)]) } }
@@ -671,7 +696,7 @@ pub fn run(dir: str, drawing: Drawing) -> u8 needs { bs.native.Wl, bs.native.Typ
     let a = App {
         rt: started, config, poll, ipc, fonts: bs.text.Cache.new(), windows: [], outputs: [],
         pictures: bs.pictures.Pictures.new(), hub: bs.hub.Hub.new(), procs: bs.procs.Procs.new(), files: bs.files.Files.new(), news: bs.value.News.new(),
-        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, painter: bs.gpu.Painter.new(), grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], sockets: bs.sockets.Sockets.new(), insist: false, awake: false, framed: false, outputs_changed: false, reload_at: .None, last_error: "", quit: false, lost: false, gone: [], sheet: bs.paint.Canvas { w: 0, h: 0, px: [] }, rest_at: .None,
+        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, painter: bs.gpu.Painter.new(), grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], held: [], sockets: bs.sockets.Sockets.new(), insist: false, awake: false, framed: false, outputs_changed: false, reload_at: .None, try_at: .None, last_error: "", quit: false, lost: false, gone: [], sheet: bs.paint.Canvas { w: 0, h: 0, px: [] }, rest_at: .None,
     }
     match drawing {
         .Gpu => if has_card() {
@@ -709,7 +734,11 @@ pub fn run(dir: str, drawing: Drawing) -> u8 needs { bs.native.Wl, bs.native.Typ
         }
         if a.reload_at is .Some(at) && std.sys.Clock.now() >= at {
             a.reload_at = .None
-            a.reload()
+            a.try_at = .None
+            a.reload(true)
+        } else if a.try_at is .Some(at) && std.sys.Clock.now() >= at {
+            a.try_at = .None
+            a.reload(false)
         }
         a.run_timers()
         a.hub.tick(mut a.poll, mut a.news)

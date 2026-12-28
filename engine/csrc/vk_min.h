@@ -27,7 +27,6 @@ typedef uint64_t VkBuffer;
 typedef uint64_t VkDeviceMemory;
 typedef uint64_t VkSampler;
 typedef uint64_t VkDescriptorSetLayout;
-typedef uint64_t VkDescriptorPool;
 typedef uint64_t VkDescriptorSet;
 typedef uint64_t VkPipelineLayout;
 typedef uint64_t VkRenderPass;
@@ -78,10 +77,7 @@ enum {
     VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO = 27,
     VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO = 28,
     VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO = 30,
-    VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO = 31,
     VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO = 32,
-    VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO = 33,
-    VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO = 34,
     VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET = 35,
     VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO = 37,
     VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO = 38,
@@ -96,6 +92,11 @@ enum {
     VK_STRUCTURE_TYPE_PRESENT_INFO_KHR = 1000001001,
     VK_STRUCTURE_TYPE_PRESENT_REGIONS_KHR = 1000084000,
     VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT = 1000353000,
+    VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_IMAGE_COPY_FEATURES_EXT = 1000270000,
+    VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_IMAGE_COPY_PROPERTIES_EXT = 1000270001,
+    VK_STRUCTURE_TYPE_MEMORY_TO_IMAGE_COPY_EXT = 1000270002,
+    VK_STRUCTURE_TYPE_COPY_MEMORY_TO_IMAGE_INFO_EXT = 1000270005,
+    VK_STRUCTURE_TYPE_HOST_IMAGE_LAYOUT_TRANSITION_INFO_EXT = 1000270006,
 };
 
 enum {
@@ -134,6 +135,7 @@ enum {
     VK_IMAGE_USAGE_TRANSFER_DST_BIT = 2,
     VK_IMAGE_USAGE_SAMPLED_BIT = 4,
     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT = 16,
+    VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT = 0x00400000,
     VK_IMAGE_TYPE_2D = 1,
     VK_IMAGE_TILING_OPTIMAL = 0,
     VK_IMAGE_VIEW_TYPE_2D = 1,
@@ -146,11 +148,8 @@ enum {
     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL = 5,
     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL = 7,
     VK_IMAGE_LAYOUT_PRESENT_SRC_KHR = 1000001002,
-    VK_FILTER_NEAREST = 0,
-    VK_SAMPLER_MIPMAP_MODE_NEAREST = 0,
-    VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE = 2,
-    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER = 1,
-    VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT = 1,
+    VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE = 2,
+    VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR = 1,
     VK_SHADER_STAGE_VERTEX_BIT = 1,
     VK_SHADER_STAGE_FRAGMENT_BIT = 16,
     VK_VERTEX_INPUT_RATE_INSTANCE = 1,
@@ -346,18 +345,6 @@ typedef struct {
 } VkImageViewCreateInfo;
 
 typedef struct {
-    int32_t sType; const void *pNext; VkFlags flags;
-    int32_t magFilter, minFilter, mipmapMode;
-    int32_t addressModeU, addressModeV, addressModeW;
-    float mipLodBias;
-    VkBool32 anisotropyEnable; float maxAnisotropy;
-    VkBool32 compareEnable; int32_t compareOp;
-    float minLod, maxLod;
-    int32_t borderColor;
-    VkBool32 unnormalizedCoordinates;
-} VkSamplerCreateInfo;
-
-typedef struct {
     uint32_t binding;
     int32_t descriptorType;
     uint32_t descriptorCount;
@@ -370,21 +357,6 @@ typedef struct {
     uint32_t bindingCount;
     const VkDescriptorSetLayoutBinding *pBindings;
 } VkDescriptorSetLayoutCreateInfo;
-
-typedef struct { int32_t type; uint32_t descriptorCount; } VkDescriptorPoolSize;
-typedef struct {
-    int32_t sType; const void *pNext; VkFlags flags;
-    uint32_t maxSets;
-    uint32_t poolSizeCount;
-    const VkDescriptorPoolSize *pPoolSizes;
-} VkDescriptorPoolCreateInfo;
-
-typedef struct {
-    int32_t sType; const void *pNext;
-    VkDescriptorPool descriptorPool;
-    uint32_t descriptorSetCount;
-    const VkDescriptorSetLayout *pSetLayouts;
-} VkDescriptorSetAllocateInfo;
 
 typedef struct { VkSampler sampler; VkImageView imageView; int32_t imageLayout; } VkDescriptorImageInfo;
 typedef struct {
@@ -434,12 +406,18 @@ typedef struct {
     const uint32_t *pCode;
 } VkShaderModuleCreateInfo;
 
+typedef struct { uint32_t constantID, offset; size_t size; } VkSpecializationMapEntry;
+typedef struct {
+    uint32_t mapEntryCount; const VkSpecializationMapEntry *pMapEntries;
+    size_t dataSize; const void *pData;
+} VkSpecializationInfo;
+
 typedef struct {
     int32_t sType; const void *pNext; VkFlags flags;
     int32_t stage;
     VkShaderModule module;
     const char *pName;
-    const void *pSpecializationInfo;
+    const VkSpecializationInfo *pSpecializationInfo;
 } VkPipelineShaderStageCreateInfo;
 
 typedef struct { uint32_t binding, stride; int32_t inputRate; } VkVertexInputBindingDescription;
@@ -549,17 +527,6 @@ typedef struct {
 } VkRenderPassBeginInfo;
 
 typedef struct {
-    VkFlags aspectMask;
-    uint32_t colorAttachment;
-    VkClearValue clearValue;
-} VkClearAttachment;
-
-typedef struct {
-    VkRect2D rect;
-    uint32_t baseArrayLayer, layerCount;
-} VkClearRect;
-
-typedef struct {
     int32_t sType; const void *pNext;
     VkFlags srcAccessMask, dstAccessMask;
     int32_t oldLayout, newLayout;
@@ -575,6 +542,43 @@ typedef struct {
     VkOffset3D imageOffset;
     VkExtent3D imageExtent;
 } VkBufferImageCopy;
+
+typedef struct {
+    VkExtent3D maxExtent;
+    uint32_t maxMipLevels, maxArrayLayers;
+    VkFlags sampleCounts;
+    VkDeviceSize maxResourceSize;
+} VkImageFormatProperties;
+
+typedef struct { int32_t sType; void *pNext; VkBool32 hostImageCopy; } VkPhysicalDeviceHostImageCopyFeaturesEXT;
+typedef struct {
+    int32_t sType; void *pNext;
+    uint32_t copySrcLayoutCount; int32_t *pCopySrcLayouts;
+    uint32_t copyDstLayoutCount; int32_t *pCopyDstLayouts;
+    uint8_t optimalTilingLayoutUUID[16];
+    VkBool32 identicalMemoryTypeRequirements;
+} VkPhysicalDeviceHostImageCopyPropertiesEXT;
+typedef struct {
+    int32_t sType; const void *pNext;
+    const void *pHostPointer;
+    uint32_t memoryRowLength, memoryImageHeight;
+    VkImageSubresourceLayers imageSubresource;
+    VkOffset3D imageOffset;
+    VkExtent3D imageExtent;
+} VkMemoryToImageCopyEXT;
+typedef struct {
+    int32_t sType; const void *pNext; VkFlags flags;
+    VkImage dstImage;
+    int32_t dstImageLayout;
+    uint32_t regionCount;
+    const VkMemoryToImageCopyEXT *pRegions;
+} VkCopyMemoryToImageInfoEXT;
+typedef struct {
+    int32_t sType; const void *pNext;
+    VkImage image;
+    int32_t oldLayout, newLayout;
+    VkImageSubresourceRange subresourceRange;
+} VkHostImageLayoutTransitionInfoEXT;
 
 typedef struct {
     int32_t sType; const void *pNext;

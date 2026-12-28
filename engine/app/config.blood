@@ -57,6 +57,9 @@ priv fn print_of(main: str, modules: [bs.runtime.Module]) -> u64 {
 
 pub fn Config.same(a: Config, b: Config) -> bool { a.modules.len() == b.modules.len() && a.print == b.print }
 
+/// Whether every file ends its last line. If one does not, whoever saves it may not have finished.
+pub fn Config.whole(c: Config) -> bool { c.main.ends_with("\n") && !c.modules.any({ m => !m.source.ends_with("\n") }) }
+
 /// Lets go of the text of the files: once they have run, it is only needed to know if they changed.
 pub fn Config.forget(mut c: Config) {
     c.main = ""
@@ -108,6 +111,11 @@ test "finds the modules that are required" {
 priv fn made(main: str, name: str, source: str) -> Config {
     let modules = [bs.runtime.Module { name: name.clone(), source: source.clone() }].to_vec()
     Config { dir: "", main: main.clone(), print: print_of(main, modules), modules }
+}
+
+test "a file cut in the middle, or still empty, is not whole" {
+    assert made("a\n", "bar", "x\n").whole()
+    assert !made("", "bar", "x\n").whole() && !made("a\n", "bar", "").whole() && !made("a\n", "bar", "x\ny").whole()
 }
 
 test "without its text, a config still knows if it changed" {

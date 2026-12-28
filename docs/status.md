@@ -10,12 +10,12 @@
 | 5. D-Bus | done |
 | 6. Completion | done; niri and the lock screen are experimental |
 | 7. Config port | done and tested with fake data; the [cutover](parity.md) waits for the maintainer's decision |
-| 8. Benchmarks | [measured on an Intel Arc, inside Hyprland](benchmarks.md), at scale 1.25; scale 1, two monitors, reloading and long use are missing |
+| 8. Benchmarks | [measured on an Intel Arc, inside Hyprland](benchmarks.md), at scale 1.25 (including two monitors and reload); scale 1 and 30-minute long use are not in the latest quick run |
 | After the plan | what Quickshell had and this did not: [the comparison](quickshell.md) |
 
 ## What is still to test on a real machine
 
-The integration tests use headless Sway and fake D-Bus programs. The [everyday bar](benchmarks.md#everyday-bar)
+The integration tests use headless Sway and fake D-Bus programs. The [benchmarks](benchmarks.md#quickshell-comparison)
 and GPU rendering tests also ran on an Intel Arc. The following checks still need a real desktop.
 
 - **Real Hyprland:** focus with `hyprland-focus-grab-v1`, the background blur (`blur`, already seen on a real niri, and the one from `rules.lua`), and unplugging and plugging back in the HDMI monitor.

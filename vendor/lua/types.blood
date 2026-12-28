@@ -681,6 +681,7 @@ priv fn derive_key_mix(sip: std.crypto.SipKey) -> KeyMix {
     KeyMix { a: hash_tagged_u64(sip, 0x30, 0), b: hash_tagged_u64(sip, 0x40, 0) }
 }
 
+@inline
 priv fn KeyMix.word(m: KeyMix, tag: u64, v: u64) -> u64 {
     let x = v ^ m.a
     let y = std.u64.rotate_left(m.b, tag * 8) | 1
@@ -779,8 +780,15 @@ priv enum Op {
     SetTableSlots { tbl: u16, key: u16 }
     GetField(u32)
     SelfCall(u32)
-    NewTable
+    /// `t.name = v` and `t[k] = v` as the only target: the table, and the key, are under the value.
+    SetField(u32)
+    SetTable
+    /// With the entries that the constructor writes.
+    NewTable(u32)
     SetInit
+    /// `name = v` in a constructor. `SetInitNew` is for a name that cannot be in the table yet.
+    SetInitName(u32)
+    SetInitNew(u32)
     SetInitInt(u32)
     SetInitOpen(u32)
     Arith(ArithOp)
@@ -810,6 +818,8 @@ priv enum Op {
     ForLoop(LoopAt)
     TForCall { base: u16, nvars: u16 }
     TForLoop(LoopAt)
+    /// An element that no computed key can have written before.
+    SetInitItem(u32)
     // Several of the above in one 8-byte instruction. Only `fused` makes them when a function is loaded.
     LocalField { slot: u16, key: u16 }
     UpvalField { up: u16, key: u16 }
@@ -817,6 +827,9 @@ priv enum Op {
     LocalIndex { tbl: u16, key: u16 }
     LocalJumpIfFalse(LoopAt)
     EqConst(u32)
+    JumpIfTrue(i32)
+    ArithConst { op: ArithOp, key: u16 }
+    InitConst { key: u16, val: u16 }
 }
 
 /// The instruction that runs at `i`. Common pairs run as one while leaving the following slots intact so jumps
@@ -833,7 +846,13 @@ priv fn fused(code: [Op], i: u64) -> Op {
         },
         .GetUpval(up) => if code[i + 1] is .GetField(key) && key <= 65535 { .UpvalField { up, key: key.to_u16() } } else { op },
         .GetGlobal(global) => if code[i + 1] is .GetField(key) && global <= 65535 && key <= 65535 { .GlobalField { global: global.to_u16(), key: key.to_u16() } } else { op },
-        .PushConst(k) => if code[i + 1] is .Eq { .EqConst(k) } else { op },
+        .PushConst(k) => match code[i + 1] {
+            .Eq => .EqConst(k),
+            .Arith(aop) => if k <= 65535 { .ArithConst { op: aop, key: k.to_u16() } } else { op },
+            .SetInitNew(name) => if k <= 65535 && name <= 65535 { .InitConst { key: name.to_u16(), val: k.to_u16() } } else { op },
+            _ => op,
+        },
+        .Not => if code[i + 1] is .JumpIfFalse(off) { .JumpIfTrue(off) } else { op },
         _ => op,
     }
 }
@@ -869,6 +888,8 @@ priv struct LoadedProto {
     pub num_params: u16
     pub num_locals: u16
     pub is_vararg: bool
+    /// It makes functions, so its code names other ones.
+    pub nests: bool
     /// Index into `VmState.sources`; 0 is unnamed and never shown in errors.
     pub source: u32
     pub code: Span
@@ -1003,8 +1024,17 @@ priv fn too_many_steps() -> LuaErr { limit_err("script exceeded maximum executio
 
 @inline
 priv fn budget_charge_steps(mut b: Budget, n: u64) fails { LuaErr } {
-    if n > b.max_steps || b.steps > b.max_steps - n { fail too_many_steps() }
-    b.steps += n
+    let after = std.u64.saturating_add(b.steps, n)
+    if after > b.max_steps { fail too_many_steps() }
+    b.steps = after
+}
+
+/// The step of each instruction.
+@inline(always)
+@overflow(wrap)
+priv fn budget_step(mut b: Budget) fails { LuaErr } {
+    if b.steps >= b.max_steps { fail too_many_steps() }
+    b.steps += 1
 }
 
 priv fn budget_charge_byte_steps(mut b: Budget, len: u64) fails { LuaErr } {
@@ -1081,11 +1111,7 @@ priv fn table_buckets(count: u64) -> u64 {
 }
 
 priv fn alloc_empty_buckets(cap: u64) -> Vec<u32> {
-    let buckets: Vec<u32> = Vec.with_capacity(cap)
-    for _ in 0..cap {
-        buckets.push(EMPTY_SLOT)
-    }
-    buckets
+    Vec.filled(cap, EMPTY_SLOT)
 }
 
 priv fn budget_try_steps(mut b: Budget, n: u64, mode: MeterMode) -> bool {
@@ -1374,16 +1400,22 @@ priv fn f64_to_u32_bit(x: f64) -> u32 {
 // Lua tables (keyed, linear while small + per-probe step charging + tombstone compact)
 // ============================================================================
 
-priv fn new_table(mut vm: VmState) -> u32 fails { LuaErr } {
+priv fn new_table(mut vm: VmState) -> u32 fails { LuaErr } { new_table_for(mut vm, 0)? }
+
+/// A table with room for `count` entries, for the constructors.
+priv fn new_table_for(mut vm: VmState, count: u64) -> u32 fails { LuaErr } {
     if vm.tables.len() >= vm.max_tables || vm.tables.len() >= MAX_ARENA_LEN {
         fail limit_err("script exceeded maximum table count")
     }
-    budget_charge_mem(mut vm.budget, 64)?
+    // Known to end with an index: it is there from the start, and not built when the small table is full.
+    let indexed = count > SMALL_TABLE + 1
+    let cap: u64 = if indexed { min_buckets(count) } else { 0 }
+    budget_charge_mem(mut vm.budget, 64 + cap * BUCKET_BYTES)?
     let id: u32 = vm.tables.len().to_u32()
     make_room(mut vm.tables, 1)
     vm.tables.push(Table {
-        entries: [],
-        buckets: [],
+        entries: Vec.with_capacity(count),
+        buckets: if indexed { alloc_empty_buckets(cap) } else { [] },
         metatable: .None,
         live_count: 0,
         len_hint: 0,
@@ -1409,7 +1441,12 @@ priv fn rehash_table(
     if !budget_try_steps(mut b, rehash_base_steps(cap, old_len), mode) {
         return false
     }
-    let buckets: Vec<u32> = alloc_empty_buckets(cap)
+    // Without steps to run out of it cannot fail, so the index of the same size is written again in place.
+    let buckets: Vec<u32> = if mode is .Unmetered && cap > 0 && tbl.buckets.len() == cap {
+        let same = std.mem.replace(mut tbl.buckets, [])
+        for x in mut same { x = EMPTY_SLOT }
+        move same
+    } else { alloc_empty_buckets(cap) }
     let mask: u64 = if cap > 0 { cap - 1 } else { 0 }
     let dst: u32 = 0
     for i in 0..(if cap > 0 { old_len } else { 0 }) {
@@ -1448,6 +1485,11 @@ priv fn Table.probe(
     key: Key,
     mut b: Budget,
 ) -> (u64, Option<u64>) fails { LuaErr } {
+    match key {
+        .Str(name) => return tbl.find_name(mix, name, mut b)?,
+        .Num(bits) => return tbl.find_num(mix, bits, mut b)?,
+        _ => (),
+    }
     let cap = tbl.buckets.len()
     if cap == 0 {
         // A small table has no index: comparing a few keys is cheaper than hashing one.
@@ -1466,6 +1508,86 @@ priv fn Table.probe(
         if tbl.entries[idx.to_u64()].key == key { return (slot, .Some(idx.to_u64())) }
         slot = (slot + 1) & mask
     }
+}
+
+/// `probe` for a name, the key of nearly every lookup, with the same steps.
+@inline
+priv fn Table.find_name(tbl: Table, mix: KeyMix, name: u32, mut b: Budget) -> (u64, Option<u64>) fails { LuaErr } {
+    let cap = tbl.buckets.len()
+    if cap == 0 {
+        budget_charge_steps(mut b, 1)?
+        for i in 0..tbl.entries.len() {
+            if tbl.entries[i].key is .Str(s) && s == name { return (0, .Some(i)) }
+        }
+        return (0, .None)
+    }
+    let mask = cap - 1
+    let slot = mix.word(3, name.to_u64()) & mask
+    loop {
+        budget_charge_steps(mut b, 1)?
+        let idx = tbl.buckets[slot]
+        if idx == EMPTY_SLOT { return (slot, .None) }
+        if tbl.entries[idx.to_u64()].key is .Str(s) && s == name { return (slot, .Some(idx.to_u64())) }
+        slot = (slot + 1) & mask
+    }
+}
+
+/// `probe` for a number. The element `i` of a list is nearly always its entry `i - 1`, so it looks there first.
+priv fn Table.find_num(tbl: Table, mix: KeyMix, bits: u64, mut b: Budget) -> (u64, Option<u64>) fails { LuaErr } {
+    let n = tbl.entries.len()
+    let x = std.f64.from_bits(bits)
+    if x >= 1.0 && x <= n.to_f64() {
+        let i = x.to_u64() - 1
+        if tbl.entries[i].key is .Num(k) && k == bits {
+            budget_charge_steps(mut b, 1)?
+            return (0, .Some(i))
+        }
+    }
+    let cap = tbl.buckets.len()
+    if cap == 0 {
+        budget_charge_steps(mut b, 1)?
+        for i in 0..n {
+            if tbl.entries[i].key is .Num(k) && k == bits { return (0, .Some(i)) }
+        }
+        return (0, .None)
+    }
+    let mask = cap - 1
+    let slot = mix.word(2, bits) & mask
+    loop {
+        budget_charge_steps(mut b, 1)?
+        let idx = tbl.buckets[slot]
+        if idx == EMPTY_SLOT { return (slot, .None) }
+        if tbl.entries[idx.to_u64()].key is .Num(k) && k == bits { return (slot, .Some(idx.to_u64())) }
+        slot = (slot + 1) & mask
+    }
+}
+
+priv fn Table.get_name(tbl: Table, mix: KeyMix, name: u32, mut b: Budget) -> Val fails { LuaErr } {
+    let (_, found) = tbl.find_name(mix, name, mut b)?
+    match found {
+        .Some(slot) => tbl.entries[slot].val,
+        .None => .Nil,
+    }
+}
+
+/// `rawset_key` for a name.
+priv fn Table.set_name(mut tbl: Table, mix: KeyMix, name: u32, val: Val, mut b: Budget) fails { LuaErr } {
+    let (bucket, found) = tbl.find_name(mix, name, mut b)?
+    match found {
+        .Some(slot) if !(val is .Nil) && !(tbl.entries[slot].val is .Nil) => tbl.entries[slot].val = val,
+        .Some(slot) => tbl.revalue(slot, .Str(name), val),
+        .None => if !(val is .Nil) { tbl.insert(mix, bucket, .Str(name), val, mut b)? },
+    }
+}
+
+/// Writes an entry whose key is known not to be in the table: a small one does not look for it.
+priv fn Table.set_new(mut tbl: Table, mix: KeyMix, key: Key, val: Val, mut b: Budget) fails { LuaErr } {
+    if val is .Nil { return }
+    if tbl.entries.len() >= SMALL_TABLE || tbl.buckets.len() > 0 { return tbl.rawset_key(mix, key, val, mut b)? }
+    budget_charge_steps(mut b, 1)?
+    budget_charge_mem(mut b, 48)?
+    tbl.entries.push(TableEntry { key, val })
+    tbl.live_count += 1
 }
 
 priv fn Table.find_slot(tbl: Table, mix: KeyMix, key: Key, mut b: Budget) -> Option<u64> fails { LuaErr } {
@@ -1551,75 +1673,75 @@ priv fn Table.rawset_key(
     val: Val,
     mut b: Budget,
 ) fails { LuaErr } {
-    let is_nil: bool = val is .Nil
     let (bucket, found) = tbl.probe(mix, key, mut b)?
     match found {
-        .Some(slot) => {
-            let was_alive: bool = !(tbl.entries[slot].val is .Nil)
-            if is_nil {
-                if was_alive {
-                    tbl.entries[slot].val = .Nil
-                    tbl.live_count -= 1
-                    tbl.note_len_delete(key)
-                }
-            } else {
-                tbl.entries[slot].val = val
-                if !was_alive {
-                    tbl.live_count += 1
-                    tbl.note_len_insert(key)
-                }
-            }
-        },
-        .None => {
-            if is_nil {
-                return
-            }
-            let cur_n: u64 = tbl.entries.len()
-            let live: u64 = tbl.live_count
-            if live >= MAX_ARENA_LEN {
-                fail limit_err("script exceeded maximum table entry count")
-            }
-            let old_cap: u64 = tbl.buckets.len()
-            if cur_n >= SMALL_TABLE && (cur_n + 1) * 2 >= old_cap || cur_n >= MAX_ARENA_LEN {
-                let dead: u64 = cur_n - live
-                let do_compact: bool = dead > 0
-                    && (dead >= live || tbl.entries.cap() > live * 2 || cur_n >= MAX_ARENA_LEN)
-                let kept: u64 = if do_compact { live } else { cur_n }
-                let new_cap: u64 = table_buckets(kept + 1)
-                let grow = if new_cap > old_cap { std.u64.saturating_mul(new_cap - old_cap, BUCKET_BYTES) } else { 0 }
-                let shrink = if old_cap > new_cap { std.u64.saturating_mul(old_cap - new_cap, BUCKET_BYTES) } else { 0 }
-                let freed_entries = if do_compact { std.u64.saturating_mul(dead, 48) } else { 0 }
-                let reclaim = std.u64.saturating_add(freed_entries, shrink)
-                let net_grow: u64 = if grow > reclaim { grow - reclaim } else { 0 }
-                let net_free: u64 = if reclaim > grow { reclaim - grow } else { 0 }
-                let avail_after = std.u64.saturating_add(budget_remaining_mem(b), net_free)
-                if std.u64.saturating_add(net_grow, 48) > avail_after {
-                    fail limit_err("script exceeded maximum memory limit")
-                }
-                if net_grow > 0 {
-                    budget_charge_mem(mut b, net_grow)?
-                }
-                let cmode: CompactMode = if do_compact { .Compact } else { .Keep }
-                if !rehash_table(mut tbl, mix, new_cap, mut b, .Charge, cmode) {
-                    if net_grow > 0 {
-                        budget_release_mem(mut b, net_grow)
-                    }
-                    fail limit_err("script exceeded maximum execution steps")
-                }
-                if net_free > 0 {
-                    budget_release_mem(mut b, net_free)
-                }
-                let (next_bucket, _) = tbl.probe(mix, key, mut b)?
-                bucket = next_bucket
-            }
-            budget_charge_mem(mut b, 48)?
-            let idx: u32 = tbl.entries.len().to_u32()
-            tbl.entries.push(TableEntry { key, val })
-            if tbl.buckets.len() > 0 { tbl.buckets[bucket] = idx }
-            tbl.live_count += 1
-            tbl.note_len_insert(key)
-        },
+        .Some(slot) => tbl.revalue(slot, key, val),
+        .None => if !(val is .Nil) { tbl.insert(mix, bucket, key, val, mut b)? },
     }
+}
+
+/// Changes the value of an entry that is there, alive or not.
+priv fn Table.revalue(mut tbl: Table, slot: u64, key: Key, val: Val) {
+    let was_alive: bool = !(tbl.entries[slot].val is .Nil)
+    tbl.entries[slot].val = val
+    if val is .Nil {
+        if was_alive {
+            tbl.live_count -= 1
+            tbl.note_len_delete(key)
+        }
+    } else if !was_alive {
+        tbl.live_count += 1
+        tbl.note_len_insert(key)
+    }
+}
+
+/// Adds a key that `probe` did not find, in the bucket it gave.
+priv fn Table.insert(mut tbl: Table, mix: KeyMix, at: u64, key: Key, val: Val, mut b: Budget) fails { LuaErr } {
+    let bucket: u64 = at
+    let cur_n: u64 = tbl.entries.len()
+    let live: u64 = tbl.live_count
+    if live >= MAX_ARENA_LEN {
+        fail limit_err("script exceeded maximum table entry count")
+    }
+    let old_cap: u64 = tbl.buckets.len()
+    if cur_n >= SMALL_TABLE && (cur_n + 1) * 2 >= old_cap || cur_n >= MAX_ARENA_LEN {
+        let dead: u64 = cur_n - live
+        let do_compact: bool = dead > 0
+            && (dead >= live || tbl.entries.cap() > live * 2 || cur_n >= MAX_ARENA_LEN)
+        let kept: u64 = if do_compact { live } else { cur_n }
+        let new_cap: u64 = table_buckets(kept + 1)
+        let grow = if new_cap > old_cap { std.u64.saturating_mul(new_cap - old_cap, BUCKET_BYTES) } else { 0 }
+        let shrink = if old_cap > new_cap { std.u64.saturating_mul(old_cap - new_cap, BUCKET_BYTES) } else { 0 }
+        let freed_entries = if do_compact { std.u64.saturating_mul(dead, 48) } else { 0 }
+        let reclaim = std.u64.saturating_add(freed_entries, shrink)
+        let net_grow: u64 = if grow > reclaim { grow - reclaim } else { 0 }
+        let net_free: u64 = if reclaim > grow { reclaim - grow } else { 0 }
+        let avail_after = std.u64.saturating_add(budget_remaining_mem(b), net_free)
+        if std.u64.saturating_add(net_grow, 48) > avail_after {
+            fail limit_err("script exceeded maximum memory limit")
+        }
+        if net_grow > 0 {
+            budget_charge_mem(mut b, net_grow)?
+        }
+        let cmode: CompactMode = if do_compact { .Compact } else { .Keep }
+        if !rehash_table(mut tbl, mix, new_cap, mut b, .Charge, cmode) {
+            if net_grow > 0 {
+                budget_release_mem(mut b, net_grow)
+            }
+            fail limit_err("script exceeded maximum execution steps")
+        }
+        if net_free > 0 {
+            budget_release_mem(mut b, net_free)
+        }
+        let (next_bucket, _) = tbl.probe(mix, key, mut b)?
+        bucket = next_bucket
+    }
+    budget_charge_mem(mut b, 48)?
+    let idx: u32 = tbl.entries.len().to_u32()
+    tbl.entries.push(TableEntry { key, val })
+    if tbl.buckets.len() > 0 { tbl.buckets[bucket] = idx }
+    tbl.live_count += 1
+    tbl.note_len_insert(key)
 }
 
 priv fn table_rawget(mut vm: VmState, tid: u32, key: Val) -> Val fails { LuaErr } {
@@ -1638,7 +1760,7 @@ priv fn table_rawget_str(mut vm: VmState, tid: u32, s: str) -> Val fails { LuaEr
 
 /// The same for a string that is already interned.
 priv fn table_rawget_name(mut vm: VmState, tid: u32, name: u32) -> Val fails { LuaErr } {
-    vm.tables[tid.to_u64()].rawget_key(vm.key_mix, .Str(name), mut vm.budget)?
+    vm.tables[tid.to_u64()].get_name(vm.key_mix, name, mut vm.budget)?
 }
 
 priv fn table_rawget_int(mut vm: VmState, tid: u32, i: i64) -> Val fails { LuaErr } {
@@ -1674,6 +1796,20 @@ priv fn table_rawset(mut vm: VmState, tid: u32, key: Val, val: Val) fails { LuaE
 priv fn table_rawset_str(mut vm: VmState, tid: u32, s: str, val: Val) fails { LuaErr } {
     let sid: u32 = intern_bytes(mut vm, s)?
     vm.tables[tid.to_u64()].rawset_key(vm.key_mix, .Str(sid), val, mut vm.budget)?
+}
+
+priv fn table_rawset_name(mut vm: VmState, tid: u32, name: u32, val: Val) fails { LuaErr } {
+    vm.tables[tid.to_u64()].set_name(vm.key_mix, name, val, mut vm.budget)?
+}
+
+/// The same when the table cannot have the name yet.
+priv fn table_set_new_name(mut vm: VmState, tid: u32, name: u32, val: Val) fails { LuaErr } {
+    vm.tables[tid.to_u64()].set_new(vm.key_mix, .Str(name), val, mut vm.budget)?
+}
+
+/// The same for an element of a constructor.
+priv fn table_set_new_item(mut vm: VmState, tid: u32, at: f64, val: Val) fails { LuaErr } {
+    vm.tables[tid.to_u64()].set_new(vm.key_mix, .Num(num_key_bits(at)), val, mut vm.budget)?
 }
 
 priv fn table_rawset_int(mut vm: VmState, tid: u32, i: i64, val: Val) fails { LuaErr } {

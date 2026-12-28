@@ -202,29 +202,73 @@ pub fn round(mut c: Canvas, clip: Rect, r: Rect, radius: f32, border: f32, color
     let inner = std.num.max(rad - border, 0.0)
     let band = std.num.max(rad, border).ceil().to_i32()
     let straight = border <= 0.0 || border == border.floor()
+    let edge = Edge { left: r.x, half_w, rad, border, inner, src }
+    let to = q.right()
     for y in q.y..q.bottom() {
-        let k = std.num.min(y - r.y, r.bottom() - 1 - y)
-        let x: i32 = q.x
-        while x < q.right() {
-            // Away from the corners each row is one stretch, or two if it only crosses the sides of the frame.
-            if straight && (k >= band || x - r.x >= band && r.right() - 1 - x >= band) {
-                let from = if k >= band { r.x } else { r.x + band }
-                let to = if k >= band { r.right() } else { r.right() - band }
-                let thick = border.to_i32()
-                if border <= 0.0 || k < thick { stretch(mut c, x, std.num.min(to, q.right()), y, src) } else if k >= band {
-                    stretch(mut c, x, std.num.min(from + thick, q.right()), y, src)
-                    stretch(mut c, std.num.max(x, std.num.max(to, from + thick * 2) - thick), q.right(), y, src)
-                }
-                x = to
-                continue
-            }
-            let px = std.num.max((x - r.x).to_f32() + 0.5 - half_w, half_w - ((x - r.x).to_f32() + 0.5)) - half_w
-            let py = std.num.max((y - r.y).to_f32() + 0.5 - half_h, half_h - ((y - r.y).to_f32() + 0.5)) - half_h
-            let cover = corner(px, py, rad)
-            if border > 0.0 { cover -= corner(px + border, py + border, inner) }
-            put(mut c, x, y, src, (cover * 255.0 + 0.5).to_u32())
-            x += 1
+        let py = std.num.max((y - r.y).to_f32() + 0.5 - half_h, half_h - ((y - r.y).to_f32() + 0.5)) - half_h
+        if !straight {
+            edge.row(mut c, q.x, to, y, py)
+            continue
         }
+        // Away from the corners each row is one stretch, or two if it only crosses the sides of the frame.
+        let k = std.num.min(y - r.y, r.bottom() - 1 - y)
+        let thick = border.to_i32()
+        let (near, far) = if k >= band { (r.x, r.right()) } else { (r.x + band, r.right() - band) }
+        if far < near {
+            edge.row(mut c, q.x, to, y, py)
+            continue
+        }
+        // In a corner only the pixels that the curve crosses are measured: out of it there is nothing, and inside it is
+        // all color, or nothing in a frame.
+        let (skip, solid): (i32, i32) = if k >= band { (0, 0) } else { edge.crossing(py + rad, band) }
+        edge.row(mut c, std.num.max(q.x, r.x + skip), std.num.min(r.x + solid, to), y, py)
+        edge.row(mut c, std.num.max(q.x, r.right() - solid), std.num.min(r.right() - skip, to), y, py)
+        if border <= 0.0 {
+            stretch(mut c, std.num.max(q.x, r.x + solid), std.num.min(r.right() - solid, to), y, src)
+            continue
+        }
+        let x = std.num.max(near, q.x)
+        if k < thick { stretch(mut c, x, std.num.min(far, to), y, src) } else if k >= band {
+            stretch(mut c, x, std.num.min(near + thick, to), y, src)
+            stretch(mut c, std.num.max(x, std.num.max(far, near + thick * 2) - thick), to, y, src)
+        }
+    }
+}
+
+/// What the pixels of the corners of `round` have in common.
+@derive(Copy)
+priv struct Edge { left: i32, half_w: f32, rad: f32, border: f32, inner: f32, src: u32 }
+
+/// Of the `band` pixels from a side, how many are out of the curve and where it is already behind, on a row that is
+/// `below` away from the center of the corner. The margin is for the rounding.
+priv fn Edge.crossing(e: Edge, below: f32, band: i32) -> (i32, i32) {
+    // Under 0 the row is past the center: a frame thicker than its radius has rows like that.
+    let b = std.num.max(below, 0.0)
+    let far = e.rad + 0.51
+    let out = far * far - b * b
+    let skip = if out > 0.0 { std.num.clamp((e.rad - 0.5 - out.sqrt()).floor().to_i32(), 0, band) } else { band }
+    let full = (if e.border > 0.0 { e.inner } else { e.rad }) - 0.51
+    let deep = full * full - b * b
+    let solid = if full > 0.0 && deep > 0.0 { std.num.clamp((e.rad - 0.5 - deep.sqrt()).ceil().to_i32(), skip, band) } else { band }
+    (skip, solid)
+}
+
+/// A stretch of a row, pixel by pixel. They are few: doing several at a time took longer.
+@overflow(wrap)
+priv fn Edge.row(e: Edge, mut c: Canvas, from: i32, to: i32, y: i32, py: f32) {
+    if to <= from { return }
+    let n = (to - from).to_u64()
+    let at = c.at(from, y)
+    let dst = c.px.slice_mut(at, at + n)
+    let start = from - e.left
+    for i in 0..n {
+        let x = (start + i.to_i32()).to_f32() + 0.5
+        let px = std.num.max(x - e.half_w, e.half_w - x) - e.half_w
+        let cover = corner(px, py, e.rad)
+        if e.border > 0.0 { cover -= corner(px + e.border, py + e.border, e.inner) }
+        let part = (cover * 255.0 + 0.5).to_u32()
+        if part == 0 { continue }
+        dst[i] = over(if part >= 255 { e.src } else { scale(e.src, part) }, dst[i])
     }
 }
 
@@ -236,6 +280,7 @@ priv fn stretch(mut c: Canvas, from: i32, to: i32, y: i32, src: u32) {
 }
 
 /// Coverage of a corner: `px` and `py` are the distance (negative inside) to each edge.
+@inline
 priv fn corner(px: f32, py: f32, rad: f32) -> f32 {
     if px > -rad && py > -rad && rad > 0.0 {
         disc(px + rad, py + rad, rad)
@@ -345,19 +390,59 @@ pub fn arc(mut c: Canvas, clip: Rect, r: Rect, p: [f32], thick: f32, color: u32)
     let q = r.intersect(clip).intersect(c.bounds())
     if q.is_empty() { return }
     let src = premul(color)
+    // The angle does not matter in a whole circle.
+    let whole = p[3] <= 0.0 && p[4] >= 100.0
+    // Nothing is covered nearer than `hole` or farther than `far`; the margin is for the rounding.
+    let hole = p[2] - thick * 0.5 - 0.51
+    let far = p[2] + thick * 0.5 + 0.51
     for y in q.y..q.bottom() {
-        for x in q.x..q.right() {
+        let dy = y.to_f32() + 0.5 - p[1]
+        if dy.abs() > far { continue }
+        let gap = if hole > dy.abs() { (hole * hole - dy * dy).sqrt() } else { 0.0 }
+        let x = q.x
+        while x < q.right() {
             let dx = x.to_f32() + 0.5 - p[0]
-            let dy = y.to_f32() + 0.5 - p[1]
+            if dx.abs() + 1.0 < gap {
+                // To the other side of the hole at once.
+                x = std.num.max(x + 1, (p[0] + gap - 1.5).floor().to_i32())
+                continue
+            }
+            x += 1
             let cover = std.num.clamp(thick * 0.5 - ((dx * dx + dy * dy).sqrt() - p[2]).abs() + 0.5, 0.0, 1.0)
-            if cover <= 0.0 { continue }
-            let turn = dx.to_f64().atan2(-dy.to_f64()).to_f32() / 6.2831853
-            let at = (if turn < 0.0 { turn + 1.0 } else { turn }) * 100.0
-            // A stretch can start before the top or go past it: from -10 to 10, for example.
-            if !(at >= p[3] && at <= p[4] || at - 100.0 >= p[3] && at - 100.0 <= p[4] || at + 100.0 <= p[4]) { continue }
-            put(mut c, x, y, src, (cover * 255.0 + 0.5).to_u32())
+            if cover <= 0.0 || !whole && !inside(dx, dy, p[3], p[4]) { continue }
+            put(mut c, x - 1, y, src, (cover * 255.0 + 0.5).to_u32())
         }
     }
+}
+
+/// If the angle of a point is between two, in hundredths of a turn. The exact one is slow, and it is only needed near
+/// where the answer changes.
+priv fn inside(dx: f32, dy: f32, from: f32, to: f32) -> bool {
+    let near = rough_angle(dx, dy)
+    let slack: f32 = 0.05
+    let sure = near > slack && near < 100.0 - slack
+    for edge in [from, from + 100.0, to, to + 100.0, to - 100.0] { sure = sure && (near - edge).abs() > slack }
+    let at = if sure { near } else {
+        let turn = dx.to_f64().atan2(-dy.to_f64()).to_f32() / 6.2831853
+        (if turn < 0.0 { turn + 1.0 } else { turn }) * 100.0
+    }
+    // A stretch can start before the top or go past it: from -10 to 10, for example.
+    at >= from && at <= to || at - 100.0 >= from && at - 100.0 <= to || at + 100.0 <= to
+}
+
+/// The angle from the top, clockwise, in hundredths of a turn, with an error under two hundredths.
+@inline
+priv fn rough_angle(dx: f32, dy: f32) -> f32 {
+    let (ax, ay) = (dx.abs(), dy.abs())
+    let low = std.num.min(ax, ay)
+    let high = std.num.max(std.num.max(ax, ay), 1.0e-6)
+    let t = low / high
+    let s = t * t
+    // Of the nearest axis, up to an eighth of a turn.
+    let small = ((((-0.0464964749 * s + 0.15931422) * s - 0.327622764) * s + 1.0) * t) * 15.9154943
+    let quarter = if ax > ay { 25.0 - small } else { small }
+    let half = if dy > 0.0 { 50.0 - quarter } else { quarter }
+    if dx < 0.0 { 100.0 - half } else { half }
 }
 
 /// Distance between neighboring samples. Both painters and the damage calculation use the same grid.
@@ -404,6 +489,51 @@ test "an opaque fill respects the clip" {
     assert c.px[5] == 0xff112233
     assert c.px[10] == 0xff112233
     assert c.px[15] == 0
+}
+
+test "the quick way of an arc gives the same as the exact angle" {
+    for i in 0..5000u64 {
+        let a = i.to_f64() * 0.0012566370614
+        let (dx, dy) = ((a.sin() * 37.0).to_f32(), (-a.cos() * 37.0).to_f32())
+        let turn = dx.to_f64().atan2(-dy.to_f64()).to_f32() / 6.2831853
+        let exact = (if turn < 0.0 { turn + 1.0 } else { turn }) * 100.0
+        let off = (rough_angle(dx, dy) - exact).abs()
+        assert off < 0.02 || off > 99.98
+        for (from, to) in [(0.0f32, 37.5f32), (-10.0, 10.0), (62.5, 137.5), (100.0, 130.0), (20.0, 20.0)] {
+            assert inside(dx, dy, from, to) == (exact >= from && exact <= to || exact - 100.0 >= from && exact - 100.0 <= to || exact + 100.0 <= to)
+        }
+    }
+}
+
+test "corners in stretches give the same as pixel by pixel" {
+    let whole = Rect { w: 90, h: 40 }
+    let clip = Rect { x: 4, y: 4, w: 63, h: 30 }
+    for (w, h) in [(70i32, 30i32), (33, 21), (11, 11), (60, 8), (22, 22)] {
+        let r = Rect { x: 3, y: 2, w, h }
+        for step in 0..32u32 {
+            let radius = 0.55 + step.to_f32() * 0.7
+            for border in [0.0f32, 1.0, 1.5, 2.0, 6.0] {
+                let a = Canvas.new(90, 40)
+                fill(mut a, whole, whole, 0x70102030)
+                let b = Canvas.new(90, 40)
+                fill(mut b, whole, whole, 0x70102030)
+                round(mut a, clip, r, radius, border, 0x80ffcc00)
+                let half_w = r.w.to_f32() * 0.5
+                let half_h = r.h.to_f32() * 0.5
+                let rad = std.num.min(radius, std.num.min(half_w, half_h))
+                let seen = r.intersect(clip)
+                for y in seen.y..seen.bottom() {
+                    for x in seen.x..seen.right() {
+                        let px = ((x - r.x).to_f32() + 0.5 - half_w).abs() - half_w
+                        let py = ((y - r.y).to_f32() + 0.5 - half_h).abs() - half_h
+                        let cover = corner(px, py, rad) - (if border > 0.0 { corner(px + border, py + border, std.num.max(rad - border, 0.0)) } else { 0.0 })
+                        put(mut b, x, y, premul(0x80ffcc00), (cover * 255.0 + 0.5).to_u32())
+                    }
+                }
+                assert a.px.view_of().eq(b.px.view_of())
+            }
+        }
+    }
 }
 
 test "mixing a half-transparent color gives the average" {

@@ -25,16 +25,19 @@ comes: bloodshell draws directly with Vulkan 1.1, Quickshell with OpenGL (and se
 
 | | bloodshell (Vulkan) | Quickshell OpenGL | Quickshell Vulkan |
 | --- | ---: | ---: | ---: |
-| Memory at rest (PSS) | 7.2 MB | 104 MB | 100 MB |
-| Private memory at rest | 7.0 MB | 77.9 MB | 79.4 MB |
-| Startup | 49.6 ms | 166 ms | 117 ms |
-| Opening a menu with a shortcut (median of 12) | 16.9 ms | 66.7 ms | 50.3 ms |
-| Opening the control center with a shortcut | 16.8 ms | 100 ms | 49.4 ms |
-| CPU with music playing (bar + Hyprland) | 0.38% | 0.58% | 0.28% |
-| CPU marking a region of the screen (bar + Hyprland) | 10.2% | 12.5% | 11.5% |
-| GPU of the bar marking a region | 1.44% | 3.18% | 3.20% |
+| Memory at rest (PSS) | 6.96 MB | 104 MB | 104 MB |
+| Private memory at rest | 6.74 MB | 77.8 MB | 83.7 MB |
+| Card memory at rest (GTT) | 27.5 MB | 20.4 MB | 104 MB |
+| Startup | 49.7 ms | 150 ms | 133 ms |
+| Config reload | 37.6 ms | 87.6 ms | 104 ms |
+| Workspace reaction | 16.7 ms | 16.7 ms | 16.7 ms |
+| Opening a menu with a shortcut (median / p95) | 16.8 / 17.5 ms | 66.8 / 83.6 ms | 58.1 / 83.8 ms |
+| CPU, 10 workspace changes/s (bar + Hyprland) | 2.31% | 3.30% | 3.08% |
+| CPU, scrolling the clipboard (bar + Hyprland) | 7.47% | 13.6% | 12.4% |
+| CPU, marking a region (bar + Hyprland) | 9.47% | 12.0% | 12.3% |
+| GPU of the bar, marking a region | 1.02% | 3.19% | 3.22% |
 
-All 24 menu openings (12 menus by click and shortcut) land in one 60 Hz frame (`16.1` to `17.3 ms`). What was measured,
+All 24 menu openings (12 menus by click and shortcut) land in one 60 Hz frame (`16.3` to `17.6 ms`). What was measured,
 where bloodshell loses, the method and the raw data are in the [benchmarks](docs/benchmarks.md#quickshell-comparison).
 
 <p align="center">

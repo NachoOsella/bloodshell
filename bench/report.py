@@ -270,9 +270,19 @@ def compared(scale, ours, rival, both=False):
     """Median of ours against that of one Quickshell."""
     cpu = ("cpu_sum", f" with {COMP}") if both else ("cpu_pct", "")
     out = []
-    for label, get, div, unit in (("memory (PSS)", lambda n: middle(scale, "idle", n, "pss_kb"), 1024, "MB"), ("startup", lambda n: middle(scale, "startup", n, "ms"), 1, "ms"),
-                                  ("reaction", lambda n: statistics.median(x) if (x := [i for i in reactions(scale, n) if i]) else None, 1, "ms"), ("open a menu, p95", lambda n: p95(x) if (x := clicks(scale, n, "click")) else None, 1, "ms"),
-                                  *((f"CPU, {k}", lambda n, s=s: middle(scale, s, n, cpu[0]), 1, "%") for k, s in (("10 changes/s", "hz10"), ("music", "music"), ("notifications", "notifications"), ("region", "region")))):
+    for label, get, div, unit in (
+        ("memory (PSS)", lambda n: middle(scale, "idle", n, "pss_kb"), 1024, "MB"),
+        ("private memory", lambda n: middle(scale, "idle", n, "private_kb"), 1024, "MB"),
+        ("startup", lambda n: middle(scale, "startup", n, "ms"), 1, "ms"),
+        ("open a menu, p95", lambda n: p95(x) if (x := clicks(scale, n, "shortcut")) else None, 1, "ms"),
+        ("workspace reaction", lambda n: statistics.median(x) if (x := [i for i in reactions(scale, n) if i]) else None, 1, "ms"),
+        ("config reload", lambda n: middle(scale, "reload", n, "ms"), 1, "ms"),
+        ("CPU, 10 changes/s", lambda n: middle(scale, "hz10", n, cpu[0]), 1, "%"),
+        ("CPU, pointer hover", lambda n: middle(scale, "hover", n, cpu[0]), 1, "%"),
+        ("CPU, scrolling", lambda n: middle(scale, "scroll", n, cpu[0]), 1, "%"),
+        ("CPU, region", lambda n: middle(scale, "region", n, cpu[0]), 1, "%"),
+        ("GPU, bar region", lambda n: middle(scale, "region", n, "card_pct"), 1, "%"),
+    ):
         a, b = get(ours), get(rival)
         if a and b:
             out.append((label, a / div, b / div, unit))

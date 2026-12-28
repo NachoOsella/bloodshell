@@ -3010,3 +3010,42 @@ test "calls pass, drop and fill arguments and results in place" {
         return kept[1](10) + kept[2](10) + kept[1](1) + (type(nil) == 'nil' and 1 or 0)"
     assert_ok_int(src, 11 + 12 + 12 + 1, Limits { max_steps: 100_000 })
 }
+
+test "a constructor writes its fields in order, whether they are new or not" {
+    assert_ok_bytes("local t = { a = 1, a = 2, b = nil, c = 3 }; local s = ''; for k, v in pairs(t) do s = s .. k .. v end; return s", "a2c3")
+    assert_ok_bytes("local k = 'a'; local t = { a = 1, [k] = 2, b = 4 }; return t.a .. t.b", "24")
+    assert_ok_bytes("local k = 'a'; local t = { [k] = 1, a = 2 }; local n = 0; for _ in pairs(t) do n = n + 1 end; return t.a .. ':' .. n", "2:1")
+    assert_ok_bytes("local t = { 1, 2, [1] = 9, 3 }; return t[1] .. t[2] .. t[3] .. #t", "9233")
+    assert_ok_bytes("local t = { [2] = 'x', 'a', 'b' }; return t[1] .. t[2] .. #t", "ab2")
+    assert_ok_bytes("local t = { nil, 2, nil, 4 }; return tostring(t[1]) .. t[2] .. tostring(t[3]) .. t[4]", "nil2nil4")
+    // More than what fits without an index, with a name that is there twice.
+    assert_ok_bytes("local t = { a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7, h = 8, i = 9, j = 10, a = 11 }; local n = 0; for _ in pairs(t) do n = n + 1 end; return t.a .. ':' .. t.j .. ':' .. n", "11:10:10")
+    // Constants are only shared with the last ones, so here `a` is two different ones.
+    let far = "local t = { a = 1, b = { "
+    for i in 0..80u64 { far.push("n$i = $i, ") }
+    far.push("}, a = 2 }; local n = 0; for _ in pairs(t) do n = n + 1 end; return t.a .. ':' .. n .. ':' .. t.b.n79")
+    assert_ok_bytes(far, "2:2:79")
+}
+
+test "assigning to a field evaluates the table and the key first, and respects metatables" {
+    assert_ok_bytes("local log = ''; local function f(x, v) log = log .. x; return v end; local t = {}; f('t', t)[f('k', 'a')] = f('v', 1); return log .. t.a", "tkv1")
+    assert_ok_bytes("local t = {}; local u = t; t.a, t = 1, nil; return u.a .. tostring(t)", "1nil")
+    assert_ok_bytes("local t = {}; t.x = t; t.x.y = 5; t['z'] = t.x.y; t.y = nil; return tostring(t.y) .. t.z", "nil5")
+    assert_ok_bytes("local s = ''; local t = setmetatable({}, { __newindex = function(o, k, v) s = s .. k .. tostring(v); rawset(o, k, 1) end }); t.a = 5; t.a = 6; t['b'] = nil; return s .. t.a", "a5bnil6")
+    assert_ok_bytes("local ok, e = pcall(function() local n; n.a = 1 end); return e", "attempt to index a nil value")
+    assert_ok_bytes("local ok, e = pcall(function() local t = {}; t[nil] = 1 end); return e", "table index is nil")
+    assert_ok_bytes("function m() end; local t = {}; function t.f() return 'f' end; function t:g() return self == t end; return t.f() .. tostring(t:g())", "ftrue")
+}
+
+test "instructions that run together give what each one gave" {
+    assert_ok_bytes("local s = ''; for i = 1, 4 do if not (i % 2 == 0) then s = s .. i end end; return s", "13")
+    assert_ok_bytes("local a, b; local s = not a and 'x' or 'y'; if not s then b = 1 end; return s .. tostring(b) .. tostring(not not s)", "xniltrue")
+    assert_ok_bytes("return ('3' + 4) .. ':' .. ('8' / 2) .. ':' .. 7 % 4 .. ':' .. 2 ^ 3 .. ':' .. (5 - 1)", "7:4:3:8:4")
+    assert_ok_bytes("local n = setmetatable({}, { __add = function(a, b) return type(a) .. type(b) .. tostring(b) end }); return n + 1", "tablenumber1")
+    assert_ok_bytes("local ok, e = pcall(function() local x = {}; return x + 1 end); return e", "attempt to perform arithmetic on a table value")
+    assert_ok_bytes("local s = ''; for k, v in pairs({ a = 1, b = 2, c = 3 }) do if k == 'c' then break end; s = s .. k .. v end; for i, v in ipairs({}) do s = 'no' end; return s", "a1b2")
+    assert_ok_bytes("local t = setmetatable({}, { __index = function(_, k) if k == 'deep' then return nil end; return k .. '!' end }); return t.a .. t['b'] .. tostring(t.deep)", "a!b!nil")
+    assert_ok_bytes("local t = setmetatable({}, { __tostring = function() return 'me' end }); return tostring(t) .. tostring(1.5) .. tostring('s') .. tostring(nil)", "me1.5snil")
+    // The element `i` is not always the entry `i - 1`.
+    assert_ok_bytes("local t = { x = 1, 10, 20, 30 }; t[2.5] = 'h'; t[0] = 'z'; t[-1] = 'm'; return t[1] .. t[2] .. t[3] .. t[2.5] .. t[0] .. t[-1] .. tostring(t[4]) .. #t", "102030hzmnil3")
+}

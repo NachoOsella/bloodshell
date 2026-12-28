@@ -112,40 +112,79 @@ forced an `.Auto` mode that kept the driver unloaded for small windows.
 `engine/csrc/gpu_vk.c` replaces OpenGL ES as the primary GPU backend with bare-metal Vulkan 1.1:
 
 - **No `libgallium` or `libLLVM`**: `libvulkan_intel.so` (ANV) loads directly via `dlopen("libvulkan.so.1")` without a
-  runtime GLSL compiler. Shaders are compiled ahead of time to stripped SPIR-V (13.6 KB total in `vk_shaders.h`), and a
-  minimal inline ABI header (`vk_min.h`) avoids a `vulkan-headers` build dependency.
-- **Tight GPU memory management**: `atlas` (1 MB), `ramps` (64 KB), `dummy` (4 KB) and dynamic icons/shadows share a
-  single 2 MB `DEVICE_LOCAL` slab (matching Intel Xe / AMD 2 MB huge-page BO granularity), and both in-flight frames share
-  one 256 KB host-visible ring buffer for vertices and staging. This cut `drm-resident-gtt` from 47.5 MB to 35.5–38.4 MB
-  with 0 KB leaked after opening and closing menus.
+  runtime GLSL compiler. Shaders are compiled ahead of time to stripped SPIR-V (`vk_shaders.h`), and a minimal inline ABI
+  header (`vk_min.h`) avoids a `vulkan-headers` build dependency.
+- **Tight GPU memory management**: `VK_KHR_push_descriptor` removes descriptor pools and sets (cards without it fall back
+  to OpenGL ES 3). `atlas` (1 MB), `ramps` (64 KB), `dummy` (4 KB), the host ring and small images share a single 2 MB slab
+  matching 2 MB huge-page BO granularity on Intel Xe / AMD. This cut `drm-resident-gtt` from 47.5 MB to **27.5 MB**
+  (`28,160 KB`) with 0 KB leaked after opening and closing menus.
+- **Low per-frame and startup overhead**: the Vulkan device opens on a background thread while the config loads (~9 ms
+  faster first present). Vertices and uploads write directly into mapped memory without a second copy, integrated GPUs use
+  `VK_EXT_host_image_copy` to skip staging copies where supported, barriers are batched, samplerless `texture2D` removes
+  extra descriptors, and clears draw as boxes via a specialization constant (`EMPTY`).
 - **Exact buffer age & damage**: tracking per-swapchain-image frame numbers gives exact buffer age on every driver, and
   `VK_KHR_incremental_present` forwards damage rectangles to the compositor.
 - **No `.Auto` mode**: `bloodshell run` draws every window directly on the GPU from startup (falling back to OpenGL ES 3 if
-  Vulkan is unavailable, and to CPU if there is no hardware GPU). `--cpu` never loads a graphics driver; `--gpu` also
-  accepts a software driver for headless tests. At rest (`App.rest()`), `bs_gpu_rest()` reclaims finished trash, frees
-  oversized transient buffers and trims clean mapped driver pages (`madvise(MADV_DONTNEED)`).
+  Vulkan or `VK_KHR_push_descriptor` is unavailable, and to CPU if there is no hardware GPU). `--cpu` never loads a graphics
+  driver; `--gpu` also accepts a software driver for headless tests. At rest (`App.rest()`), `bs_gpu_rest()` reclaims
+  finished trash, frees oversized transient buffers and trims clean mapped driver pages (`madvise(MADV_DONTNEED)`).
 
 Measured on Intel Core Ultra 9 288V (Intel Arc, Hyprland, scale 1.25):
 
-| Measure | bloodshell (Vulkan) | bloodshell (GLES3) | Quickshell OpenGL | Quickshell Vulkan |
-| --- | ---: | ---: | ---: | ---: |
-| Idle PSS | 7.2–7.5 MB | 14.2 MB (55 MB before `forget()`) | 104 MB | 100 MB |
-| Idle driver PSS | 0.57 MB | ~7 MB | — | — |
-| Private memory at rest | 7.0 MB | 14.1 MB | 77.9 MB | 79.4 MB |
-| Startup | 49.6 ms | 85.2 ms | 166 ms | 117 ms |
-| Menu open (shortcut, median of 12) | 16.9 ms (24/24 in 1 frame) | — | 66.7 ms | 50.3 ms |
-| Card GTT at rest | 37.5–38.4 MB | 8.9 MB | 20.4 MB | 103.5 MB |
+| Measure | bloodshell (Vulkan) | Quickshell OpenGL | Quickshell Vulkan |
+| --- | ---: | ---: | ---: |
+| Idle PSS | 6.96 MB | 104 MB | 104 MB |
+| Idle driver PSS | 0.56 MB | — | — |
+| Private memory at rest | 6.74 MB | 77.8 MB | 83.7 MB |
+| Startup | 49.7 ms | 150 ms | 133 ms |
+| Menu open (shortcut, median / p95) | 16.8 / 17.5 ms (24/24 in 1 frame) | 66.8 / 83.6 ms | 58.1 / 83.8 ms |
+| Bar GPU, marking a region | 1.02% | 3.19% | 3.22% |
+| Card GTT at rest | 27.5 MB | 20.4 MB | 104 MB |
+
+## Hyprland workspace updates coalesce into one commit
+
+`workspacev2` and `focusedmonv2` used to publish a predicted state immediately and then publish again ~1 ms later when
+Hyprland's batch query (`[[BATCH]]j/monitors;j/workspaces;j/activewindow`) answered. Every workspace change triggered two
+Wayland commits (20 commits/s at 10 changes/s) and empty workspaces took two frames (~24.8 ms) to settle.
+
+Now `engine/svc/hypr.blood` waits ~1 ms for the in-flight query and publishes the active workspace, workspace list and window
+title together in one commit (re-querying at most once if more events arrive during the query, and falling back to the
+prediction on socket error). `engine/svc/wm.blood` skips republishing unchanged state. Workspace reaction dropped from
+24.8 ms to **16.7 ms** (one 60 Hz frame), commits halved from 20 to **10.0 commits/s**, and combined CPU at 10 changes/s
+dropped to **2.31%** (beating Quickshell OpenGL `3.30%` and Vulkan `3.08%`).
+
+## Fast config reload and deferred toast shrinking
+
+- **10 ms fast-path reload:** `RELOAD_WAIT` debounced every file change by 60 ms, putting reload at ~83 ms. Now
+  `engine/app/config.blood` tries loading after 10 ms quiet if all watched files exist and end with a newline; if a file is
+  half-written or fails to load, the error stays silent until the original 60 ms deadline. Config reload dropped from 83 ms
+  to **37.6 ms** (2.3× faster than Quickshell OpenGL `87.6 ms` and 2.8× faster than Vulkan `104 ms`).
+- **Deferred toast shrink:** a burst of 20 notifications resized the toast surface 35 times, rebuilding the Vulkan
+  swapchain each time. On top-anchored GPU layer windows, shrinking now waits 300 ms of stillness (non-clickable transparent
+  slack), cutting resizes from 35 to 8 and Hyprland's compositor instructions by ~45% (combined CPU `3.50%` vs Quickshell
+  OpenGL `4.12%` and Vulkan `4.46%`). Disabled for `--cpu`, where shrinking immediately is slightly cheaper.
+
+## Lua VM and CPU painter hotpaths
+
+- **Lua VM (`vendor/lua`):** pre-sized table constructors with inline field names, direct field assignments without hidden
+  locals, specialized lookup loops for names/numbers (probing `i - 1` first for integer keys), fused bytecode ops
+  (`not`+jump, constant arithmetic, constant fields, `for in` step), zero-alloc metamethods/`tostring`, and in-place GC table
+  compaction. Live bar updates execute **15–16% fewer instructions** (~8% fewer user cycles), Lua view builds execute **23%
+  fewer instructions**, and idle Lua memory drops from 481 KB to **451 KB**.
+- **CPU painter (`engine/ui/paint.blood`):** rounded corners sample only pixels on the curve and arcs skip their inner hole
+  while avoiding `atan2` on the common path. `effects_heavy/paint` dropped from 74.8 ms to **67.7 ms** with byte-identical
+  PNG output.
 
 ## Drawing with the graphics card is the default (earlier EGL/GLES3 history)
 
 It was an option while the bar submitted OpenGL work for each small change. Since thin bars share
-[linear GPU buffers](#thin-bars-can-share-linear-gpu-buffers-with-the-compositor), the default bar takes 32 to 48% less
-GPU time, counting the compositor, than drawing into shared memory ([measurements](benchmarks.md#the-new-default)). It used to
+[linear GPU buffers](#thin-bars-can-share-linear-gpu-buffers-with-the-compositor), the default bar took 32 to 48% less
+GPU time, counting the compositor, than drawing into shared memory. It used to
 cost 34 MB more PSS and 20 ms of startup, until the driver was [loaded only when needed](#the-graphics-driver-is-loaded-only-when-a-window-needs-it).
 A driver that draws in software is discarded unless `--gpu` asks for it. Without a card it is not even loaded: finding out that
 way took 35 ms of startup and 10 MB in the container. To review: other cards, where these figures can change.
 
-The original [Intel Arc measurements](benchmarks.md#conclusion) showed
+The original Intel Arc measurements showed
 idle memory going from 20.6 to 50.7 MB and startup from 50 to 83 ms. For large animated surfaces it saved
 12 to 20% of the CPU used by the shell and Hyprland together and increased GPU use.
 
@@ -194,7 +233,7 @@ Even a small hover animation can submit a GPU job every refresh. For simple laye
 of at most 128 device pixels, an aspect ratio of at least 4:1 and at most 524,288 pixels, the CPU painter can
 copy just the stale rectangles into a linear dma-buf. The compositor reads that buffer as a texture. The size
 limit bounds the three buffers to 6 MiB of pixels before stride padding. See the
-[everyday bar measurements](benchmarks.md#everyday-bar) for the cost on both sides.
+[benchmarks](benchmarks.md#quickshell-comparison) for the current GPU and CPU figures.
 
 Each buffer must be released by Wayland and its read fences must clear before the CPU writes to it.
 A failed allocation, import or synchronization triggers a full OpenGL repaint. A graph or canvas also moves
@@ -289,7 +328,7 @@ rebuilds the list.
 A progress fill in a stack can change width independently of the label above it. Only the rounded end moves once
 the fill is wide enough for both corners. When a passive fill moving linearly is the only animation, the window
 can sleep until the next device pixel changes. A new event wakes it immediately. The
-[everyday bar measurements](benchmarks.md#everyday-bar) include both drawing backends.
+[benchmarks](benchmarks.md#quickshell-comparison) include both drawing backends.
 
 ## Effects are drawn on a layer the size of what is repainted
 

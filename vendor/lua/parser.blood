@@ -570,14 +570,31 @@ priv fn Parser.func_body(mut p: Parser, kind: FuncKind) -> u32 fails { LuaErr } 
     proto_idx
 }
 
+priv fn same_const(a: ConstVal, b: ConstVal) -> bool {
+    match a {
+        .Str(x) => if b is .Str(y) { std.bytes.eq(x, y) } else { false },
+        .Num(_) => false,
+    }
+}
+
 priv fn Parser.table_ctor(mut p: Parser) fails { LuaErr } {
     p.expect(.LBrace, "'{'")?
-    let _ = p.emit(.NewTable)?
+    let fi: u64 = p.cur_idx()
+    let new_pc: u64 = p.emit(.NewTable(0))?
     let arr_idx: u32 = 1
+    let fields: u32 = 0
+    // The names so far, while the table is small and has no computed key: a name out of them is new.
+    let names: Vec<u32> = []
+    let distinct: bool = true
+    let computed: bool = false
     while p.peek() != .RBrace {
         p.tick()?
         let fline: u32 = p.line()
+        fields += 1
+        if fields.to_u64() > SMALL_TABLE { distinct = false }
         if p.match_tok(.LBracket) {
+            distinct = false
+            computed = true
             let ke: ExprDesc = p.expr()?
             p.discharge_one(ke)?
             p.expect(.RBracket, "']'")?
@@ -589,10 +606,16 @@ priv fn Parser.table_ctor(mut p: Parser) fails { LuaErr } {
             let name: Vec<u8> = p.expect_ident()?
             p.advance()
             let kc: u32 = p.add_const_str(move name)?
-            let _ = p.emit(.PushConst(kc))?
             let ve: ExprDesc = p.expr()?
             p.discharge_one(ve)?
-            let _ = p.emit(.SetInit)?
+            if distinct {
+                // Constants are only shared with the last ones, so the same name can be there twice.
+                for other in names {
+                    if other == kc || same_const(p.funcs[fi].consts[other.to_u64()], p.funcs[fi].consts[kc.to_u64()]) { distinct = false }
+                }
+                names.push(kc)
+            }
+            let _ = p.emit(if distinct { .SetInitNew(kc) } else { .SetInitName(kc) })?
         } else {
             let ve: ExprDesc = p.expr()?
             let pk: TokKind = p.peek()
@@ -606,12 +629,12 @@ priv fn Parser.table_ctor(mut p: Parser) fails { LuaErr } {
                     },
                     _ => {
                         p.discharge_one(ve)?
-                        let _ = p.emit(.SetInitInt(arr_idx))?
+                        let _ = p.emit(if computed { .SetInitInt(arr_idx) } else { .SetInitItem(arr_idx) })?
                     },
                 }
             } else {
                 p.discharge_one(ve)?
-                let _ = p.emit(.SetInitInt(arr_idx))?
+                let _ = p.emit(if computed { .SetInitInt(arr_idx) } else { .SetInitItem(arr_idx) })?
                 if arr_idx == std.u32.MAX { fail parse_err(fline, "too many table elements") }
                 arr_idx += 1
             }
@@ -621,6 +644,8 @@ priv fn Parser.table_ctor(mut p: Parser) fails { LuaErr } {
         }
     }
     p.expect(.RBrace, "'}'")?
+    // One more, for what is often added at once: the prelude writes `t` in the table of each widget.
+    if fields > 0 { p.funcs[fi].code[new_pc] = .NewTable(std.num.min(fields, 31) + 1) }
 }
 
 priv fn Parser.call_args(
@@ -1309,6 +1334,18 @@ priv fn Parser.expr_stmt(mut p: Parser) fails { LuaErr } {
     let fi: u64 = p.cur_idx()
     let saved_slots: u16 = p.funcs[fi].active_slots
     let first: ExprDesc = p.suffixed_expr()?
+    // A field as the only target needs no slots: the table and the key wait on the stack.
+    let direct: Option<Op> = match first {
+        .FieldStack(c) if p.peek() == .Eq => .Some(.SetField(c)),
+        .IndexStack if p.peek() == .Eq => .Some(.SetTable),
+        _ => .None,
+    }
+    if direct is .Some(op) {
+        p.advance()
+        p.explist_exact(1, line)?
+        let _ = p.emit(op)?
+        return
+    }
     if p.peek() == .Eq || p.peek() == .Comma {
         let tgt_bytes: u64 = 0
         let ares: Result<(), LuaErr> = try {

@@ -1,9 +1,14 @@
 #version 450
+#extension GL_EXT_samplerless_texture_functions : require
 // Fragment shader for Vulkan (`engine/csrc/gpu_vk.c`).
 // Matches `ui/paint.blood` and `ui/effects.blood` on the same pixel centers.
-layout(set=0, binding=0) uniform sampler2D u_atlas;
-layout(set=0, binding=1) uniform sampler2D u_ramps;
-layout(set=1, binding=0) uniform sampler2D u_image;
+// Only texelFetch reads them, so there is no sampler.
+layout(set=0, binding=0) uniform texture2D u_atlas;
+layout(set=0, binding=1) uniform texture2D u_ramps;
+layout(set=0, binding=2) uniform texture2D u_image;
+
+// The pipeline that empties an area: the same boxes, written as nothing and without blending.
+layout(constant_id=0) const bool EMPTY = false;
 
 layout(push_constant) uniform Push {
     vec4 u_mold;
@@ -40,6 +45,7 @@ float pick(float i, float len, float n) {
 }
 
 void main() {
+    if (EMPTY) { result = vec4(0.0); return; }
     vec2 at = gl_FragCoord.xy;
     int kind = int(what.x);
     vec4 src = color;
