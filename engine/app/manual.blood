@@ -22,27 +22,6 @@ pub fn begin(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     if failed { 1 } else { 0 }
 }
 
-/// Writes a plugin to start from, in `dir` or in a folder with its name.
-pub fn begin_plugin(id: str, dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
-    if !bs.plugins.is_id(id) {
-        std.sys.Stdio.eprintln("'$id' is not the name of a plugin: it is `you/clock`, with letters, numbers, - and _")
-        return 2
-    }
-    let name = id.split("/")[1].clone()
-    let to = if dir.len() > 0 { dir.clone() } else { name }
-    let path = "$to/plugin.lua"
-    if std.sys.Fs.exists(path) ?? false {
-        std.sys.Stdio.eprintln("$path was already there: not touched")
-        return 1
-    }
-    if !bs.app.write_file(path, std.bytes.of_str(bs.pages.PLUGIN.replace("you/clock", id)), false) {
-        std.sys.Stdio.eprintln("could not write $path")
-        return 1
-    }
-    say("$path\n\nbloodshell run $to           shows it alone, and follows each change\nbloodshell shot $to out.png  draws it in an image\nbloodshell add ./$to         puts it in your config\nbloodshell docs plugins      tells the rest")
-    0
-}
-
 /// A page, or everything that is said of a name: its section, or its rows in the tables. Without anything, what
 /// pages there are.
 pub fn show(what: str) -> u8 needs { std.sys.Stdio } {

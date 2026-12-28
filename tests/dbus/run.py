@@ -359,6 +359,37 @@ def test_weird():
     field("is dismissed", "notifications", "list", [])
 
 
+def test_session():
+    fake("start_logind()")
+    field("the session", "session", "id", "c2")
+    field("what can be done", "session", "can", dict(suspend=True, hibernate=False, hybrid_sleep=False, suspend_then_hibernate=False, power_off=True, reboot=True))
+    check("sleeping waits for us", lambda: eval(fake("inhibitors()")), [("sleep", "bloodshell", "Getting ready to sleep", "delay")])
+    ipc("events")
+    fake("login.PrepareForSleep(True)")
+    check("it is told before sleeping", lambda: json.loads(ipc("events")), lambda e: ["session", "sleep", True] in e)
+    check("and is let go", lambda: eval(fake("inhibitors()")), [])
+    fake("login.PrepareForSleep(False)")
+    check("when it wakes up, it waits again", lambda: len(eval(fake("inhibitors()"))), 1)
+    ipc("events")
+    fake("login_session.Lock()")
+    check("somebody asks to lock", lambda: json.loads(ipc("events")), lambda e: ["session", "lock"] in e)
+    fake("login_session.put('org.freedesktop.login1.Session', 'LockedHint', True)")
+    field("it is locked", "session", "locked", True)
+    fake("calls.clear()")
+    ipc("call", "session", "suspend")
+    ipc("call", "session", "lock")
+    check("and it asks", lambda: eval(fake("calls")), ["Suspend True", "Lock"])
+    ipc("inhibit", "sleep:idle")
+    check("something that cannot be cut", lambda: eval(fake("inhibitors()"))[-1], ("sleep:idle", "bloodshell", "Copying", "block"))
+    ipc("inhibit")
+    check("until it ends", lambda: len(eval(fake("inhibitors()"))), 1)
+    ipc("events")
+    ipc("call", "session", "reboot")
+    check("an error is told", lambda: json.loads(ipc("events")), lambda e: ["session", "error", "not now"] in e)
+    fake("login_bus.close()")
+    field("without logind", "session", "available", False)
+
+
 def rubbish(path):
     """A fake bus that greets properly and then sends garbage, cut-off messages, or goes silent."""
     if os.path.exists(path):
@@ -378,6 +409,8 @@ def rubbish(path):
         c, _ = server.accept()
         c.recv(4096)
         c.sendall(b"OK 0123\r\n")
+        c.recv(4096)
+        c.sendall(b"AGREE_UNIX_FD\r\n")
         c.recv(4096)
         c.sendall(hello + bytes_)
         time.sleep(0.05)
@@ -516,7 +549,7 @@ def start_fakes():
     fakes.stdout.readline()
 
 
-TESTS = [test_queue, test_battery, test_power, test_media, test_notifications, test_bluetooth, test_network, test_nm, test_tray, test_weird, test_polkit, test_restart]
+TESTS = [test_queue, test_battery, test_power, test_media, test_notifications, test_bluetooth, test_network, test_nm, test_tray, test_weird, test_session, test_polkit, test_restart]
 
 try:
     os.environ["DBUS_SYSTEM_BUS_ADDRESS"], system_daemon = bus("system")

@@ -1,7 +1,7 @@
 # Kit
 
 Pieces that are already finished, with the colors and the measures of the [theme](state.md#a-theme-for-everything): what
-a plugin needs to look like the rest of the shell, and a config to start without drawing anything. They are nodes like
+a config needs to start without drawing anything. They are nodes like
 the others, and any property that is given wins: `card { pad = 4, bg = "raised" }`.
 
 An `icon` is a letter of an icon font, the path of an image, or a node.

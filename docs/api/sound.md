@@ -4,7 +4,7 @@ How to use all of them: [services](services.md).
 
 ## `audio`
 
-PipeWire, with volumes from 0 to 1.5 on the scale of `wpctl` and of the controls.
+PipeWire, with volumes from 0 to 1.5 on the scale of the controls, where the middle sounds like half.
 
 ```lua
 button {
@@ -29,7 +29,8 @@ button {
 | `set_default(id)` | Sets it as the default output or microphone. |
 | `listen(id, f)` | How loud it sounds: `f({ left, right })`, from 0 to 1, about 30 times per second. `f(nil)` if the node is gone. Returns something with `stop()`. |
 
-Requests are made by `wpctl`, which comes with WirePlumber, except for the channels. Listening opens a second
+What a config asks for shows at once, before PipeWire confirms it, so a control that is dragged does not jump back.
+Changing the volume keeps the balance. Listening opens a second
 connection with a thread for the sound, and keeps the card awake: stop it when it is not on screen.
 
 ```lua

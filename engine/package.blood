@@ -12,6 +12,7 @@ Package {
                 "csrc/text.c",
                 "csrc/sys.c",
                 "csrc/crash.c",
+                "csrc/ddc.c",
                 "csrc/net.c",
                 "csrc/capture.c",
                 "csrc/audio.c",

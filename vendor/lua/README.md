@@ -20,7 +20,6 @@ the file and line. Local changes:
   the VM step budget and returns control to Lua for metatables or deep nesting.
 - The code, constants, captures and lines of all the functions are in four lists (`Span`), not in four lists per
   function, and an instruction takes 8 bytes, not 12.
-- A local or an argument called `_ENV` holds the names that are not locals, as in Lua 5.2. Each plugin runs in one.
 - `Vm.trim()`: a collection that also leaves every list with the room it uses.
 
 The rest is the original. Its documentation follows below.

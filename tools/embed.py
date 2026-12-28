@@ -21,7 +21,10 @@ def lua():
     for title, body in re.findall(r"^-{20,} (\w+)\n(.*?)(?=^-{20,}|\Z)", read("extras.lua"), re.M | re.S):
         # What a section makes for itself, and what it adds to something that is always there, are not its names.
         mine = set(re.findall(r"\w+", " ".join(re.findall(r"^local (?:function )?([\w, ]+)", body, re.M)))) | {"ipc"}
-        names = sorted({a or b for a, b in re.findall(r"^function (\w+)[.(]|^(\w+) = ", body, re.M) if not (a or b).startswith("__")} - mine)
+        found = ("".join(m) for m in re.findall(r"^function (\w+)[.(]|^(\w+) = |^  (\w+) = service ", body, re.M))
+        names = sorted({n for n in found if not n.startswith("__")} - mine)
+        # `keyboard` is also a property of a window: only what is read from the service counts.
+        names = [n + "." if n == "keyboard" else n for n in names]
         words = ", ".join(f'"{n}"' for n in names)
         out += f"\npub const {title.upper()}: str = {raw(body.strip() + chr(10))}\n"
         out += f"pub const {title.upper()}_NAMES: [str; {len(names)}] = [{words}]\n"
@@ -33,10 +36,7 @@ def pages():
     out = HEAD.format("docs/", "bs.pages") + "pub struct Page { pub name: str, pub text: str }\n\n"
     out += f"pub const ALL: [Page; {len(files)}] = [\n"
     out += "".join(f'    Page {{ name: "{f.stem}", text: {raw(f.read_text())} }},\n' for f in files)
-    return out + f"]\n\n/// The config that `bloodshell new` writes.\npub const FIRST: str = {raw((root / 'examples/first/init.lua').read_text())}\n" \
-        + f"/// The plugin that `bloodshell plugin new` writes, and the shell where one is tried.\n" \
-        + f"pub const PLUGIN: str = {raw((root / 'examples/plugin/plugin.lua').read_text())}\n" \
-        + f"pub const STAND: str = {raw((root / 'engine/lua/stand.lua').read_text())}\n"
+    return out + f"]\n\n/// The config that `bloodshell new` writes.\npub const FIRST: str = {raw((root / 'examples/first/init.lua').read_text())}\n"
 
 
 stale = []

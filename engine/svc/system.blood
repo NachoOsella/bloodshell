@@ -10,6 +10,14 @@ priv const SLICE: u64 = 3_000_000
 /// The same while going through the processes, which happens when a menu opens and it is being drawn.
 priv const STEP: u64 = 1_000_000
 
+/// One temperature or fan of the machine. `slow` is a drive, that is asked to the drive itself.
+priv struct Sensor { kind: str, chip: str, label: str, path: str, fan: bool = false, slow: bool = false, first: bool = false, value: f64 = 0.0 }
+
+/// A graphics card and the files that tell about it. An empty path is something that its driver does not say.
+priv struct Card { vendor: str, driver: str, power: str, busy: str, used: str, total: str, temp: str, watts: str, clock: str, hertz: bool }
+
+priv const LOCKS: [str; 2] = ["::capslock", "::numlock"]
+
 priv struct Part { name: str, due: i64, fields: Vec<(str, lua.Value)> }
 @derive(Copy)
 priv struct Busy { idle: u64, total: u64 }
@@ -28,11 +36,16 @@ pub struct System {
     /// CPU ticks of each process in the previous measurement, and those of the whole machine.
     priv ticks: Map<u32, u64>
     priv ticks_total: u64
-    priv sensors: Vec<(str, str)>
-    /// What the sensors gave, without the drive, and the last temperature of the drive.
-    priv heat: Vec<(str, lua.Value)>
-    priv drive: f64
+    /// Where the kernel tells about the devices.
+    priv sys: str
+    priv sensors: Vec<Sensor>
+    priv mhz: f64
+    /// The sensors were read at least once.
+    priv warm: bool
+    /// The drive that is being asked, among the sensors.
     priv drive_fd: i32
+    priv drive_at: u64
+    priv cards: Vec<Card>
     /// What is shown is from the last time somebody looked, and has to be read again.
     priv recalled: bool
     priv page: u64
@@ -43,7 +56,7 @@ pub struct System {
 }
 
 pub fn System.new() -> System {
-    System { fd: -1, parts: [], busy: [], history: [], ticks: Map.new(), ticks_total: 0, sensors: [], heat: [], drive: 0.0, drive_fd: -1, recalled: false, page: 0, walk_fd: -1, walk: Walk { pids: [], found: [], ticks: Map.new() }, scan_fd: -1, scan: Scan { pids: [], at: 0, sums: Map.new(), handlers: [] } }
+    System { fd: -1, parts: [], busy: [], history: [], ticks: Map.new(), ticks_total: 0, sys: "", sensors: [], mhz: 0.0, warm: false, drive_fd: -1, drive_at: 0, cards: [], recalled: false, page: 0, walk_fd: -1, walk: Walk { pids: [], found: [], ticks: Map.new() }, scan_fd: -1, scan: Scan { pids: [], at: 0, sums: Map.new(), handlers: [] } }
 }
 
 priv fn System.has(s: System, name: str) -> bool {
@@ -54,10 +67,11 @@ priv fn System.has(s: System, name: str) -> bool {
 /// How many seconds between measurements. 0 is once only.
 priv fn System.period(s: System, name: str) -> i64 {
     match name {
-        "cpu" | "load" | "sensors" => 2,
+        "locks" => 1,
+        "cpu" | "load" | "sensors" | "thermal" | "gpu" => 2,
         // With a menu open, which is when the load is read, it goes along with the rest.
         "memory" => if s.has("load") { 2 } else { 10 },
-        "disk" | "processes" => 4,
+        "disk" | "disks" | "processes" => 4,
         "uptime" => 60,
         _ => 0,
     }
@@ -65,7 +79,9 @@ priv fn System.period(s: System, name: str) -> i64 {
 
 priv fn wall() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
 
-pub fn System.set(mut s: System, mut l: bs.poll.Loop, name: str, on: bool, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Fs } {
+pub fn System.set(mut s: System, mut l: bs.poll.Loop, name: str, on: bool, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Env } {
+    // Another folder in the tests.
+    if s.sys.len() == 0 { s.sys = std.sys.Env.var("BLOODSHELL_SYS") ?? "/sys" }
     if !on {
         s.parts.retain { p => p.name != name }
         if name == "cpu" {
@@ -76,7 +92,8 @@ pub fn System.set(mut s: System, mut l: bs.poll.Loop, name: str, on: bool, mut n
             s.walk_fd = drop_fd(mut l, s.walk_fd)
             s.ticks.clear()
         }
-        if name == "sensors" { s.drive_fd = drop_fd(mut l, s.drive_fd) }
+        if name == "gpu" { s.cards.clear() }
+        if !s.has("sensors") && !s.has("thermal") { s.drive_fd = drop_fd(mut l, s.drive_fd) }
         if s.parts.len() == 0 && s.fd >= 0 {
             l.forget(s.fd)
             bs.native.Sys.close(s.fd)
@@ -102,12 +119,15 @@ priv fn drop_fd(mut l: bs.poll.Loop, fd: i32) -> i32 needs { bs.native.Sys, std.
     -1
 }
 
+/// `gpu` is a service of its own.
+priv fn service(name: str) -> str { if name == "gpu" { "gpu" } else { "system.$name" } }
+
 /// Publishes a part and remembers it for whoever reads it later.
 priv fn System.publish(mut s: System, name: str, fields: Vec<(str, lua.Value)>, mut news: bs.value.News) {
     if fields.len() == 0 { return }
     for p in mut s.parts {
         if p.name != name { continue }
-        news.set("system.$name", fields.clone())
+        news.set(service(name), fields.clone())
         p.fields = fields.clone()
     }
 }
@@ -123,7 +143,7 @@ priv fn System.measure(mut s: System, mut l: bs.poll.Loop, mut news: bs.value.Ne
         if s.parts[i].due <= now || s.parts[i].due > now + every {
             let name = s.parts[i].name.clone()
             let first = s.parts[i].due == 0
-            let fields = if first && name == "sensors" && s.heat.len() > 0 { s.recall(mut l) } else { s.read(mut l, name) }
+            let fields = if first && name == "sensors" && s.warm { s.recall(mut l) } else { s.read(mut l, name) }
             s.publish(name, fields, mut news)
             s.parts[i].due = if every == 0 { std.i64.MAX } else { now - now % every + every }
             // CPU use comes from comparing two measurements: the second one does not wait for the full turn.
@@ -146,7 +166,7 @@ pub fn System.ready(mut s: System, mut l: bs.poll.Loop, fd: i32, mut news: bs.va
 }
 
 pub fn System.snapshot(s: System, mut news: bs.value.News) {
-    for p in s.parts { if p.fields.len() > 0 { news.set("system.${p.name}", p.fields.clone()) } }
+    for p in s.parts { if p.fields.len() > 0 { news.set(service(p.name), p.fields.clone()) } }
 }
 
 priv fn load(path: str) -> Vec<u8> needs { std.sys.Fs } { std.sys.Fs.read(path) ?? [] }
@@ -223,11 +243,28 @@ priv fn System.read(mut s: System, mut l: bs.poll.Loop, name: str) -> Vec<(str, 
             [("uptime", .Num(if n.len() > 0 { n[0].to_f64() } else { 0.0 }))]
         },
         "kernel" => [("kernel", bs.value.s(line("/proc/sys/kernel/osrelease")))],
-        "sensors" => s.temperatures(mut l),
-        "disk" => {
-            let out: [i64; 2] = [0, 0]
-            let _ = bs.native.Sys.disk("/", mut out)
-            [("disk", bs.value.obj([("total", .Num(out[0].to_f64())), ("used", .Num(out[1].to_f64()))]))]
+        "sensors" => s.temperatures(mut l, false),
+        "thermal" => s.temperatures(mut l, true),
+        "gpu" => s.graphics(),
+        "locks" => {
+            // The kernel does not report when they change. Every keyboard has its own light, and they go together.
+            let on: [bool; 2] = [false, false]
+            for d in std.sys.Fs.list("${s.sys}/class/leds") ?? [] {
+                for k in 0..2 { if d.name.ends_with(LOCKS[k]) && line("${s.sys}/class/leds/${d.name}/brightness") != "0" { on[k] = true } }
+            }
+            [("caps_lock", .Bool(on[0])), ("num_lock", .Bool(on[1]))]
+        },
+        "disk" => [("disk", bs.value.obj(space("/")))],
+        "disks" => {
+            let out: Vec<lua.Value> = []
+            for m in mounts(std.text.from_utf8_lossy(load("/proc/self/mounts"))) {
+                let one = space(m.path)
+                one.push(("path", bs.value.s(m.path)))
+                one.push(("device", bs.value.s(m.device)))
+                one.push(("kind", bs.value.s(m.kind)))
+                out.push(bs.value.obj(one))
+            }
+            [("disks", bs.value.list(out))]
         },
         "processes" => {
             if s.page == 0 { s.page = bs.native.Sys.page_size().to_u64() }
@@ -257,80 +294,247 @@ priv fn System.cpu(mut s: System) -> Vec<(str, lua.Value)> needs { std.sys.Fs } 
     [("cpu", all), ("cores", bs.value.list(use)), ("cpu_history", bs.value.list(s.history.clone()))]
 }
 
+priv struct Mount { device: str, path: str, kind: str }
+
+/// The ones that hold files of somebody: no virtual ones, nor images of programs, nor the network, which can take
+/// forever to answer. A device mounted several times is there once, with its shortest path.
+priv fn mounts(text: str) -> Vec<Mount> {
+    let out: Vec<Mount> = []
+    for l in text.split("\n") {
+        let w = l.split(" ")
+        if w.len() < 3 { continue }
+        let m = Mount { device: plain(w[0]), path: plain(w[1]), kind: w[2].clone() }
+        let real = m.device.starts_with("/") && !m.device.starts_with("/dev/loop") && m.kind != "squashfs" && m.kind != "erofs" || m.kind == "zfs"
+        if !real && m.path != "/" { continue }
+        let seen = out.find_index { x => x.device == m.device }
+        if seen is .Some(i) { if m.path.len() < out[i].path.len() { out[i] = move m } } else { out.push(move m) }
+    }
+    out
+}
+/// The kernel writes a space as `\040`.
+priv fn plain(t: str) -> str { t.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\") }
+
+priv fn space(path: str) -> Vec<(str, lua.Value)> needs { bs.native.Sys } {
+    let out: [i64; 3] = [0, 0, 0]
+    let _ = bs.native.Sys.disk(path, mut out)
+    [("total", .Num(out[0].to_f64())), ("used", .Num(out[1].to_f64())), ("free", .Num(out[2].to_f64()))]
+}
+
+test "the disks are the ones that hold files" {
+    let all = mounts("/dev/sda2 / btrfs rw,subvol=/@ 0 0\n/dev/sda2 /home btrfs rw 0 0\nproc /proc proc rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n/dev/loop3 /snap/core/1 squashfs ro 0 0\n/dev/sdb1 /run/media/ana/My\\040Drive exfat rw 0 0\nnas:/x /mnt/nas nfs4 rw 0 0\ntank/home /tank zfs rw 0 0\n")
+    assert all.len() == 3 && all[0].path == "/" && all[1].path == "/run/media/ana/My Drive" && all[2].device == "tank/home"
+    let boxed = mounts("overlay / overlay rw 0 0\n/dev/vda /etc/hosts ext4 rw 0 0\n")
+    assert boxed[0].path == "/" && boxed.len() == 2
+}
+
+/// What a chip of hwmon measures.
+priv fn kind_of(chip: str) -> str {
+    for w in ["coretemp", "k10temp", "zenpower", "cpu", "soc_thermal", "scpi_sensors", "x86_pkg_temp"] { if chip.starts_with(w) { return "cpu" } }
+    for w in ["amdgpu", "radeon", "nouveau", "i915", "xe", "gpu"] { if chip.starts_with(w) { return "gpu" } }
+    if chip == "nvme" || chip == "drivetemp" { return "nvme" }
+    if chip == "jc42" || chip == "spd5118" { return "memory" }
+    for w in ["iwlwifi", "ath1", "mt7", "rtw8", "brcmf"] { if chip.starts_with(w) { return "wifi" } }
+    for w in ["acpitz", "thinkpad", "dell", "asus", "hp", "applesmc", "macsmc", "nct6", "it8", "f718", "w836", "surface"] { if chip.starts_with(w) { return "board" } }
+    if chip.starts_with("BAT") { return "battery" }
+    "other"
+}
+/// Among several that measure the same thing, the one that knows best.
+priv fn rank(s: Sensor) -> u32 { if s.kind == "cpu" && s.chip.starts_with("cpu") || s.kind == "board" && s.chip != "acpitz" { 1 } else { 0 } }
+
+/// `hwmon10` goes after `hwmon9`.
+priv fn folders(dir: str, start: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for d in std.sys.Fs.list(dir) ?? [] { if d.name.starts_with(start) { out.push(d.name.clone()) } }
+    out.sort_by { a, b => if a.len() < b.len() || a.len() == b.len() && a < b { .Less } else { .Greater } }
+    out
+}
+
 /// Which file has each temperature. It is searched once: the sensors do not appear by themselves.
-priv fn find_sensors() -> Vec<(str, str)> needs { std.sys.Fs } {
-    let out: Vec<(str, str)> = []
-    for d in std.sys.Fs.list("/sys/class/hwmon") ?? [] {
-        let dir = "/sys/class/hwmon/${d.name}"
+priv fn find_sensors(sys: str) -> Vec<Sensor> needs { std.sys.Fs } {
+    let out: Vec<Sensor> = []
+    for d in folders("$sys/class/hwmon", "hwmon") {
+        let dir = "$sys/class/hwmon/$d"
         let chip = line("$dir/name")
-        let name = if chip == "coretemp" || chip == "k10temp" { "cpu" } else if chip == "nvme" { "nvme" } else if chip == "acpitz" { "board" } else if chip.starts_with("iwlwifi") { "wifi" } else { continue }
-        out.push((name, "$dir/temp1_input"))
+        for start in ["temp", "fan"] {
+            for f in folders(dir, start) {
+                if !f.ends_with("_input") { continue }
+                let label = line("$dir/${f[0..f.len() - 6]}_label")
+                let kind = kind_of(chip)
+                out.push(Sensor { kind, chip: chip.clone(), label, path: "$dir/$f", fan: start == "fan", slow: chip == "nvme" || chip == "drivetemp" })
+            }
+        }
+    }
+    // Many ARM boards, and some laptops, only have these.
+    for d in folders("$sys/class/thermal", "thermal_zone") {
+        let chip = line("$sys/class/thermal/$d/type").replace("-", "_")
+        let kind = kind_of(chip)
+        if (kind == "cpu" || kind == "gpu") && !out.any({ x => x.kind == kind && !x.fan }) {
+            out.push(Sensor { kind, chip, label: "", path: "$sys/class/thermal/$d/temp" })
+        }
+    }
+    for i in 0..out.len() {
+        let best = !out[i].fan
+        for k in 0..out.len() { if k != i && !out[k].fan && out[k].kind == out[i].kind && (rank(out[k]) < rank(out[i]) || rank(out[k]) == rank(out[i]) && k < i) { best = false } }
+        out[i].first = best
     }
     out
 }
 
-/// The temperature of an NVMe drive is asked to the drive itself, and waking it up takes about 50 ms: three frames.
+/// A laptop turns off the card it does not use, and asking it anything would wake it up.
+priv fn asleep(dir: str) -> bool needs { std.sys.Fs } { line("$dir/power/runtime_status") == "suspended" }
+
+/// The temperature of a drive is asked to the drive itself, and waking it up takes about 50 ms: three frames.
 /// It is read apart, and until it arrives the previous one is good.
-priv fn System.temperatures(mut s: System, mut l: bs.poll.Loop) -> Vec<(str, lua.Value)> needs { bs.native.Sys, std.sys.Poll, std.sys.Fs } {
-    if s.sensors.len() == 0 { s.sensors = find_sensors() }
-    s.read_heat()
-    s.ask_drive(mut l)
-    s.sensed()
+priv fn System.temperatures(mut s: System, mut l: bs.poll.Loop, all: bool) -> Vec<(str, lua.Value)> needs { bs.native.Sys, std.sys.Poll, std.sys.Fs } {
+    if s.sensors.len() == 0 { s.sensors = find_sensors(s.sys) }
+    s.read_heat(all)
+    s.ask_drive(mut l, 0)
+    if all { s.listed() } else { s.sensed() }
 }
 
-/// Everything except the drive.
-priv fn System.read_heat(mut s: System) needs { std.sys.Fs } {
-    let out: Vec<(str, lua.Value)> = []
-    for e in s.sensors {
-        if e.0 == "nvme" { continue }
-        let n = std.num.parse_f64(line(e.1)) ?? 0.0
-        if n != 0.0 { out.push((e.0.clone(), .Num(n / 1000.0))) }
+/// Everything except the drives; without `all`, only the main one of each kind.
+priv fn System.read_heat(mut s: System, all: bool) needs { std.sys.Fs } {
+    for e in mut s.sensors {
+        if e.slow || !all && !e.first { continue }
+        if e.kind == "gpu" && asleep("${e.path[0..e.path.rfind("/") ?? 0]}/device") {
+            e.value = 0.0
+            continue
+        }
+        let n = std.num.parse_f64(line(e.path)) ?? 0.0
+        e.value = if e.fan { n } else { n / 1000.0 }
     }
+    if all { return }
     let sum = 0.0
     let cores: u64 = 0
     while true {
-        let khz = std.num.parse_f64(line("/sys/devices/system/cpu/cpu$cores/cpufreq/scaling_cur_freq")) ?? 0.0
+        let khz = std.num.parse_f64(line("${s.sys}/devices/system/cpu/cpu$cores/cpufreq/scaling_cur_freq")) ?? 0.0
         if khz == 0.0 { break }
         sum += khz
         cores += 1
     }
-    if cores > 0 { out.push(("mhz", .Num(sum / cores.to_f64() / 1000.0))) }
-    s.heat = out
+    s.mhz = if cores > 0 { sum / cores.to_f64() / 1000.0 } else { 0.0 }
+    s.warm = true
     s.recalled = false
 }
 
-priv fn System.ask_drive(mut s: System, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
-    let drive = ""
-    for e in s.sensors { if e.0 == "nvme" { drive = e.1.clone() } }
-    if drive.len() > 0 && s.drive_fd < 0 {
-        s.drive_fd = bs.native.Sys.read_later(std.bytes.of_str(drive))
-        if s.drive_fd >= 0 { l.watch(s.drive_fd, .System, 0) }
+/// Asks the first drive from `at` on. The rest only matter to who reads all the temperatures.
+priv fn System.ask_drive(mut s: System, mut l: bs.poll.Loop, at: u64) -> bool needs { bs.native.Sys, std.sys.Poll } {
+    if s.drive_fd >= 0 { return true }
+    let all = s.has("thermal")
+    for i in at..s.sensors.len() {
+        if !s.sensors[i].slow || !all && !s.sensors[i].first { continue }
+        s.drive_fd = bs.native.Sys.read_later(std.bytes.of_str(s.sensors[i].path))
+        if s.drive_fd < 0 { return false }
+        s.drive_at = i
+        l.watch(s.drive_fd, .System, 0)
+        return true
     }
+    false
 }
 
 /// The other sensors take a millisecond together, and they are asked for just when a menu is opening. If they were
 /// read before, that is shown first, and read again when the drive answers or on the next second.
 priv fn System.recall(mut s: System, mut l: bs.poll.Loop) -> Vec<(str, lua.Value)> needs { bs.native.Sys, std.sys.Poll } {
     s.recalled = true
-    s.ask_drive(mut l)
+    let _ = s.ask_drive(mut l, 0)
     s.sensed()
 }
 
 priv fn System.sensed(s: System) -> Vec<(str, lua.Value)> {
-    let all = s.heat.clone()
-    if s.drive != 0.0 { all.push(("nvme", .Num(s.drive))) }
-    [("sensors", bs.value.obj(all))]
+    let out: Vec<(str, lua.Value)> = []
+    for e in s.sensors { if e.first && e.value != 0.0 && e.kind != "other" { out.push((e.kind.clone(), .Num(e.value))) } }
+    if s.mhz > 0.0 { out.push(("mhz", .Num(s.mhz))) }
+    [("sensors", bs.value.obj(out))]
+}
+priv fn System.listed(s: System) -> Vec<(str, lua.Value)> {
+    let heat: Vec<lua.Value> = []
+    let fans: Vec<lua.Value> = []
+    for e in s.sensors {
+        let one: Vec<(str, lua.Value)> = [("chip", bs.value.s(e.chip)), ("label", bs.value.s(if e.label.len() > 0 { e.label } else { e.chip })), ("kind", bs.value.s(e.kind)), ("value", .Num(e.value))]
+        if e.fan { fans.push(bs.value.obj(one)) } else if e.value != 0.0 { heat.push(bs.value.obj(one)) }
+    }
+    [("temperatures", bs.value.list(heat)), ("fans", bs.value.list(fans))]
 }
 
 priv fn System.drive_ready(mut s: System, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs } {
     let buf: [u8; 32] = [0u8; 32]
     let n = bs.native.Sys.read(s.drive_fd, mut buf)
     s.drive_fd = drop_fd(mut l, s.drive_fd)
-    let was = s.drive
-    s.drive = if n > 0 { (std.num.parse_f64(std.text.from_utf8_lossy(buf[0..n.to_u64()]).trim()) ?? 0.0) / 1000.0 } else { 0.0 }
-    let stale = s.recalled
-    if stale { s.read_heat() }
-    if stale || s.drive != was { s.publish("sensors", s.sensed(), mut news) }
+    let was = s.sensors[s.drive_at].value
+    let now = if n > 0 { (std.num.parse_f64(std.text.from_utf8_lossy(buf[0..n.to_u64()]).trim()) ?? 0.0) / 1000.0 } else { 0.0 }
+    s.sensors[s.drive_at].value = now
+    let main = s.sensors[s.drive_at].first
+    let stale = s.recalled && main
+    if stale { s.read_heat(false) }
+    if s.has("sensors") && (stale || main && now != was) { s.publish("sensors", s.sensed(), mut news) }
+    if !s.ask_drive(mut l, s.drive_at + 1) && s.has("thermal") { s.publish("thermal", s.listed(), mut news) }
+}
+
+priv fn there(path: str) -> str needs { std.sys.Fs } { if line(path).len() > 0 { path.clone() } else { "" } }
+priv fn first_there(paths: [str]) -> str needs { std.sys.Fs } {
+    for p in paths {
+        let found = there(p)
+        if found.len() > 0 { return found }
+    }
+    ""
+}
+priv fn find_cards(sys: str) -> Vec<Card> needs { std.sys.Fs } {
+    let out: Vec<Card> = []
+    for d in folders("$sys/class/drm", "card") {
+        // `card1-DP-1` is a connector.
+        if d.contains("-") { continue }
+        let card = "$sys/class/drm/$d"
+        let dir = "$card/device"
+        let id = line("$dir/vendor")
+        let driver = std.sys.Fs.resolve("$dir/driver") ?? ""
+        if driver.contains("/") { driver = driver[(driver.rfind("/") ?? 0) + 1..driver.len()].clone() }
+        let vendor = match id { "0x1002" => "AMD", "0x8086" => "Intel", "0x10de" => "NVIDIA", _ => "" }
+        let mon = ""
+        for h in folders("$dir/hwmon", "hwmon") { mon = "$dir/hwmon/$h" }
+        let hertz = there("$mon/freq1_input")
+        out.push(Card {
+            vendor, driver, power: dir, busy: there("$dir/gpu_busy_percent"), used: there("$dir/mem_info_vram_used"), total: there("$dir/mem_info_vram_total"),
+            temp: there("$mon/temp1_input"), watts: first_there(["$mon/power1_average", "$mon/power1_input"]), hertz: hertz.len() > 0,
+            clock: if hertz.len() > 0 { hertz } else { first_there(["$card/gt_act_freq_mhz", "$dir/tile0/gt0/freq0/act_freq"]) },
+        })
+    }
+    out
+}
+priv fn figure(path: str, by: f64) -> lua.Value needs { std.sys.Fs } {
+    if path.len() == 0 { return .Nil }
+    let n: Option<f64> = try std.num.parse_f64(line(path))
+    if n is .Some(v) { .Num(v / by) } else { .Nil }
+}
+
+/// What each driver says about its card. The main one is the one with the most memory among the ones that are awake.
+priv fn System.graphics(mut s: System) -> Vec<(str, lua.Value)> needs { std.sys.Fs } {
+    if s.cards.len() == 0 { s.cards = find_cards(s.sys) }
+    let list: Vec<lua.Value> = []
+    let main: Vec<(str, lua.Value)> = []
+    let most = -1.0
+    for c in s.cards {
+        let off = asleep(c.power)
+        let one: Vec<(str, lua.Value)> = [("vendor", bs.value.s(c.vendor)), ("driver", bs.value.s(c.driver)), ("asleep", .Bool(off))]
+        let size = 0.0
+        if off { for n in ["busy", "temp", "watts", "mhz", "memory"] { one.push((n.clone(), .Nil)) } } else {
+            one.push(("busy", figure(c.busy, 1.0)))
+            one.push(("temp", figure(c.temp, 1000.0)))
+            one.push(("watts", figure(c.watts, 1000000.0)))
+            one.push(("mhz", figure(c.clock, if c.hertz { 1000000.0 } else { 1.0 })))
+            let total = figure(c.total, 1.0)
+            if total is .Num(n) { size = n }
+            one.push(("memory", if size > 0.0 { bs.value.obj([("used", figure(c.used, 1.0)), ("total", total)]) } else { .Nil }))
+        }
+        let score = if off { -0.5 } else { size }
+        if score > most {
+            most = score
+            main = one.clone()
+        }
+        list.push(bs.value.obj(one))
+    }
+    main.push(("available", .Bool(s.cards.len() > 0)))
+    main.push(("list", bs.value.list(list)))
+    main
 }
 
 priv fn is_pid(name: str) -> bool { name.len() > 0 && name.byte(0) >= '0' && name.byte(0) <= '9' }

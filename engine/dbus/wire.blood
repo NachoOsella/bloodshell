@@ -30,6 +30,8 @@ pub struct Msg {
     pub error: str = ""
     pub dest: str = ""
     pub sender: str = ""
+    /// How many descriptors travel next to it.
+    pub fds: u32 = 0
     pub body: Vec<Val> = []
 }
 
@@ -212,6 +214,7 @@ pub fn parse(data: [u8]) -> Msg fails { Bad } {
             6 => m.dest = v.str(),
             7 => m.sender = v.str(),
             8 => sig = v.str(),
+            9 => m.fds = v.id(),
             _ => {},
         }
     }

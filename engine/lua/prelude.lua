@@ -138,19 +138,9 @@ local function attempt(o, where, ...)
   return nil, false
 end
 
--- A plugin that draws inside the view of another. If it gets stuck, it is the one to blame, and not that view.
-local guest
-local function as_guest(who, f, ...)
-  local before = guest
-  guest = who
-  local ok, out = pcall(f, ...)
-  guest = before
-  return ok, out
-end
-
 -- watch(function() return audio.volume end, function(new, previous) ... end)
 -- Runs the second function when what the first one returns changes, not at startup.
-local same, watchers
+local same
 function watch(get, f)
   local last, first = nil, true
   local o = new_owner(function()
@@ -168,7 +158,6 @@ function watch(get, f)
     end
   end)
   o.watcher = true
-  if watchers then watchers[#watchers + 1] = o end
   mark(o)
   return { stop = function() kill(o) end }
 end
@@ -264,7 +253,7 @@ local services, methods_of = {}, {}
 local function native(name, methods, defaults)
   local values, cells, cell, set = store(name)
   for k, v in pairs(defaults or {}) do values[k] = v end
-  local known, events = {}, {}
+  local known, events, heard, kept = {}, {}, 0, false
   services[name] = { values = values, cells = cells, set = set, events = events }
   for _, m in ipairs(methods or {}) do
     -- A function among the arguments receives the answer, only once.
@@ -274,14 +263,23 @@ local function native(name, methods, defaults)
       effect { op = "call", service = name, method = m, args = args }
     end
   end
-  -- on("event", f): while someone is listening, the service does not stop.
+  -- on("event", f): while someone is listening, the service does not stop. It returns something with stop().
   function known.on(event, f)
-    events[event] = events[event] or {}
-    events[event][#events[event] + 1] = f
+    local all = { unpack(events[event] or {}) }
+    all[#all + 1] = f
+    events[event] = all
+    heard = heard + 1
     always(name)
+    return { stop = function()
+      if not f then return end
+      local rest = {}
+      for _, g in ipairs(events[event]) do if g ~= f then rest[#rest + 1] = g end end
+      events[event], f, heard = rest, nil, heard - 1
+      if heard == 0 and not kept then services_used[name], moved[name] = nil, true end
+    end }
   end
   -- To use it outside a view without it turning off.
-  function known.keep() always(name) end
+  function known.keep() kept = true; always(name) end
   methods_of[name] = known
   return setmetatable({}, {
     __index = function(_, k)
@@ -311,11 +309,9 @@ local own, next_own = {}, 1
 local function own_service(spec)
   local name = spec.name or "service " .. next_own
   next_own = next_own + 1
-  -- `instead`: it takes the place of the one of the engine, with its name, its fields and its requests.
-  if services[name] and not spec.instead then error("there is already a service called '" .. name .. "'", 3) end
-  local out = not services[name] and native(name, nil, spec.defaults) or nil
+  if services[name] then error("there is already a service called '" .. name .. "'", 3) end
+  local out = native(name, nil, spec.defaults)
   local s, known = services[name], methods_of[name]
-  if not out then for k, v in pairs(spec.defaults or {}) do s.set(k, v) end end
   -- `loose`: its fields are not known from the start.
   s.loose = spec.loose
   local self = setmetatable({}, {
@@ -926,13 +922,7 @@ function __recover(message)
   local left = pending
   if not stuck then error(message, 0) end
   for o in pairs(left) do if not o.done and o ~= stuck then mark(o) end end
-  if not guest then effect { op = "error", message = message, window = stuck.window and stuck.window.id } end
-  if guest then
-    local who = guest
-    guest = nil
-    who.fail(message)
-    mark(stuck)
-  end
+  effect { op = "error", message = message, window = stuck.window and stuck.window.id }
   stuck = nil
   return __flush()
 end
@@ -1074,21 +1064,7 @@ function reload() effect { op = "reload" } end
 function quit() effect { op = "quit" } end
 
 -- For the pieces that go apart, in extras.lua.
-__inner = { effect = effect, outside = outside, release = release, same = same, own = own_service, span = span, looks = looks, dress = dress, as_guest = as_guest, state = make_state }
-
--- What is asked, declared or watched after `mark()` can be taken back: it is how a plugin that fails leaves nothing.
-function __inner.mark()
-  local asked, windows, before = #effects, #declared, watchers
-  watchers = {}
-  local mine = watchers
-  return function(back)
-    watchers = before
-    if not back then return end
-    for i = #effects, asked + 1, -1 do effects[i] = nil end
-    for i = #declared, windows + 1, -1 do declared[i] = nil end
-    for _, o in ipairs(mine) do kill(o) end
-  end
-end
+__inner = { effect = effect, outside = outside, release = release, same = same, own = own_service, span = span, dress = dress }
 
 local ipc_groups = {}
 ipc = {}
@@ -1321,13 +1297,24 @@ function idle(spec)
   return setmetatable({}, { __index = function(_, k) if k == "idle" then return now.idle elseif k == "stop" then return stop end end })
 end
 
--- shortcut { name, description, on_press, on_release }: a key that works from anywhere. It is Hyprland that says
--- which one, with the `global` dispatcher and "bloodshell:name".
+-- shortcut { name, key = "Super+space", description, on_press, on_release }: a key that works from anywhere. Hyprland
+-- says which one, with the `global` dispatcher and "bloodshell:name"; in the others the key runs
+-- `bloodshell ipc call shortcut NAME`. `bloodshell binds` writes both, with `key`.
+local MODS = { super = true, ctrl = true, alt = true, shift = true }
 function shortcut(spec)
-  effect { op = "shortcut", name = spec.name, description = spec.description or spec.name, id = outside(function(down)
+  for m in (spec.key or ""):gmatch("([^+]*)%+") do
+    if not MODS[m:lower()] then error("the key '" .. spec.key .. "' has '" .. m .. "', which is not Super, Ctrl, Alt or Shift", 2) end
+  end
+  local function heard(down)
     local f = down and spec.on_press or not down and spec.on_release
     if f then f() end
-  end) }
+  end
+  ipc.on("shortcut", spec.name, function(how)
+    if how ~= "up" then heard(true) end
+    -- Without another call when it is let go, it was a tap.
+    if how == "up" or how == "tap" then heard(false) end
+  end)
+  effect { op = "shortcut", name = spec.name, key = spec.key, both = spec.on_release and true or false, description = spec.description or spec.name, id = outside(heard) }
 end
 
 -- capture("eDP-1", "/path.ppm", f(ok)): saves what is shown on that monitor.
@@ -1355,15 +1342,45 @@ end
 ---------------------------------------------------------------- time and data
 
 local minute, second = native("minute", nil, { at = __time() - __time() % 60 }), native("second", nil, { at = __time() })
-time = {}
+-- How dates are written: `days` from Monday, and `sunday` if weeks start on it.
+time = { names = {
+  days = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" }, days_short = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" },
+  months = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" },
+  months_short = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" },
+  am = "AM", pm = "PM", date = "%Y-%m-%d", time = "%H:%M:%S", sunday = false } }
+-- The ones of the user, if it is not English.
+function __dates(text)
+  local l, n = {}, time.names
+  for line in text:gmatch("([^\n]*)\n?") do l[#l + 1] = line end
+  for i = 1, 7 do n.days_short[i], n.days[i] = l[i % 7 + 1], l[i % 7 + 8] end
+  for i = 1, 12 do n.months_short[i], n.months[i] = l[i + 14], l[i + 26] end
+  n.am, n.pm, n.date, n.time, n.sunday = l[39], l[40], l[41], l[42], l[43] == "1"
+end
+local NAMED = {
+  a = function(d, n) return n.days_short[d.weekday] end, A = function(d, n) return n.days[d.weekday] end,
+  b = function(d, n) return n.months_short[d.month] end, B = function(d, n) return n.months[d.month] end,
+  p = function(d, n) return d.hour < 12 and n.am or n.pm end,
+}
+NAMED.h = NAMED.b
+local function named_date(at, format)
+  -- `%x` and `%X` are the date and the time as they are written there. Some languages mark theirs with E and O.
+  format = format:gsub("%%([%%xX])", function(k) return k == "x" and time.names.date or k == "X" and time.names.time end)
+    :gsub("%%[EO](%a)", "%%%1"):gsub("%%([%%r])", function(k) return k == "r" and "%I:%M:%S %p" end)
+  local d
+  return __date(at, (format:gsub("%%(.)", function(k)
+    if not NAMED[k] then return end
+    d = d or __date(at)
+    return (NAMED[k](d, time.names):gsub("%%", "%%%%"))
+  end)))
+end
 -- Local time with the strftime marks. Inside a view it updates by itself: every second if the
 -- format shows them, otherwise every minute. With `at` (seconds since 1970) it is a fixed date.
 function time.format(format, at)
   if not at then
-    local tick = (format:find("%%[ST]") and second or minute).at
+    local tick = (format:find("%%[STXr]") and second or minute).at
     at = owner and tick or __time()
   end
-  return __date(at, format)
+  return format:find("%%[aAbBhprxXEO]") and named_date(at, format) or __date(at, format)
 end
 -- Table with year, month, day, hour, min, sec, weekday (1 is Monday) and yday.
 function time.date(at)
@@ -1409,7 +1426,7 @@ do
   local on = methods_of.sway.on
   methods_of.sway.on = function(event, f)
     if event ~= "error" then effect { op = "call", service = "sway", method = "listen", args = { event } } end
-    on(event, f)
+    return on(event, f)
   end
 end
 
@@ -1420,11 +1437,37 @@ system = group("system", {
   uptime = { uptime = 0 },
   kernel = { kernel = "" },
   sensors = { sensors = {} },
-  disk = { disk = { used = 0, total = 0 } },
+  thermal = { temperatures = {}, fans = {} },
+  disk = { disk = { used = 0, total = 0, free = 0 } },
+  disks = { disks = {} },
+  locks = { caps_lock = false, num_lock = false },
   processes = { processes = {} },
 }, { "top_memory" })
 
-brightness = native("brightness", { "set" }, { available = false, percent = 0, error = "" })
+-- What its driver does not say is nil.
+gpu = native("gpu", nil, { available = false, vendor = "", driver = "", asleep = false, list = {} })
+
+brightness = group("brightness", { list = { list = {} } }, { "set" }, { available = false, percent = 0, error = "" })
+
+session = native("session", { "lock", "suspend", "hibernate", "hybrid_sleep", "suspend_then_hibernate", "power_off", "reboot", "logout" },
+  { available = false, id = "", kind = "", active = false, locked = false, idle = false, can = {} })
+do
+  local known = methods_of.session
+  local on, last = known.on, 0
+  local function ask(method, ...) effect { op = "call", service = "session", method = method, args = { ... } } end
+  -- Whoever wants to do something before the machine sleeps has to be waited for.
+  function known.on(event, f)
+    if event == "sleep" then ask("guard") end
+    return on(event, f)
+  end
+  -- inhibit("sleep:idle", "Copying files"): it does not happen until stop() is called.
+  function known.inhibit(what, why)
+    last = last + 1
+    local id = last
+    ask("inhibit", id, what, why or "")
+    return { stop = function() ask("release", id) end }
+  end
+end
 
 audio = native("audio", { "set_volume", "set_muted", "set_mic_volume", "set_mic_muted", "set_node_volume", "set_node_muted", "set_default", "set_channels" },
   { available = false, volume = 0, muted = false, mic_volume = 0, mic_muted = false, nodes = {}, error = "" })

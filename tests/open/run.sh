@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# dbus, http and service: what a config or a plugin can reach on its own.
+# dbus, http and service: what a config can reach on its own.
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/../lib.sh"
 export no_proxy=127.0.0.1 XDG_CACHE_HOME=$XDG_RUNTIME_DIR/cache

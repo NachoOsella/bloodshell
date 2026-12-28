@@ -28,8 +28,8 @@ for py in /usr/bin/python3 /usr/bin/python3.[0-9]*[0-9]; do "$py" -c 'import dbu
 # iwd-client.py, from the Quickshell config, asks for a plain `python3`.
 mkdir -p "$XDG_RUNTIME_DIR/bin"; ln -s "$(command -v "$py")" "$XDG_RUNTIME_DIR/bin/python3"; cp "$here/hyprctl.py" "$XDG_RUNTIME_DIR/bin/hyprctl"; export PATH=$XDG_RUNTIME_DIR/bin:$PATH
 # Brightness: bloodshell watches the folder and Quickshell asks `brightnessctl`.
-export BLOODSHELL_BACKLIGHT=$XDG_RUNTIME_DIR/light
-mkdir -p "$BLOODSHELL_BACKLIGHT/intel"; echo 400 > "$BLOODSHELL_BACKLIGHT/intel/max_brightness"; echo 240 > "$BLOODSHELL_BACKLIGHT/intel/brightness"
+export BLOODSHELL_SYS=$XDG_RUNTIME_DIR/sys
+mkdir -p "$BLOODSHELL_SYS/class/backlight/intel"; echo 400 > "$BLOODSHELL_SYS/class/backlight/intel/max_brightness"; echo 240 > "$BLOODSHELL_SYS/class/backlight/intel/brightness"
 cp "$here/brightnessctl.sh" "$XDG_RUNTIME_DIR/bin/brightnessctl"
 export XDG_CACHE_HOME=$XDG_RUNTIME_DIR/cache
 if command -v cliphist > /dev/null; then

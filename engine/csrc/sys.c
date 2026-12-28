@@ -5,6 +5,8 @@
 #endif
 #include <errno.h>
 #include <fcntl.h>
+#include <langinfo.h>
+#include <locale.h>
 #ifdef __GLIBC__
 #include <malloc.h>
 #endif
@@ -122,6 +124,22 @@ int32_t bs_kill(int32_t pid, int32_t sig) { return pid > 1 ? kill(pid, sig) : -1
 // Bytes moved, 0 at the end, -1 if it has to wait and -2 if it failed.
 static int32_t moved(ssize_t n) { return n >= 0 ? (int32_t)n : errno == EAGAIN || errno == EINTR ? -1 : -2; }
 int32_t bs_read(int32_t fd, uint8_t *out, size_t cap) { return moved(read(fd, out, cap)); }
+// The same for a socket that can bring descriptors with the bytes. `got` is how many came and which ones.
+int32_t bs_read_fds(int32_t fd, uint8_t *out, size_t cap, int32_t *got, size_t room) {
+    union { char bytes[CMSG_SPACE(8 * sizeof(int))]; struct cmsghdr align; } space;
+    struct iovec to = {out, cap};
+    struct msghdr m = {.msg_iov = &to, .msg_iovlen = 1, .msg_control = &space, .msg_controllen = sizeof space};
+    if (room < 9) return -2;
+    got[0] = 0;
+    ssize_t n = recvmsg(fd, &m, MSG_CMSG_CLOEXEC);
+    if (n < 0) return moved(n);
+    for (struct cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c)) {
+        if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) continue;
+        size_t count = (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+        for (size_t i = 0; i < count && got[0] < 8; i++) memcpy(&got[++got[0]], CMSG_DATA(c) + i * sizeof(int), sizeof(int));
+    }
+    return moved(n);
+}
 int32_t bs_write(int32_t fd, const uint8_t *src, size_t len) { return moved(write(fd, src, len)); }
 // Writes a secret and erases the copy it received, even if it did not go through.
 int32_t bs_write_secret(int32_t fd, uint8_t *src, size_t len) {
@@ -204,13 +222,8 @@ static void *read_later(void *d) {
     free(w);
     return NULL;
 }
-int32_t bs_read_later(const uint8_t *path, size_t len) {
-    int p[2];
-    Later *w = len < sizeof w->path ? calloc(1, sizeof *w) : NULL;
-    if (!w) return -1;
-    if (pipe2(p, O_CLOEXEC) < 0) { free(w); return -1; }
-    memcpy(w->path, path, len);
-    w->out = p[1];
+// Runs `run(arg)` in a thread of its own, small and without signals. 0 if it started.
+int32_t bs_apart(void *(*run)(void *), void *arg) {
     sigset_t all, old;
     pthread_attr_t attr;
     pthread_t t;
@@ -219,10 +232,19 @@ int32_t bs_read_later(const uint8_t *path, size_t len) {
     pthread_attr_setstacksize(&attr, 64 * 1024);
     sigfillset(&all);
     pthread_sigmask(SIG_SETMASK, &all, &old);
-    int bad = pthread_create(&t, &attr, read_later, w);
+    int bad = pthread_create(&t, &attr, run, arg);
     pthread_sigmask(SIG_SETMASK, &old, NULL);
     pthread_attr_destroy(&attr);
-    if (bad) { close(p[0]); close(p[1]); free(w); return -1; }
+    return bad ? -1 : 0;
+}
+int32_t bs_read_later(const uint8_t *path, size_t len) {
+    int p[2];
+    Later *w = len < sizeof w->path ? calloc(1, sizeof *w) : NULL;
+    if (!w) return -1;
+    if (pipe2(p, O_CLOEXEC) < 0) { free(w); return -1; }
+    memcpy(w->path, path, len);
+    w->out = p[1];
+    if (bs_apart(read_later, w) < 0) { close(p[0]); close(p[1]); free(w); return -1; }
     nonblock(p[0]);
     return p[0];
 }
@@ -236,16 +258,58 @@ int32_t bs_own(const uint8_t *path, size_t len) {
     return chmod(p, 0600);
 }
 
+int32_t bs_may_use(const uint8_t *path, size_t len) {
+    char p[4096];
+    if (len >= sizeof p) return 0;
+    memcpy(p, path, len);
+    p[len] = 0;
+    return access(p, R_OK | W_OK) == 0;
+}
+
 int32_t bs_disk(const uint8_t *path, size_t len, int64_t *out, size_t n) {
     char p[4096];
     struct statvfs s;
-    if (len >= sizeof p || n < 2) return -1;
+    if (len >= sizeof p || n < 3) return -1;
     memcpy(p, path, len);
     p[len] = 0;
     if (statvfs(p, &s) < 0) return -1;
     out[0] = (int64_t)(s.f_blocks * s.f_frsize);
     out[1] = (int64_t)((s.f_blocks - s.f_bfree) * s.f_frsize);
+    out[2] = (int64_t)(s.f_bavail * s.f_frsize);
     return 0;
+}
+// How the language of the user writes dates, one per line: 7 short days and 7 whole ones from Sunday, 12 short months and
+// 12 whole ones, AM, PM, a date, a time, and which day a week starts on, from 1, Sunday. 0 if it is plain English.
+int32_t bs_date_names(uint8_t *out, size_t cap) {
+    const char *name = getenv("LC_ALL");
+    if (!name || !*name) name = getenv("LC_TIME");
+    if (!name || !*name) name = getenv("LANG");
+    if (!name || !*name || !strcmp(name, "C") || !strncmp(name, "C.", 2) || !strcmp(name, "POSIX")) return 0;
+    locale_t l = newlocale(LC_TIME_MASK | LC_CTYPE_MASK, name, (locale_t)0);
+    if (!l) return 0;
+    static const nl_item items[] = {
+        ABDAY_1, ABDAY_2, ABDAY_3, ABDAY_4, ABDAY_5, ABDAY_6, ABDAY_7, DAY_1, DAY_2, DAY_3, DAY_4, DAY_5, DAY_6, DAY_7,
+        ABMON_1, ABMON_2, ABMON_3, ABMON_4, ABMON_5, ABMON_6, ABMON_7, ABMON_8, ABMON_9, ABMON_10, ABMON_11, ABMON_12,
+        MON_1, MON_2, MON_3, MON_4, MON_5, MON_6, MON_7, MON_8, MON_9, MON_10, MON_11, MON_12, AM_STR, PM_STR, D_FMT, T_FMT};
+    size_t at = 0;
+    for (size_t i = 0; i < sizeof items / sizeof *items; i++) {
+        const char *s = nl_langinfo_l(items[i], l);
+        size_t n = strlen(s);
+        if (at + n + 3 > cap) { freelocale(l); return 0; }
+        memcpy(out + at, s, n);
+        at += n;
+        out[at++] = '\n';
+    }
+    char first = '2';
+#ifdef __GLIBC__
+    // One says a Sunday or a Monday, and the other counts from it.
+    const char *day = nl_langinfo_l(_NL_TIME_FIRST_WEEKDAY, l);
+    union { const char *text; unsigned int word; } from = {nl_langinfo_l(_NL_TIME_WEEK_1STDAY, l)};
+    if (*day >= 1 && *day <= 7) first = (char)('1' + (*day - 1 + (from.word == 19971201 ? 1 : 0)) % 7);
+#endif
+    out[at++] = (uint8_t)first;
+    freelocale(l);
+    return (int32_t)at;
 }
 int32_t bs_page_size(void) { return (int32_t)sysconf(_SC_PAGESIZE); }
 int32_t bs_uid(void) { return (int32_t)getuid(); }

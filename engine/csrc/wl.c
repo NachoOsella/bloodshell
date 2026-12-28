@@ -485,6 +485,27 @@ int32_t bs_wl_flush(void) {
     return q_head != q_tail;
 }
 int32_t bs_wl_roundtrip(void) { return wl_display_roundtrip(dpy) < 0 ? -1 : 0; }
+// The names of all that the compositor offers, one per line. For `bloodshell doctor`: nobody else needs to know.
+typedef struct { uint8_t *out; size_t cap, at; } Names;
+static void name_global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t version) {
+    Names *n = d;
+    size_t len = strlen(iface);
+    if (n->at + len + 1 > n->cap) return;
+    memcpy(n->out + n->at, iface, len);
+    n->out[n->at + len] = '\n';
+    n->at += len + 1;
+}
+static void name_gone(void *d, struct wl_registry *r, uint32_t name) {}
+int32_t bs_wl_globals(uint8_t *out, size_t cap) {
+    static const struct wl_registry_listener listener = {name_global, name_gone};
+    Names n = {out, cap, 0};
+    if (!dpy) return 0;
+    struct wl_registry *r = wl_display_get_registry(dpy);
+    wl_registry_add_listener(r, &listener, &n);
+    wl_display_roundtrip(dpy);
+    wl_registry_destroy(r);
+    return (int32_t)n.at;
+}
 void bs_wl_close(void) { if (dpy) wl_display_disconnect(dpy); dpy = NULL; }
 
 struct wl_display *bs_shared_display(void) { return dpy; }

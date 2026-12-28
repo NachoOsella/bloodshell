@@ -1,5 +1,5 @@
 -- Test config: shows over IPC what each service publishes.
-local names = { "battery", "power", "media", "notifications", "bluetooth", "network", "tray", "polkit" }
+local names = { "battery", "power", "media", "notifications", "bluetooth", "network", "tray", "polkit", "session" }
 local services = {}
 for _, n in ipairs(names) do services[n] = _G[n]; services[n].keep() end
 network.keep("traffic")
@@ -22,7 +22,7 @@ local function dump(v)
 end
 
 local events = {}
-for _, n in ipairs { "error", "added", "closed", "updated" } do
+for _, n in ipairs { "error", "added", "closed", "updated", "sleep", "lock" } do
   for name, s in pairs(services) do
     -- For a notification, the number is enough.
     s.on(n, function(v, ...) events[#events + 1] = { name, n, type(v) == "table" and v.id or v, ... } end)
@@ -43,3 +43,5 @@ ipc.on("t", "call", function(service, method, ...)
   services[service][method](unpack(args))
 end)
 window { name = "w", anchor = { "top" }, width = 200, height = 20, view = function() return text { "test" } end }
+local held
+ipc.on("t", "inhibit", function(what) if what then held = session.inhibit(what, "Copying") else held.stop() end end)

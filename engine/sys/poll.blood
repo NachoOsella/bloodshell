@@ -86,6 +86,9 @@ pub struct Stream {
     pub input: Vec<u8> = []
     priv output: Vec<u8> = []
     priv sent: u64 = 0
+    /// The descriptors that came with the bytes, for a connection that agreed to receive them.
+    pub fds: Vec<i32> = []
+    pub takes_fds: bool = false
 }
 
 pub fn Stream.new(fd: i32) -> Stream { Stream { fd } }
@@ -94,9 +97,11 @@ pub fn Stream.new(fd: i32) -> Stream { Stream { fd } }
 pub fn Stream.fill(mut s: Stream) -> bool needs { bs.native.Sys } {
     let buf = Vec.filled<u8>(16384, 0)
     for _i in 0..64 {
-        let n = bs.native.Sys.read(s.fd, mut buf)
+        let got: [i32; 9] = [0i32; 9]
+        let n = if s.takes_fds { bs.native.Sys.read_fds(s.fd, mut buf, mut got) } else { bs.native.Sys.read(s.fd, mut buf) }
         if n == -1 { return true }
         if n <= 0 { return false }
+        for i in 0..got[0].to_u64() { s.fds.push(got[i + 1]) }
         s.input.push_bytes(buf[0..n.to_u64()])
     }
     true

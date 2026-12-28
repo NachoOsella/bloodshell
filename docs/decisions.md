@@ -284,8 +284,32 @@ With two virtual outputs and a virtual microphone, 200 volume changes in a row:
 | `csrc/audio.c` | 0.6 to 1.3 MB, in the same process | 0.4 ms with everything | nothing to parse |
 
 A real card publishes much more than a virtual node, and `pw-dump` repeats the whole object on every change. Requests
-do go through `wpctl`: it takes about 7 ms, it knows when the volume is saved on the card and not on the node, and it
-runs one at a time, so dragging a control does not pile up processes.
+also go through that connection. They went through `wpctl`, which takes about 7 ms each and comes with WirePlumber: whoever
+uses another session manager had no volume. The volume of a card belongs to one of its routes and not to the node, so
+`csrc/audio.c` looks at which one is in use.
+
+PipeWire answers a change with the old value first if another one was on its way. So what was asked for stays on screen for up
+to 400 ms, or until PipeWire says the same: a control that is dragged does not jump back.
+
+## Sensors are searched for by what they say, not by their driver
+
+The temperature of the processor came only from `coretemp` and `k10temp`, and the one of Wi-Fi only from `iwlwifi`: with any other
+machine they were missing. Now every chip of `hwmon` and every thermal zone is listed once, when somebody reads them, and its
+kind comes from the name of the chip and from its label. ARM boards have only thermal zones.
+
+A graphics card that a laptop turned off is not read: opening one of its files wakes it, and it takes watts.
+
+## Whoever is sitting at the machine changes its brightness through logind
+
+`/sys/class/backlight` belongs to root, and `brightnessctl` comes with a rule for udev that not every system has. logind lets the
+active session change it, without a program and without a group. Monitors on a cable do need permission for `/dev/i2c-*`:
+nobody gives it from there, and `ddcutil` would need it too.
+
+## The dates of the language come from the C library
+
+It has the names for every language that is installed. They are read once, when the config starts, only if the language is not
+plain English, and `time.format` uses them only with the marks that need them. Setting the locale of the whole process would
+change how C writes numbers, which nothing here expects.
 
 ## The clipboard uses `wlr-data-control` and not `wl-clipboard`
 
@@ -352,19 +376,6 @@ the trees again without running a view, and a badly written name can be reported
 appears in the config, on its own. With a config that does not use them, startup and memory of its own are the same as
 before having them: 39.2 ms and 3.1 MB in the container. The program does grow, by
 0.4 MB on disk.
-
-## A plugin has its own globals, in the same Lua
-
-A Lua for each plugin would be a real wall, but each one would load the whole API again, and a view could not go inside
-the row of another one. Here each file runs with its own `_ENV`, that gives it only what its `needs` say, and copies of `string` and
-`table`. What that does not stop is said in the documentation: it is not presented as security. It costs nothing to a
-config without plugins, and a plugin that fails is turned off because each view, function and timer remembers whose it is.
-
-In the container, a config without plugins starts in the same 8 ms as before having them and with the same memory of its
-own, 1.5 MB. With one plugin, the kit and the window of settings, it starts in 12 ms.
-
-A plugin is not asked for what it needs while it runs. It is said before installing it, and again only if an update asks
-for more: a window that appears each time teaches to say yes.
 
 ## The theme of a wallpaper is made in Lua
 

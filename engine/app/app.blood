@@ -87,11 +87,14 @@ pub fn log(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("bloodshe
 
 
 /// A Lua machine with the config already run.
-pub fn start(c: bs.config.Config, kept: lua.Value) -> bs.runtime.Runtime needs { std.sys.Clock, std.sys.Env, std.sys.Fs } fails { lua.Error } {
+pub fn start(c: bs.config.Config, kept: lua.Value) -> bs.runtime.Runtime needs { std.sys.Clock, std.sys.Env, std.sys.Fs, bs.native.Type } fails { lua.Error } {
     let rt = bs.runtime.Runtime.new("monospace")?
+    let buf: [u8; 2048] = [0u8; 2048]
+    let n = bs.native.Type.date_names(mut buf)
+    if n > 0 { let _ = rt.call("__dates", [bs.value.s(std.text.from_utf8_lossy(buf[0..n.to_u64()]))])? }
     rt.set_env(std.sys.Env.vars(), c.dir)?
     rt.set_kept(kept)?
-    rt.load(c.modules, c.main, c.plugins)?
+    rt.load(c.modules, c.main)?
     rt
 }
 
@@ -209,7 +212,8 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
             let name = bs.convert.field_text(e, "name")
             match bs.native.Wl.shortcut_add(id, name, bs.convert.field_text(e, "description")) {
                 0 => {},
-                -1 => log("shortcut `$name`: only Hyprland has these; elsewhere bind the key to `bloodshell ipc`"),
+                // In the others, the key calls `bloodshell ipc`: see `binds` in doctor.blood.
+                -1 => {},
                 _ => a.report("there are two shortcuts called `$name`"),
             }
         },
@@ -259,8 +263,7 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
             a.watched.retain { w => w.0 != handler }
         },
         "insert" => a.insert(bs.convert.field_text(e, "text")),
-        // A `warn` is about a plugin: it does not stop the config from loading.
-        "error" | "warn" => a.report(bs.convert.field_text(e, "message")),
+        "error" => a.report(bs.convert.field_text(e, "message")),
         _ => {},
     }
 }
@@ -342,7 +345,7 @@ priv fn App.leave(mut a: App) -> lua.Value needs { bs.native.Wl, bs.native.Sys, 
 }
 
 /// Reads the config again. If the new one fails at any step, the current one keeps running.
-priv fn App.reload(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
+priv fn App.reload(mut a: App) needs { bs.native.Type, bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll, std.sys.Env } {
     let .Some(next) = bs.config.read(a.config.dir) else { return a.report("could not read ${a.config.dir}/init.lua") }
     if next.same(a.config) && a.last_error.len() == 0 && !a.insist { return }
     a.insist = false

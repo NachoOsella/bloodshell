@@ -1,5 +1,4 @@
-/// The sound. `csrc/audio.c` watches PipeWire and reports; the requests are made by `wpctl`, which knows when the
-/// volume goes on the node and when on the card.
+/// The sound. `csrc/audio.c` watches PipeWire, reports, and makes the requests.
 namespace bs.audio
 
 /// A new file in the sockets folder.
@@ -11,8 +10,11 @@ priv struct Node { id: u32, kind: str, name: str, description: str, nick: str, a
 priv struct Listener { node: u32, handler: u32, last: u64 }
 /// Between one report and the next: about 30 per second.
 priv const PEAKS_EVERY: u64 = 30_000_000
-/// A request to `wpctl`: "set-volume", "set-mute" or "set-default".
-priv struct Ask { verb: str, id: u32, value: f64 }
+/// What was asked and PipeWire has not said back yet.
+@derive(Copy)
+priv struct Ask { mute: bool, id: u32, value: f64 }
+/// After this many milliseconds without news, what counts is what PipeWire says.
+priv const SETTLE: i32 = 400
 
 pub struct Audio {
     priv fd: i32
@@ -22,14 +24,13 @@ pub struct Audio {
     priv nodes: Vec<Node>
     priv sink: u32
     priv source: u32
-    priv child: bs.native.Child
-    /// The first one is the one running.
     priv asks: Vec<Ask>
+    priv asks_fd: i32
     priv error: str
     priv listeners: Vec<Listener>
 }
 pub fn Audio.new() -> Audio {
-    Audio { fd: -1, dir_fd: -1, retry_fd: -1, nodes: [], sink: 0, source: 0, child: bs.native.Child {}, asks: [], error: "", listeners: [] }
+    Audio { fd: -1, dir_fd: -1, retry_fd: -1, nodes: [], sink: 0, source: 0, asks: [], asks_fd: -1, error: "", listeners: [] }
 }
 
 pub fn Audio.start(mut a: Audio, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
@@ -58,6 +59,7 @@ pub fn Audio.stop(mut a: Audio, mut l: bs.poll.Loop) needs { bs.native.Sys, std.
     }
     if a.dir_fd >= 0 { shut(mut l, a.dir_fd) }
     if a.retry_fd >= 0 { shut(mut l, a.retry_fd) }
+    a.forget(mut l)
     a.fd = -1
     a.dir_fd = -1
     a.retry_fd = -1
@@ -71,7 +73,10 @@ priv fn Audio.retry(mut a: Audio, mut l: bs.poll.Loop) needs { bs.native.Sys, st
 }
 
 pub fn Audio.ready(mut a: Audio, mut l: bs.poll.Loop, fd: i32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env } {
-    if fd == a.child.pidfd { return a.finished(mut l, mut news) }
+    if fd == a.asks_fd {
+        a.forget(mut l)
+        return a.publish(mut news)
+    }
     if fd == a.fd {
         let what = bs.native.Sys.audio_pump()
         if what > 0 { a.read() }
@@ -179,10 +184,14 @@ pub fn Audio.renew(mut a: Audio) needs { bs.native.Sys } {
 }
 
 /// While a control is being dragged, what was asked wins over what PipeWire has not applied yet.
-priv fn Audio.wanted(a: Audio, verb: str, id: u32, now: f64) -> f64 {
-    let v = now
-    for x in a.asks { if x.id == id && x.verb == verb { v = x.value } }
-    v
+priv fn Audio.wanted(a: Audio, mute: bool, id: u32, now: f64) -> f64 {
+    for x in a.asks { if x.id == id && x.mute == mute { return x.value } }
+    now
+}
+priv fn Audio.forget(mut a: Audio, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    if a.asks_fd >= 0 { shut(mut l, a.asks_fd) }
+    a.asks_fd = -1
+    a.asks.clear()
 }
 
 pub fn Audio.publish(a: Audio, mut news: bs.value.News) {
@@ -193,8 +202,8 @@ pub fn Audio.publish(a: Audio, mut news: bs.value.News) {
         ("error", bs.value.s(a.error)),
     ]
     for n in a.nodes {
-        let volume = a.wanted("set-volume", n.id, n.volume)
-        let muted = a.wanted("set-mute", n.id, if n.muted { 1.0 } else { 0.0 }) != 0.0
+        let volume = a.wanted(false, n.id, n.volume)
+        let muted = a.wanted(true, n.id, if n.muted { 1.0 } else { 0.0 }) != 0.0
         if n.id == a.sink {
             fields[1].1 = .Num(volume)
             fields[2].1 = .Bool(muted)
@@ -221,15 +230,16 @@ pub fn Audio.call(mut a: Audio, mut l: bs.poll.Loop, method: str, args: [lua.Val
     let first = bs.convert.num_at(args, 0)
     let last = if args.len() == 0 { 0.0 } else { if args[args.len() - 1] is .Num(n) { n } else if bs.convert.truthy(args[args.len() - 1]) { 1.0 } else { 0.0 } }
     match method {
-        "set_volume" => a.ask(mut l, "set-volume", a.sink, last, mut news),
-        "set_muted" => a.ask(mut l, "set-mute", a.sink, last, mut news),
-        "set_mic_volume" => a.ask(mut l, "set-volume", a.source, last, mut news),
-        "set_mic_muted" => a.ask(mut l, "set-mute", a.source, last, mut news),
-        "set_node_volume" => a.ask(mut l, "set-volume", first.to_u32(), last, mut news),
-        "set_node_muted" => a.ask(mut l, "set-mute", first.to_u32(), last, mut news),
+        "set_volume" => a.ask(mut l, false, a.sink, last, mut news),
+        "set_muted" => a.ask(mut l, true, a.sink, last, mut news),
+        "set_mic_volume" => a.ask(mut l, false, a.source, last, mut news),
+        "set_mic_muted" => a.ask(mut l, true, a.source, last, mut news),
+        "set_node_volume" => a.ask(mut l, false, first.to_u32(), last, mut news),
+        "set_node_muted" => a.ask(mut l, true, first.to_u32(), last, mut news),
         "set_channels" => {
             let v: Vec<f32> = []
             for x in bs.value.items(if args.len() > 1 { args[1] } else { .Nil }) { v.push(std.num.clamp(bs.convert.num(x), 0.0, 1.5)) }
+            a.asks.retain { x => x.id != first.to_u32() || x.mute }
             if bs.native.Sys.audio_set_channels(first.to_u32(), v) < 0 {
                 a.error = "set_channels expects one volume per channel"
                 a.publish(mut news)
@@ -249,53 +259,27 @@ pub fn Audio.call(mut a: Audio, mut l: bs.poll.Loop, method: str, args: [lua.Val
             a.listeners.retain { x => x.handler != first.to_u32() }
             if node != 0 && !a.listeners.any({ x => x.node == node }) { bs.native.Sys.audio_deafen(node) }
         },
-        "set_default" => a.ask(mut l, "set-default", first.to_u32(), 0.0, mut news),
+        "set_default" => a.answer(bs.native.Sys.audio_set_default(first.to_u32()), mut news),
         _ => {},
     }
 }
 
-/// Only one `wpctl` at a time. Of those waiting, one per node and per thing stays: the last one.
-priv fn Audio.ask(mut a: Audio, mut l: bs.poll.Loop, verb: str, id: u32, value: f64, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+priv fn Audio.ask(mut a: Audio, mut l: bs.poll.Loop, mute: bool, id: u32, value: f64, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
     if id == 0 { return }
-    let v = if verb == "set-volume" { std.num.clamp(value, 0.0, 1.5) } else { value }
-    for i in 1..a.asks.len() {
-        if a.asks[i].id == id && a.asks[i].verb == verb {
-            a.asks[i].value = v
-            return a.publish(mut news)
+    let v = if mute { value } else { std.num.clamp(value, 0.0, 1.5) }
+    let code = if mute { bs.native.Sys.audio_set_muted(id, value.to_i32()) } else { bs.native.Sys.audio_set_volume(id, v.to_f32()) }
+    if code >= 0 {
+        a.asks.retain { x => x.id != id || x.mute != mute }
+        a.asks.push(Ask { mute, id, value: v })
+        if a.asks_fd < 0 {
+            a.asks_fd = bs.native.Sys.clock_fd()
+            l.watch(a.asks_fd, .Audio, 1)
         }
+        bs.native.Sys.clock_soon(a.asks_fd, SETTLE)
     }
-    a.asks.push(Ask { verb: verb.clone(), id, value: v })
-    if a.asks.len() == 1 { a.run(mut l) }
+    a.answer(code, mut news)
+}
+priv fn Audio.answer(mut a: Audio, code: i32, mut news: bs.value.News) {
+    a.error = if code >= 0 { "" } else { "PipeWire could not change the sound" }
     a.publish(mut news)
-}
-
-priv fn Audio.run(mut a: Audio, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
-    while a.asks.len() > 0 {
-        let x = a.asks[0]
-        let argv = "wpctl\0${x.verb}\0${x.id}\0"
-        if x.verb == "set-volume" { argv = "$argv${std.text.show((x.value * 1000.0).round() / 1000.0)}\0" }
-        if x.verb == "set-mute" { argv = "$argv${x.value.to_i64()}\0" }
-        let child = bs.native.Child {}
-        if bs.native.Sys.spawn(argv, 0, mut child) >= 0 {
-            a.child = child
-            return l.watch(child.pidfd, .Audio, 1)
-        }
-        a.error = "wpctl is missing, it comes with WirePlumber"
-        a.asks.drop_front(1)
-    }
-}
-
-priv fn Audio.finished(mut a: Audio, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
-    let code = bs.native.Sys.reap(a.child.pid)
-    if code < 0 { return }
-    shut(mut l, a.child.pidfd)
-    a.child = bs.native.Child {}
-    a.asks.drop_front(1)
-    // The new value comes through PipeWire. If it failed, nothing arrives, so we have to go back to the real one.
-    let error = if code == 0 { "" } else { "wpctl could not change the sound" }
-    if code != 0 || error != a.error {
-        a.error = error
-        a.publish(mut news)
-    }
-    a.run(mut l)
 }

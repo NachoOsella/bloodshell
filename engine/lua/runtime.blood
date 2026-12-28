@@ -16,9 +16,6 @@ pub struct Runtime {
 /// A config module: `name` is what `require` receives.
 pub struct Module { pub name: str, pub source: str }
 
-/// Something that somebody else wrote: `id` is "ana/weather", and its module `plugin` is the one that starts it.
-pub struct Plugin { pub id: str, pub dir: str, pub modules: Vec<Module> }
-
 /// What a turn left: new trees per window and requests in order.
 pub struct Turn {
     pub trees: Vec<(str, lua.Value)>
@@ -47,24 +44,18 @@ pub fn Runtime.set_env(mut r: Runtime, vars: Vec<(str, str)>, dir: str) fails { 
 /// What the previous config left for this one.
 pub fn Runtime.set_kept(mut r: Runtime, v: lua.Value) fails { lua.Error } { r.vm.set_global("__kept", v)? }
 
-
-pub fn Runtime.load(mut r: Runtime, modules: [Module], main: str, plugins: [Plugin]) needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
-    // The kit is made of the ones above, and a plugin is written with it.
-    let host = plugins.len() > 0 || named(modules, plugins, main, bs.lua.HOST_NAMES)
-    let kit = host || named(modules, plugins, main, bs.lua.KIT_NAMES) || named(modules, plugins, main, bs.lua.TIP_NAMES)
-    let look = kit || named(modules, plugins, main, bs.lua.LOOK_NAMES)
-    if look || named(modules, plugins, main, bs.lua.COLORS_NAMES) { r.eval(bs.lua.COLORS, "colors")? }
-    if kit || named(modules, plugins, main, bs.lua.WIDGETS_NAMES) { r.eval(bs.lua.WIDGETS, "widgets")? }
+pub fn Runtime.load(mut r: Runtime, modules: [Module], main: str) needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
+    // The kit is made of the ones above.
+    let kit = uses(modules, main, bs.lua.KIT_NAMES) || uses(modules, main, bs.lua.TIP_NAMES)
+    let look = kit || uses(modules, main, bs.lua.LOOK_NAMES)
+    if look || uses(modules, main, bs.lua.COLORS_NAMES) { r.eval(bs.lua.COLORS, "colors")? }
+    if kit || uses(modules, main, bs.lua.WIDGETS_NAMES) { r.eval(bs.lua.WIDGETS, "widgets")? }
     if look { r.eval(bs.lua.LOOK, "palette")? }
     if kit { r.eval(bs.lua.KIT, "kit")? }
-    if named(modules, plugins, main, bs.lua.TIP_NAMES) { r.eval(bs.lua.TIP, "tooltip")? }
-    if named(modules, plugins, main, bs.lua.BUS_NAMES) { r.eval(bs.lua.BUS, "dbus")? }
-    if named(modules, plugins, main, bs.lua.WEB_NAMES) { r.eval(bs.lua.WEB, "http")? }
-    if host {
-        r.eval(bs.lua.HOST, "plugins")?
-        r.eval(bs.lua.PANEL, "panel")?
-    }
-    for p in plugins { r.bring(p)? }
+    if uses(modules, main, bs.lua.TIP_NAMES) { r.eval(bs.lua.TIP, "tooltip")? }
+    if uses(modules, main, bs.lua.BUS_NAMES) { r.eval(bs.lua.BUS, "dbus")? }
+    if uses(modules, main, bs.lua.KEYS_NAMES) { r.eval(bs.lua.KEYS, "keys")? }
+    if uses(modules, main, bs.lua.WEB_NAMES) { r.eval(bs.lua.WEB, "http")? }
     provide { bs.host.Natives } {
         for m in modules {
             // On the same line as the code, so the line numbers in errors match.
@@ -72,27 +63,6 @@ pub fn Runtime.load(mut r: Runtime, modules: [Module], main: str, plugins: [Plug
             let _ = r.vm.eval_named(src, "${m.name.replace(".", "/")}.lua")?
         }
         let _ = r.vm.eval_named(main, "init.lua")?
-        for p in plugins {
-            let started: Result<lua.Value, lua.Error> = try r.vm.call_with_host("__plugin_start", [bs.value.s(p.id)])
-            // Only an endless loop gets here: the rest is seen from Lua.
-            if move started is .Err(e) { let _ = r.vm.call_with_host("__plugin_cut", [bs.value.s(p.id), bs.value.s(e.message)])? }
-        }
-    }
-}
-
-/// Reads the code of a plugin. If it is badly written, it is the only one that does not start.
-priv fn Runtime.bring(mut r: Runtime, p: Plugin) needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
-    provide { bs.host.Natives } {
-        let _ = r.vm.call_with_host("__plugin_add", [bs.value.s(p.id), bs.value.s(p.dir)])?
-        for m in p.modules {
-            // Its names that are not locals are looked for in `_ENV`, and not among the ones of everybody.
-            let src = "__plugin_code('${p.id}', '${m.name}', function(_ENV) ${m.source}\nend)"
-            let read: Result<lua.Value, lua.Error> = try r.vm.eval_named(src, "${p.id}/${m.name.replace(".", "/")}.lua")
-            if move read is .Err(e) {
-                let _ = r.vm.call_with_host("__plugin_broken", [bs.value.s(p.id), bs.value.s(e.message)])?
-                break
-            }
-        }
     }
 }
 
@@ -102,16 +72,15 @@ pub fn Runtime.eval(mut r: Runtime, code: str, name: str) needs { std.sys.Clock,
     provide { bs.host.Natives } { let _ = r.vm.eval_named(code, name)? }
 }
 
-priv fn named(modules: [Module], plugins: [Plugin], main: str, names: [str]) -> bool { uses(modules, main, names) || plugins.any({ p => uses(p.modules, "", names) }) }
 priv fn uses(modules: [Module], main: str, names: [str]) -> bool { names.any({ n => has_word(main, n) || modules.any({ m => has_word(m.source, n) }) }) }
 
-/// Whether a name appears in the code, on its own.
+/// Whether a name appears in the code, on its own. One that ends with a dot counts only if something of it is used.
 priv fn has_word(code: str, word: str) -> bool {
     let s = std.bytes.of_str(code)
     let w = std.bytes.of_str(word)
     if s.len() < w.len() { return false }
     for i in 0..s.len() - w.len() + 1 {
-        if s[i] != w[0] || i > 0 && in_name(s[i - 1]) || i + w.len() < s.len() && in_name(s[i + w.len()]) { continue }
+        if s[i] != w[0] || i > 0 && in_name(s[i - 1]) || i + w.len() < s.len() && in_name(w[w.len() - 1]) && in_name(s[i + w.len()]) { continue }
         if s[i..i + w.len()].eq(w) { return true }
     }
     false
@@ -119,6 +88,7 @@ priv fn has_word(code: str, word: str) -> bool {
 priv fn in_name(c: u8) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' }
 test "a name counts only if it is whole" {
     assert has_word("return ring { value = 1 }", "ring") && has_word("ring", "ring")
+    assert has_word("text { keyboard.layout }", "keyboard.") && !has_word("keyboard = 'none'", "keyboard.") && !has_word("my_keyboard.x", "keyboard.")
     assert !has_word("a string, rings and my_ring", "ring") && !has_word("ri", "ring")
 }
 

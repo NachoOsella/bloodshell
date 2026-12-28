@@ -48,6 +48,8 @@ priv fn detect() -> (Kind, str) needs { std.sys.Env } {
     found
 }
 
+/// The compositor, as the config calls it, or "" if it is another one.
+pub fn name() -> str needs { std.sys.Env } { match detect().0 { .Hyprland => "hyprland", .Sway => "sway", .Niri => "niri", _ => "" } }
 pub fn on_hyprland() -> bool needs { std.sys.Env } { detect().0 == Kind.Hyprland }
 /// Sway's socket, or "" if it is another compositor.
 pub fn sway_path() -> str needs { std.sys.Env } {
@@ -255,6 +257,13 @@ pub fn Wm.focus(mut w: Wm, mut l: bs.poll.Loop, to: lua.Value) -> str needs { bs
         },
     }
     order
+}
+
+/// Ends the compositor, and with it the session. `false` if it cannot be asked.
+pub fn Wm.exit(mut w: Wm, mut l: bs.poll.Loop) -> bool needs { bs.native.Sys, std.sys.Poll, std.sys.Env } {
+    if w.kind == Kind.None { w.connect(mut l) }
+    let _ = w.command(mut l, if w.kind == Kind.Niri { "{\"Quit\":{\"skip_confirmation\":true}}" } else { "exit" })
+    w.kind == Kind.Niri || w.kind == Kind.Sway
 }
 
 /// The events connection does not accept requests.

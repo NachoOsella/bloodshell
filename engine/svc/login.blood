@@ -1,0 +1,219 @@
+/// The session of whoever is logged in, through logind (or elogind): what puts the machine to sleep, turns it off and
+/// locks it, and what gives permission to change a light.
+namespace bs.login
+
+priv const NAME: str = "org.freedesktop.login1"
+priv const ROOT: str = "/org/freedesktop/login1"
+priv const MANAGER: str = "org.freedesktop.login1.Manager"
+priv const SESSION: str = "org.freedesktop.login1.Session"
+/// The one of whoever asks or, from a service of the user, the one they see.
+priv const MINE: str = "/org/freedesktop/login1/session/auto"
+/// Once the config heard that the machine is going to sleep, how long it has to show its lock.
+priv const GRACE: u64 = 400_000_000
+
+priv struct Later { to: bs.dbus.To, body: Vec<bs.dbus.Val>, ask: bs.dbus.Ask }
+@derive(Copy)
+priv struct Held { id: u32, fd: i32 }
+
+pub struct Login {
+    priv path: str
+    priv props: bs.dbus.Val
+    priv can: Vec<(str, bool)>
+    /// Asked before there was a connection.
+    priv later: Vec<Later>
+    /// How many requests have no answer yet.
+    priv open: u32
+    /// Somebody wants to do something before the machine sleeps, so sleeping waits for us.
+    priv guards: bool
+    priv guard: i32
+    priv guard_due: Option<u64>
+    priv held: Vec<Held>
+    /// Whether the last light that was asked for changed.
+    priv lit: Option<bool>
+}
+pub fn Login.new() -> Login {
+    Login { path: "", props: bs.dbus.dict([]), can: [], later: [], open: 0, guards: false, guard: -1, guard_due: .None, held: [], lit: .None }
+}
+priv fn manager(member: str) -> bs.dbus.To { bs.dbus.To { dest: NAME, path: ROOT, iface: MANAGER, member: member.clone() } }
+priv fn mine(member: str) -> bs.dbus.To { bs.dbus.To { dest: NAME, path: MINE, iface: SESSION, member: member.clone() } }
+priv fn ask(what: str, arg: str) -> bs.dbus.Ask { bs.dbus.Ask { who: .Login, what: what.clone(), arg: arg.clone() } }
+
+/// It needs the connection even if nobody reads the service.
+pub fn Login.busy(x: Login) -> bool { x.later.len() > 0 || x.open > 0 || x.guards || x.held.len() > 0 }
+pub fn Login.take_lit(mut x: Login) -> Option<bool> { std.mem.replace(mut x.lit, .None) }
+
+priv fn Login.say(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, move w: Later) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    if !b.is_up() { return x.later.push(move w) }
+    x.open += 1
+    b.call(mut l, w.to, w.body, w.ask, bs.dbus.TIMEOUT)
+}
+
+/// There is a connection.
+pub fn Login.connected(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    for w in std.mem.replace(mut x.later, []) { x.say(mut b, mut l, Later { to: w.to, body: w.body, ask: w.ask }) }
+    if x.guards { x.hold(mut b, mut l) }
+}
+/// There is none, or it was lost.
+pub fn Login.lost(mut x: Login, mut news: bs.value.News) needs { bs.native.Sys } {
+    for w in std.mem.replace(mut x.later, []) { x.failed(w.ask, "there is no connection to the system bus", mut news) }
+    x.open = 0
+    x.let_go()
+}
+
+pub fn Login.up(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    b.follow(mut l, NAME, true)
+    x.look(mut b, mut l)
+}
+priv fn Login.look(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    x.say(mut b, mut l, Later { to: manager("GetSession"), body: [bs.dbus.s("auto")], ask: ask("path", "") })
+    for c in CAN { x.say(mut b, mut l, Later { to: manager(c.1), body: [], ask: ask("can", c.0) }) }
+}
+priv const CAN: [(str, str); 6] = [("suspend", "CanSuspend"), ("hibernate", "CanHibernate"), ("hybrid_sleep", "CanHybridSleep"), ("suspend_then_hibernate", "CanSuspendThenHibernate"), ("power_off", "CanPowerOff"), ("reboot", "CanReboot")]
+
+pub fn Login.down(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    b.follow(mut l, NAME, false)
+    x.reset()
+}
+pub fn Login.reset(mut x: Login) {
+    x.path = ""
+    x.props = bs.dbus.dict([])
+    x.can.clear()
+}
+
+/// Asks to be waited for before sleeping.
+priv fn Login.hold(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    if x.guard >= 0 { return }
+    x.say(mut b, mut l, Later { to: manager("Inhibit"), body: [bs.dbus.s("sleep"), bs.dbus.s("bloodshell"), bs.dbus.s("Getting ready to sleep"), bs.dbus.s("delay")], ask: ask("inhibit", "0") })
+}
+priv fn Login.let_go(mut x: Login) needs { bs.native.Sys } {
+    if x.guard >= 0 { bs.native.Sys.close(x.guard) }
+    x.guard = -1
+    x.guard_due = .None
+}
+
+priv fn Login.failed(mut x: Login, a: bs.dbus.Ask, why: str, mut news: bs.value.News) {
+    match a.what {
+        "light" => x.lit = .Some(false),
+        "path" | "props" | "can" => {},
+        _ => news.emit("session", "error", [bs.value.s(why)]),
+    }
+}
+
+pub fn Login.reply(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a: bs.dbus.Ask, m: bs.dbus.Msg, fd: i32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    if x.open > 0 { x.open -= 1 }
+    if m.kind == bs.dbus.ERROR {
+        if fd >= 0 { bs.native.Sys.close(fd) }
+        return x.failed(a, m.arg(0).str(), mut news)
+    }
+    match a.what {
+        "light" => x.lit = .Some(true),
+        "path" => {
+            x.path = m.arg(0).str()
+            x.refresh(mut b, mut l)
+        },
+        "props" => {
+            x.props = m.arg(0)
+            x.publish(mut news)
+        },
+        "can" => {
+            let v = m.arg(0).str()
+            // `challenge` asks for a password first.
+            x.can.push((a.arg.clone(), v == "yes" || v == "challenge"))
+            if x.can.len() == CAN.len() && x.path.len() > 0 { x.publish(mut news) }
+        },
+        "inhibit" => {
+            let id = (std.num.parse_i64(a.arg) ?? 0).to_u32()
+            if fd < 0 { return }
+            if id == 0 {
+                x.let_go()
+                x.guard = fd
+                if !x.guards { x.let_go() }
+            } else { x.held.push(Held { id, fd }) }
+        },
+        _ => {},
+    }
+}
+priv fn Login.refresh(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    x.say(mut b, mut l, Later { to: bs.dbus.To { dest: NAME, path: x.path.clone(), iface: bs.dbus.PROPS, member: "GetAll" }, body: [bs.dbus.s(SESSION)], ask: ask("props", "") })
+}
+
+pub fn Login.signal(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    if bs.dbus.owner_change(m) is .Some(c) {
+        if c.0 != NAME { return }
+        x.reset()
+        // What the previous one was holding for us went with it.
+        x.let_go()
+        if c.1.len() > 0 {
+            x.look(mut b, mut l)
+            if x.guards { x.hold(mut b, mut l) }
+        }
+        return x.publish(mut news)
+    }
+    if m.path == ROOT && m.iface == MANAGER {
+        let on = m.arg(0).yes()
+        if m.member == "PrepareForShutdown" { news.emit("session", "shutdown", [.Bool(on)]) }
+        if m.member != "PrepareForSleep" { return }
+        news.emit("session", "sleep", [.Bool(on)])
+        if on { x.guard_due = .Some(std.sys.Clock.now() + GRACE) } else if x.guards { x.hold(mut b, mut l) }
+        return
+    }
+    if x.path.len() == 0 || m.path != x.path { return }
+    match m.member {
+        "Lock" => news.emit("session", "lock", []),
+        "Unlock" => news.emit("session", "unlock", []),
+        "PropertiesChanged" => x.refresh(mut b, mut l),
+        _ => {},
+    }
+}
+
+pub fn Login.deadline(x: Login) -> Option<u64> { x.guard_due }
+pub fn Login.tick(mut x: Login) needs { bs.native.Sys, std.sys.Clock } {
+    if (x.guard_due ?? std.u64.MAX) <= std.sys.Clock.now() { x.let_go() }
+}
+
+/// Changes a light that the user has no permission to write: `subsystem` is "backlight" or "leds".
+pub fn Login.light(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, subsystem: str, name: str, raw: u32) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    x.say(mut b, mut l, Later { to: mine("SetBrightness"), body: [bs.dbus.s(subsystem), bs.dbus.s(name), bs.dbus.u(raw)], ask: ask("light", "") })
+}
+
+pub fn Login.call(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, method: str, args: [lua.Value]) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    let member = match method { "suspend" => "Suspend", "hibernate" => "Hibernate", "hybrid_sleep" => "HybridSleep", "suspend_then_hibernate" => "SuspendThenHibernate", "power_off" => "PowerOff", "reboot" => "Reboot", _ => "" }
+    if member.len() > 0 { return x.say(mut b, mut l, Later { to: manager(member), body: [bs.dbus.b(true)], ask: ask("order", method) }) }
+    match method {
+        "lock" => x.say(mut b, mut l, Later { to: mine("Lock"), body: [], ask: ask("order", method) }),
+        "logout" => x.say(mut b, mut l, Later { to: mine("Terminate"), body: [], ask: ask("order", method) }),
+        "guard" => {
+            x.guards = true
+            if b.is_up() { x.hold(mut b, mut l) }
+        },
+        // inhibit(id, what, why)
+        "inhibit" => x.say(mut b, mut l, Later {
+            to: manager("Inhibit"), body: [bs.dbus.s(bs.convert.text_at(args, 1)), bs.dbus.s("bloodshell"), bs.dbus.s(bs.convert.text_at(args, 2)), bs.dbus.s("block")],
+            ask: ask("inhibit", "${bs.convert.num_at(args, 0).to_u32()}"),
+        }),
+        "release" => {
+            let id = bs.convert.num_at(args, 0).to_u32()
+            for h in x.held { if h.id == id { bs.native.Sys.close(h.fd) } }
+            x.held.retain { h => h.id != id }
+        },
+        _ => {},
+    }
+}
+
+/// Another config is starting: nothing that the previous one held stays.
+pub fn Login.renew(mut x: Login) needs { bs.native.Sys } {
+    x.guards = false
+    x.let_go()
+    for h in x.held { bs.native.Sys.close(h.fd) }
+    x.held.clear()
+}
+
+pub fn Login.publish(x: Login, mut news: bs.value.News) {
+    let can: Vec<(str, lua.Value)> = []
+    for c in x.can { can.push((c.0.clone(), .Bool(c.1))) }
+    news.set("session", [
+        ("available", .Bool(x.path.len() > 0)), ("id", bs.value.s(x.props.at("Id").str())), ("kind", bs.value.s(x.props.at("Type").str())),
+        ("active", .Bool(x.props.at("Active").yes())), ("locked", .Bool(x.props.at("LockedHint").yes())), ("idle", .Bool(x.props.at("IdleHint").yes())),
+        ("can", bs.value.obj(can)),
+    ])
+}

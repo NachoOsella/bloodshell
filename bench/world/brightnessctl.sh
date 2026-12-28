@@ -1,6 +1,6 @@
 #!/bin/sh
 # The `brightnessctl` of the test world: `-m` reads and `set N%` writes in the fake folder.
-d=$BLOODSHELL_BACKLIGHT/intel
+d=$BLOODSHELL_SYS/class/backlight/intel
 max=$(cat "$d/max_brightness")
 for a in "$@"; do last=$a; done
 case $last in

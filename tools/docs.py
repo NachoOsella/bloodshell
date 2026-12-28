@@ -120,7 +120,12 @@ for path in (root / "engine/svc").glob("*.blood"):
 real["audio"] |= {"sink", "source"}
 real["hypr"] |= {"submap"}
 real["polkit"] |= {"request"}
+real["session"] |= {"inhibit"}
+real["gpu"] |= {"busy", "temp", "watts", "mhz", "memory"}
 real["greetd"] = {"available"} | set(re.findall(r"(\w+) =", re.search(r"local now = state \{ (stage = .*?) \}", lua)[1])) | set(re.findall(r"^  function greetd\.(\w+)", lua, re.M))
+# Those made with `service`, in extras.lua.
+for name, rest in re.findall(r'^  (\w+) = service \{\n(.*?)^  \}$', lua, re.M | re.S):
+    real[name] = set(table(rest[rest.index("defaults = ") + 11 :])[0]) | set(re.findall(r"^      (\w+) = function", rest, re.M)) | {"on." + e for e in re.findall(r'self\.emit\("(\w+)"', rest)}
 found = {}
 for page in ("system", "sound", "network", "programs", "compositor", "permissions", "lock", "greeter"):
     for name, text in sections(page).items():
@@ -140,9 +145,8 @@ functions = set(re.findall(r"^function ([a-z]\w*(?:\.\w+)?)\(", lua, re.M)) | {"
 functions -= {n for n in functions if n.split(".")[0] in {"methods_of"}} | {"same"} | set(sections("kit")) | set(widgets) | set(sections("windows"))
 tokens = lua[lua.index("\ntheme {\n  bg"):]
 functions |= set(re.findall(r"(\w+) = ", tokens[: tokens.index("\n}")]))
-functions = {n.replace("calls.", "plugins.") for n in functions} | {"plugin", "plugins", "plugins.list", "palette", "palette.colors", "palette.dark", "palette.image", "palette.seed"}
+functions = {n for n in functions} | {"palette", "palette.colors", "palette.dark", "palette.image", "palette.seed"}
 documented = set().union(*(listed(read(f"docs/api/{page}.md")) for page in ("state", "basics", "integrations")))
-documented |= {n for n in listed(read("docs/api/plugins.md")) if n in functions}
 compare("state.md, basics.md and integrations.md", documented, functions | {"component", "env.HOME"})
 
 # ---------------------------------------------------------------- examples

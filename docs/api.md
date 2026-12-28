@@ -21,7 +21,6 @@ For the first bar: [getting started](getting-started.md). Full configs: [`exampl
 | [Widgets](api/widgets.md) | `row`, `text`, `button`, `slider`, `input`, `list`, `ring`, `tabs`, `calendar` and the rest |
 | [Basics](api/basics.md) | Processes, files, time, IPC and utilities |
 | [Kit](api/kit.md) | `card`, `chip`, `tile`, `field`, `menu`, `dialog` and other pieces that are already finished |
-| [Plugins](api/plugins.md) | Installing them, giving them a place, and making one |
 | [Integrations](api/integrations.md) | `service`, `dbus` and `http`: to reach what has no service here |
 | [Services](api/services.md) | How to use all of them, and which page each one is on |
 | [System](api/system.md) | `system`, `brightness`, `battery`, `power` |

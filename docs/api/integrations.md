@@ -1,6 +1,6 @@
 # Integrations
 
-What the engine does not bring, a config or a [plugin](plugins.md) can reach by itself: any program on D-Bus, any
+What the engine does not bring, a config can reach by itself: any program on D-Bus, any
 address of the web, and services of its own that behave like the native ones. For programs there is
 [`spawn`](basics.md#processes), and for Unix sockets [`socket`](basics.md#sockets).
 

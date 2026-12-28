@@ -97,8 +97,7 @@ pub fn App.sweep(mut a: App) needs { bs.native.Wl } {
     for serial in a.pictures.keep(used) { a.painter.drop_picture(serial) }
 }
 
-/// The window a menu hangs from. Without `parent`, the one that has the node of `anchor_to`: a plugin does not know in
-/// which one it was put.
+/// The window a menu hangs from. Without `parent`, the one that has the node of `anchor_to`.
 priv fn parent_of(windows: [bs.window.Window], w: bs.window.Window) -> Option<u64> {
     let name = bs.convert.field_text(w.spec, "parent")
     let key = bs.convert.field_text(w.spec, "anchor_to")

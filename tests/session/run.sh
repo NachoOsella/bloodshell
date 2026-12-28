@@ -54,7 +54,12 @@ if [[ -x $root/build/bench/input ]]; then
   check "after stop() it says no more" "" "$(call log)"
 fi
 kill "$pid"; wait "$pid" 2> /dev/null
-WAYLAND_DISPLAY=$real start "$XDG_RUNTIME_DIR/shell"
-check "without Hyprland it says how to do it" 2 "$(grep -c 'only Hyprland' "$XDG_RUNTIME_DIR/bs.log")"
-: > "$XDG_RUNTIME_DIR/bs.log"
+export WAYLAND_DISPLAY=$real
+start "$XDG_RUNTIME_DIR/shell"
+check "without Hyprland the first config does not complain" "" "$(cat "$XDG_RUNTIME_DIR/bs.log")"
+if [[ -x $root/build/bench/input ]]; then
+  "$bs" binds sway "$XDG_RUNTIME_DIR/shell" | grep -v '^#' | while read -r line; do swaymsg -q -- "${line/exec bloodshell/exec $bs}"; done
+  call clear; input key ctrl+alt+m
+  until_is "in Sway, with what binds wrote" "*down up*" call log
+fi
 finish

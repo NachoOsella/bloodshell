@@ -57,8 +57,6 @@ priv struct Parser {
     pub protos: Vec<Proto>
     pub funcs: Vec<FuncState>
     pub budget: Budget
-    /// A local called `_ENV` was seen: the names that are not locals may be its fields.
-    pub has_env: bool = false
 }
 
 @derive(Copy, Eq)
@@ -323,7 +321,6 @@ priv fn Parser.add_local(mut p: Parser, move name: Vec<u8>) -> u16 fails { LuaEr
     budget_charge_mem(mut p.budget, 32)?
     let s: u16 = p.alloc_slot()?
     let fi: u64 = p.cur_idx()
-    if name.len() == 4 && name[0] == '_' && name[1] == 'E' && name[2] == 'N' && name[3] == 'V' { p.has_env = true }
     p.funcs[fi].locals.push(LocalVar { name: move name, slot: s, captured: false })
     s
 }
@@ -331,7 +328,6 @@ priv fn Parser.add_local(mut p: Parser, move name: Vec<u8>) -> u16 fails { LuaEr
 priv fn Parser.add_local_at(mut p: Parser, move name: Vec<u8>, slot: u16) fails { LuaErr } {
     budget_charge_mem(mut p.budget, 32)?
     let fi: u64 = p.cur_idx()
-    if name.len() == 4 && name[0] == '_' && name[1] == 'E' && name[2] == 'N' && name[3] == 'V' { p.has_env = true }
     p.funcs[fi].locals.push(LocalVar { name: move name, slot, captured: false })
 }
 
@@ -413,18 +409,6 @@ priv fn Parser.resolve_at(mut p: Parser, fi: u64, name: [u8]) -> ResolvedVar fai
         },
         .Global => .Global,
     }
-}
-
-/// A name that is not a local: a global, or a field of `_ENV` if one is in sight, as in Lua 5.2.
-priv fn Parser.free_name(mut p: Parser, move name: Vec<u8>) -> ExprDesc fails { LuaErr } {
-    let env: ResolvedVar = if p.has_env { p.resolve_at(p.cur_idx(), std.bytes.of_str("_ENV"))? } else { .Global }
-    let c: u32 = p.add_const_str(move name)?
-    match env {
-        .Local(s) => p.discharge_one(.Local(s))?,
-        .Upval(u) => p.discharge_one(.Upval(u))?,
-        .Global => return .Global(c),
-    }
-    .FieldStack(c)
 }
 
 priv fn Parser.discharge_one(mut p: Parser, e: ExprDesc) fails { LuaErr } {
@@ -715,7 +699,10 @@ priv fn Parser.suffixed_expr(mut p: Parser) -> ExprDesc fails { LuaErr } {
         match p.resolve_at(fi, name)? {
             .Local(s) => .Local(s),
             .Upval(u) => .Upval(u),
-            .Global => p.free_name(move name)?,
+            .Global => {
+                let c: u32 = p.add_const_str(move name)?
+                .Global(c)
+            },
         }
     } else {
         fail parse_err(line, "unexpected symbol")
@@ -1223,7 +1210,10 @@ priv fn Parser.func_stmt(mut p: Parser) fails { LuaErr } {
     let e: ExprDesc = match p.resolve_at(fi, base_name)? {
         .Local(s) => .Local(s),
         .Upval(u) => .Upval(u),
-        .Global => p.free_name(move base_name)?,
+        .Global => {
+            let c: u32 = p.add_const_str(move base_name)?
+            .Global(c)
+        },
     }
     let is_method: bool = false
     while p.match_tok(.Dot) {

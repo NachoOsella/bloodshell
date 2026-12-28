@@ -12,8 +12,8 @@ def stub(path, body=""): path.write_text(f'#!/bin/sh\necho "{path.name} $*" >> {
 for n in "systemctl loginctl hyprlock pavucontrol kitty poweroff reboot".split(): stub(bin_ / n)
 stub(bin_ / "hyprsunset", "exec sleep 1000")
 stub(scripts / "screenshot-all.sh"); stub(scripts / "screen-record.sh", 'trap "echo /tmp/x.mp4; exit 0" INT; while :; do sleep 0.05; done')
-light = pathlib.Path(R) / "light/intel"; light.mkdir(parents=True, exist_ok=True); (light / "max_brightness").write_text("400"); (light / "brightness").write_text("240")
-env = {**os.environ, "HOME": str(home), "BLOODSHELL_BACKLIGHT": R + "/light", "XDG_CACHE_HOME": R + "/cache", "XDG_DATA_HOME": os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share"))}
+light = pathlib.Path(R) / "sys/class/backlight/intel"; light.mkdir(parents=True, exist_ok=True); (light / "max_brightness").write_text("400"); (light / "brightness").write_text("240")
+env = {**os.environ, "HOME": str(home), "BLOODSHELL_SYS": R + "/sys", "XDG_CACHE_HOME": R + "/cache", "XDG_DATA_HOME": os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share"))}
 os.environ.update(env)
 for t in ("first", "second text", "https://example.org"): sp.run(["cliphist", "store"], input=t.encode()); time.sleep(.01)
 p = sp.Popen([B, "run", *os.environ.get("BLOODSHELL_ARGS", "").split(), str(CFG)], stderr=open(R + "/usage.log", "w")); time.sleep(1.2)

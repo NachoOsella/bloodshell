@@ -4,7 +4,7 @@ namespace bs.dbus
 
 /// Who a reply belongs to.
 @derive(Copy, Eq, Show)
-pub enum Who { Bus, Battery, Power, Media, Notes, Bluetooth, Tray, Network, Polkit, Calls }
+pub enum Who { Bus, Battery, Power, Media, Notes, Bluetooth, Tray, Network, Polkit, Calls, Login }
 
 /// What to remember about a request to understand its reply.
 pub struct Ask { pub who: Who, pub what: str, pub arg: str = "" }
@@ -12,7 +12,12 @@ pub struct Ask { pub who: Who, pub what: str, pub arg: str = "" }
 priv struct Wait { serial: u32, due: u64, ask: Ask }
 
 /// Something that arrived. With `ask` it is a reply (or an error, or the deadline passed).
-pub struct Got { pub msg: Msg, pub ask: Option<Ask> }
+pub struct Got {
+    pub msg: Msg
+    pub ask: Option<Ask>
+    /// The descriptor that came with the reply to an `inhibit`; it belongs to whoever takes it.
+    pub fd: i32 = -1
+}
 
 @derive(Copy, Eq)
 priv enum Phase { Off, Auth, Hello, Up }
@@ -110,6 +115,7 @@ pub fn Bus.open(mut b: Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.
 
 /// Closes and forgets everything, without trying again.
 pub fn Bus.close(mut b: Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    for fd in b.stream.fds { bs.native.Sys.close(fd) }
     if b.stream.fd >= 0 {
         l.forget(b.stream.fd)
         bs.native.Sys.close(b.stream.fd)
@@ -214,7 +220,15 @@ pub fn Bus.ready(mut b: Bus, mut l: bs.poll.Loop) -> Vec<Got> needs { bs.native.
             next = .Some(parse(rest[0..total])?)
             used += total
         } catch { Bad { why } => broken = why.clone() }
-        if move next is .Some(m) { b.sort(move m, mut out) }
+        if move next is .Some(m) {
+            let fds = m.fds
+            let had = out.len()
+            b.sort(move m, mut out)
+            for _i in 0..fds {
+                let fd = b.stream.fds.try_remove(0) ?? -1
+                if out.len() > had && out[had].fd < 0 && (out[had].ask is .Some(a)) && a.what == "inhibit" { out[had].fd = fd } else { bs.native.Sys.close(fd) }
+            }
+        }
     }
     b.stream.input.drop_front(used)
     if broken.len() > 0 { b.lost(mut l, broken) } else if !alive { b.lost(mut l, "the bus closed the connection") }
@@ -232,7 +246,15 @@ priv fn Bus.greet(mut b: Bus, mut l: bs.poll.Loop) -> bool needs { bs.native.Sys
     }
     let line = std.text.from_utf8_lossy(b.stream.input.view_of()[0..end])
     b.stream.input.drop_front(end + 1)
-    if !line.starts_with("OK ") {
+    let fine = line.starts_with("OK ")
+    // Only logind hands out descriptors.
+    if fine && b.owner is .SystemBus {
+        b.stream.queue("NEGOTIATE_UNIX_FD\r\n")
+        b.flush(mut l)
+        return b.greet(mut l)
+    }
+    if line.starts_with("AGREE_UNIX_FD") { b.stream.takes_fds = true }
+    if !fine && !line.starts_with("AGREE_UNIX_FD") && !(b.owner is .SystemBus && line.starts_with("ERROR")) {
         b.lost(mut l, "the bus did not accept the user")
         return false
     }

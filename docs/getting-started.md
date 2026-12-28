@@ -14,8 +14,13 @@ sudo install -m755 build/bloodshell /usr/local/bin/bloodshell
 
 To try it without installing, `build/bloodshell` is enough instead of `bloodshell`.
 
-Some services use external programs, only if something reads them: `wpctl` to change the volume, UPower for the
-battery, iwd for Wi-Fi, BlueZ for Bluetooth.
+Each service uses what the system has, only if something reads it: PipeWire for the sound, UPower for the battery, NetworkManager
+or iwd for Wi-Fi, BlueZ for Bluetooth and logind for the session. `http` uses `curl`.
+Without one of them, only that service is off:
+
+```sh
+bloodshell doctor     # what this machine has, and how to get what it lacks
+```
 
 ## A config to start from
 
@@ -128,7 +133,8 @@ goes on drawing on the CPU. `bloodshell stats` tells which one is in use.
 
 ## Shortcuts
 
-What the config registers with `ipc.on` is called from a compositor shortcut. With the full example, in Sway:
+A config says its keys with [`shortcut`](api/basics.md#the-session), and `bloodshell binds` writes them in the words of Hyprland,
+Sway or niri. What it registers with `ipc.on` can be called from any other one:
 
 ```
 bindsym $mod+d exec bloodshell ipc call launcher toggle
@@ -141,6 +147,7 @@ bindsym $mod+d exec bloodshell ipc call launcher toggle
 | `bloodshell check folder` | Checks the config without opening windows: errors, names and values that do not exist, and where they are. |
 | `bloodshell shot folder out.png` | Draws it in an image, without a compositor. `bloodshell shot --help` says how to open a menu first, fill in a service or choose the size. |
 | `bloodshell docs name` | What the documentation says of a widget, a property or a function. |
+| `bloodshell doctor` | What this machine has for each service, and how to get what it lacks. |
 | `bloodshell inspect` | The tree of each open window, with the measurements and position of each node. |
 | `bloodshell stats` | Frames, memory and Lua time per window. |
 | `bloodshell reload` | Reads the config again. |

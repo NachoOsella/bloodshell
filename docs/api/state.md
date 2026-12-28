@@ -59,8 +59,8 @@ They are loaded only if the config names them.
 
 ## A theme for everything
 
-The [kit](kit.md) and the [plugins](plugins.md) do not know your colors: they use these names. A `theme` that gives some
-of them changes how all of that looks, and the ones it does not give are worked out from those.
+The [kit](kit.md) does not know your colors: it uses these names. A `theme` that gives some of them
+changes how all of it looks, and the ones it does not give are worked out from those.
 
 | Name | |
 | --- | --- |

@@ -372,8 +372,8 @@ calendar { year = 2026, month = 12, cell = 28, active_bg = "#89b4fa", on_pick = 
 | `year`, `month` | Which one. Without them, the current one. |
 | `today` | The day that is marked, `{ year, month, day }`. Without it, today. |
 | `on_pick` | `f(day)`, when one is clicked. |
-| `sunday` | `true`: weeks start on Sunday. |
-| `days` | The seven names, in order: `{ "Mo", "Tu", ... }`. |
+| `sunday` | `true`: weeks start on Sunday, and `false` on Monday. Without it, as in the language of the system. |
+| `days` | The seven names, in order: `{ "Mo", "Tu", ... }`. Without them, in the language of the system. |
 | `cell`, `size` | Width and height of each day, 28, and size of its text, 12. |
 | `color`, `weak`, `active_bg`, `active_color` | Of the days, of the names, and of the marked day. |
 

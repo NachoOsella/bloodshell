@@ -556,6 +556,86 @@ def cancel(cookie):
     polkit_bus.call_blocking(agents[-1][0], agents[-1][3], PK + ".AuthenticationAgent", "CancelAuthentication", "s", (cookie,))
 
 
+class Session(Obj):
+    @dbus.service.signal("org.freedesktop.login1.Session")
+    def Lock(self):
+        pass
+
+
+class Auto(dbus.service.Object):
+    @dbus.service.method("org.freedesktop.login1.Session")
+    def Lock(self):
+        calls.append("Lock")
+
+
+class Manager1(dbus.service.Object):
+    LOGIN = "org.freedesktop.login1.Manager"
+    held = []
+
+    @dbus.service.method(LOGIN, in_signature="s", out_signature="o")
+    def GetSession(self, name):
+        return "/org/freedesktop/login1/session/c2"
+
+    @dbus.service.method(LOGIN, in_signature="ssss", out_signature="h")
+    def Inhibit(self, what, who, why, mode):
+        ours, theirs = os.pipe()
+        self.held.append((ours, tuple(map(str, (what, who, why, mode)))))
+        fd = dbus.types.UnixFd(theirs)
+        os.close(theirs)
+        return fd
+
+    @dbus.service.method(LOGIN, in_signature="b")
+    def Suspend(self, ask):
+        calls.append(f"Suspend {bool(ask)}")
+
+    @dbus.service.method(LOGIN, in_signature="b")
+    def Reboot(self, ask):
+        raise dbus.DBusException("not now", name="org.freedesktop.login1.Busy")
+
+    @dbus.service.method(LOGIN, out_signature="s")
+    def CanSuspend(self):
+        return "yes"
+
+    @dbus.service.method(LOGIN, out_signature="s")
+    def CanHibernate(self):
+        return "na"
+
+    @dbus.service.method(LOGIN, out_signature="s")
+    def CanHybridSleep(self):
+        return "no"
+
+    @dbus.service.method(LOGIN, out_signature="s")
+    def CanSuspendThenHibernate(self):
+        return "no"
+
+    @dbus.service.method(LOGIN, out_signature="s")
+    def CanPowerOff(self):
+        return "challenge"
+
+    @dbus.service.method(LOGIN, out_signature="s")
+    def CanReboot(self):
+        return "yes"
+
+    @dbus.service.signal(LOGIN, signature="b")
+    def PrepareForSleep(self, on):
+        pass
+
+
+def inhibitors():
+    """The ones whose descriptor is still open on the other side."""
+    import select
+    return [how for fd, how in Manager1.held if not select.select([fd], [], [], 0)[0]]
+
+
+def start_logind():
+    global login_bus, login, login_session, login_auto
+    login_bus = dbus.bus.BusConnection(os.environ["DBUS_SYSTEM_BUS_ADDRESS"])
+    login = Manager1(login_bus, "/org/freedesktop/login1")
+    login_auto = Auto(login_bus, "/org/freedesktop/login1/session/auto")
+    login_session = Session(login_bus, "/org/freedesktop/login1/session/c2", {"org.freedesktop.login1.Session": {"Id": "c2", "Type": "wayland", "Active": True, "LockedHint": False, "IdleHint": False}})
+    login_bus.request_name("org.freedesktop.login1")
+
+
 # ------------------------------------------------------------------ driven from the test
 class Fake(dbus.service.Object):
     @dbus.service.method("test.Fake", in_signature="s", out_signature="s")

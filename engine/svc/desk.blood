@@ -15,17 +15,18 @@ pub struct Desk {
     priv tray: bs.tray.Tray
     priv polkit: bs.polkit.Polkit
     priv calls: bs.calls.Calls
+    priv login: bs.login.Login
 }
 
 pub fn Desk.new() -> Desk {
     Desk {
         system: bs.dbus.Bus.new(.SystemBus), session: bs.dbus.Bus.new(.SessionBus), on: [],
         battery: bs.battery.Battery.new(), power: bs.power.Power.new(), media: bs.media.Media.new(), notes: bs.notes.Notes.new(),
-        bluetooth: bs.bluetooth.Bluetooth.new(), network: bs.network.Network.new(), tray: bs.tray.Tray.new(), polkit: bs.polkit.Polkit.new(), calls: bs.calls.Calls.new(),
+        bluetooth: bs.bluetooth.Bluetooth.new(), network: bs.network.Network.new(), tray: bs.tray.Tray.new(), polkit: bs.polkit.Polkit.new(), calls: bs.calls.Calls.new(), login: bs.login.Login.new(),
     }
 }
 
-priv const SYSTEM: [str; 5] = ["battery", "power", "bluetooth", "network", "polkit"]
+priv const SYSTEM: [str; 6] = ["battery", "power", "bluetooth", "network", "polkit", "session"]
 priv const SESSION: [str; 3] = ["media", "notifications", "tray"]
 
 priv fn on_system(name: str) -> bool {
@@ -57,7 +58,7 @@ pub fn Desk.set(mut d: Desk, mut l: bs.poll.Loop, name: str, on: bool, mut news:
 
 /// Closes the connections that nobody uses.
 priv fn Desk.rest(mut d: Desk, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
-    let system = d.calls.uses(true)
+    let system = d.calls.uses(true) || d.login.busy()
     let session = d.calls.uses(false)
     for x in d.on { if on_system(x) { system = true } else { session = true } }
     if !system { d.system.close(mut l) }
@@ -77,6 +78,7 @@ priv fn Desk.up(mut d: Desk, mut l: bs.poll.Loop, name: str) needs { bs.native.S
         "network" => d.network.up(mut d.system, mut l),
         "tray" => d.tray.up(mut d.session, mut l),
         "polkit" => d.polkit.up(mut d.system, mut l),
+        "session" => d.login.up(mut d.system, mut l),
         _ => {},
     }
 }
@@ -94,6 +96,7 @@ priv fn Desk.down(mut d: Desk, mut l: bs.poll.Loop, name: str, mut news: bs.valu
         },
         "tray" => d.tray.down(mut d.session, mut l, mut news),
         "polkit" => d.polkit.down(mut d.system, mut l),
+        "session" => d.login.down(mut d.system, mut l),
         _ => {},
     }
 }
@@ -108,6 +111,7 @@ priv fn Desk.lost(mut d: Desk, mut l: bs.poll.Loop, name: str, mut news: bs.valu
         "network" => d.network.reset(),
         "tray" => d.tray.reset(mut news),
         "polkit" => d.polkit.reset(mut l),
+        "session" => d.login.reset(),
         _ => {},
     }
     d.publish(name, mut news)
@@ -122,6 +126,7 @@ priv fn Desk.publish(d: Desk, name: str, mut news: bs.value.News) needs { bs.nat
         "network" => d.network.publish(mut news),
         "tray" => d.tray.publish(mut news),
         "polkit" => d.polkit.publish(mut news),
+        "session" => d.login.publish(mut news),
         _ => {},
     }
 }
@@ -134,14 +139,21 @@ pub fn Desk.ready(mut d: Desk, mut l: bs.poll.Loop, owner: bs.poll.Owner, mut ne
     let got = if system { d.system.ready(mut l) } else { d.session.ready(mut l) }
     d.route(mut l, system, got, mut news)
     let is = if system { d.system.is_up() } else { d.session.is_up() }
-    if !is && (if system { d.system.is_off() } else { d.session.is_off() }) { d.calls.lost(system, mut news) }
+    if !is && (if system { d.system.is_off() } else { d.session.is_off() }) { d.gone(system, mut news) }
     if is && was { return d.rest(mut l) }
     if was == is { return }
+    if is && system { d.login.connected(mut d.system, mut l) }
     if is { if system { d.calls.up(mut d.system, mut l, true) } else { d.calls.up(mut d.session, mut l, false) } }
     for name in d.on.clone() {
         if on_system(name) != system { continue }
         if is { d.up(mut l, name) } else { d.lost(mut l, name, mut news) }
     }
+}
+
+/// There is no connection for what the config asked on its own.
+priv fn Desk.gone(mut d: Desk, system: bool, mut news: bs.value.News) needs { bs.native.Sys } {
+    d.calls.lost(system, mut news)
+    if system { d.login.lost(mut news) }
 }
 
 priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus.Got], mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Fs } {
@@ -155,6 +167,7 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
                 .Network => d.network.reply(mut d.system, mut l, ask, g.msg, mut news),
                 .Tray => d.tray.reply(mut d.session, mut l, ask, g.msg, mut news),
                 .Polkit => d.polkit.reply(mut d.system, mut l, ask, g.msg, mut news),
+                .Login => d.login.reply(mut d.system, mut l, ask, g.msg, g.fd, mut news),
                 .Calls => d.calls.reply(system, ask, g.msg, mut news),
                 _ => {},
             }
@@ -176,6 +189,7 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
                 "network" => d.network.signal(mut d.system, mut l, g.msg, mut news),
                 "tray" => d.tray.signal(mut d.session, mut l, g.msg, mut news),
                 "polkit" => d.polkit.signal(mut d.system, mut l, g.msg, mut news),
+                "session" => d.login.signal(mut d.system, mut l, g.msg, mut news),
                 _ => {},
             }
         }
@@ -185,6 +199,7 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
 /// Another config is starting.
 pub fn Desk.renew(mut d: Desk, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
     d.notes.renew()
+    d.login.renew()
     d.calls.renew(mut d.system, mut d.session, mut l)
 }
 
@@ -222,25 +237,43 @@ pub fn Desk.call(mut d: Desk, mut l: bs.poll.Loop, service: str, method: str, ar
         "network" => d.network.call(mut d.system, mut l, method, args, mut news),
         "tray" => d.tray.call(mut d.session, mut l, method, args, mut news),
         "polkit" => d.polkit.call(mut d.system, mut l, method, args, mut news),
+        // `session.suspend()` works even if nobody reads the service.
+        "session" => {
+            d.system.open(mut l)
+            d.login.call(mut d.system, mut l, method, args)
+            d.unreachable(mut news)
+        },
         _ => {},
     }
 }
 
+/// The connection failed right away: nothing is going to say so later.
+priv fn Desk.unreachable(mut d: Desk, mut news: bs.value.News) needs { bs.native.Sys } { if d.system.is_off() { d.login.lost(mut news) } }
+
+/// Changes a light with the permission of logind. The result comes in `take_lit`.
+pub fn Desk.light(mut d: Desk, mut l: bs.poll.Loop, ask: bs.brightness.Request, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env } {
+    d.system.open(mut l)
+    d.login.light(mut d.system, mut l, ask.subsystem, ask.name, ask.raw)
+    d.unreachable(mut news)
+}
+pub fn Desk.take_lit(mut d: Desk) -> Option<bool> { d.login.take_lit() }
+
 pub fn Desk.deadline(d: Desk) -> Option<u64> {
-    let first = std.num.min(d.system.deadline() ?? std.u64.MAX, d.session.deadline() ?? std.u64.MAX)
+    let first = std.num.min(std.num.min(d.system.deadline() ?? std.u64.MAX, d.session.deadline() ?? std.u64.MAX), d.login.deadline() ?? std.u64.MAX)
     if first == std.u64.MAX { .None } else { .Some(first) }
 }
 
 pub fn Desk.tick(mut d: Desk, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     let now = std.sys.Clock.now()
+    d.login.tick()
     if (d.system.deadline() ?? std.u64.MAX) <= now {
         let got = d.system.tick(mut l)
         d.route(mut l, true, got, mut news)
-        if d.system.is_off() { d.calls.lost(true, mut news) }
+        if d.system.is_off() { d.gone(true, mut news) }
     }
     if (d.session.deadline() ?? std.u64.MAX) <= now {
         let got = d.session.tick(mut l)
         d.route(mut l, false, got, mut news)
-        if d.session.is_off() { d.calls.lost(false, mut news) }
+        if d.session.is_off() { d.gone(false, mut news) }
     }
 }

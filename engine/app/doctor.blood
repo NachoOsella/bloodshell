@@ -1,0 +1,238 @@
+/// `bloodshell doctor`: what this machine has for each service, and how to get what is missing. Nothing in the list is
+/// needed to start, except the compositor.
+namespace bs.doctor
+
+/// The families of systems whose packages have the same names.
+@derive(Copy, Eq)
+priv enum Family { Arch, Debian, Fedora, Suse, Nix, Other }
+
+/// What each family calls it, in the order of `Family`. In NixOS it is an option of the system.
+priv struct Pack { arch: str, debian: str, fedora: str, suse: str, nix: str }
+
+priv const UPOWER: Pack = Pack { arch: "upower", debian: "upower", fedora: "upower", suse: "upower", nix: "services.upower.enable = true;" }
+priv const PROFILES: Pack = Pack { arch: "power-profiles-daemon", debian: "power-profiles-daemon", fedora: "tuned-ppd", suse: "power-profiles-daemon", nix: "services.power-profiles-daemon.enable = true;" }
+priv const BLUEZ: Pack = Pack { arch: "bluez bluez-utils", debian: "bluez", fedora: "bluez", suse: "bluez", nix: "hardware.bluetooth.enable = true;" }
+priv const WIFI: Pack = Pack { arch: "networkmanager", debian: "network-manager", fedora: "NetworkManager-wifi", suse: "NetworkManager-wifi", nix: "networking.networkmanager.enable = true;" }
+priv const POLKIT: Pack = Pack { arch: "polkit", debian: "polkitd", fedora: "polkit", suse: "polkit", nix: "security.polkit.enable = true;" }
+priv const PIPEWIRE: Pack = Pack { arch: "pipewire wireplumber pipewire-pulse", debian: "pipewire wireplumber pipewire-pulse", fedora: "pipewire wireplumber pipewire-pulseaudio", suse: "pipewire wireplumber pipewire-pulseaudio", nix: "services.pipewire.enable = true;" }
+priv const CURL: Pack = Pack { arch: "curl", debian: "curl", fedora: "curl", suse: "curl", nix: "environment.systemPackages = [ pkgs.curl ];" }
+priv const FONTS: Pack = Pack { arch: "noto-fonts", debian: "fonts-noto-core", fedora: "google-noto-sans-fonts", suse: "google-noto-sans-fonts", nix: "fonts.packages = [ pkgs.noto-fonts ];" }
+priv const ICONS: Pack = Pack { arch: "papirus-icon-theme", debian: "papirus-icon-theme", fedora: "papirus-icon-theme", suse: "papirus-icon-theme", nix: "environment.systemPackages = [ pkgs.papirus-icon-theme ];" }
+
+priv struct Report { family: Family, missing: u32, broken: bool }
+
+priv fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$text\n") ?? () }
+
+priv fn Report.good(r: Report, what: str, how: str) needs { std.sys.Stdio } { say("ok       $what: $how") }
+/// `cure` is what to do about it.
+priv fn Report.bad(mut r: Report, what: str, why: str, cure: str) needs { std.sys.Stdio } {
+    r.missing += 1
+    say("missing  $what: $why")
+    if cure.len() > 0 { say("         $cure") }
+}
+priv fn Report.install(r: Report, p: Pack) -> str {
+    match r.family {
+        .Arch => "sudo pacman -S ${p.arch}",
+        .Debian => "sudo apt install ${p.debian}",
+        .Fedora => "sudo dnf install ${p.fedora}",
+        .Suse => "sudo zypper install ${p.suse}",
+        .Nix => "in configuration.nix: ${p.nix}",
+        .Other => "install ${p.arch}",
+    }
+}
+/// A program that has to be started too.
+priv fn Report.serve(r: Report, p: Pack, unit: str) -> str { if r.family == Family.Nix || unit.len() == 0 { r.install(p) } else { "${r.install(p)} && sudo systemctl enable --now $unit" } }
+
+priv fn family(text: str) -> Family {
+    let all = " "
+    for l in text.split("\n") {
+        let sides = l.split("=")
+        if sides.len() == 2 && (sides[0] == "ID" || sides[0] == "ID_LIKE") {
+            all.push(sides[1].replace("\"", ""))
+            all.push(" ")
+        }
+    }
+    for f in [(Family.Nix, " nixos "), (Family.Arch, " arch "), (Family.Debian, " debian "), (Family.Debian, " ubuntu "), (Family.Fedora, " fedora "), (Family.Suse, " suse "), (Family.Suse, " opensuse ")] { if all.contains(f.1) { return f.0 } }
+    .Other
+}
+test "a system is known by what it is like" {
+    assert family("NAME=Arch\nID=arch\n") == Family.Arch && family("ID=endeavouros\nID_LIKE=arch\n") == Family.Arch
+    assert family("ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n") == Family.Debian && family("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"") == Family.Suse
+    assert family("ID=void\n") == Family.Other && family("") == Family.Other && family("ID=nixos") == Family.Nix
+}
+
+/// The names of a bus: the ones that are there, and the ones that would start if somebody called them.
+priv fn names(mut b: bs.dbus.Bus) -> Vec<str> needs { bs.native.Sys, std.sys.Poll, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
+    let l = bs.poll.Loop.new()?
+    let out: Vec<str> = []
+    b.open(mut l)
+    let end = std.sys.Clock.now() + 2_000_000_000
+    let asked = false
+    let left: u32 = 2
+    while left > 0 && !b.is_off() && std.sys.Clock.now() < end {
+        if b.is_up() && !asked {
+            asked = true
+            for m in ["ListNames", "ListActivatableNames"] { b.ask_bus(mut l, m, [], bs.dbus.Ask { who: .Calls, what: "names" }) }
+        }
+        let _ = l.wait(.Some(200_000_000))?
+        for g in b.ready(mut l) {
+            if g.ask is .None { continue }
+            left -= 1
+            for v in g.msg.arg(0).items() { out.push(v.str()) }
+        }
+    }
+    b.close(mut l)
+    out
+}
+
+priv fn has(all: [str], name: str) -> bool {
+    for x in all { if x == name { return true } }
+    false
+}
+priv fn program(name: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    for dir in (std.sys.Env.var("PATH") ?? "").split(":") { if dir.len() > 0 && (std.sys.Fs.exists("$dir/$name") ?? false) { return true } }
+    false
+}
+priv fn read(path: str) -> str needs { std.sys.Fs } { (std.sys.Fs.read_text(path) ?? "").trim() }
+
+priv fn Report.compositor(mut r: Report) needs { bs.native.Wl, std.sys.Stdio, std.sys.Env } {
+    let fd = bs.native.Wl.connect()
+    if fd == -1 {
+        r.broken = true
+        return r.bad("compositor", "there is no Wayland session here", "start Hyprland, Sway, niri or another one, and run this inside")
+    }
+    let buf = Vec.filled<u8>(16384, 0)
+    let n = bs.native.Wl.globals(mut buf)
+    let all = "\n${std.text.from_utf8_lossy(buf.view_of()[0..n.to_u64()])}"
+    let kind = std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? ""
+    if fd < 0 {
+        r.broken = true
+        r.bad("compositor", "$kind does not have wlr-layer-shell, so it cannot show bars", "GNOME is like this. Hyprland, Sway, niri, labwc, river, COSMIC and KDE have it")
+        return bs.native.Wl.close()
+    }
+    r.good("compositor", if kind.len() > 0 { kind } else { "with wlr-layer-shell" })
+    for x in [
+        ("ext_session_lock_manager_v1", "lock screen"), ("ext_idle_notifier_v1", "idle"), ("zwlr_data_control_manager_v1", "clipboard"),
+        ("zwlr_foreign_toplevel_manager_v1", "list of windows"), ("zwlr_screencopy_manager_v1", "screen captures"), ("wp_fractional_scale_manager_v1", "sharp at 1.5"),
+    ] { if !all.contains("\n${x.0}\n") { r.bad(x.1, "the compositor does not have ${x.0}", "") } }
+    if !all.contains("\nhyprland_global_shortcuts_manager_v1\n") { say("ok       shortcuts: `bloodshell binds` writes them for this compositor") }
+    let card = bs.gpu.Painter.new()
+    let told = card.open()
+    if card.on && !card.is_software() { r.good("graphics", told) } else { r.bad("graphics", "it will draw with the processor: $told", "") }
+    card.close()
+    bs.native.Wl.close()
+}
+
+priv fn Report.lights(mut r: Report) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, bs.native.Sys } {
+    let panels = (std.sys.Fs.list("/sys/class/backlight") ?? []).len()
+    if panels > 0 { r.good("brightness", "of the screen") }
+    let cables: u32 = 0
+    let open: u32 = 0
+    for d in std.sys.Fs.list("/sys/class/drm") ?? [] {
+        if d.name.contains("eDP") || d.name.contains("LVDS") || read("/sys/class/drm/${d.name}/status") != "connected" { continue }
+        cables += 1
+        let wires = std.sys.Fs.resolve("/sys/class/drm/${d.name}/ddc") ?? ""
+        let name = wires[wires.rfind("/") ?? 0..wires.len()].clone()
+        if name.len() > 0 && bs.native.Sys.may_use("/dev$name") == 1 { open += 1 }
+    }
+    if cables == 0 { return }
+    if open > 0 { return r.good("brightness", "of $open monitors on a cable, if they speak DDC/CI") }
+    r.bad("brightness", "the monitors on a cable are reached through /dev/i2c-*, which this user cannot open", if r.family == Family.Nix { "in configuration.nix: hardware.i2c.enable = true;" } else {
+        "echo i2c-dev | sudo tee /etc/modules-load.d/i2c.conf && sudo groupadd -f i2c && sudo usermod -aG i2c $$USER && echo 'KERNEL==\"i2c-[0-9]*\", GROUP=\"i2c\", MODE=\"0660\"' | sudo tee /etc/udev/rules.d/45-i2c.rules, and restart"
+    })
+}
+
+pub fn run() -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let r = Report { family: family(read("/etc/os-release")), missing: 0, broken: false }
+    r.compositor()
+    let sound = bs.native.Sys.audio_open()
+    if sound >= 0 {
+        bs.native.Sys.audio_close()
+        r.good("sound", "PipeWire")
+    } else { r.bad("sound", "PipeWire does not answer", r.install(PIPEWIRE)) }
+    let bus = bs.dbus.Bus.new(.SystemBus)
+    let system = names(mut bus) catch { std.sys.IoError { .. } => [] }
+    if system.len() == 0 { r.bad("system bus", "D-Bus does not answer, and with it go the battery, the network and Bluetooth", "") } else {
+        if has(system, "org.freedesktop.login1") { r.good("session", "logind") } else { r.bad("session", "there is no logind to sleep, turn off or lock", "elogind does the same without systemd") }
+        if has(system, "org.freedesktop.UPower") { r.good("battery", "UPower") } else { r.bad("battery", "UPower is missing", r.serve(UPOWER, "upower")) }
+        if has(system, "org.freedesktop.UPower.PowerProfiles") || has(system, "net.hadess.PowerProfiles") { r.good("power profiles", "there are") } else { r.bad("power profiles", "power-profiles-daemon is missing", r.serve(PROFILES, "")) }
+        if has(system, "org.freedesktop.NetworkManager") { r.good("network", "NetworkManager") } else if has(system, "net.connman.iwd") { r.good("network", "iwd") } else { r.bad("network", "there is no NetworkManager nor iwd, only what the kernel says", r.serve(WIFI, "NetworkManager")) }
+        if has(system, "org.bluez") { r.good("bluetooth", "BlueZ") } else { r.bad("bluetooth", "BlueZ is missing", r.serve(BLUEZ, "bluetooth")) }
+        if has(system, "org.freedesktop.PolicyKit1") { r.good("permissions", "polkit") } else { r.bad("permissions", "polkit is missing", r.install(POLKIT)) }
+    }
+    r.lights()
+    if program("curl") { r.good("curl", "for `http`") } else { r.bad("curl", "`http` needs it", r.install(CURL)) }
+    if bs.native.Type.font_open("sans-serif", 400, 0, 0) >= 0 { r.good("fonts", "there are") } else { r.bad("fonts", "there is none", r.install(FONTS)) }
+    let themes = false
+    for dir in "${std.sys.Env.var("XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share"}:${std.sys.Env.var("HOME") ?? ""}/.local/share".split(":") {
+        for d in std.sys.Fs.list("$dir/icons") ?? [] { themes = themes || d.name != "hicolor" && d.name != "default" && (std.sys.Fs.exists("$dir/icons/${d.name}/index.theme") ?? false) }
+    }
+    if themes { r.good("icons", "there is a theme") } else { r.bad("icons", "there is no theme, so programs will not have one", r.install(ICONS)) }
+    if r.missing == 0 { say("\nNothing is missing.") } else { say("\nWhat is missing only turns off its own service${if r.broken { ", except the compositor" } else { "" }}.") }
+    if r.broken { 1 } else { 0 }
+}
+
+/// `Super+Shift+R` in the words of each compositor: the modifiers and the key.
+priv fn keys(kind: str, key: str) -> (str, str) {
+    let parts = key.split("+")
+    let mods = ""
+    for i in 0..parts.len() - 1 {
+        let m = parts[i].trim().lower()
+        let one = match (kind, m) {
+            ("sway", "super") => "Mod4", ("sway", "alt") => "Mod1", ("sway", "ctrl") => "Ctrl", ("sway", _) => "Shift",
+            ("niri", "super") => "Super", ("niri", "alt") => "Alt", ("niri", "ctrl") => "Ctrl", ("niri", _) => "Shift",
+            _ => m.upper(),
+        }
+        mods.push("$one${if kind == "hyprland" { " " } else { "+" }}")
+    }
+    (mods.trim(), parts[parts.len() - 1].trim())
+}
+/// In niri nothing is run when a key is let go, so both come together.
+priv fn bind(kind: str, name: str, key: str, about: str, both: bool) -> str {
+    let (mods, last) = keys(kind, key)
+    let call = "bloodshell ipc call shortcut $name"
+    let tap = if both { " \"tap\"" } else { "" }
+    match kind {
+        "sway" => "# $about\nbindsym --no-repeat $mods$last exec $call${if both { "\nbindsym --release $mods$last exec $call up" } else { "" }}",
+        "niri" => "    // $about\n    $mods$last repeat=false { spawn \"bloodshell\" \"ipc\" \"call\" \"shortcut\" \"$name\"$tap; }",
+        _ => "# $about\nbind = $mods, $last, global, bloodshell:$name",
+    }
+}
+test "a key is said in the words of each compositor" {
+    assert bind("sway", "menu", "Super+Shift+space", "Menu", true) == "# Menu\nbindsym --no-repeat Mod4+Shift+space exec bloodshell ipc call shortcut menu\nbindsym --release Mod4+Shift+space exec bloodshell ipc call shortcut menu up"
+    assert bind("niri", "menu", "Super+R", "Menu", false) == "    // Menu\n    Super+R repeat=false { spawn \"bloodshell\" \"ipc\" \"call\" \"shortcut\" \"menu\"; }"
+    assert bind("hyprland", "menu", "Ctrl+Alt+R", "Menu", false) == "# Menu\nbind = CTRL ALT, R, global, bloodshell:menu" && bind("hyprland", "m", "Print", "M", false) == "# M\nbind = , Print, global, bloodshell:m"
+}
+
+/// The keys of the config, for the compositors where a program cannot ask for them.
+pub fn binds(dir: str, given: str) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, bs.native.Type } {
+    let kind = if given.len() > 0 { given.clone() } else { bs.wm.name() }
+    if kind != "hyprland" && kind != "sway" && kind != "niri" {
+        std.sys.Stdio.eprintln("which one: bloodshell binds hyprland, sway or niri")
+        return 2
+    }
+    let .Some(c) = bs.config.read(dir) else {
+        std.sys.Stdio.eprintln("there is no config in $dir")
+        return 1
+    }
+    let effects = try {
+        let rt = bs.app.start(c, .Nil)?
+        rt.flush()?.effects
+    } catch { lua.Error { message, .. } => {
+        std.sys.Stdio.eprintln(message)
+        return 1
+    } }
+    let out: Vec<str> = []
+    for e in effects {
+        let key = bs.convert.field_text(e, "key")
+        if bs.convert.field_text(e, "op") == "shortcut" && key.len() > 0 { out.push(bind(kind, bs.convert.field_text(e, "name"), key, bs.convert.field_text(e, "description"), bs.convert.field_true(e, "both"))) }
+    }
+    if out.len() == 0 {
+        std.sys.Stdio.eprintln("no shortcut of the config says its key: shortcut { name = \"launcher\", key = \"Super+space\", ... }")
+        return 1
+    }
+    if kind == "niri" { say("binds {") }
+    for l in out { say(l) }
+    if kind == "niri" { say("}") }
+    0
+}

@@ -1,7 +1,6 @@
 // Reads the audio nodes from PipeWire, their volume, who is connected to whom, and which one is the default.
-// Almost all requests go through wpctl; here are the two it does not have: a volume per channel, and listening
-// to how loud something sounds. libpipewire is opened with dlopen the first time the config reads `audio`: without that the
-// engine does not load it, and without PipeWire installed it starts anyway.
+// It also changes them, and listens to how loud something sounds. libpipewire is opened with dlopen the first time the
+// config reads `audio`: without that the engine does not load it, and without PipeWire installed it starts anyway.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -454,27 +453,54 @@ int32_t bs_audio_channels(int32_t i, float *out, size_t cap) {
     memcpy(out, l.each, sizeof l.each);
     return l.count;
 }
-// 0 if it was asked. There must be as many as it has.
-int32_t bs_audio_set_channels(uint32_t id, const float *volumes, size_t n) {
-    Object *o = node_by_id(id);
-    if (!o || !n || n > CHANNELS || (int32_t)n != level_of(o).count) return -1;
+// Volumes on the scale of the controls (none if `n` is 0) and the mute (-1 to leave it). 0 if it was asked.
+static int32_t change(Object *o, const float *volumes, size_t n, int32_t mute) {
     float raw[CHANNELS];
     for (size_t i = 0; i < n; i++) raw[i] = volumes[i] * volumes[i] * volumes[i];
     uint8_t space[1024];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(space, sizeof space);
+    struct spa_pod_frame whole, props;
     Object *card = card_of(o);
-    struct spa_pod_frame frame;
     if (card) {
-        spa_pod_builder_push_object(&b, &frame, SPA_TYPE_OBJECT_ParamRoute, SPA_PARAM_Route);
+        spa_pod_builder_push_object(&b, &whole, SPA_TYPE_OBJECT_ParamRoute, SPA_PARAM_Route);
         spa_pod_builder_add(&b, SPA_PARAM_ROUTE_index, SPA_POD_Int(card->route_index[o->port]), SPA_PARAM_ROUTE_device, SPA_POD_Int(o->port), 0);
         spa_pod_builder_prop(&b, SPA_PARAM_ROUTE_props, 0);
-        spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_Props, SPA_PARAM_Props, SPA_PROP_channelVolumes, SPA_POD_Array(sizeof(float), SPA_TYPE_Float, (uint32_t)n, raw));
-        spa_pod_builder_add(&b, SPA_PARAM_ROUTE_save, SPA_POD_Bool(true), 0);
-        struct spa_pod *pod = spa_pod_builder_pop(&b, &frame);
-        return pod && pw_device_set_param((struct pw_device *)card->proxy, SPA_PARAM_Route, 0, pod) >= 0 ? 0 : -1;
     }
-    struct spa_pod *pod = spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_Props, SPA_PARAM_Props, SPA_PROP_channelVolumes, SPA_POD_Array(sizeof(float), SPA_TYPE_Float, (uint32_t)n, raw));
-    return pod && pw_node_set_param((struct pw_node *)o->proxy, SPA_PARAM_Props, 0, pod) >= 0 ? 0 : -1;
+    spa_pod_builder_push_object(&b, &props, SPA_TYPE_OBJECT_Props, SPA_PARAM_Props);
+    if (n) spa_pod_builder_add(&b, SPA_PROP_channelVolumes, SPA_POD_Array(sizeof(float), SPA_TYPE_Float, (uint32_t)n, raw), 0);
+    if (mute >= 0) spa_pod_builder_add(&b, SPA_PROP_mute, SPA_POD_Bool(mute != 0), 0);
+    struct spa_pod *pod = spa_pod_builder_pop(&b, &props);
+    if (!card) return pod && pw_node_set_param((struct pw_node *)o->proxy, SPA_PARAM_Props, 0, pod) >= 0 ? 0 : -1;
+    // So that the card keeps it for the next time.
+    spa_pod_builder_add(&b, SPA_PARAM_ROUTE_save, SPA_POD_Bool(true), 0);
+    pod = spa_pod_builder_pop(&b, &whole);
+    return pod && pw_device_set_param((struct pw_device *)card->proxy, SPA_PARAM_Route, 0, pod) >= 0 ? 0 : -1;
+}
+// There must be as many as it has.
+int32_t bs_audio_set_channels(uint32_t id, const float *volumes, size_t n) {
+    Object *o = node_by_id(id);
+    return o && n && n <= CHANNELS && (int32_t)n == level_of(o).count ? change(o, volumes, n, -1) : -1;
+}
+// Each channel keeps its part, so the balance is not lost.
+int32_t bs_audio_set_volume(uint32_t id, float volume) {
+    Object *o = node_by_id(id);
+    Level l = o ? level_of(o) : (Level){0};
+    if (!l.count) return -1;
+    for (int32_t i = 0; i < l.count; i++) l.each[i] = l.volume > 0.001f ? l.each[i] / l.volume * volume : volume;
+    return change(o, l.each, (size_t)l.count, -1);
+}
+int32_t bs_audio_set_muted(uint32_t id, int32_t on) {
+    Object *o = node_by_id(id);
+    return o ? change(o, NULL, 0, on != 0) : -1;
+}
+// The session manager reads what the user prefers from here, remembers it and moves the sound.
+int32_t bs_audio_set_default(uint32_t id) {
+    Object *o = node_by_id(id);
+    if (!o || !A.meta || !o->text[TEXT_NAME] || o->n.kind > KIND_SOURCE || strpbrk(o->text[TEXT_NAME], "\"\\")) return -1;
+    char value[600];
+    if (snprintf(value, sizeof value, "{\"name\":\"%s\"}", o->text[TEXT_NAME]) >= (int)sizeof value) return -1;
+    const char *key = o->n.kind == KIND_SINK ? "default.configured.audio.sink" : "default.configured.audio.source";
+    return pw_metadata_set_property((struct pw_metadata *)A.meta, 0, key, "Spa:String:JSON", value) >= 0 ? 0 : -1;
 }
 // The `k`-th different node that node number `i` is connected to, or 0.
 uint32_t bs_audio_link(int32_t i, int32_t k) {

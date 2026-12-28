@@ -4,7 +4,7 @@ What happens on the computer, as tables you read. Services are not switched on b
 
 - Reading a field in a view or in a `watch` starts the service and subscribes the view. When nobody reads it, it
   stops. Reading it somewhere else, such as an `on_click`, gives the last value and starts nothing.
-- `keep()` keeps it always on. So does having an `on` handler.
+- `keep()` keeps it always on. So does having an `on` handler, until `stop()` of what `on` returns is called.
 - Requests return nothing: the result shows up when the field changes.
 - `on("error", f)` reports a request that failed, with a text to show. Each page says which services have it.
 - Fields are read-only.
@@ -19,16 +19,16 @@ end)
 
 | Page | Services |
 | --- | --- |
-| [System](system.md) | `system`, `brightness`, `battery`, `power` |
+| [System](system.md) | `system`, `gpu`, `brightness`, `battery`, `power`, `session`, `keyboard` |
 | [Sound](sound.md) | `audio`, `media` |
 | [Network](network.md) | `network`, `bluetooth` |
 | [Programs](programs.md) | `apps`, `clipboard`, `notifications`, `tray` |
-| [Compositor](compositor.md) | `wm`, `windows`, `hypr`, `sway` |
+| [Compositor](compositor.md) | `wm`, `windows`, `hypr`, `sway`, `niri` |
 | [Permissions](permissions.md) | `polkit` |
 
 ## Services on D-Bus
 
-`battery`, `power`, `media`, `network`, `bluetooth`, `notifications` and `tray` learn about changes through
+`battery`, `power`, `session`, `media`, `network`, `bluetooth`, `notifications` and `tray` learn about changes through
 signals, without polling every so often. There is a single connection per bus. If the bus goes down or sends
 something malformed, the connection closes, the fields go back to their empty value, and it retries after 1, 2,
 4… up to 60 seconds.

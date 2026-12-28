@@ -68,7 +68,12 @@ pub fn Hypr.go(mut h: Hypr, mut l: bs.poll.Loop, to: str) needs { bs.native.Sys,
     if h.language is .Asked { return h.held.push(to.clone()) }
     h.ask(mut l, visit_command(to, h.language is .Lua), NOBODY)
 }
+/// Closes Hyprland.
+pub fn Hypr.leave(mut h: Hypr, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Env } { h.go(mut l, EXIT) }
+/// In place of a desktop.
+priv const EXIT: str = ""
 priv fn visit_command(to: str, in_lua: bool) -> str {
+    if to == EXIT { return if in_lua { "/dispatch hl.dsp.exit()" } else { "/dispatch exit" } }
     if !in_lua { return "/dispatch workspace $to" }
     let number = to.len() > 0
     for i in 0..to.len() { number = number && to.byte(i) >= '0' && to.byte(i) <= '9' }
@@ -76,6 +81,7 @@ priv fn visit_command(to: str, in_lua: bool) -> str {
 }
 test "going to a desktop is said in the language of the config" {
     assert visit_command("e+1", false) == "/dispatch workspace e+1"
+    assert visit_command(EXIT, false) == "/dispatch exit" && visit_command(EXIT, true) == "/dispatch hl.dsp.exit()"
     assert visit_command("3", true) == "/dispatch hl.dsp.focus({workspace = 3})"
     assert visit_command("name:a\"b", true) == "/dispatch hl.dsp.focus({workspace = \"name:a\\\"b\"})"
 }

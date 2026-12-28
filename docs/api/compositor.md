@@ -105,3 +105,20 @@ row { sway.mode ~= "default" and text { sway.mode } }
 | `query(request, f, text)` | Asks and calls `f(answer)`, already as a table: `"get_tree"`, `"get_inputs"`, `"get_outputs"` and the rest of what `swaymsg -t` knows. `text` is only for the ones that need it, like `"send_tick"`. |
 | `on(event, f)` | `f(data)`, as a table: `"workspace"`, `"output"`, `"mode"`, `"window"`, `"binding"`, `"input"`, `"tick"`, `"shutdown"`, `"barconfig_update"` or `"bar_state_update"`. What each one brings is in `man 7 sway-ipc`. |
 | `on("error", f)` | `f(message)`: it was asked for something that Sway does not have. |
+
+## `niri`
+
+niri only, for what `wm` does not cover. It is loaded only if the config names it, and connected while something reads it.
+
+```lua
+niri.on("WindowFocusChanged", function(e) print(e.id) end)
+window { name = "overview", visible = function() return niri.overview end, view = function() return text { "Overview" } end }
+```
+
+| | |
+| --- | --- |
+| `available`, `overview` | It is running and answered, and whether its overview is open. |
+| `action(name, args)` | One of its [actions](https://yalter.github.io/niri/niri_ipc/enum.Action.html): `niri.action("FocusColumnLeft")`, `niri.action("SwitchLayout", { layout = "Next" })`. |
+| `query(name, f)` | Asks and calls `f(answer, error)`, already as a table: `"Outputs"`, `"Windows"`, `"KeyboardLayouts"`. |
+| `on(event, f)` | Any of its [events](https://yalter.github.io/niri/niri_ipc/enum.Event.html), by its name: `f(data)`. |
+| `on("error", f)` | |

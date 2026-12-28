@@ -7,7 +7,6 @@ LOGS=$(mktemp -d); export LOGS; trap 'rm -rf "$LOGS"' EXIT
 # shellcheck disable=SC2317  # xargs calls it
 one() {
   case $1 in
-    store) tests/plugins/store.sh ;;
     dbus | lock) tests/"$1"/run.sh ;;
     open-close) tests/open-close.sh "${ROUNDS:-200}" ;;
     preview-turned) bench/lib/session.sh 1 bash tests/preview/turned.sh ;;
@@ -23,6 +22,6 @@ one() {
 }
 export -f one
 rc=0
-printf '%s\n' open-close dbus open plugins store kit lock system audio apps activation animated crash clipboard windows wm wm-hyprland wm-hyprland-classic popups placement app-window session session-alpha lua greeter gpu shot preview preview-hyprland preview-turned brightness keyboard | xargs -P4 -I{} bash -c 'one {}' || rc=1
+printf '%s\n' open-close dbus open kit lock system audio apps activation animated crash clipboard windows wm wm-hyprland wm-hyprland-classic popups placement app-window session session-alpha lua greeter gpu shot preview preview-hyprland preview-turned brightness keyboard hardware layouts | xargs -P4 -I{} bash -c 'one {}' || rc=1
 if [[ $# -gt 0 ]]; then tests/config/run.sh "$1" || rc=1; fi
 exit $rc

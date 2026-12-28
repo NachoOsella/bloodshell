@@ -3,7 +3,7 @@ namespace bs.runtime.tests
 
 priv fn boot(src: str) -> bs.runtime.Runtime needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
     let rt = bs.runtime.Runtime.new("monospace")?
-    rt.load([], "$src\nfunction __peek(name) return _G[name] end", [])?
+    rt.load([], "$src\nfunction __peek(name) return _G[name] end")?
     let one = bs.app.Output { id: 1, name: "A", w: 100, h: 100, scale: 1 }
     let _ = rt.call("__monitors", [bs.app.monitors([one])])?
     rt
@@ -246,5 +246,15 @@ test "field comparison handles nested values, deletions and Lua metamethods" {
         let _ = rt.call("custom", [])?
         assert rt.flush()?.trees.len() == 0
         assert field(mut rt, "calls")? == .Num(1.0)
+    }
+}
+
+test "the names of the dates are the ones of the language" {
+    provide { std.sys.Host } {
+        let rt = boot("at = time.epoch(2026, 3, 4, 15, 5); function when() return time.format('%a %A %-d de %B (%b) %p%% %x', at) end")?
+        assert rt.call("when", [])? == bs.value.s("Wed Wednesday 4 de March (Mar) PM% 2026-03-04")
+        let words = "dom lun mar mié jue vie sáb domingo lunes martes miércoles jueves viernes sábado ene feb mar abr may jun jul ago sep oct nov dic enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre a.m. p.m. %d/%m/%y %T 1"
+        let _ = rt.call("__dates", [bs.value.s(words.replace(" ", "\n"))])?
+        assert rt.call("when", [])? == bs.value.s("mié miércoles 4 de marzo (mar) p.m.% 04/03/26")
     }
 }

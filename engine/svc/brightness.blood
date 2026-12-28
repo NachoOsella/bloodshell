@@ -1,79 +1,218 @@
-/// The screen brightness, from /sys/class/backlight. inotify reports when anyone changes it.
+/// The lights: the screen of a laptop and the keyboard, from /sys, and the monitors on a cable, through DDC. inotify
+/// reports when anyone changes the ones in /sys; a monitor says nothing, and it is asked again each time somebody looks.
 namespace bs.brightness
 
 /// Modified, or closed after writing.
 priv const MASK: u32 = 0xa
 
+/// `id` is what the config calls it: the name in /sys, or the connector of the monitor.
+priv struct Light {
+    id: str
+    kind: str
+    name: str
+    monitor: str
+    /// Its folder in /sys, or the I2C device.
+    at: str
+    max: f64 = 0.0
+    /// -1 until a monitor answers.
+    percent: f64 = -1.0
+}
+/// Something to do with a monitor. -1 is only reading it.
+priv struct Job { at: str, value: i32 }
+/// What the user has no permission to write.
+pub struct Request { pub subsystem: str, pub name: str, pub raw: u32 }
+
 pub struct Brightness {
+    priv sys: str
     priv fd: i32
-    priv dir: str
-    priv max: f64
-    priv percent: f64
-    /// `brightnessctl` in progress, and the last thing requested meanwhile. 0 is nothing.
-    priv child: bs.native.Child
-    priv wanted: f64
+    priv lights: Vec<Light>
+    priv main: bool
+    priv all: bool
+    /// Asked to logind and without an answer, and what was requested meanwhile.
+    priv asked: bool
+    priv next: Vec<Request>
+    /// The first one is being done.
+    priv jobs: Vec<Job>
+    priv job_fd: i32
     priv error: str
 }
 pub fn Brightness.new() -> Brightness {
-    Brightness { fd: -1, dir: "", max: 0.0, percent: 0.0, child: bs.native.Child {}, wanted: 0.0, error: "" }
+    Brightness { sys: "", fd: -1, lights: [], main: false, all: false, asked: false, next: [], jobs: [], job_fd: -1, error: "" }
 }
 
-priv fn number(path: str) -> f64 needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text(path) ?? ""
-    std.num.parse_f64(text.trim()) ?? -1.0
+priv fn text(path: str) -> str needs { std.sys.Fs } { (std.sys.Fs.read_text(path) ?? "").trim() }
+priv fn number(path: str) -> f64 needs { std.sys.Fs } { std.num.parse_f64(text(path)) ?? -1.0 }
+priv fn last(path: str) -> str { if path.contains("/") { path[(path.rfind("/") ?? 0) + 1..path.len()].clone() } else { path.clone() } }
+/// `card1-eDP-1` is the connector `eDP-1`.
+priv fn connector(name: str) -> str { if name.starts_with("card") && name.contains("-") { name[(name.find("-") ?? 0) + 1..name.len()].clone() } else { "" } }
+
+/// The lights in /sys. With two graphics cards there can be a screen light for each one: the good one is on the
+/// connector that is in use.
+priv fn Brightness.find(mut b: Brightness) needs { std.sys.Fs } {
+    b.lights.retain { x => x.kind == "monitor" }
+    let found: Vec<Light> = []
+    let rest: Vec<Light> = []
+    for d in std.sys.Fs.list("${b.sys}/class/backlight") ?? [] {
+        let at = "${b.sys}/class/backlight/${d.name}"
+        let on = connector(last(std.sys.Fs.resolve("$at/device") ?? ""))
+        let one = Light { id: d.name.clone(), kind: "panel", name: d.name.clone(), monitor: on, max: number("$at/max_brightness"), at }
+        if one.max <= 0.0 { continue }
+        if text("${one.at}/device/enabled") == "enabled" { found.push(one) } else { rest.push(one) }
+    }
+    found.append_move(move rest)
+    for d in std.sys.Fs.list("${b.sys}/class/leds") ?? [] {
+        if !d.name.contains("kbd_backlight") { continue }
+        let at = "${b.sys}/class/leds/${d.name}"
+        let one = Light { id: d.name.clone(), kind: "keyboard", name: d.name.clone(), monitor: "", max: number("$at/max_brightness"), at }
+        if one.max > 0.0 { found.push(one) }
+    }
+    found.append_move(std.mem.replace(mut b.lights, []))
+    b.lights = found
+    b.measure()
 }
 
-/// The first screen with its own brightness. `BLOODSHELL_BACKLIGHT` points to another folder in the tests.
-priv fn Brightness.find(mut b: Brightness) needs { std.sys.Fs, std.sys.Env } {
-    let base = std.sys.Env.var("BLOODSHELL_BACKLIGHT") ?? "/sys/class/backlight"
-    for d in std.sys.Fs.list(base) ?? [] {
-        let dir = "$base/${d.name}"
-        let max = number("$dir/max_brightness")
-        if max > 0.0 {
-            b.dir = dir
-            b.max = max
-            return
-        }
+priv fn Brightness.measure(mut b: Brightness) needs { std.sys.Fs } {
+    for x in mut b.lights {
+        if x.kind == "monitor" { continue }
+        // A file that is half written is empty: another notice arrives right away.
+        let raw = number("${x.at}/brightness")
+        if raw >= 0.0 { x.percent = (raw / x.max * 100.0).round() }
     }
 }
 
-pub fn Brightness.start(mut b: Brightness, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs, std.sys.Env } {
+/// The monitors on a cable: each connector says over which wires it is spoken to.
+priv fn Brightness.find_monitors(mut b: Brightness, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs } {
+    let dir = "${b.sys}/class/drm"
+    let seen: Vec<str> = []
+    for d in std.sys.Fs.list(dir) ?? [] {
+        let id = connector(d.name)
+        if id.len() == 0 || id.starts_with("eDP") || id.starts_with("LVDS") || id.starts_with("Writeback") || text("$dir/${d.name}/status") != "connected" { continue }
+        let wires = last(std.sys.Fs.resolve("$dir/${d.name}/ddc") ?? "")
+        for f in std.sys.Fs.list("$dir/${d.name}") ?? [] { if wires.len() == 0 && f.name.starts_with("i2c-") { wires = f.name.clone() } }
+        if !wires.starts_with("i2c-") { continue }
+        seen.push(id.clone())
+        let at = "/dev/$wires"
+        if b.lights.any({ x => x.id == id }) == false {
+            let name = model(std.sys.Fs.read("$dir/${d.name}/edid") ?? [])
+            b.lights.push(Light { id: id.clone(), kind: "monitor", name: if name.len() > 0 { name } else { id.clone() }, monitor: id.clone(), at: at.clone() })
+        }
+        b.jobs.push(Job { at, value: -1 })
+    }
+    b.lights.retain { x => x.kind != "monitor" || seen.contains(x.id) }
+    b.work(mut l)
+}
+
+/// The name of a monitor in its EDID.
+priv fn model(edid: [u8]) -> str {
+    for from in [54u64, 72, 90, 108] {
+        if edid.len() < from + 18 || edid[from] != 0 || edid[from + 1] != 0 || edid[from + 3] != 0xfc { continue }
+        return std.text.from_utf8_lossy(edid[from + 5..from + 18]).split("\n")[0].trim()
+    }
+    ""
+}
+test "the name of a monitor comes from its EDID" {
+    let edid = Vec.filled<u8>(128, 1)
+    for k in 72..90 { edid[k] = 0 }
+    edid[75] = 0xfc
+    let name = std.bytes.of_str("DELL U2720Q\n ")
+    for k in 0..name.len() { edid[77 + k] = name[k] }
+    assert model(edid) == "DELL U2720Q" && model([]) == ""
+}
+
+priv fn Brightness.work(mut b: Brightness, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    while b.job_fd < 0 && b.jobs.len() > 0 {
+        b.job_fd = bs.native.Sys.ddc(b.jobs[0].at, b.jobs[0].value)
+        if b.job_fd >= 0 { l.watch(b.job_fd, .Brightness, 1) } else { b.jobs.drop_front(1) }
+    }
+}
+
+/// `all` is for whoever reads the list; without it, only the main one matters.
+pub fn Brightness.start(mut b: Brightness, mut l: bs.poll.Loop, all: bool, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs, std.sys.Env } {
+    let was = if all { b.all } else { b.main }
+    if all { b.all = true } else { b.main = true }
+    if was { return b.publish(mut news) }
+    b.prepare()
     if b.fd < 0 {
-        b.find()
-        if b.dir.len() == 0 { return b.publish(mut news) }
         b.fd = bs.native.Sys.inotify()
-        // The first changes when a program writes; the second, when the machine changes it.
-        let _ = bs.native.Sys.inotify_add(b.fd, "${b.dir}/brightness", MASK)
-        let _ = bs.native.Sys.inotify_add(b.fd, "${b.dir}/actual_brightness", MASK)
+        for x in b.lights {
+            if x.kind == "monitor" { continue }
+            // The first changes when a program writes; the second, when the machine changes it.
+            let _ = bs.native.Sys.inotify_add(b.fd, "${x.at}/brightness", MASK)
+            let _ = bs.native.Sys.inotify_add(b.fd, "${x.at}/actual_brightness", MASK)
+        }
         l.watch(b.fd, .Brightness, 0)
     }
-    b.refresh(mut news)
+    // On a desktop computer, the main one is a monitor.
+    if all || !b.lights.any({ x => x.kind == "panel" }) { b.find_monitors(mut l) }
+    b.publish(mut news)
+}
+priv fn Brightness.prepare(mut b: Brightness) needs { std.sys.Fs, std.sys.Env } {
+    // Another folder in the tests.
+    if b.sys.len() == 0 { b.sys = std.sys.Env.var("BLOODSHELL_SYS") ?? "/sys" }
+    b.find()
 }
 
-pub fn Brightness.stop(mut b: Brightness, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
-    if b.fd < 0 { return }
+pub fn Brightness.stop(mut b: Brightness, mut l: bs.poll.Loop, all: bool) needs { bs.native.Sys, std.sys.Poll } {
+    if all { b.all = false } else { b.main = false }
+    if b.fd < 0 || b.all || b.main { return }
     l.forget(b.fd)
     bs.native.Sys.close(b.fd)
     b.fd = -1
 }
 
 pub fn Brightness.publish(b: Brightness, mut news: bs.value.News) {
-    news.set("brightness", [("available", .Bool(b.dir.len() > 0)), ("percent", .Num(b.percent)), ("error", bs.value.s(b.error))])
+    let list: Vec<lua.Value> = []
+    for x in b.lights {
+        if x.percent < 0.0 { continue }
+        list.push(bs.value.obj([("id", bs.value.s(x.id)), ("kind", bs.value.s(x.kind)), ("name", bs.value.s(x.name)), ("monitor", bs.value.s(x.monitor)), ("percent", .Num(x.percent))]))
+    }
+    if b.main {
+        let percent = -1.0
+        if b.first() is .Some(i) { percent = b.lights[i].percent }
+        news.set("brightness", [("available", .Bool(percent >= 0.0)), ("percent", .Num(std.num.max(percent, 0.0))), ("error", bs.value.s(b.error))])
+    }
+    if b.all { news.set("brightness.list", [("list", bs.value.list(list))]) }
 }
 
-priv fn Brightness.refresh(mut b: Brightness, mut news: bs.value.News) needs { std.sys.Fs } {
-    // A file that is half written is empty: another notice arrives right away.
-    let raw = number("${b.dir}/brightness")
-    if raw >= 0.0 { b.percent = (raw / b.max * 100.0).round() }
-    b.publish(mut news)
+/// The screen of the laptop or, without one, the first monitor that answered.
+priv fn Brightness.first(b: Brightness) -> Option<u64> {
+    for kind in ["panel", "monitor"] { for i in 0..b.lights.len() { if b.lights[i].kind == kind && b.lights[i].percent >= 0.0 { return .Some(i) } } }
+    .None
 }
 
-pub fn Brightness.ready(mut b: Brightness, mut l: bs.poll.Loop, fd: i32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs, std.sys.Env } {
-    if fd == b.child.pidfd { return b.finished(mut l, mut news) }
+pub fn Brightness.ready(mut b: Brightness, mut l: bs.poll.Loop, fd: i32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs } {
+    if fd == b.job_fd { return b.answered(mut l, mut news) }
     let buf: [u8; 1024] = [0u8; 1024]
     while bs.native.Sys.read(fd, mut buf) > 0 {}
     // While dragging, what was asked wins over what has not yet been applied.
-    if b.child.pidfd < 0 { b.refresh(mut news) }
+    if b.asked { return }
+    b.measure()
+    b.publish(mut news)
+}
+
+/// A monitor did what it was asked, or did not answer.
+priv fn Brightness.answered(mut b: Brightness, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    let buf: [u8; 32] = [0u8; 32]
+    let n = bs.native.Sys.read(b.job_fd, mut buf)
+    l.forget(b.job_fd)
+    bs.native.Sys.close(b.job_fd)
+    b.job_fd = -1
+    let job = b.jobs.try_remove(0) ?? Job { at: "", value: -1 }
+    let w = std.text.from_utf8_lossy(buf[0..std.num.max(n, 0).to_u64()]).split(" ")
+    let later = b.jobs.any({ x => x.at == job.at })
+    if job.value >= 0 && n <= 0 {
+        b.error = "the monitor did not answer"
+        b.jobs.push(Job { at: job.at.clone(), value: -1 })
+    }
+    if job.value < 0 && w.len() == 2 {
+        for x in mut b.lights {
+            if x.at != job.at { continue }
+            x.max = std.num.parse_f64(w[1]) ?? 100.0
+            if !later { x.percent = ((std.num.parse_f64(w[0]) ?? 0.0) / x.max * 100.0).round() }
+        }
+    }
+    b.work(mut l)
+    b.publish(mut news)
 }
 
 priv fn write_raw(path: str, raw: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -85,39 +224,53 @@ priv fn write_raw(path: str, raw: i64) needs { std.sys.Fs } fails { std.sys.IoEr
     std.sys.Fs.close(fd)?
 }
 
-/// Asks for a brightness from 1 to 100. It never turns the screen off.
-pub fn Brightness.write(mut b: Brightness, mut l: bs.poll.Loop, percent: f64, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs, std.sys.Env } {
-    if b.dir.len() == 0 { b.find() }
-    if b.dir.len() == 0 { return }
-    b.percent = std.num.clamp(percent, 1.0, 100.0).round()
+/// Asks for a brightness: from 1 to 100, so a screen is never left off, or from 0 for the keyboard. Without `id`, the
+/// main one. What comes back has to go through logind.
+pub fn Brightness.write(mut b: Brightness, mut l: bs.poll.Loop, percent: f64, id: str, mut news: bs.value.News) -> Option<Request> needs { bs.native.Sys, std.sys.Poll, std.sys.Fs, std.sys.Env } {
+    if b.lights.len() == 0 { b.prepare() }
+    let hit = if id.len() == 0 { b.first() } else { b.lights.find_index { x => x.id == id } }
+    let .Some(i) = hit else { return .None }
+    let keys = b.lights[i].kind == "keyboard"
+    let to = std.num.clamp(percent, if keys { 0.0 } else { 1.0 }, 100.0).round()
+    b.lights[i].percent = to
     b.error = ""
     b.publish(mut news)
-    if b.child.pidfd >= 0 {
-        b.wanted = b.percent
-        return
+    let raw = std.num.max((to / 100.0 * b.lights[i].max).round(), if keys { 0.0 } else { 1.0 }).to_i64()
+    let at = b.lights[i].at.clone()
+    if b.lights[i].kind == "monitor" {
+        for k in 1..b.jobs.len() {
+            if b.jobs[k].at == at && b.jobs[k].value >= 0 {
+                b.jobs[k].value = raw.to_i32()
+                return .None
+            }
+        }
+        b.jobs.push(Job { at, value: raw.to_i32() })
+        b.work(mut l)
+        return .None
     }
-    let raw = std.num.max((b.percent / 100.0 * b.max).round(), 1.0).to_i64()
-    if (try write_raw("${b.dir}/brightness", raw)).is_ok() { return }
-    // No permission to write. `brightnessctl` asks logind for it.
-    let name = b.dir[(b.dir.rfind("/") ?? 0) + 1..b.dir.len()]
-    let child = bs.native.Child {}
-    if bs.native.Sys.spawn("brightnessctl\0-q\0-c\0backlight\0-d\0$name\0set\0$raw\0", 0, mut child) < 0 { return b.denied(mut news) }
-    b.child = child
-    l.watch(child.pidfd, .Brightness, 1)
+    if (try write_raw("$at/brightness", raw)).is_ok() { return .None }
+    let ask = Request { subsystem: if keys { "leds" } else { "backlight" }, name: b.lights[i].id.clone(), raw: raw.to_u32() }
+    if b.asked {
+        b.next.retain { x => x.name != ask.name }
+        b.next.push(ask)
+        return .None
+    }
+    b.asked = true
+    .Some(ask)
 }
 
-priv fn Brightness.denied(mut b: Brightness, mut news: bs.value.News) needs { std.sys.Fs } {
-    b.error = "could not change the brightness: no permission, or brightnessctl is missing"
-    b.refresh(mut news)
-}
-
-priv fn Brightness.finished(mut b: Brightness, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs, std.sys.Env } {
-    let code = bs.native.Sys.reap(b.child.pid)
-    if code < 0 { return }
-    l.forget(b.child.pidfd)
-    bs.native.Sys.close(b.child.pidfd)
-    b.child = bs.native.Child {}
-    let next = std.mem.replace(mut b.wanted, 0.0)
-    if code != 0 { return b.denied(mut news) }
-    if next > 0.0 { b.write(mut l, next, mut news) } else { b.refresh(mut news) }
+/// logind answered. It returns the next thing to ask.
+pub fn Brightness.lit(mut b: Brightness, ok: bool, mut news: bs.value.News) -> Option<Request> needs { std.sys.Fs } {
+    b.asked = false
+    if !ok {
+        b.next.clear()
+        b.error = "could not change the brightness: no permission, and logind did not give it"
+    }
+    if b.next.len() > 0 {
+        b.asked = true
+        return b.next.try_remove(0)
+    }
+    b.measure()
+    b.publish(mut news)
+    .None
 }

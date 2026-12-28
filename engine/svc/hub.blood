@@ -48,12 +48,13 @@ pub fn Hub.set(mut h: Hub, mut l: bs.poll.Loop, name: str, on: bool, mut news: b
         },
         "sway" => h.sway.set(mut l, on, mut news),
         "sway.mode" => h.sway.set_mode(mut l, on),
-        "brightness" => if on { h.brightness.start(mut l, mut news) } else { h.brightness.stop(mut l) },
+        "brightness" | "brightness.list" => if on { h.brightness.start(mut l, name != "brightness", mut news) } else { h.brightness.stop(mut l, name != "brightness") },
         "audio" => if on { h.audio.start(mut l, mut news) } else { h.audio.stop(mut l) },
         "apps" => if on { h.apps.start(mut l, mut news) } else { h.apps.stop(mut l) },
         "clipboard" => if on { h.clipboard.start(mut l, mut news) } else { h.clipboard.stop(mut l) },
         "windows" => if on { bs.toplevels.start(mut news) } else { h.rest_windows() },
         "network.traffic" => if on && was { h.traffic.publish(mut news) } else { h.traffic.set(on, mut news) },
+        "gpu" => h.system.set(mut l, name, on, mut news),
         _ => if name.starts_with("system.") { h.system.set(mut l, name[7..name.len()].clone(), on, mut news) } else if bs.desk.owns(name) { h.desk.set(mut l, name, on, mut news) },
     }
 }
@@ -84,7 +85,10 @@ pub fn Hub.ready(mut h: Hub, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: bs.
             h.audio.peaks(mut news)
         },
         .Apps => h.apps.ready(mut l, w, mut news),
-        .SystemBus | .SessionBus => h.desk.ready(mut l, w.owner, mut news),
+        .SystemBus | .SessionBus => {
+            h.desk.ready(mut l, w.owner, mut news)
+            h.lit(mut l, mut news)
+        },
         .Links => h.desk.links(mut news),
         .Polkit => h.desk.helper(mut l, w.fd, mut news),
         .Clipboard => h.clipboard.ready(mut l, w, mut news),
@@ -119,7 +123,15 @@ pub fn Hub.call(mut h: Hub, mut l: bs.poll.Loop, service: str, method: str, args
             if order.len() > 0 { if method == "command" { h.hypr.ask(mut l, "/dispatch $order", bs.hypr.NOBODY) } else { h.hypr.go(mut l, order) } }
         },
         "sway" => h.sway.call(mut l, method, args, mut news),
-        "brightness" => h.brightness.write(mut l, bs.convert.num_at(args, 0).to_f64(), mut news),
+        "brightness" => {
+            let ask = h.brightness.write(mut l, bs.convert.num_at(args, 0).to_f64(), bs.convert.text_at(args, 1), mut news)
+            if ask is .Some(x) { h.desk.light(mut l, x, mut news) }
+            h.lit(mut l, mut news)
+        },
+        // Closing the compositor is what ends the session, if it can be asked.
+        "session" => if method == "logout" {
+            if bs.wm.on_hyprland() { h.hypr.leave(mut l) } else if !h.wm.exit(mut l) { h.desk.call(mut l, service, method, args, mut news) }
+        } else { h.desk.call(mut l, service, method, args, mut news) },
         "audio" => h.audio.call(mut l, method, args, mut news),
         "apps" => if method == "launch" { h.apps.launch(mut l, bs.convert.text_at(args, 0), bs.convert.text_at(args, 1), mut news) },
         "clipboard" => match method {
@@ -130,6 +142,14 @@ pub fn Hub.call(mut h: Hub, mut l: bs.poll.Loop, service: str, method: str, args
         "windows" => bs.toplevels.call(method, args),
         "system" => if method == "top_memory" { h.system.top_memory(mut l, bs.convert.num_at(args, 0).to_u32()) },
         _ => h.desk.call(mut l, service, method, args, mut news),
+    }
+}
+
+/// The answer of logind about a light, and the next one that was waiting for it.
+priv fn Hub.lit(mut h: Hub, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    while h.desk.take_lit() is .Some(ok) {
+        let ask = h.brightness.lit(ok, mut news)
+        if ask is .Some(x) { h.desk.light(mut l, x, mut news) }
     }
 }
 
@@ -145,7 +165,7 @@ pub fn Hub.snapshot(mut h: Hub, mut news: bs.value.News) needs { bs.native.Sys, 
     if h.on.contains("clipboard") { h.clipboard.publish(mut news) }
     if h.on.contains("windows") { bs.toplevels.start(mut news) }
     if h.on.contains("audio") { h.audio.publish(mut news) }
-    if h.on.contains("brightness") { h.brightness.publish(mut news) }
+    if h.on.contains("brightness") || h.on.contains("brightness.list") { h.brightness.publish(mut news) }
     h.desk.snapshot(mut news)
     if h.on.contains("network.traffic") { h.traffic.publish(mut news) }
     if h.on.contains("minute") || h.on.contains("second") { h.clock.publish(mut news) }
@@ -165,5 +185,6 @@ pub fn Hub.deadline(h: Hub) -> Option<u64> {
 }
 pub fn Hub.tick(mut h: Hub, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     h.desk.tick(mut l, mut news)
+    h.lit(mut l, mut news)
     if (h.traffic.deadline() ?? std.u64.MAX) <= std.sys.Clock.now() { h.traffic.tick(mut news) }
 }

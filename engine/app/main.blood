@@ -13,12 +13,8 @@ priv const USAGE: str = "usage:
   bloodshell ipc list                            the functions that can be called
   bloodshell ipc wait <group> <event>            waits for one ipc.emit, writes what it brings and ends
   bloodshell ipc listen <group> <event>          the same, but it goes on
-  bloodshell add [owner/name | address | folder]  installs a plugin, or what plugins.lock says. --yes does not ask
-  bloodshell remove <owner/name>                 takes it out
-  bloodshell update [owner/name]                 brings what is new
-  bloodshell plugins                             the ones there are, and what they ask for
-  bloodshell search [word]                       the known ones
-  bloodshell plugin new <owner/name> [folder]    writes one to start from. `run`, `check` and `shot` try it
+  bloodshell doctor                              what this machine has for each service, and how to get what it lacks
+  bloodshell binds [sway | niri | hyprland]      the keys of the config, for the file of the compositor
   bloodshell stats                               frames, pixels, memory and Lua time per window
   bloodshell inspect [--json]                    the tree of each window
   bloodshell reload                              reads the config again
@@ -188,10 +184,6 @@ pub fn main() -> u8 {
             },
             "shot" => shot(args),
             "new" => bs.manual.begin(config_dir(args)),
-            "plugin" => if args.len() >= 3 && args[1] == "new" { bs.manual.begin_plugin(args[2], if args.len() > 3 { args[3].clone() } else { "" }) } else {
-                std.sys.Stdio.eprintln(USAGE)
-                2
-            },
             "docs" => bs.manual.show(if args.len() > 1 { args[1].clone() } else { "" }),
             "ipc" => if args.len() >= 4 && args[1] == "call" || args.len() == 2 && args[1] == "list" { ask(args.view_of()[1..args.len()]) } else if args.len() == 4 && (args[1] == "wait" || args[1] == "listen") {
                 let there = try { bs.ipc.listen(bs.ipc.path(), args.view_of()[1..args.len()])? } catch { std.sys.IoError { .. } => true }
@@ -214,7 +206,8 @@ pub fn main() -> u8 {
                 0
             },
             "inspect" => if args.contains("--json") { ask([verb, "--json"]) } else { ask([verb]) },
-            "add" | "remove" | "update" | "plugins" | "search" => bs.store.command(config_dir([]), verb, args.view_of()[1..args.len()]),
+            "doctor" => bs.doctor.run(),
+            "binds" => bs.doctor.binds(config_dir(args.view_of()[std.num.min(1, args.len())..args.len()]), if args.len() > 1 { args[1].clone() } else { "" }),
             "stats" | "reload" | "quit" => ask([verb]),
             "help" | "--help" | "-h" => {
                 say(USAGE)
