@@ -162,7 +162,9 @@ pub fn run() -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.
     }
     r.lights()
     if program("curl") { r.good("curl", "for `http`") } else { r.bad("curl", "`http` needs it", r.install(CURL)) }
-    if bs.native.Sys.auth_ready() == 0 { r.bad("lock auth", "could not load libpam.so.0", "") } else if !bs.app.pam_exists("login") { r.bad("lock auth", "PAM has no login service", "") } else { r.good("lock auth", "PAM (login)") }
+    if bs.native.Sys.auth_ready() == 0 { r.bad("lock auth", "could not load libpam.so.0", "") } else if !bs.app.pam_exists("login") { r.bad("lock auth", "PAM has no login service", "") } else if bs.native.Sys.auth_confdir_ready() == 0 {
+        r.good("lock auth", "PAM (login); libpam.so.0 lacks pam_start_confdir, so `pam_dir` is unavailable")
+    } else { r.good("lock auth", "PAM (login); `pam_start_confdir` available for `pam_dir`") }
     if bs.native.Type.font_open("sans-serif", 400, 0, 0) >= 0 { r.good("fonts", "there are") } else { r.bad("fonts", "there is none", r.install(FONTS)) }
     let themes = false
     for dir in "${std.sys.Env.var("XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share"}:${std.sys.Env.var("HOME") ?? ""}/.local/share".split(":") {
