@@ -210,6 +210,9 @@ Each choice, with what was measured to make it, is in [decisions](docs/decisions
 
 ## Contributing
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the branch workflow (`dev` → `main`), design guidelines, and test setup.
+Open pull requests against `dev`.
+
 A bug is resolved faster with the compositor version, the output of `bloodshell run` and the shortest config that
 repeats it. If it is a drawing problem, add `bloodshell inspect`.
 
