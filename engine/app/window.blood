@@ -229,9 +229,12 @@ priv fn Window.free_buffer(mut w: Window, cw: i32, ch: i32) -> Option<u64> needs
     .Some(w.buffers.len() - 1)
 }
 
+/// Only the colors of some nodes are moving: neither the layout nor the rest of the drawing change.
+priv fn Window.fading(w: Window) -> bool { w.laid && !w.rebuild && !w.playing && !w.look.rebuild_scene && w.look.only_colors() }
+
 /// Computes the layout without drawing, to know where the button that a menu hangs from is.
 pub fn Window.settle(mut w: Window, mut fonts: bs.text.Cache, now_ms: f64) needs { bs.native.Type } {
-    if !w.dirty || w.w == 0 { return }
+    if !w.dirty || w.w == 0 || w.fading() { return }
     let _ = w.look.resolve(mut w.tree, now_ms)
     w.look.rebuild_scene = true
     w.tree.layout(mut fonts, bs.tree.Ctx { scale: w.factor() }, w.w.to_f32(), w.h.to_f32())
@@ -242,7 +245,8 @@ pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text
     if !w.has_root || !w.dirty || w.waiting { return .Nothing }
     if w.rebuild {
         w.rebuild = false
-        let old = std.mem.replace(mut w.tree, bs.convert.tree(mut ctx, w.root, w.tree.nodes.len(), w.spec))
+        let old = std.mem.replace(mut w.tree, bs.tree.Tree.new())
+        w.tree = bs.convert.tree(mut ctx, w.root, mut old, old.nodes.len(), w.spec)
         w.tree.inherit(old)
         w.edit.sync(w.tree)
         for n in mut w.tree.nodes {
@@ -253,6 +257,7 @@ pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text
         }
         if w.closing { w.tree.leave() }
     }
+    if w.fading() { return .Nothing }
     // A layer stretched across the output already has its width (or height) from the compositor.
     // Measuring its content here would repeat the layout in draw() on every change to the bar.
     let stretched = !w.app && (w.want_w < 0.0 && w.want_h > 0.0 && w.spans(12) ||
@@ -384,11 +389,12 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     }
     w.dirty = false
     w.resume_at = 0.0
-    let moving = w.place(mut fonts, now_ms)
     let whole = bs.paint.Rect { w: cw, h: ch }
     let first = if gl { !w.carded } else { w.last.is_none() }
+    let fast = !first && w.fading()
+    let moving = if fast { w.look.step(mut w.tree, now_ms) } else { w.place(mut fonts, now_ms) }
     // An image that plays changes its picture without anything else moving.
-    let damage: Vec<bs.paint.Rect> = if !first && !w.look.rebuild_scene && !w.playing {
+    let damage: Vec<bs.paint.Rect> = if fast || !first && !w.look.rebuild_scene && !w.playing {
         bs.scene.recolor(mut w.items, w.tree)
     } else {
         let films: Vec<(u64, f64)> = []
@@ -402,11 +408,14 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
         changed
     }
     if w.look.wake > 0.0 && (w.resume_at == 0.0 || w.look.wake < w.resume_at) { w.resume_at = w.look.wake }
-    let blur = bs.scene.blurred(w.tree)
-    let other = !blur.view_of().eq(w.blur.view_of())
-    if other {
-        bs.native.Wl.surf_blur(w.surface, blur)
-        w.blur = blur
+    let other = false
+    if w.tree.blurs || w.blur.len() > 0 {
+        let blur = bs.scene.blurred(w.tree)
+        if !blur.view_of().eq(w.blur.view_of()) {
+            bs.native.Wl.surf_blur(w.surface, blur)
+            w.blur = blur
+            other = true
+        }
     }
     // A fully covered buffer stays opaque under source-over blending. The region belongs
     // to the surface and uses logical coordinates, even when the buffer is scaled.

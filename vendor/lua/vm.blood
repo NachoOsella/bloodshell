@@ -559,28 +559,77 @@ priv fn VmState.finish_charged_call(
 /// false for the rest and for wrong arguments, so the errors come from one place.
 priv fn VmState.call_simple(mut vm: VmState, native: Native, fn_slot: u64, argc: u64, retc: u16) -> bool fails { LuaErr } {
     if argc == 0 { return false }
-    let .Base(f) = native else { return false }
     let first: Val = vm.stack[fn_slot + 1]
     let out: (Val, Val, Val) = (.Nil, .Nil, .Nil)
     let count: u64 = 1
-    match f {
-        .Type => out.0 = .Str(type_name_id(first)),
-        .Pairs | .Ipairs => {
-            if !(first is .Table(_)) { return false }
-            count = 3
-            out = if f is .Pairs { (.Native(.Base(.Next)), first, .Nil) } else { (.Native(.Base(.IpairsAux)), first, .Num(0.0)) }
+    match native {
+        .Base(f) => match f {
+            .Type => out.0 = .Str(type_name_id(first)),
+            .Pairs | .Ipairs => {
+                if !(first is .Table(_)) { return false }
+                count = 3
+                out = if f is .Pairs { (.Native(.Base(.Next)), first, .Nil) } else { (.Native(.Base(.IpairsAux)), first, .Num(0.0)) }
+            },
+            .Next | .NextFunction | .IpairsAux => {
+                let key: Val = if argc > 1 { vm.stack[fn_slot + 2] } else { .Nil }
+                let .Some(step) = vm.step_table(.Native(native), first, key)? else { return false }
+                if step is .Some((k, v)) {
+                    count = 2
+                    out = (k, v, .Nil)
+                }
+            },
+            .RawGet => {
+                let .Table(tid) = first else { return false }
+                out.0 = table_rawget(mut vm, tid, if argc > 1 { vm.stack[fn_slot + 2] } else { .Nil })?
+            },
+            .RawSet => {
+                if argc < 3 { return false }
+                let .Table(tid) = first else { return false }
+                table_rawset(mut vm, tid, vm.stack[fn_slot + 2], vm.stack[fn_slot + 3])?
+                out.0 = first
+            },
+            .RawEqual => {
+                if argc < 2 { return false }
+                out.0 = .Bool(values_rawequal(first, vm.stack[fn_slot + 2]))
+            },
+            .SameFields => {
+                if argc < 2 { return false }
+                let .Table(a) = first else { return false }
+                let .Table(b) = vm.stack[fn_slot + 2] else { return false }
+                out.0 = same_fields(vm.tables, a.to_u64(), b.to_u64(), vm.key_mix, mut vm.budget, 0)?
+            },
+            _ => return false,
         },
-        .Next | .NextFunction | .IpairsAux => {
-            let key: Val = if argc > 1 { vm.stack[fn_slot + 2] } else { .Nil }
-            let .Some(step) = vm.step_table(.Native(native), first, key)? else { return false }
-            if step is .Some((k, v)) {
-                count = 2
-                out = (k, v, .Nil)
-            }
-        },
-        .RawGet => {
-            let .Table(tid) = first else { return false }
-            out.0 = table_rawget(mut vm, tid, if argc > 1 { vm.stack[fn_slot + 2] } else { .Nil })?
+        .Math(m) => match m {
+            .Floor => {
+                let .Num(x) = first else { return false }
+                out.0 = .Num(std.f64.floor(x))
+            },
+            .Ceil => {
+                let .Num(x) = first else { return false }
+                out.0 = .Num(std.f64.ceil(x))
+            },
+            .Abs => {
+                let .Num(x) = first else { return false }
+                out.0 = .Num(std.f64.abs(x))
+            },
+            .Min => {
+                let .Num(best) = first else { return false }
+                for i in 1..argc {
+                    let .Num(v) = vm.stack[fn_slot + 1 + i] else { return false }
+                    if v < best { best = v }
+                }
+                out.0 = .Num(best)
+            },
+            .Max => {
+                let .Num(best) = first else { return false }
+                for i in 1..argc {
+                    let .Num(v) = vm.stack[fn_slot + 1 + i] else { return false }
+                    if v > best { best = v }
+                }
+                out.0 = .Num(best)
+            },
+            _ => return false,
         },
         _ => return false,
     }
@@ -972,16 +1021,17 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
     while vm.frames.len() > target_depth {
         // Only a call or a return changes the frame, and those leave the inner loop.
         let fi: u64 = vm.frames.len() - 1
+        let cid: u64 = vm.frames[fi].closure.to_u64()
         let pi: u64 = vm.frames[fi].proto.to_u64()
         let consts: u64 = vm.protos[pi].consts.from()
         let fbase: u64 = vm.frames[fi].base
         let pc: u64 = vm.frames[fi].pc
-        loop {
-            budget_charge_steps(mut vm.budget, 1)?
-            let op: Op = vm.code[pc]
-            pc += 1
-            vm.frames[fi].pc = pc
-            match op {
+        let step_res: Result<(), LuaErr> = try {
+            loop {
+                budget_charge_steps(mut vm.budget, 1)?
+                let op: Op = vm.code[pc]
+                pc += 1
+                match op {
                 .PushNil => vm.push_val(.Nil)?,
                 .PushTrue => vm.push_val(.Bool(true))?,
                 .PushFalse => vm.push_val(.Bool(false))?,
@@ -993,7 +1043,6 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                     vm.stack[fbase + s.to_u64()] = v
                 },
                 .GetUpval(u) => {
-                    let cid: u64 = vm.frames[fi].closure.to_u64()
                     let uid: u64 = vm.closures[cid].upvals[u.to_u64()].to_u64()
                     let v: Val = match vm.upvals[uid] {
                         .Open(s) => vm.stack[s],
@@ -1003,7 +1052,6 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                 },
                 .SetUpval(u) => {
                     let v: Val = vm.pop_val()?
-                    let cid: u64 = vm.frames[fi].closure.to_u64()
                     let uid: u64 = vm.closures[cid].upvals[u.to_u64()].to_u64()
                     let open_slot: Option<u64> = match vm.upvals[uid] {
                         .Open(s) => .Some(s),
@@ -1016,17 +1064,34 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                 },
                 .GetGlobal(ci) => {
                     let key: Val = vm.consts[consts + ci.to_u64()]
+                    if key is .Str(sid) {
+                        let found: Val = table_rawget_name(mut vm, vm.globals, sid)?
+                        if !(found is .Nil) {
+                            vm.push_val(found)?
+                            continue
+                        }
+                    }
+                    vm.frames[fi].pc = pc
                     let v: Val = get_table(mut vm, .Table(vm.globals), key)?
                     vm.push_val(v)?
                 },
                 .SetGlobal(ci) => {
                     let val: Val = vm.pop_val()?
                     let key: Val = vm.consts[consts + ci.to_u64()]
+                    vm.frames[fi].pc = pc
                     vm.set_table(.Table(vm.globals), key, val)?
                 },
                 .GetTable => {
                     let key: Val = vm.pop_val()?
                     let obj: Val = vm.pop_val()?
+                    if obj is .Table(tid) {
+                        let found: Val = table_rawget(mut vm, tid, key)?
+                        if !(found is .Nil) {
+                            vm.push_val(found)?
+                            continue
+                        }
+                    }
+                    vm.frames[fi].pc = pc
                     let v: Val = get_table(mut vm, obj, key)?
                     vm.push_val(v)?
                 },
@@ -1034,6 +1099,11 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                     let val: Val = vm.pop_val()?
                     let obj: Val = vm.stack[fbase + tbl.to_u64()]
                     let kv: Val = vm.stack[fbase + key.to_u64()]
+                    if obj is .Table(tid) && vm.tables[tid.to_u64()].metatable.is_none() {
+                        table_rawset(mut vm, tid, kv, val)?
+                        continue
+                    }
+                    vm.frames[fi].pc = pc
                     vm.set_table(obj, kv, val)?
                 },
                 .GetField(ci) => {
@@ -1047,12 +1117,14 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                             continue
                         }
                     }
+                    vm.frames[fi].pc = pc
                     let obj: Val = vm.pop_val()?
                     let v: Val = get_table(mut vm, obj, key)?
                     vm.record_nil_field(v, key)
                     vm.push_val(v)?
                 },
                 .SelfCall(ci) => {
+                    vm.frames[fi].pc = pc
                     let obj: Val = vm.pop_val()?
                     let key: Val = vm.consts[consts + ci.to_u64()]
                     let method: Val = get_table(mut vm, obj, key)?
@@ -1092,12 +1164,30 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                     vm.truncate_stack(base_pos)
                 },
                 .Arith(aop) => {
-                    let b: Val = vm.pop_val()?
-                    let a: Val = vm.pop_val()?
+                    let top: u64 = vm.stack.len() - 1
+                    let a: Val = vm.stack[top - 1]
+                    let b: Val = vm.stack[top]
+                    if a is .Num(x) && b is .Num(y) {
+                        let r: f64 = match aop {
+                            .Add => x + y,
+                            .Sub => x - y,
+                            .Mul => x * y,
+                            .Div => x / y,
+                            .Mod => x - std.f64.floor(x / y) * y,
+                            .Pow => std.f64.pow(x, y),
+                        }
+                        vm.stack[top - 1] = .Num(r)
+                        vm.truncate_stack(top)
+                        continue
+                    }
+                    vm.frames[fi].pc = pc
+                    let _ = vm.pop_val()?
+                    let _ = vm.pop_val()?
                     let r: Val = vm.arith(a, b, aop)?
                     vm.push_val(r)?
                 },
                 .Concat => {
+                    vm.frames[fi].pc = pc
                     let b: Val = vm.pop_val()?
                     let a: Val = vm.pop_val()?
                     let r: Val = vm.concat(a, b)?
@@ -1105,9 +1195,12 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                 },
                 .Unm => {
                     let a: Val = vm.pop_val()?
-                    if value_to_num(mut vm, a)? is .Some(x) {
+                    if a is .Num(x) {
+                        vm.push_val(.Num(-x))?
+                    } else if value_to_num(mut vm, a)? is .Some(x) {
                         vm.push_val(.Num(-x))?
                     } else {
+                        vm.frames[fi].pc = pc
                         let mm: Val = vm.get_mm(a, NAME_UNM)?
                         if mm is .Nil {
                             let tn: str = value_type_name(a)
@@ -1117,8 +1210,9 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                     }
                 },
                 .Not => {
-                    let a: Val = vm.pop_val()?
-                    vm.push_val(.Bool(!is_truthy(a)))?
+                    let top: u64 = vm.stack.len() - 1
+                    vm.stack[top] = .Bool(!is_truthy(vm.stack[top]))
+                    vm.clear_nil_hint_from(top)
                 },
                 .Len => {
                     let a: Val = vm.pop_val()?
@@ -1132,32 +1226,80 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                     }
                 },
                 .Eq => {
-                    let b: Val = vm.pop_val()?
-                    let a: Val = vm.pop_val()?
-                    let eq: bool = vm.eq(a, b)?
-                    vm.push_val(.Bool(eq))?
+                    let top: u64 = vm.stack.len() - 1
+                    let a: Val = vm.stack[top - 1]
+                    let b: Val = vm.stack[top]
+                    if values_rawequal(a, b) {
+                        vm.stack[top - 1] = .Bool(true)
+                        vm.truncate_stack(top)
+                    } else if !(a is .Table(_) && b is .Table(_)) {
+                        vm.stack[top - 1] = .Bool(false)
+                        vm.truncate_stack(top)
+                    } else {
+                        vm.frames[fi].pc = pc
+                        let _ = vm.pop_val()?
+                        let _ = vm.pop_val()?
+                        let eq: bool = vm.eq(a, b)?
+                        vm.push_val(.Bool(eq))?
+                    }
                 },
                 .Lt => {
-                    let b: Val = vm.pop_val()?
-                    let a: Val = vm.pop_val()?
+                    let top: u64 = vm.stack.len() - 1
+                    let a: Val = vm.stack[top - 1]
+                    let b: Val = vm.stack[top]
+                    if a is .Num(x) && b is .Num(y) {
+                        vm.stack[top - 1] = .Bool(x < y)
+                        vm.truncate_stack(top)
+                        continue
+                    }
+                    vm.frames[fi].pc = pc
+                    let _ = vm.pop_val()?
+                    let _ = vm.pop_val()?
                     let r: bool = lua_lt(mut vm, a, b)?
                     vm.push_val(.Bool(r))?
                 },
                 .Le => {
-                    let b: Val = vm.pop_val()?
-                    let a: Val = vm.pop_val()?
+                    let top: u64 = vm.stack.len() - 1
+                    let a: Val = vm.stack[top - 1]
+                    let b: Val = vm.stack[top]
+                    if a is .Num(x) && b is .Num(y) {
+                        vm.stack[top - 1] = .Bool(x <= y)
+                        vm.truncate_stack(top)
+                        continue
+                    }
+                    vm.frames[fi].pc = pc
+                    let _ = vm.pop_val()?
+                    let _ = vm.pop_val()?
                     let r: bool = vm.le(a, b)?
                     vm.push_val(.Bool(r))?
                 },
                 .Gt => {
-                    let b: Val = vm.pop_val()?
-                    let a: Val = vm.pop_val()?
+                    let top: u64 = vm.stack.len() - 1
+                    let a: Val = vm.stack[top - 1]
+                    let b: Val = vm.stack[top]
+                    if a is .Num(x) && b is .Num(y) {
+                        vm.stack[top - 1] = .Bool(y < x)
+                        vm.truncate_stack(top)
+                        continue
+                    }
+                    vm.frames[fi].pc = pc
+                    let _ = vm.pop_val()?
+                    let _ = vm.pop_val()?
                     let r: bool = lua_lt(mut vm, b, a)?
                     vm.push_val(.Bool(r))?
                 },
                 .Ge => {
-                    let b: Val = vm.pop_val()?
-                    let a: Val = vm.pop_val()?
+                    let top: u64 = vm.stack.len() - 1
+                    let a: Val = vm.stack[top - 1]
+                    let b: Val = vm.stack[top]
+                    if a is .Num(x) && b is .Num(y) {
+                        vm.stack[top - 1] = .Bool(y <= x)
+                        vm.truncate_stack(top)
+                        continue
+                    }
+                    vm.frames[fi].pc = pc
+                    let _ = vm.pop_val()?
+                    let _ = vm.pop_val()?
                     let r: bool = vm.le(b, a)?
                     vm.push_val(.Bool(r))?
                 },
@@ -1187,18 +1329,22 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                     }
                 },
                 .Call { argc, retc } => {
+                    vm.frames[fi].pc = pc
                     vm.enter_call(argc.to_u64(), retc, .Normal)?
-                    break
+                    if vm.frames.len() != fi + 1 { break }
                 },
                 .CallOpen { fixed, retc } => {
+                    vm.frames[fi].pc = pc
                     vm.enter_call(fixed.to_u64() + vm.last_ret, retc, .Normal)?
-                    break
+                    if vm.frames.len() != fi + 1 { break }
                 },
                 .TailCall(argc) => {
+                    vm.frames[fi].pc = pc
                     vm.enter_call(argc.to_u64(), 0, .Tail)?
                     break
                 },
                 .TailCallOpen(fixed) => {
+                    vm.frames[fi].pc = pc
                     vm.enter_call(fixed.to_u64() + vm.last_ret, 0, .Tail)?
                     break
                 },
@@ -1226,13 +1372,12 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                     let nuv: u64 = taken.count()
                     let cbytes = std.u64.saturating_add(32, std.u64.saturating_mul(nuv, 4))
                     budget_charge_mem(mut vm.budget, cbytes)?
-                    let cur_cid: u64 = vm.frames[fi].closure.to_u64()
                     let uvs_res: Result<Vec<u32>, LuaErr> = try {
                         let uvs: Vec<u32> = Vec.with_capacity(nuv)
                         for i in 0..nuv {
                             match vm.captures[taken.from() + i] {
                                 .Local(s) => uvs.push(vm.capture_local(fbase + s.to_u64())?),
-                                .Upval(u) => uvs.push(vm.closures[cur_cid].upvals[u.to_u64()]),
+                                .Upval(u) => uvs.push(vm.closures[cid].upvals[u.to_u64()]),
                             }
                         }
                         uvs
@@ -1289,6 +1434,7 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                         for i in 0..nvars.to_u64() { vm.stack[b0 + 3 + i] = if i == 0 { k } else if i == 1 { v } else { .Nil } }
                         continue
                     }
+                    vm.frames[fi].pc = pc
                     let res: ChargedVals = call_sync(mut vm, gen, [state, ctrl])?
                     let rb: u64 = res.bytes
                     let variable_count = nvars.to_u64()
@@ -1311,7 +1457,111 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                         pc = (pc.to_i64() + off.to_i64()).to_u64()
                     }
                 },
+                .LocalField { slot, key } => {
+                    pc += 1
+                    budget_charge_steps(mut vm.budget, 1)?
+                    let obj: Val = vm.stack[fbase + slot.to_u64()]
+                    let name: Val = vm.consts[consts + key.to_u64()]
+                    if obj is .Table(tid) && name is .Str(sid) {
+                        let found: Val = table_rawget_name(mut vm, tid, sid)?
+                        if !(found is .Nil) {
+                            vm.push_val(found)?
+                            continue
+                        }
+                    }
+                    vm.frames[fi].pc = pc
+                    let v: Val = get_table(mut vm, obj, name)?
+                    vm.record_nil_field(v, name)
+                    vm.push_val(v)?
+                },
+                .UpvalField { up, key } => {
+                    pc += 1
+                    budget_charge_steps(mut vm.budget, 1)?
+                    let uid: u64 = vm.closures[cid].upvals[up.to_u64()].to_u64()
+                    let obj: Val = match vm.upvals[uid] {
+                        .Open(s) => vm.stack[s],
+                        .Closed(cv) => cv,
+                    }
+                    let name: Val = vm.consts[consts + key.to_u64()]
+                    if obj is .Table(tid) && name is .Str(sid) {
+                        let found: Val = table_rawget_name(mut vm, tid, sid)?
+                        if !(found is .Nil) {
+                            vm.push_val(found)?
+                            continue
+                        }
+                    }
+                    vm.frames[fi].pc = pc
+                    let v: Val = get_table(mut vm, obj, name)?
+                    vm.record_nil_field(v, name)
+                    vm.push_val(v)?
+                },
+                .GlobalField { global, key } => {
+                    let gkey: Val = vm.consts[consts + global.to_u64()]
+                    let obj: Val = if gkey is .Str(gsid) {
+                        let found: Val = table_rawget_name(mut vm, vm.globals, gsid)?
+                        if !(found is .Nil) { found } else {
+                            vm.frames[fi].pc = pc
+                            get_table(mut vm, .Table(vm.globals), gkey)?
+                        }
+                    } else {
+                        vm.frames[fi].pc = pc
+                        get_table(mut vm, .Table(vm.globals), gkey)?
+                    }
+                    pc += 1
+                    budget_charge_steps(mut vm.budget, 1)?
+                    let name: Val = vm.consts[consts + key.to_u64()]
+                    if obj is .Table(tid) && name is .Str(sid) {
+                        let found: Val = table_rawget_name(mut vm, tid, sid)?
+                        if !(found is .Nil) {
+                            vm.push_val(found)?
+                            continue
+                        }
+                    }
+                    vm.frames[fi].pc = pc
+                    let v: Val = get_table(mut vm, obj, name)?
+                    vm.record_nil_field(v, name)
+                    vm.push_val(v)?
+                },
+                .LocalIndex { tbl, key } => {
+                    pc += 2
+                    budget_charge_steps(mut vm.budget, 2)?
+                    let obj: Val = vm.stack[fbase + tbl.to_u64()]
+                    let k: Val = vm.stack[fbase + key.to_u64()]
+                    if obj is .Table(tid) {
+                        let found: Val = table_rawget(mut vm, tid, k)?
+                        if !(found is .Nil) {
+                            vm.push_val(found)?
+                            continue
+                        }
+                    }
+                    vm.frames[fi].pc = pc
+                    let v: Val = get_table(mut vm, obj, k)?
+                    vm.push_val(v)?
+                },
+                .LocalJumpIfFalse(at) => {
+                    let (slot, off) = (at.base(), at.off())
+                    pc += 1
+                    budget_charge_steps(mut vm.budget, 1)?
+                    if !is_truthy(vm.stack[fbase + slot.to_u64()]) {
+                        pc = (pc.to_i64() + off.to_i64()).to_u64()
+                    }
+                },
+                .EqConst(k) => {
+                    pc += 1
+                    budget_charge_steps(mut vm.budget, 1)?
+                    let top: u64 = vm.stack.len() - 1
+                    let a: Val = vm.stack[top]
+                    let b: Val = vm.consts[consts + k.to_u64()]
+                    // Constants are never tables, so `__eq` metamethods cannot apply here.
+                    vm.stack[top] = .Bool(values_rawequal(a, b))
+                    vm.clear_nil_hint_from(top)
+                },
+                }
             }
+        }
+        if step_res is .Err(e) {
+            if fi < vm.frames.len() { vm.frames[fi].pc = pc }
+            fail e
         }
     }
 }
@@ -1901,7 +2151,7 @@ priv fn chunk_matches_loaded(mut vm: VmState, chunk: Chunk, start: u32) -> bool 
         if ulen != vm.protos[s + i].upvals.count() { return false }
         budget_charge_steps(mut vm.budget, std.u64.saturating_add(clen, std.u64.saturating_add(klen, ulen)))?
         for ci in 0..clen {
-            let expected: Op = match chunk.protos[i].code[ci] {
+            let expected: Op = match fused(chunk.protos[i].code, ci) {
                 .Closure(sub) => .Closure(sub + start),
                 other => other,
             }
@@ -1994,7 +2244,12 @@ priv fn load_chunk(mut vm: VmState, chunk: Chunk) -> u32 fails { LuaErr } {
             budget_charge_mem(mut vm.budget, proto_bytes)?
             loaded_bytes += proto_bytes
             let code = Span.put(mut vm.code, chunk.protos[i].code)
-            for oi in code.from()..code.end() { if vm.code[oi] is .Closure(sub) { vm.code[oi] = .Closure(sub + offset) } }
+            for ci in 0..code_len {
+                vm.code[code.from() + ci] = match fused(chunk.protos[i].code, ci) {
+                    .Closure(sub) => .Closure(sub + offset),
+                    other => other,
+                }
+            }
             let consts: Vec<Val> = Vec.with_capacity(const_len)
             for ki in 0..const_len {
                 let cv: Val = match chunk.protos[i].consts[ki] {

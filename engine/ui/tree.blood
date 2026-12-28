@@ -233,8 +233,30 @@ pub struct Node {
     pub shown: Vec<str> = []
 }
 
+/// Which nodes came from a component, and everything their identity depends on: while that stays the same, the next
+/// tree can take them as they are.
+@derive(Copy)
+pub struct Span {
+    pub part: u32
+    /// Which run of the component it was, or 0 if it had not run.
+    pub run: u64
+    pub from: u32
+    pub to: u32 = 0
+    pub up: u64 = 0
+    pub before: u64 = 0
+    pub key: u64 = 0
+    /// How many of the spans that follow are inside this one.
+    pub inside: u32 = 0
+    /// It has something that changes outside of Lua, such as a list or a field.
+    pub fixed: bool = true
+}
+
 pub struct Tree {
     pub nodes: Vec<Node>
+    /// In order of `from`: the ones inside another come right after it.
+    pub spans: Vec<Span> = []
+    /// The font, size, color and theme it was built with.
+    pub base: u64 = 0
     /// Some node changes its look under the pointer.
     pub hovers: bool = false
     /// Some node has `blur`.
@@ -246,10 +268,7 @@ pub fn Tree.new(size: u64 = 0) -> Tree { Tree { nodes: Vec.with_capacity(size) }
 
 /// Adds a node as the last child of `parent` and returns its index.
 pub fn Tree.add(mut t: Tree, parent: u32, last: u32, move n: Node) -> u32 {
-    let at = t.nodes.len().to_u32()
     n.parent = parent
-    if n.hover_bg != 0 || n.hover_fg != 0 || n.hover_border != 0 || !(n.show is .Always) || n.countdown > 0.0 { t.hovers = true }
-    if n.blur { t.blurs = true }
     let base: u64 = if parent == NONE { 17 } else { t.nodes[parent.to_u64()].id }
     if n.key.len() > 0 {
         n.id = bs.text.hash(base, n.key)
@@ -257,6 +276,13 @@ pub fn Tree.add(mut t: Tree, parent: u32, last: u32, move n: Node) -> u32 {
         let order = if last == NONE { 0u64 } else { t.nodes[last.to_u64()].id }
         n.id = bs.text.hash_u64(base, order ^ 0x51)
     }
+    t.link(parent, last, move n)
+}
+
+priv fn Tree.link(mut t: Tree, parent: u32, last: u32, move n: Node) -> u32 {
+    let at = t.nodes.len().to_u32()
+    if n.hover_bg != 0 || n.hover_fg != 0 || n.hover_border != 0 || !(n.show is .Always) || n.countdown > 0.0 { t.hovers = true }
+    if n.blur { t.blurs = true }
     t.nodes.push(move n)
     if last != NONE {
         t.nodes[last.to_u64()].next = at
@@ -264,6 +290,42 @@ pub fn Tree.add(mut t: Tree, parent: u32, last: u32, move n: Node) -> u32 {
         t.nodes[parent.to_u64()].first = at
     }
     at
+}
+
+/// The identity of what a new node would hang from and of what it would come after.
+pub fn Tree.spot(t: Tree, parent: u32, last: u32) -> (u64, u64) {
+    (if parent == NONE { 17u64 } else { t.nodes[parent.to_u64()].id }, if last == NONE { 0u64 } else { t.nodes[last.to_u64()].id })
+}
+
+/// Moves here the nodes of the component `old.spans[i]`, with those of the ones inside it. Returns the last one that
+/// hangs from `parent`, as `add` would.
+pub fn Tree.take(mut t: Tree, parent: u32, last: u32, mut old: Tree, i: u64) -> u32 {
+    let s = old.spans[i]
+    let at = t.nodes.len().to_u32()
+    let prev = last
+    for k in s.from..s.to {
+        let n = std.mem.replace(mut old.nodes[k.to_u64()], Node {})
+        if n.first != NONE { n.first = n.first - s.from + at }
+        if n.parent != NONE && n.parent >= s.from {
+            n.parent = n.parent - s.from + at
+            n.next = if n.next == NONE { NONE } else { n.next - s.from + at }
+            if n.hover_bg != 0 || n.hover_fg != 0 || n.hover_border != 0 || !(n.show is .Always) || n.countdown > 0.0 { t.hovers = true }
+            if n.blur { t.blurs = true }
+            t.nodes.push(move n)
+        } else {
+            n.parent = parent
+            n.next = NONE
+            prev = t.link(parent, prev, move n)
+        }
+    }
+    for j in i..i + 1 + s.inside.to_u64() {
+        let inner = old.spans[j]
+        inner.from = inner.from - s.from + at
+        inner.to = inner.to - s.from + at
+        t.spans.push(inner)
+        old.spans[j].fixed = true
+    }
+    prev
 }
 
 pub fn Node.style(n: Node, scale: f32) -> bs.text.Style {
@@ -372,6 +434,8 @@ pub fn Tree.inherit(mut t: Tree, old: Tree) {
 /// Applies `exit` to the nodes that have it. Returns whether there is something to animate.
 pub fn Tree.leave(mut t: Tree) -> bool {
     let any = false
+    // These are no longer what Lua asked for.
+    t.spans.clear()
     for n in mut t.nodes {
         if !n.exit || n.animate <= 0.0 { continue }
         n.opacity = n.exit_opacity
@@ -610,20 +674,24 @@ priv fn Tree.measure_text(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, at: u
     }
     let w: i32 = 0
     let line_h: i32 = 0
+    let first_ascent: i32 = 0
+    let first = true
     for s in shown {
         let id = fonts.line(style, s)
-        w = std.num.max(w, fonts.at(id).width)
-        line_h = std.num.max(line_h, fonts.at(id).ascent + fonts.at(id).descent)
+        let l = fonts.at(id)
+        if first {
+            first_ascent = l.ascent
+            first = false
+        }
+        w = std.num.max(w, l.width)
+        line_h = std.num.max(line_h, l.ascent + l.descent)
     }
     if t.nodes[at].reserve.len() > 0 {
         let id = fonts.line(style, t.nodes[at].reserve)
         w = std.num.max(w, fonts.at(id).width)
     }
     let rows = shown.len().to_f32()
-    if shown.len() > 0 {
-        let id = fonts.line(style, shown[0])
-        t.nodes[at].base = whole(fonts.at(id).ascent, ctx.scale)
-    }
+    if !first { t.nodes[at].base = whole(first_ascent, ctx.scale) }
     t.nodes[at].shown = shown
     // Whole logical pixels: the layout does not change with the monitor scale.
     let high = bs.text.pitch(line_h, t.nodes[at].leading, ctx.scale) * rows

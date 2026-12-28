@@ -158,8 +158,9 @@ pub fn Hypr.ready(mut h: Hypr, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: b
         return
     }
     if h.events.fd < 0 { return }
-    let old = std.mem.replace(mut h.fields, state_of(text))
-    h.fields.push(("urgent", h.calling(text)))
+    let docs = if h.all || h.urgent.len() > 0 { bs.value.pick(done.stream.input, SEEN_ALL) } else { bs.value.pick(done.stream.input, SEEN) }
+    let old = std.mem.replace(mut h.fields, state_of_docs(docs))
+    h.fields.push(("urgent", h.calling_docs(docs)))
     // Most of it is the same as the last time, and comparing it here is much cheaper than in Lua.
     let new: Vec<(str, lua.Value)> = []
     for f in h.fields {
@@ -169,7 +170,7 @@ pub fn Hypr.ready(mut h: Hypr, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: b
     }
     if new.len() > 0 { news.set("hypr", new) }
     if h.all {
-        h.windows = windows_of(text)
+        h.windows = windows_of_docs(mut docs)
         h.show_windows(mut news)
     }
     if h.dirty { h.refresh(mut l) }
@@ -194,13 +195,16 @@ pub fn Hypr.watch_windows(mut h: Hypr, mut l: bs.poll.Loop, on: bool, mut news: 
 /// The desktops with a window that asks for attention. The one being seen no longer counts.
 priv fn Hypr.calling(mut h: Hypr, text: str) -> lua.Value {
     if h.urgent.len() == 0 { return bs.value.list([]) }
-    let docs = documents(text)
-    if docs.len() < 4 { return bs.value.list([]) }
+    h.calling_docs(bs.value.pick(text, SEEN_ALL))
+}
+
+priv fn Hypr.calling_docs(mut h: Hypr, docs: [lua.Value]) -> lua.Value {
+    if h.urgent.len() == 0 || docs.len() < 4 { return bs.value.list([]) }
     let seen: Vec<f32> = []
-    for m in bs.value.into_items(bs.value.parse(docs[0])) { seen.push(bs.convert.field_num(get(m, "activeWorkspace"), "id", 0.0)) }
+    for m in bs.value.items(docs[0]) { seen.push(bs.convert.field_num(get(m, "activeWorkspace"), "id", 0.0)) }
     let out: Vec<lua.Value> = []
     let left: Vec<str> = []
-    for c in bs.value.into_items(bs.value.parse(docs[3])) {
+    for c in bs.value.items(docs[3]) {
         let address = bs.convert.field_text(c, "address").replace("0x", "")
         let ws = bs.convert.field_num(get(c, "workspace"), "id", 0.0)
         if !h.urgent.contains(address) || seen.contains(ws) { continue }
@@ -289,7 +293,7 @@ pub fn part(data: str, i: u64, n: u64) -> str {
 }
 
 /// Splits the JSON documents glued together in a batch answer.
-pub fn documents(text: str) -> Vec<str> {
+priv fn documents(text: str) -> Vec<str> {
     let out: Vec<str> = []
     let depth: i32 = 0
     let from: u64 = 0
@@ -322,14 +326,19 @@ priv fn get(v: lua.Value, name: str) -> lua.Value {
     (bs.convert.field(v, name) ?? nil).to_owned()
 }
 
+/// What is used of each answer: the rest is not even read.
+priv const SEEN: [str; 15] = ["id", "name", "x", "y", "width", "height", "scale", "focused", "activeWorkspace", "monitor", "windows", "hasfullscreen", "title", "class", "address"]
+priv const SEEN_ALL: [str; 24] = ["id", "name", "x", "y", "width", "height", "scale", "focused", "activeWorkspace", "monitor", "windows", "hasfullscreen", "title", "class", "address", "mapped", "at", "size", "pid", "workspace", "floating", "pinned", "fullscreen", "xwayland"]
+
 /// Builds what the config sees from monitors, workspaces and activewindow.
-pub fn state_of(text: str) -> Vec<(str, lua.Value)> {
-    let docs = documents(text)
+priv fn state_of(text: str) -> Vec<(str, lua.Value)> { state_of_docs(bs.value.pick(text, SEEN)) }
+
+priv fn state_of_docs(docs: [lua.Value]) -> Vec<(str, lua.Value)> {
     if docs.len() < 3 { return [] }
     // The optional fourth document (clients) belongs to windows_of and calling.
-    let .Table(outputs) = bs.value.parse(docs[0]) else { return [] }
-    let .Table(desktops) = bs.value.parse(docs[1]) else { return [] }
-    let win = bs.value.parse(docs[2])
+    let .Table(outputs) = docs[0] else { return [] }
+    let .Table(desktops) = docs[1] else { return [] }
+    let win = docs[2]
     // The desktops with a window in full screen.
     let filled: Vec<lua.Value> = []
     for e in desktops { if bs.convert.field_true(e.value, "hasfullscreen") { filled.push(get(e.value, "id")) } }
@@ -369,13 +378,12 @@ pub fn state_of(text: str) -> Vec<(str, lua.Value)> {
 }
 
 /// The windows, from the fourth document of the answer.
-priv fn windows_of(text: str) -> Vec<lua.Value> {
-    let docs = documents(text)
+priv fn windows_of_docs(mut docs: Vec<lua.Value>) -> Vec<lua.Value> {
     if docs.len() < 4 { return [] }
-    let monitors = bs.value.into_items(bs.value.parse(docs[0]))
-    let active = bs.convert.field_text(bs.value.parse(docs[2]), "address")
+    let monitors = bs.value.into_items(std.mem.replace(mut docs[0], .Nil))
+    let active = bs.convert.field_text(docs[2], "address")
     let out: Vec<lua.Value> = []
-    for c in bs.value.into_items(bs.value.parse(docs[3])) {
+    for c in bs.value.into_items(std.mem.replace(mut docs[3], .Nil)) {
         // The ones a program created but did not show yet.
         if !bs.convert.field_true(c, "mapped") { continue }
         let monitor = lua.Value.Nil

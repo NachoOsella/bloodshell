@@ -95,8 +95,8 @@ pub fn Stream.new(fd: i32) -> Stream { Stream { fd } }
 
 /// Reads everything there is. Returns `false` if the other side closed or failed.
 pub fn Stream.fill(mut s: Stream) -> bool needs { bs.native.Sys } {
-    let buf = Vec.filled<u8>(16384, 0)
-    for _i in 0..64 {
+    let buf: [u8; 4096] = [0u8; 4096]
+    for _i in 0..256 {
         let got: [i32; 9] = [0i32; 9]
         let n = if s.takes_fds { bs.native.Sys.read_fds(s.fd, mut buf, mut got) } else { bs.native.Sys.read(s.fd, mut buf) }
         if n == -1 { return true }

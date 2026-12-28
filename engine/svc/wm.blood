@@ -160,11 +160,11 @@ pub fn Wm.ready(mut w: Wm, mut l: bs.poll.Loop, mut news: bs.value.News) needs {
         for m in bs.sway.messages(mut w.stream.input) {
             if m.0 == bs.sway.GET_TREE {
                 w.asking = false
-                w.state = bs.sway.read_tree(bs.value.parse(m.1))
+                w.state = bs.sway.read_tree(bs.value.pick_one(m.1, bs.sway.TREE_KEYS))
                 changed = true
                 if w.dirty { w.ask() }
             } else if m.0 >= bs.sway.EVENTS {
-                match bs.sway.effect(m.0, bs.value.parse(m.1)) {
+                match bs.sway.effect(m.0, bs.value.pick_one(m.1, bs.sway.EVENT_KEYS)) {
                     .Nothing => {},
                     .Title(t) => {
                         w.state.title = t

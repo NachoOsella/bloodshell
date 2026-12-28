@@ -4,9 +4,15 @@ namespace bs.convert
 /// A property that is not understood: it is reported once and the rest of the tree goes on.
 pub struct Problem { pub message: str }
 
+/// What a component last returned, and in which run.
+pub struct Part { pub value: lua.Value, pub run: u64 }
+
 /// What is needed to read a tree: the components that already ran and the images requested.
 pub struct Ctx {
-    pub parts: Map<u32, lua.Value>
+    pub parts: Map<u32, Part>
+    /// Grows with each component that runs and with each change of font, size, color or theme.
+    pub run: u64
+    pub base: u64
     /// Font, size and color for text that does not say otherwise.
     pub family: str
     pub size: f32
@@ -23,7 +29,12 @@ pub struct Ctx {
 }
 
 pub fn Ctx.new(family: str) -> Ctx {
-    Ctx { parts: Map.new(), family: family.clone(), size: 14.0, color: 0xffffffff, names: Map.new(), sizes: Map.new(), problems: [], told: [], fresh: [] }
+    Ctx { parts: Map.new(), run: 0, base: 1, family: family.clone(), size: 14.0, color: 0xffffffff, names: Map.new(), sizes: Map.new(), problems: [], told: [], fresh: [] }
+}
+
+pub fn Ctx.keep(mut ctx: Ctx, id: u32, move value: lua.Value) {
+    ctx.run += 1
+    ctx.parts.insert(id, Part { value: move value, run: ctx.run })
 }
 
 pub fn num(v: lua.Value) -> f32 {
@@ -92,14 +103,13 @@ pub fn Ctx.color_of(mut ctx: Ctx, v: lua.Value) -> u32 {
     }
     if hex_color(s) is .Some(c) { return c }
     let part: f32 = -1.0
-    let all = std.text.from_utf8_lossy(s)
-    let name = all.clone()
     let at = s.find_index({ c => c == '/' }) ?? s.len()
-    if at < s.len() {
-        name = all[0..at].clone()
+    let name = if at < s.len() {
+        let all = std.text.from_utf8_lossy(s)
         part = (std.num.parse_f64(all[at + 1..all.len()]) ?? -1.0).to_f32()
         if part < 0.0 || part > 100.0 { ctx.complain("the opacity of '$all' goes from 0 to 100") }
-    }
+        all[0..at].clone()
+    } else { std.text.from_utf8_lossy(s) }
     if name == "transparent" { return 0 }
     let base: u32 = 0
     if hex_color(std.bytes.of_str(name)) is .Some(c) { base = c } else if ctx.names.get_cloned(name) is .Some(c) { base = c } else {
@@ -208,15 +218,19 @@ priv fn kind(name: str) -> Option<bs.tree.Kind> {
     }
 }
 
-/// Builds the whole tree of a window, replacing each component with what it last returned.
-/// `size` is how many nodes the last one had: most of the time the next one has the same. `spec` is the window's,
-/// to say where a problem is.
-pub fn tree(mut ctx: Ctx, root: lua.Value, size: u64 = 0, spec: lua.Value = .Nil) -> bs.tree.Tree {
+/// Builds the tree of a window, replacing each component with what it last returned and moving from `old`
+/// the nodes of components that did not run again. `size` is how many nodes the last one had; `spec` is
+/// the window's, to say where a problem is.
+pub fn tree(mut ctx: Ctx, root: lua.Value, mut old: bs.tree.Tree, size: u64 = 0, spec: lua.Value = .Nil) -> bs.tree.Tree {
     let before = ctx.problems.len()
-    let t = bs.tree.Tree.new(size)
+    let cap = if size > 0 { size } else { old.nodes.len() }
+    let t = bs.tree.Tree.new(cap)
+    t.base = ctx.base
+    if old.base != t.base { old.spans.clear() }
     // Apart, the components can be read while the rest of `ctx` is written.
     let parts = std.mem.replace(mut ctx.parts, Map.new())
-    let _ = add(mut ctx, mut t, parts, bs.tree.NONE, bs.tree.NONE, root, "", 0)
+    let hint: u64 = 0
+    let _ = add(mut ctx, mut t, mut old, parts, mut hint, bs.tree.NONE, bs.tree.NONE, root, "", 0)
     ctx.parts = parts
     if ctx.problems.len() > before {
         let name = field_text(spec, "name")
@@ -227,16 +241,43 @@ pub fn tree(mut ctx: Ctx, root: lua.Value, size: u64 = 0, spec: lua.Value = .Nil
 
 /// Adds a value as a child of `parent` and returns the last child added. A loose list adds
 /// each element; `false` and `nil` are skipped.
-priv fn add(mut ctx: Ctx, mut t: bs.tree.Tree, parts: Map<u32, lua.Value>, parent: u32, last: u32, v: lua.Value, outer_key: str, depth: u32) -> u32 {
+priv fn add(mut ctx: Ctx, mut t: bs.tree.Tree, mut old: bs.tree.Tree, parts: Map<u32, Part>, mut hint: u64, parent: u32, last: u32, v: lua.Value, outer_key: str, depth: u32) -> u32 {
     if depth > 200 { return last }
     match v {
         .Table(entries) => {
             let name = field_text(v, "t")
-            if name.len() == 0 { return children(mut ctx, mut t, parts, parent, last, entries, depth) }
+            if name.len() == 0 { return children(mut ctx, mut t, mut old, parts, mut hint, parent, last, entries, depth) }
             if name == "part" {
-                let .Some(part) = parts.get_view(field_num(v, "id", 0.0).to_u32()) else { return last }
-                let key = field_text(v, "key")
-                return add(mut ctx, mut t, parts, parent, last, part, if key.len() > 0 { key } else { outer_key.clone() }, depth + 1)
+                let id = field_num(v, "id", 0.0).to_u32()
+                let .Some(part) = parts.get_view(id) else {
+                    let here = t.nodes.len().to_u32()
+                    t.spans.push(bs.tree.Span { part: id, run: 0, from: here, to: here })
+                    return last
+                }
+                let own = field_text(v, "key")
+                let key = if own.len() > 0 { own } else { outer_key.clone() }
+                let (up, before) = t.spot(parent, last)
+                let span = bs.tree.Span { part: id, run: part.run, from: t.nodes.len().to_u32(), up, before, key: bs.text.hash(3, key) }
+                if same(parts, old, span, mut hint) is .Some(i) {
+                    return t.take(parent, last, mut old, i)
+                }
+                let mine = t.spans.len()
+                let probs = ctx.problems.len()
+                t.spans.push(span)
+                let at = add(mut ctx, mut t, mut old, parts, mut hint, parent, last, part.value, key, depth + 1)
+                span.to = t.nodes.len().to_u32()
+                span.inside = (t.spans.len() - mine - 1).to_u32()
+                span.fixed = ctx.problems.len() > probs
+                if !span.fixed {
+                    for n in t.nodes[span.from.to_u64()..span.to.to_u64()] {
+                        if n.kind is .Scroll | .Input {
+                            span.fixed = true
+                            break
+                        }
+                    }
+                }
+                t.spans[mine] = span
+                return at
             }
             let .Some(k) = kind(name) else {
                 ctx.complain("unknown node '$name'${nearest(name, KINDS)}")
@@ -261,12 +302,37 @@ priv fn add(mut ctx: Ctx, mut t: bs.tree.Tree, parts: Map<u32, lua.Value>, paren
             if n.turn != 0.0 && k is .Text { n.shrink = 0.0 }
             let at = t.add(parent, last, move n)
             if ctx.fresh.len() > 0 { ctx.report(t, at, "") }
-            if !(k is .Text | .Image) { let _ = children(mut ctx, mut t, parts, at, bs.tree.NONE, entries, depth) }
+            if !(k is .Text | .Image) { let _ = children(mut ctx, mut t, mut old, parts, mut hint, at, bs.tree.NONE, entries, depth) }
             at
         },
         .Str(_) | .Num(_) => t.add(parent, last, bs.tree.Node { kind: .Text, family: ctx.family.clone(), size: ctx.size, fg: ctx.color, text: text(v), shrink: 1.0 }),
         _ => last,
     }
+}
+
+priv fn span_matches(parts: Map<u32, Part>, old: bs.tree.Tree, i: u64, s: bs.tree.Span) -> bool {
+    let o = old.spans[i]
+    if o.fixed || o.run != s.run || o.up != s.up || o.before != s.before || o.key != s.key { return false }
+    for inner in old.spans[i + 1..i + 1 + o.inside.to_u64()] {
+        let run = if parts.get_view(inner.part) is .Some(p) { p.run } else { 0 }
+        if run != inner.run { return false }
+    }
+    true
+}
+
+/// Where `old` has the same component in the same place, if neither it nor the ones inside ran again.
+priv fn same(parts: Map<u32, Part>, old: bs.tree.Tree, s: bs.tree.Span, mut hint: u64) -> Option<u64> {
+    if hint < old.spans.len() && old.spans[hint].part == s.part {
+        let i = hint
+        hint = i + 1 + old.spans[i].inside.to_u64()
+        return if span_matches(parts, old, i, s) { .Some(i) } else { .None }
+    }
+    for i in 0..old.spans.len() {
+        if old.spans[i].part != s.part { continue }
+        hint = i + 1 + old.spans[i].inside.to_u64()
+        return if span_matches(parts, old, i, s) { .Some(i) } else { .None }
+    }
+    .None
 }
 
 /// Something of the node that is being read. `report` says later which one it was.
@@ -320,18 +386,34 @@ priv const PROPERTIES: [str; 118] = [
 ]
 
 /// The numbered elements of a table, in order. Lua does not guarantee it if there were gaps.
-priv fn children(mut ctx: Ctx, mut t: bs.tree.Tree, parts: Map<u32, lua.Value>, parent: u32, last: u32, entries: [lua.Entry], depth: u32) -> u32 {
+priv fn children(mut ctx: Ctx, mut t: bs.tree.Tree, mut old: bs.tree.Tree, parts: Map<u32, Part>, mut hint: u64, parent: u32, last: u32, entries: [lua.Entry], depth: u32) -> u32 {
     let prev = last
-    let order: Vec<(f64, u64)> = []
     let sorted = true
+    let count: u64 = 0
+    let prev_key: f64 = 0.0
     for i in 0..entries.len() {
         if entries[i].key is .Num(n) {
-            if order.len() > 0 && order[order.len() - 1].0 > n { sorted = false }
-            order.push((n, i))
+            if count > 0 && prev_key > n {
+                sorted = false
+                break
+            }
+            prev_key = n
+            count += 1
         }
     }
-    if !sorted { order.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } } }
-    for o in order { prev = add(mut ctx, mut t, parts, parent, prev, entries[o.1].value, "", depth + 1) }
+    if count == 0 { return prev }
+    if sorted {
+        for i in 0..entries.len() {
+            if entries[i].key is .Num(_) { prev = add(mut ctx, mut t, mut old, parts, mut hint, parent, prev, entries[i].value, "", depth + 1) }
+        }
+        return prev
+    }
+    let order: Vec<(f64, u64)> = []
+    for i in 0..entries.len() {
+        if entries[i].key is .Num(n) { order.push((n, i)) }
+    }
+    order.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+    for o in order { prev = add(mut ctx, mut t, mut old, parts, mut hint, parent, prev, entries[o.1].value, "", depth + 1) }
     prev
 }
 
@@ -646,4 +728,64 @@ priv fn pad(mut ctx: Ctx, mut n: bs.tree.Node, v: lua.Value) {
     n.pad_r = p[1]
     n.pad_b = p[2]
     n.pad_l = p[3]
+}
+
+priv fn sample(t: str, name: str, move inside: Vec<lua.Value>) -> lua.Value {
+    let out: Vec<lua.Entry> = [lua.Entry { key: lua.Value.from_str("t"), value: lua.Value.from_str(t) }]
+    if name.len() > 0 { out.push(lua.Entry { key: lua.Value.from_str("key"), value: lua.Value.from_str(name) }) }
+    if t == "text" { out.push(lua.Entry { key: lua.Value.from_str("hover_bg"), value: lua.Value.from_str("#ff0000") }) }
+    let i = 1.0
+    for v in move inside {
+        out.push(lua.Entry { key: .Num(i), value: move v })
+        i += 1.0
+    }
+    .Table(out)
+}
+priv fn sample_part(id: f64, name: str) -> lua.Value {
+    let out: Vec<lua.Entry> = [lua.Entry { key: lua.Value.from_str("t"), value: lua.Value.from_str("part") }, lua.Entry { key: lua.Value.from_str("id"), value: .Num(id) }]
+    if name.len() > 0 { out.push(lua.Entry { key: lua.Value.from_str("key"), value: lua.Value.from_str(name) }) }
+    .Table(out)
+}
+priv fn described(t: bs.tree.Tree) -> str {
+    let out = "${t.hovers} ${t.blurs}\n"
+    for n in t.nodes { out.push("${n.kind} ${n.id} ${n.key} ${n.parent} ${n.first} ${n.next} '${n.text}' ${n.hover_bg} ${n.size}\n") }
+    out
+}
+
+test "a tree that keeps the components that did not run is the same as one built from nothing" {
+    let ctx = Ctx.new("x")
+    let word: fn(str) -> lua.Value = { s => sample("text", "", [lua.Value.from_str(s)]) }
+    // 1 has 2 and 3 inside; 3 is a loose list; 4 is empty; 5 has a list that scrolls; 6 has not run yet.
+    ctx.keep(1, sample("row", "", [word("a"), sample_part(2.0, ""), sample_part(3.0, "k")]))
+    ctx.keep(2, word("two"))
+    ctx.keep(3, .Table([lua.Entry { key: .Num(1.0), value: word("x") }, lua.Entry { key: .Num(2.0), value: word("y") }]))
+    ctx.keep(4, .Table([]))
+    ctx.keep(5, sample("col", "", [sample("scroll", "s", [sample_part(2.0, "")])]))
+    let a = sample("stack", "", [sample_part(1.0, ""), sample_part(4.0, ""), word("between"), sample_part(5.0, "p"), sample_part(6.0, ""), sample_part(3.0, "")])
+    let b = sample("stack", "", [word("first"), sample_part(5.0, "p"), sample_part(1.0, ""), sample_part(3.0, "")])
+    let t = bs.tree.Tree.new()
+    for step in 0..12 {
+        match step {
+            2 => ctx.keep(2, sample("row", "", [word("two"), word("more")])),
+            4 => ctx.keep(4, word("no longer empty")),
+            5 => ctx.keep(6, word("late")),
+            6 => ctx.keep(3, .Table([])),
+            8 => {
+                ctx.size = 20.0
+                ctx.base += 1
+            },
+            10 => ctx.keep(1, word("alone")),
+            _ => {},
+        }
+        let old = std.mem.replace(mut t, bs.tree.Tree.new())
+        let fresh = bs.tree.Tree.new()
+        if step == 7 || step == 8 {
+            t = tree(mut ctx, b, mut old)
+            assert described(t) == described(tree(mut ctx, b, mut fresh))
+        } else {
+            t = tree(mut ctx, a, mut old)
+            assert described(t) == described(tree(mut ctx, a, mut fresh))
+        }
+    }
+    assert t.nodes.len() > 8
 }

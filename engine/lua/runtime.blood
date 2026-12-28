@@ -30,7 +30,11 @@ pub fn Runtime.new(family: str) -> Runtime needs { std.sys.Clock, std.sys.Fs } f
     let vm = lua.Vm.with_limits(lua.Limits { max_steps: 20_000_000, max_mem_bytes: 134_217_728 })?
     for name in bs.host.NAMES { vm.register_fn(name)? }
     provide { bs.host.Natives } { let _ = vm.eval_with_host(bs.lua.PRELUDE)? }
-    Runtime { vm, calls: 0, live: 0, stirred: true, ctx: bs.convert.Ctx.new(family) }
+    let ctx = bs.convert.Ctx.new(family)
+    let now = std.sys.Clock.now()
+    ctx.run = now
+    ctx.base = now
+    Runtime { vm, calls: 0, live: 0, stirred: true, ctx }
 }
 
 /// `dir` is the folder of the config.
@@ -136,20 +140,24 @@ pub fn Runtime.flush(mut r: Runtime) -> Turn needs { std.sys.Clock, std.sys.Fs }
         for it in move items {
             match name {
                 "trees" => turn.trees.push((bs.convert.text(it.key), move it.value)),
-                "parts" => r.ctx.parts.insert(bs.convert.num(it.key).to_u32(), move it.value),
+                "parts" => r.ctx.keep(bs.convert.num(it.key).to_u32(), move it.value),
                 "touched" => turn.touched.push(bs.convert.text(it.key)),
                 "dead" => {
                     let _ = r.ctx.parts.remove(bs.convert.num(it.value).to_u32())
                 },
                 "theme" => {
+                    r.ctx.base += 1
                     if it.value is .Num(n) { r.ctx.sizes.insert(bs.convert.text(it.key), n.to_f32()) } else { r.ctx.names.insert(bs.convert.text(it.key), bs.convert.hex_color(bs.convert.bytes(it.value)) ?? 0) }
                     turn.recolored = true
                 },
-                "base" => match bs.convert.text(it.key) {
-                    "font" => r.ctx.family = bs.convert.text(it.value),
-                    "size" => r.ctx.size = bs.convert.num(it.value),
-                    "color" => r.base_color = move it.value,
-                    _ => {},
+                "base" => {
+                    r.ctx.base += 1
+                    match bs.convert.text(it.key) {
+                        "font" => r.ctx.family = bs.convert.text(it.value),
+                        "size" => r.ctx.size = bs.convert.num(it.value),
+                        "color" => r.base_color = move it.value,
+                        _ => {},
+                    }
                 },
                 _ => turn.effects.push(move it.value),
             }

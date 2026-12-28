@@ -118,6 +118,149 @@ pub fn parse(text: str) -> lua.Value {
     from_json(v)
 }
 
+/// The JSON documents glued together in `text`, with only the fields in `keys` of each object. What is left out is
+/// skipped without building it. A broken text gives `nil` in place of the document that breaks.
+pub fn pick(text: [u8], keys: [str]) -> Vec<lua.Value> {
+    let out: Vec<lua.Value> = []
+    let p = Pick { at: 0, bad: false }
+    while p.at < text.len() {
+        if text[p.at] != '{' && text[p.at] != '[' {
+            p.at += 1
+            continue
+        }
+        let v = p.value(text, keys, true, 0)
+        if p.bad {
+            out.push(.Nil)
+            break
+        }
+        out.push(move v)
+    }
+    out
+}
+
+/// First JSON document in `text`, keeping only the fields in `keys`. Returns `nil` if empty or broken.
+pub fn pick_one(text: [u8], keys: [str]) -> lua.Value {
+    let p = Pick { at: 0, bad: false }
+    while p.at < text.len() {
+        if text[p.at] != '{' && text[p.at] != '[' {
+            p.at += 1
+            continue
+        }
+        let v = p.value(text, keys, true, 0)
+        return if p.bad { .Nil } else { v }
+    }
+    .Nil
+}
+
+@derive(Copy)
+priv struct Pick { at: u64, bad: bool }
+
+/// The byte where it is after the blanks, or 0 at the end.
+priv fn Pick.peek(mut p: Pick, t: [u8]) -> u8 {
+    while p.at < t.len() && (t[p.at] == ' ' || t[p.at] == '\n' || t[p.at] == '\t' || t[p.at] == '\r') { p.at += 1 }
+    if p.at < t.len() { t[p.at] } else { 0 }
+}
+
+/// Goes past a text and returns where it starts and ends, and whether it has escapes.
+priv fn Pick.quoted(mut p: Pick, t: [u8]) -> (u64, u64, bool) {
+    let from = p.at + 1
+    let i = from
+    let escaped = false
+    while i < t.len() && t[i] != '"' {
+        if t[i] == '\\' {
+            escaped = true
+            i += 1
+        }
+        i += 1
+    }
+    if i >= t.len() {
+        p.bad = true
+        p.at = t.len()
+        return (0, 0, false)
+    }
+    p.at = i + 1
+    (from, i, escaped)
+}
+
+/// Reads a value. Without `keep` it only goes past it.
+priv fn Pick.value(mut p: Pick, t: [u8], keys: [str], keep: bool, depth: u32) -> lua.Value {
+    let c = p.peek(t)
+    if depth > 128 { p.bad = true }
+    if p.bad { return .Nil }
+    if c == '"' {
+        let (from, to, escaped) = p.quoted(t)
+        if !keep || p.bad { return .Nil }
+        // Escapes are rare: whoever knows them all reads them.
+        if escaped { return parse(std.text.from_utf8_lossy(t[from - 1..to + 1])) }
+        return .Str(t[from..to].to_vec())
+    }
+    if c == '{' || c == '[' {
+        let close: u8 = if c == '{' { '}' } else { ']' }
+        let fields: Vec<lua.Entry> = []
+        let n: f64 = 0.0
+        p.at += 1
+        if p.peek(t) == close {
+            p.at += 1
+            return .Table(fields)
+        }
+        loop {
+            if c == '{' {
+                if p.peek(t) != '"' { break }
+                let (from, to, _) = p.quoted(t)
+                if p.peek(t) != ':' { break }
+                p.at += 1
+                let mine = false
+                if keep {
+                    let klen = to - from
+                    for k in keys {
+                        if k.len() == klen && std.bytes.eq(k, t[from..to]) {
+                            mine = true
+                            break
+                        }
+                    }
+                }
+                let v = p.value(t, keys, mine, depth + 1)
+                if mine { fields.push(lua.Entry { key: .Str(t[from..to].to_vec()), value: move v }) }
+            } else {
+                let v = p.value(t, keys, keep, depth + 1)
+                n += 1.0
+                if keep { fields.push(lua.Entry { key: .Num(n), value: move v }) }
+            }
+            if p.bad { return .Nil }
+            let next = p.peek(t)
+            p.at += 1
+            if next == close { return .Table(fields) }
+            if next != ',' { break }
+        }
+        p.bad = true
+        return .Nil
+    }
+    let from = p.at
+    while p.at < t.len() && t[p.at] != ',' && t[p.at] != '}' && t[p.at] != ']' && t[p.at] > ' ' { p.at += 1 }
+    let word = t[from..p.at]
+    if word.len() == 0 {
+        p.bad = true
+        return .Nil
+    }
+    if word[0] == 't' { return .Bool(true) }
+    if word[0] == 'f' { return .Bool(false) }
+    if word[0] == 'n' || !keep { return .Nil }
+    .Num(std.num.parse_f64(std.text.from_utf8_lossy(word)) ?? 0.0)
+}
+
+test "picking fields gives the same as reading everything" {
+    let text = "[{\"id\": 3, \"skip\": {\"id\": [1, \"}]\"]}, \"name\": \"a \\\"b\\\" \\u00e9\", \"on\": true},\n {\"id\":-1.5,\"name\":null,\"at\":[7,8],\"in\":{\"id\":9,\"x\":0}}]\n\n\n{}\n[]"
+    let got = pick(text, ["id", "name", "on", "at", "in"])
+    assert got.len() == 3 && items(got[2]).len() == 0
+    let two = items(got[0])
+    assert two.len() == 2
+    assert two[0] == parse("{\"id\":3,\"name\":\"a \\\"b\\\" \\u00e9\",\"on\":true}")
+    assert bs.convert.field_num(two[1], "id", 0.0) == -1.5 && bs.convert.num_at(items(bs.convert.field(two[1], "at") ?? two[0]), 1) == 8.0
+    assert bs.convert.field(two[1], "in") is .Some(v) && v == parse("{\"id\":9}")
+    for broken in ["[1,", "{\"id\" 3}", "{\"id\":\"x", "[1 2]", "{\"id\":}"] { assert pick(broken, ["id"])[0] is .Nil }
+    assert pick("unknown request", ["id"]).len() == 0
+}
+
 /// The other way around. A table with items 1, 2, 3... is a list, and an empty one, an object.
 pub fn to_json(v: lua.Value, depth: u32, mut out: str) {
     match v {

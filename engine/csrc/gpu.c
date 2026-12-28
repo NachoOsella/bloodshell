@@ -25,7 +25,7 @@
     X(eglQueryString) X(eglReleaseThread)
 #define GL_FUNCTIONS(X) \
     X(glGetString) X(glGetError) X(glCreateShader) X(glShaderSource) X(glCompileShader) X(glGetShaderiv) X(glGetShaderInfoLog) \
-    X(glCreateProgram) X(glAttachShader) X(glLinkProgram) X(glGetProgramiv) X(glUseProgram) X(glDeleteShader) \
+    X(glCreateProgram) X(glAttachShader) X(glLinkProgram) X(glGetProgramiv) X(glUseProgram) X(glDeleteShader) X(glReleaseShaderCompiler) \
     X(glGetUniformLocation) X(glUniform1i) X(glUniform1f) X(glUniform2f) X(glUniform4f) X(glGenBuffers) X(glBindBuffer) X(glBufferData) \
     X(glVertexAttribPointer) X(glEnableVertexAttribArray) X(glVertexAttribDivisor) X(glDrawArraysInstanced) \
     X(glGenTextures) X(glBindTexture) X(glActiveTexture) X(glTexParameteri) X(glTexImage2D) X(glTexSubImage2D) \
@@ -49,7 +49,7 @@ static EGLDisplay display;
 static EGLContext context;
 static EGLConfig config;
 static int has_age, current_h;
-static GLuint program, vertices, atlas, ramps;
+static GLuint program, vertices, atlas, ramps, bound;
 static GLint u_size, u_mold, u_mold_radius;
 
 // How many numbers describe a box. The same order as `Batch.push` in `ui/gpu.blood`.
@@ -186,6 +186,7 @@ static int prepare(void) {
     p_glLinkProgram(made);
     p_glDeleteShader(v);
     p_glDeleteShader(f);
+    p_glReleaseShaderCompiler();
     p_glGetProgramiv(made, GL_LINK_STATUS, &ok);
     if (!ok) return -1;
     program = made;
@@ -252,6 +253,7 @@ void bs_gpu_close(void) {
     context = NULL;
     display = NULL;
     program = 0;
+    bound = 0;
     forget();
 }
 
@@ -376,9 +378,10 @@ void bs_gpu_mold(int32_t x, int32_t y, int32_t w, int32_t h, float radius) {
 
 void bs_gpu_draw(const float *boxes, size_t n, uint32_t image) {
     if (n < FIELDS) return;
-    if (image) {
+    if (image && image != bound) {
         p_glActiveTexture(GL_TEXTURE1);
         p_glBindTexture(GL_TEXTURE_2D, image);
+        bound = image;
     }
     p_glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(n * sizeof *boxes), boxes, GL_STREAM_DRAW);
     p_glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, (GLsizei)(n / FIELDS));
@@ -404,9 +407,13 @@ int32_t bs_gpu_end(uint32_t id, const int32_t *rects, size_t n) {
 uint32_t bs_gpu_image(const uint32_t *px, size_t n, int32_t w, int32_t h) {
     if (w <= 0 || h <= 0 || n < (size_t)w * (size_t)h) return 0;
     p_glActiveTexture(GL_TEXTURE1);
-    return texture(GL_RGBA8, GL_RGBA, w, h, px);
+    return bound = texture(GL_RGBA8, GL_RGBA, w, h, px);
 }
-void bs_gpu_image_free(uint32_t image) { if (display) p_glDeleteTextures(1, &image); }
+void bs_gpu_image_free(uint32_t image) {
+    if (!display) return;
+    p_glDeleteTextures(1, &image);
+    if (bound == image) bound = 0;
+}
 
 void bs_gpu_letter(const uint8_t *bits, size_t n, int32_t x, int32_t y, int32_t w, int32_t h) {
     if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > ATLAS || y + h > ATLAS || n < (size_t)w * (size_t)h) return;

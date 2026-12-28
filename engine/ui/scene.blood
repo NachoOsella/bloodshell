@@ -41,8 +41,10 @@ pub struct Item {
     pub hole_radius: f32 = 0.0
     /// Whose round corners it touches: almost always nobody's.
     pub molds: Vec<Mold> = []
-    /// Only for a node's own solid background. Its ancestors may reduce the opacity.
+    /// Node index whose color feeds this item (bg, fg or border). Its ancestors may reduce the opacity.
     pub background: u32 = bs.tree.NONE
+    /// Which node color drives `color`: 0/1 = `now_bg`, 2 = `now_fg`, 3 = `now_border`.
+    pub color_kind: u8 = 0
     pub opacity: f32 = 1.0
     pub hash: u64 = 0
 }
@@ -53,6 +55,9 @@ priv fn Item.margin(it: Item) -> i32 {
 }
 /// It needs a layer of its own.
 priv fn Item.layered(it: Item) -> bool { it.gradient is .Some(_) || it.turn != 0.0 || it.blur >= 0.0 }
+
+/// A box that is transparent in this frame, kept in the list only so color fades do not move other items.
+pub fn Item.clear(it: Item) -> bool { it.what is .Fill | .Frame && it.color >> 24 == 0 && !it.layered() }
 
 /// The card does not know how to draw it: it draws it as an image that the CPU makes.
 pub fn Item.drawn_apart(it: Item) -> bool { it.turn != 0.0 || it.blur >= 0.0 || it.what is .Path }
@@ -157,20 +162,27 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
     if gradient_of(n.effects, 0) is .Some(g) {
         push(mut out, Item { what: .Fill, rect: all, clip: own, color: fade(0xffffffff, opacity), radius, gradient: .Some(g), span: rect })
     }
-    if n.now_bg >> 24 != 0 {
-        push(mut out, Item { what: .Fill, rect: all, clip: own, color: fade(n.now_bg, opacity), radius, background: i, opacity })
+    // What fades from nothing or to nothing keeps its place in the list, so no other drawing moves.
+    let fades = n.animate > 0.0 && n.effects.len() == 0 && !some && !(n.clip && radius >= 0.5 && n.border_w > 0.0)
+    if n.now_bg >> 24 != 0 || fades {
+        push(mut out, Item { what: .Fill, rect: all, clip: own, color: fade(n.now_bg, opacity), radius, background: i, color_kind: 1, opacity })
     }
-    if n.border_w > 0.0 && n.now_border >> 24 != 0 {
+    if n.border_w > 0.0 && (n.now_border >> 24 != 0 || fades) {
         let b = std.num.max((n.border_w * scale + 0.25).floor(), 1.0)
         let it = Item { what: .Frame, rect: all, clip, color: fade(n.now_border, opacity), radius, border: b, span: rect }
         if n.now_border == n.border { it.gradient = gradient_of(n.effects, 2) }
+        if !some && it.gradient is .None {
+            it.background = i
+            it.color_kind = 3
+            it.opacity = opacity
+        }
         if some { square(it, rect, all, b.to_i32(), mut out) } else { push(mut out, move it) }
     }
     match n.kind {
         .Input => emit_input(n, mut fonts, scale, to_device(x + n.pad_l, y + n.pad_t, n.rw - n.pad_l - n.pad_r, n.rh - n.pad_t - n.pad_b, scale), clip, opacity, mut out),
         .Text => {
             let inner = to_device(x + n.pad_l, y + n.pad_t, n.rw - n.pad_l - n.pad_r, n.rh - n.pad_t - n.pad_b, scale)
-            emit_text(n, mut fonts, scale, inner, clip, n.now_fg, opacity, if bare { shadow } else { .None }, mut out)
+            emit_text(n, mut fonts, scale, inner, clip, n.now_fg, opacity, if bare { shadow } else { .None }, if n.effects.len() == 0 { i } else { bs.tree.NONE }, mut out)
         },
         .Image => if n.image != 0 {
             let it = Item { what: .Image, rect, clip, image: n.image, color: fade(0xffffffff, opacity), turn: n.turn + n.spin, cx: rect.x + rect.w / 2, cy: rect.y + rect.h / 2 }
@@ -300,7 +312,7 @@ priv fn emit_shape(s: bs.tree.Shape, mut fonts: bs.text.Cache, scale: f32, x: f3
     if s.form is .Label {
         for n in s.label {
             let at = bs.paint.Rect { x: px(x + s.p[0], scale), y: px(y + s.p[1], scale) }
-            emit_text(n, mut fonts, scale, at, clip, n.fg, opacity * n.opacity, shadow_of(n.effects), mut out)
+            emit_text(n, mut fonts, scale, at, clip, n.fg, opacity * n.opacity, shadow_of(n.effects), bs.tree.NONE, mut out)
         }
         return
     }
@@ -380,7 +392,7 @@ priv fn gradient_of(list: [bs.effects.Effect], part: u32) -> Option<bs.effects.G
 }
 
 /// The lines of a text inside `inner`. An empty rectangle is a point: the text is placed around it.
-priv fn emit_text(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner: bs.paint.Rect, clip: bs.paint.Rect, fg: u32, opacity: f32, shadow: Option<bs.effects.Shadow>, mut out: Vec<Item>) needs { bs.native.Type } {
+priv fn emit_text(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner: bs.paint.Rect, clip: bs.paint.Rect, fg: u32, opacity: f32, shadow: Option<bs.effects.Shadow>, owner: u32, mut out: Vec<Item>) needs { bs.native.Type } {
     let style = n.style(scale)
     let rows = std.num.max(n.shown.len(), 1).to_f32()
     let room = inner
@@ -417,6 +429,11 @@ priv fn emit_text(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner: 
         let ty = top + ((line.ascent + 32) >> 6)
         let it = Item { what: .Text, rect, clip, color: fade(fg, opacity), text: n.shown[r].clone(), style: .Some(style.clone()), tx, ty, turn: n.turn + n.spin, cx, cy }
         if fg == n.fg { it.gradient = gradient_of(n.effects, 1) }
+        if owner != bs.tree.NONE && it.gradient is .None {
+            it.background = owner
+            it.color_kind = 2
+            it.opacity = opacity
+        }
         it.span = if inner.w > 0 { inner } else { bs.paint.Rect { x: tx >> 6, y: top, w: (line.width >> 6) + 1, h: high } }
         items.push(move it)
     }
@@ -564,12 +581,18 @@ priv fn emit_lines(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner:
     }
 }
 
-/// When only backgrounds fade, the layout, stacking order and all other items stay in place.
+/// When only solid colors fade, the layout, stacking order and all other items stay in place.
 pub fn recolor(mut items: Vec<Item>, t: bs.tree.Tree) -> Vec<bs.paint.Rect> {
     let out: Vec<bs.paint.Rect> = []
     for it in mut items {
         if it.background == bs.tree.NONE { continue }
-        let color = fade(t.nodes[it.background.to_u64()].now_bg, it.opacity)
+        let n = t.nodes[it.background.to_u64()]
+        let raw = match it.color_kind {
+            2 => n.now_fg,
+            3 => n.now_border,
+            _ => n.now_bg,
+        }
+        let color = fade(raw, it.opacity)
         if color == it.color { continue }
         it.color = color
         seal(mut it)
@@ -592,6 +615,11 @@ pub fn changes(old: [Item], new: [Item]) -> Vec<bs.paint.Rect> {
     while a_end > a && b_end > b && old[a_end - 1].hash == new[b_end - 1].hash {
         a_end -= 1
         b_end -= 1
+    }
+    if a == a_end && b == b_end { return out }
+    if a_end - a <= 1 || b_end - b <= 1 {
+        replace(mut out, old[a..a_end], new[b..b_end])
+        return out
     }
     // In the middle, advance to the first one that matches again in order. What is skipped has changed.
     let place: Map<u64, u64> = Map.new()
@@ -740,20 +768,20 @@ pub fn add(mut out: Vec<bs.paint.Rect>, r: bs.paint.Rect) {
 }
 
 /// Where a plain box covers every pixel whole: the rows its round corners do not reach.
-priv fn solid_part(it: Item) -> bs.paint.Rect {
+pub fn solid_part(it: Item) -> bs.paint.Rect {
     if !(it.what is .Fill) || it.layered() || it.molds.len() > 0 { return bs.paint.Rect {} }
     let band = if it.radius < 0.5 { 0 } else { it.radius.ceil().to_i32() }
     (bs.paint.Rect { y: it.rect.y + band, h: it.rect.h - band * 2, ..it.rect }).intersect(it.clip)
 }
 
 /// The drawing that `area` can start with: the last one that hides everything below, or else the first one that touches it.
-priv fn bottom_of(items: [Item], area: bs.paint.Rect) -> u64 {
+pub fn bottom_of(items: [Item], area: bs.paint.Rect) -> u64 {
     let k = items.len()
     let first = k
     while k > 0 {
         k -= 1
         let it = items[k]
-        if it.area.intersect(it.clip).intersect(area).is_empty() { continue }
+        if it.clear() || it.area.intersect(it.clip).intersect(area).is_empty() { continue }
         first = k
         if it.color >> 24 == 255 && solid_part(it).contains(area) { return k }
     }
@@ -779,13 +807,10 @@ pub fn band_end(items: [Item], r: bs.paint.Rect, y: i32, rows: i32) -> i32 {
     std.num.min(end, r.bottom())
 }
 
-/// The first draw replaces every pixel in the damaged area. A translucent or rounded
-/// background, a gradient and a clipped fill still need the previous pixels cleared.
+/// Some opaque rectangle covers every pixel in `area`, so previous pixels below it are hidden.
 pub fn covered(items: [Item], area: bs.paint.Rect) -> bool {
-    if items.len() == 0 { return false }
-    let it = items[0]
-    it.what is .Fill && it.color >> 24 == 255 && it.radius == 0.0 && !it.layered() && it.molds.len() == 0 &&
-        it.rect.contains(area) && it.clip.contains(area)
+    let from = bottom_of(items, area)
+    from < items.len() && items[from].color >> 24 == 255 && solid_part(items[from]).contains(area)
 }
 
 /// Draws again everything that touches `area`.
@@ -808,6 +833,7 @@ pub fn draw(items: [Item], mut fonts: bs.text.Cache, pictures: bs.pictures.Pictu
     }
     for k in from..items.len() {
         let it = items[k]
+        if it.clear() { continue }
         let clip = it.clip.intersect(area)
         if !it.area.intersect(clip).is_empty() { draw_item(it, mut fonts, pictures, mut cv, clip) }
     }

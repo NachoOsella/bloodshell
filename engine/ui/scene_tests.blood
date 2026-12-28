@@ -78,6 +78,46 @@ test "hover fades reuse the same drawing under a translucent parent" {
     }
 }
 
+test "a color fade stepping only moving nodes gives the same pixels as building everything" {
+    provide { bs.native.Type } {
+        for scale in [1.0f32, 1.25f32] {
+            let fonts = bs.text.Cache.new()
+            let pictures = bs.pictures.Pictures.new()
+            let size = bs.paint.Rect { w: (360.0 * scale).to_i32(), h: (30.0 * scale).to_i32() }
+            let live = bs.paint.Canvas.new(size.w, size.h)
+            let look = bs.look.State.new()
+            let t = sample(0)
+            for n in mut t.nodes { n.animate = 100.0 }
+            let _ = look.resolve(mut t, 0.0)
+            t.layout(mut fonts, bs.tree.Ctx { scale }, 360.0, 30.0)
+            t.nodes[1].bg = 0xffff0000
+            t.nodes[2].fg = 0xff00ff00
+            t.nodes[3].bg = 0
+            t.nodes[9].border = 0xff0000ff
+            let _ = look.resolve(mut t, 1.0)
+            look.rebuild_scene = false
+            let items = bs.scene.build(t, mut fonts, scale, size)
+            bs.scene.draw(items, mut fonts, pictures, mut live, size)
+            let quick: u32 = 0
+            for ms in [17.0f64, 33.0, 50.0, 67.0, 84.0, 100.0, 117.0] {
+                if look.only_colors() {
+                    let _ = look.step(mut t, ms)
+                    quick += 1
+                } else { let _ = look.resolve(mut t, ms) }
+                let fresh = bs.scene.build(t, mut fonts, scale, size)
+                let damage = bs.scene.recolor(mut items, t)
+                assert items.len() == fresh.len()
+                for i in 0..items.len() { assert items[i].hash == fresh[i].hash }
+                for r in damage { bs.scene.draw(items, mut fonts, pictures, mut live, r) }
+                let whole = bs.paint.Canvas.new(size.w, size.h)
+                bs.scene.draw(fresh, mut fonts, pictures, mut whole, size)
+                assert live.px.view_of().eq(whole.px.view_of())
+            }
+            assert quick >= 5
+        }
+    }
+}
+
 /// One of each effect, with something that changes on top.
 priv fn dressed(round: u64) -> bs.tree.Tree {
     let warm = bs.effects.Gradient { colors: [0xffff4000, 0x00ffcc00], angle: 60.0 }

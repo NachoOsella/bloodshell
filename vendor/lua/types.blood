@@ -810,6 +810,32 @@ priv enum Op {
     ForLoop(LoopAt)
     TForCall { base: u16, nvars: u16 }
     TForLoop(LoopAt)
+    // Several of the above in one 8-byte instruction. Only `fused` makes them when a function is loaded.
+    LocalField { slot: u16, key: u16 }
+    UpvalField { up: u16, key: u16 }
+    GlobalField { global: u16, key: u16 }
+    LocalIndex { tbl: u16, key: u16 }
+    LocalJumpIfFalse(LoopAt)
+    EqConst(u32)
+}
+
+/// The instruction that runs at `i`. Common pairs run as one while leaving the following slots intact so jumps
+/// targeting them still land on the original instruction and source line stretches stay aligned.
+priv fn fused(code: [Op], i: u64) -> Op {
+    let op: Op = code[i]
+    if i + 1 >= code.len() { return op }
+    match op {
+        .GetLocal(slot) => match code[i + 1] {
+            .GetField(key) => if key <= 65535 { .LocalField { slot, key: key.to_u16() } } else { op },
+            .JumpIfFalse(off) => if slot <= 4095 && off >= -524288 && off <= 524287 { .LocalJumpIfFalse(LoopAt.new(slot, off)) } else { op },
+            .GetLocal(key) => if i + 2 < code.len() && code[i + 2] is .GetTable { .LocalIndex { tbl: slot, key } } else { op },
+            _ => op,
+        },
+        .GetUpval(up) => if code[i + 1] is .GetField(key) && key <= 65535 { .UpvalField { up, key: key.to_u16() } } else { op },
+        .GetGlobal(global) => if code[i + 1] is .GetField(key) && global <= 65535 && key <= 65535 { .GlobalField { global: global.to_u16(), key: key.to_u16() } } else { op },
+        .PushConst(k) => if code[i + 1] is .Eq { .EqConst(k) } else { op },
+        _ => op,
+    }
 }
 
 @derive(Copy)
@@ -1464,20 +1490,29 @@ priv fn Table.rawget_key(
 /// soon as a metamethod may be needed, so Lua handles it in order. Keep recursion bounded
 /// even for cyclic input. Each visited entry and each lookup probe counts against the budget.
 priv fn same_fields(tables: [Table], a: u64, b: u64, mix: KeyMix, mut budget: Budget, depth: u32) -> Val fails { LuaErr } {
+    if a == b { return .Bool(true) }
     if depth >= 8 || tables[a].metatable.is_some() || tables[b].metatable.is_some() { return .Nil }
-    for e in tables[a].entries {
+    if tables[a].live_count != tables[b].live_count { return .Bool(false) }
+    let an = tables[a].entries.len()
+    let bn = tables[b].entries.len()
+    for i in 0..an {
+        let e = tables[a].entries[i]
         budget_charge_steps(mut budget, 1)?
         if e.val is .Nil { continue }
-        let other = tables[b].rawget_key(mix, e.key, mut budget)?
+        // Two tables built the same way usually keep each key at the same index.
+        let other = if i < bn && tables[b].entries[i].key == e.key {
+            budget_charge_steps(mut budget, 1)?
+            tables[b].entries[i].val
+        } else { tables[b].rawget_key(mix, e.key, mut budget)? }
         if values_rawequal(e.val, other) { continue }
-        if e.val is .Table(i) && other is .Table(j) {
-            let result = same_fields(tables, i.to_u64(), j.to_u64(), mix, mut budget, depth + 1)?
+        if e.val is .Table(ti) && other is .Table(tj) {
+            let result = same_fields(tables, ti.to_u64(), tj.to_u64(), mix, mut budget, depth + 1)?
             if result is .Bool(equal) && equal { continue }
             return result
         }
         return .Bool(false)
     }
-    .Bool(tables[a].live_count == tables[b].live_count)
+    .Bool(true)
 }
 
 priv fn Table.has_int_key(

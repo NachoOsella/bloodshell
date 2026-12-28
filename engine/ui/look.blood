@@ -45,9 +45,15 @@ pub struct State {
     pub pressed_button: i32
     /// The millisecond of the next step of a loop, or 0.
     pub wake: f64
+    /// Nodes that are still moving, by index in the last tree that was resolved whole.
+    priv live: Vec<u32>
+    /// Only their colors move, so `step` is enough while the tree and the pointer stay the same.
+    priv plain: bool
+    priv hovered: Vec<u64>
+    priv held: u64
 }
 
-pub fn State.new() -> State { State { tracks: Map.new(), counts: Map.new(), spots: Map.new(), expired: [], round: 0, reshaped: false, hover: [], pressed: 0, pressed_button: 0, wake: 0.0 } }
+pub fn State.new() -> State { State { tracks: Map.new(), counts: Map.new(), spots: Map.new(), expired: [], round: 0, reshaped: false, hover: [], pressed: 0, pressed_button: 0, wake: 0.0, live: [], plain: false, hovered: [], held: 0 } }
 
 pub fn ease(kind: bs.tree.Ease, t: f64) -> f64 {
     let k = std.num.clamp(t, 0.0, 1.0)
@@ -122,6 +128,10 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
         let passive = up != bs.tree.NONE && !t.nodes[i].on.any_pointer() && t.nodes[i].hover_bg == 0
         hot.push(mine || passive && hot[up.to_u64()])
     }
+    s.live.clear()
+    s.plain = true
+    s.hovered = s.hover.clone()
+    s.held = s.pressed
     let fills: Vec<u64> = []
     let at: u64 = 0
     for n in mut t.nodes {
@@ -164,12 +174,19 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
                     (at - 1).to_u32()
                 } else { bs.tree.NONE }
                 moving = true
+                s.live.push((at - 1).to_u32())
+                let plain_node = n.effects.len() == 0 && !(n.kind is .Input | .Image | .Canvas) && n.corners == 15 &&
+                    !(n.clip && n.radius >= 0.5 && n.border_w > 0.0) &&
+                    (track.from.border == goal.border || n.border_w > 0.0)
+                if !plain_node || (Values { bg: goal.bg, fg: goal.fg, border: goal.border, ..track.from }) != goal { s.plain = false }
             }
             track.now = v
             track.seen = s.round
             s.tracks.insert(n.id, track)
         }
+        if n.slide > 0.0 { s.plain = false }
         if n.countdown > 0.0 {
+            s.plain = false
             let c = s.counts.get_cloned(n.id) ?? Count { spent: 0.0, last: .None, seen: 0, over: false }
             if c.last is .Some(before) { c.spent += now_ms - before }
             c.last = if over { .None } else { .Some(now_ms) }
@@ -189,10 +206,16 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
         // An image is painted again for each color: it goes straight to the last one.
         if n.kind is .Image { v.fg = fg }
         let opacity = if n.show is .Hover && !over || n.show is .Idle && over { 0.0 } else { v.opacity }
-        // Background color can be patched in place unless its fill appears or disappears.
+        // Solid colors can be patched in place when the node has no effects, custom corners or clip-border mold.
         // A slide also changes position after layout, in follow().
-        if n.now_fg != v.fg || n.now_border != v.border || n.now_opacity != opacity ||
-            n.now_dx != v.dx || n.now_dy != v.dy || n.slide > 0.0 || (n.now_bg >> 24 == 0) != (v.bg >> 24 == 0) {
+        let can_recolor = n.effects.len() == 0 && !(n.kind is .Input | .Image | .Canvas) && n.corners == 15 &&
+            !(n.clip && n.radius >= 0.5 && n.border_w > 0.0)
+        let bg_flip = (n.now_bg >> 24 == 0) != (v.bg >> 24 == 0)
+        let border_flip = (n.now_border >> 24 == 0) != (v.border >> 24 == 0)
+        if n.now_opacity != opacity || n.now_dx != v.dx || n.now_dy != v.dy || n.slide > 0.0 ||
+            n.now_fg != v.fg && (!can_recolor || !(n.kind is .Text)) ||
+            n.now_border != v.border && (!can_recolor || n.border_w <= 0.0 || border_flip && n.animate <= 0.0) ||
+            bg_flip && (!can_recolor || n.animate <= 0.0) {
             s.rebuild_scene = true
         }
         if n.now_w != v.w { s.reshaped = true }
@@ -208,19 +231,52 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
         if n.effects.len() > 0 && n.now_opacity > 0.0 {
             let next = sway(mut n, now_ms)
             // What it turns does not show in the fields that were just compared.
-            if next > 0.0 { s.rebuild_scene = true }
+            if next > 0.0 {
+                s.rebuild_scene = true
+                s.plain = false
+            }
             if next > 0.0 && (s.wake == 0.0 || next < s.wake) { s.wake = next }
         }
     }
     for i in fills {
         s.rebuild_scene = true
+        s.plain = false
         if !t.refill(i) { s.reshaped = true }
     }
     // What is no longer in the tree is forgotten: if it comes back, it enters again.
     let round = s.round
-    s.tracks.retain { _k, tr => tr.seen == round }
-    s.counts.retain { _k, c => c.seen == round }
+    if s.tracks.len() > 0 { s.tracks.retain { _k, tr => tr.seen == round } }
+    if s.counts.len() > 0 { s.counts.retain { _k, c => c.seen == round } }
     moving
+}
+
+/// Whether `step` can take the place of `resolve`, for the tree that was resolved last.
+pub fn State.only_colors(s: State) -> bool { s.plain && s.live.len() > 0 && s.held == s.pressed && s.hovered == s.hover }
+
+/// One more frame of a fade: it goes only through the nodes that are moving. Returns whether any still is.
+pub fn State.step(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
+    let left: Vec<u32> = []
+    for i in s.live {
+        let at = i.to_u64()
+        let id = t.nodes[at].id
+        let .Some(track) = s.tracks.get_cloned(id) else { continue }
+        let k = (now_ms - track.start) / t.nodes[at].animate.to_f64()
+        let v = track.to
+        if k < 1.0 {
+            let e = ease(t.nodes[at].ease, k)
+            v.bg = blend(track.from.bg, v.bg, e)
+            v.fg = blend(track.from.fg, v.fg, e)
+            v.border = blend(track.from.border, v.border, e)
+            left.push(i)
+        }
+        t.nodes[at].now_bg = v.bg
+        t.nodes[at].now_fg = v.fg
+        t.nodes[at].now_border = v.border
+        track.now = v
+        s.tracks.insert(id, track)
+    }
+    s.live = left
+    s.live.len() > 0
 }
 
 /// Puts a node with `loop` where it goes now, and returns when it takes the next step. All of them follow the
@@ -285,7 +341,8 @@ pub fn State.follow(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
         }
         s.spots.insert(n.id, p)
     }
-    s.spots.retain { _k, p => p.seen == round }
+    if s.spots.len() > 0 { s.spots.retain { _k, p => p.seen == round } }
+    if moving { s.plain = false }
     moving
 }
 
@@ -344,8 +401,45 @@ test "a color change animates and ends at the requested value" {
     assert !s.resolve(mut t, 110.0)
     assert t.nodes[0].now_bg == 0xffffffff && !s.rebuild_scene
     t.nodes[0].bg = 0
-    assert s.resolve(mut t, 120.0)
-    assert !s.resolve(mut t, 220.0) && s.rebuild_scene
+    assert s.resolve(mut t, 120.0) && s.only_colors()
+    assert !s.resolve(mut t, 220.0) && !s.rebuild_scene
+    t.nodes[0].opacity = 0.5
+    assert s.resolve(mut t, 230.0)
+    assert !s.resolve(mut t, 330.0) && s.rebuild_scene
+}
+
+priv fn two_nodes() -> bs.tree.Tree {
+    let t = bs.tree.Tree.new()
+    let root = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node {})
+    let _ = t.add(root, bs.tree.NONE, bs.tree.Node { kind: .Text, bg: 0xff102030, fg: 0xffffffff, border: 0xff223344, border_w: 1.0, animate: 100.0 })
+    t
+}
+test "a step of a fade gives the same as going through the whole tree" {
+    let a = two_nodes()
+    let b = two_nodes()
+    let whole = State.new()
+    let short = State.new()
+    let _ = whole.resolve(mut a, 0.0)
+    let _ = short.resolve(mut b, 0.0)
+    a.nodes[1].bg = 0
+    a.nodes[1].fg = 0xff00ff00
+    a.nodes[1].border = 0xffff00ff
+    b.nodes[1].bg = 0
+    b.nodes[1].fg = 0xff00ff00
+    b.nodes[1].border = 0xffff00ff
+    assert whole.resolve(mut a, 10.0) && short.resolve(mut b, 10.0) && short.only_colors()
+    for ms in [30.0f64, 70.0, 109.0, 110.0] {
+        assert whole.resolve(mut a, ms) == short.step(mut b, ms)
+        assert a.nodes[1].now_bg == b.nodes[1].now_bg && a.nodes[1].now_fg == b.nodes[1].now_fg && a.nodes[1].now_border == b.nodes[1].now_border
+    }
+    a.nodes[1].bg = 0xffff0000
+    b.nodes[1].bg = 0xffff0000
+    assert whole.resolve(mut a, 120.0) == short.resolve(mut b, 120.0) && a.nodes[1].now_bg == b.nodes[1].now_bg
+    short.hover = [b.nodes[1].id]
+    assert !short.only_colors()
+    b.nodes[1].dx = 5.0
+    let _ = short.resolve(mut b, 130.0)
+    assert !short.only_colors()
 }
 
 test "the progress of a leaf in a stack leaves the rest of the layout alone" {

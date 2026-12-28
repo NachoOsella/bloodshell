@@ -8,6 +8,9 @@ pub const GET_TREE: u32 = 4
 /// From here on the types are events.
 pub const EVENTS: u32 = 0x8000_0000
 priv const WINDOW: u32 = 0x8000_0003
+/// The only fields needed from Sway's `GET_TREE` and event payloads: the rest is skipped while parsing.
+pub const TREE_KEYS: [str; 11] = ["name", "current_workspace", "type", "id", "urgent", "focused", "nodes", "floating_nodes", "app_id", "window_properties", "class"]
+pub const EVENT_KEYS: [str; 4] = ["change", "container", "focused", "name"]
 
 pub fn message(kind: u32, body: str) -> Vec<u8> {
     let out: Vec<u8> = []

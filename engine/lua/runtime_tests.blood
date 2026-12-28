@@ -138,13 +138,18 @@ test "a list builds the rows where the chosen one is" {
     }
 }
 
+priv fn build_tree(mut ctx: bs.convert.Ctx, root: lua.Value) -> bs.tree.Tree {
+    let none = bs.tree.Tree.new()
+    bs.convert.tree(mut ctx, root, mut none)
+}
+
 test "a node wears the style it names, and what it says itself wins" {
     provide { std.sys.Host } {
         let rt = boot("styles { base = { radius = 4, color = '#111111' }, card = { style = 'base', gap = 3, color = '#222222' }, hot = { gap = 9 } }
             window { name = 'w', view = function() return col {
                 row { style = 'card' }, row { style = { 'card', 'hot' }, color = '#333333' }, button { style = 'base', text = 'x' }, row { style = 'none' } } end }")?
         let turn = rt.flush()?
-        let t = bs.convert.tree(mut rt.ctx, turn.trees[0].1)
+        let t = build_tree(mut rt.ctx, turn.trees[0].1)
         assert t.nodes[2].radius == 4.0 && t.nodes[2].gap == 3.0 && t.nodes[2].fg == 0xff222222
         assert t.nodes[3].gap == 9.0 && t.nodes[3].fg == 0xff333333
         assert t.nodes[4].radius == 4.0 && t.nodes[5].fg == 0xff111111
@@ -158,13 +163,13 @@ test "the theme gives names to the colors, and changing it only paints again" {
             window { name = 'w', view = function() runs = runs + 1; return row { bg = 'back', text { 'a' }, text { 'b', color = lighten('#000000', 0.5) } } end }
             function dark() theme { ink = '#123456' } end")?
         let turn = rt.flush()?
-        let t = bs.convert.tree(mut rt.ctx, turn.trees[0].1)
+        let t = build_tree(mut rt.ctx, turn.trees[0].1)
         assert turn.recolored && t.nodes[1].bg == 0x80abcdef && t.nodes[2].fg == 0xffabcdef && t.nodes[3].fg == 0xff808080
         let _ = rt.call("dark", [])?
         let next = rt.flush()?
         assert next.recolored && next.trees.len() == 0 && field(mut rt, "runs")? == .Num(1.0)
         // The name that was given in terms of another one follows it.
-        let again = bs.convert.tree(mut rt.ctx, turn.trees[0].1)
+        let again = build_tree(mut rt.ctx, turn.trees[0].1)
         assert again.nodes[1].bg == 0x80123456 && again.nodes[2].fg == 0xff123456 && rt.ctx.problems.len() == 0
     }
 }
@@ -173,7 +178,7 @@ test "what a node does not understand is said once, with its place and what it l
     provide { std.sys.Host } {
         let rt = boot("window { name = 'w', view = function() return col { key = 'a', row { colr = 1, w = '50%', align = 'middel' }, rwo } end }")?
         let turn = rt.flush()?
-        for _ in 0..2 { let _ = bs.convert.tree(mut rt.ctx, turn.trees[0].1) }
+        for _ in 0..2 { let _ = build_tree(mut rt.ctx, turn.trees[0].1) }
         let p = rt.ctx.problems.clone()
         p.sort_by { a, b => a.cmp(b) }
         assert p.len() == 3 && p[2] == "col key='a' > row: unknown property 'colr'; did you mean 'color'?"
@@ -189,7 +194,7 @@ test "the widgets that go apart are loaded only if they are named" {
             ring { value = 0.5, text { 'x' } }, spinner {}, bars { values = { 0, 1 } }, corner { at = 'bottom_left' }, divider {}, divider { vertical = true },
             badge { 0 }, badge { 3 }, tabs { items = { 'a', 'b' }, selected = 2 }, calendar { year = 2024, month = 2, today = { year = 2024, month = 2, day = 29 }, on_pick = print } } end }")?
         let turn = rt.flush()?
-        let t = bs.convert.tree(mut rt.ctx, turn.trees[0].1)
+        let t = build_tree(mut rt.ctx, turn.trees[0].1)
         assert rt.ctx.problems.len() == 0 && t.nodes.any({ n => n.key == "day-29" && n.on.click != 0 }) && !t.nodes.any({ n => n.key == "day-30" })
     }
 }
@@ -201,7 +206,7 @@ test "a widget without colors takes the ones of the theme, if it has them" {
         for case in cases {
             let rt = boot("${case.0} $view")?
             let turn = rt.flush()?
-            let t = bs.convert.tree(mut rt.ctx, turn.trees[0].1)
+            let t = build_tree(mut rt.ctx, turn.trees[0].1)
             let on = t.nodes[t.nodes[1].first.to_u64()]
             let level = t.nodes[on.next.to_u64()]
             assert on.bg == case.1 && t.nodes[level.first.to_u64()].bg == case.2 && t.nodes[level.next.to_u64()].bg == case.3 && rt.ctx.problems.len() == 0
@@ -232,7 +237,7 @@ test "component keys survive collection and reordering, including duplicate keys
         let _ = rt.call("swap", [])?
         let t = rt.flush()?
         assert field(mut rt, "made")? == .Num(4.0)
-        let tree = bs.convert.tree(mut rt.ctx, t.trees[0].1)
+        let tree = build_tree(mut rt.ctx, t.trees[0].1)
         assert tree.nodes[2].text == "2" && tree.nodes[3].text == "1"
         assert tree.nodes[4].text == "3" && tree.nodes[5].text == "4"
     }

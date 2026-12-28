@@ -19,7 +19,8 @@ the file and line. Local changes:
 - It does the same with the private `__same_fields` builtin. It compares plain tables within
   the VM step budget and returns control to Lua for metatables or deep nesting.
 - The code, constants, captures and lines of all the functions are in four lists (`Span`), not in four lists per
-  function, and an instruction takes 8 bytes, not 12.
+  function, and an instruction takes 8 bytes, not 12. Common pairs (`LocalField`, `UpvalField`, `GlobalField`,
+  `LocalIndex`, `LocalJumpIfFalse`, `EqConst`) run fused in one 8-byte instruction while keeping jumps and lines aligned.
 - `Vm.trim()`: a collection that also leaves every list with the room it uses.
 
 The rest is the original. Its documentation follows below.
