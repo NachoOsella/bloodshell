@@ -7,7 +7,7 @@ python3 tools/embed.py --check
 blood check
 blood lint
 blood test
-(cd engine && blood build --release --lto full -o ../build/bloodshell)
+(cd engine && blood build --release --lto "${BLOOD_LTO:-full}" -o ../build/bloodshell)
 shellcheck -x install.sh bench/lib/*.sh packaging/*.sh protocols/generate.sh tools/*.sh tests/lib.sh tests/*/*.sh
 for config in examples/*/; do build/bloodshell check "$config"; done
 python3 tools/docs.py
