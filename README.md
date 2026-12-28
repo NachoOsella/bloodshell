@@ -69,6 +69,14 @@ bench/compare.py BEFORE AFTER --only size,micro,mem
 
 You need a compositor with `wlr-layer-shell`: Hyprland, Sway, niri, river, labwc, Wayfire, COSMIC or KWin.
 
+On Arch, Debian, Ubuntu, Fedora or openSUSE, run as your regular user:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/NachoOsella/bloodshell/main/install.sh | bash
+```
+
+The installer uses your package manager for dependencies and creates a starter config if you do not already have one.
+
 | | |
 | --- | --- |
 | Arch, Debian, Ubuntu, Fedora, openSUSE | The package of your distribution in each [release](https://github.com/NachoOsella/bloodshell/releases), for x86_64 and ARM. |
@@ -76,13 +84,8 @@ You need a compositor with `wlr-layer-shell`: Hyprland, Sway, niri, river, labwc
 | Nix | `nix run github:NachoOsella/bloodshell -- run` |
 | From the source | `packaging/ubuntu.sh && tools/build.sh`, and [the packages of the other distributions](docs/getting-started.md#from-the-source). |
 
-`bloodshell doctor` then tells what this machine has and how to get what it lacks.
-
-To see it running:
-
-```sh
-bloodshell run examples/full
-```
+Run `bloodshell run` in your Wayland session. If you installed manually, run `bloodshell new` first to create a config.
+`bloodshell doctor` shows which optional services are available and what they need.
 
 ## A bar
 

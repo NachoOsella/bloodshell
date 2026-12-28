@@ -4,6 +4,17 @@ You need a Wayland compositor with `wlr-layer-shell`: Hyprland, Sway, niri or an
 
 ## Install
 
+On Arch, Debian, Ubuntu, Fedora or openSUSE, run as your regular user:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/NachoOsella/bloodshell/main/install.sh | bash
+```
+
+The installer uses `sudo` for the package manager and creates a starter config without replacing an existing `init.lua`.
+Start it in your Wayland session with `bloodshell run`.
+
+### Manual installation
+
 Each [release](https://github.com/NachoOsella/bloodshell/releases) has these files, for x86_64 and ARM of 64 bits. They need
 glibc 2.34 or later: Debian 12, Ubuntu 22.04, Fedora 35 and what came after.
 
