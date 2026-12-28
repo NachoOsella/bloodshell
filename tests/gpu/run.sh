@@ -49,7 +49,7 @@ before=$(images)
 for n in 60 65 70 75 80 85 90 95; do call wipe "0.$n"; sleep 0.05; done
 sleep 0.3
 after=$(images)
-check "an animating wipe reuses apart textures" yes "$( ((after <= before + 4)) && echo yes || echo "$after > $before") )"
+check "an animating wipe reuses apart textures" yes "$( ((after <= before + 4)) && echo yes || echo "$after > $before" )"
 call wipe -1; sleep 0.2
 before=$(images)
 larger() { (( $(images) > before + 1024 )) && echo yes; }
