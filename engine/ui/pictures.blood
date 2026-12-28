@@ -74,9 +74,10 @@ priv const HEAD_BYTES: u64 = 1 << 16
 priv fn head(path: str) -> Vec<u8> needs { std.sys.Fs } {
     let out = std.bytes.Bytes.new()
     let fd = std.sys.Fs.open(path, .Read) catch { std.sys.IoError { .. } => return [] }
-    // What cannot be read here is read whole, and says there what is wrong.
-    let _ = std.sys.Fs.read_at(fd, 0, HEAD_BYTES, mut out) catch { std.sys.IoError { .. } => 0 }
-    std.sys.Fs.close(fd) catch { std.sys.IoError { .. } => {} }
+    let n = std.sys.Fs.read_at(fd, 0, HEAD_BYTES, mut out) ?? 0
+    std.sys.Fs.close(fd) ?? ()
+    // An empty result tells the caller to try reading the whole file.
+    if n == 0 { return [] }
     std.bytes.Bytes.into_vec(out)
 }
 
