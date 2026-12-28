@@ -369,6 +369,42 @@ pub struct Ctx { pub scale: f32 }
 @derive(Copy)
 pub struct Box { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
 
+/// What is left of a rectangle after the wipes above it. A wipe cuts only along its own axis, so
+/// shadows and other overflow can still go past the other sides.
+@derive(Copy)
+pub struct Clip {
+    pub x0: f32 = -1.0e9
+    pub y0: f32 = -1.0e9
+    pub x1: f32 = 1.0e9
+    pub y1: f32 = 1.0e9
+}
+
+/// The visible part of a node's box, narrowed from the edge that does not move. Empty if hidden.
+pub fn Node.wipe_box(n: Node, x: f32, y: f32, w: f32, h: f32) -> Box {
+    if n.now_wipe <= 0.0 { return Box { x, y, w: 0.0, h: 0.0 } }
+    if n.now_wipe >= 1.0 { return Box { x, y, w, h } }
+    let k = std.num.clamp(n.now_wipe, 0.0, 1.0)
+    match n.wipe_from {
+        .Top => Box { x, y, w, h: h * k },
+        .Bottom => Box { x, y: y + h * (1.0 - k), w, h: h * k },
+        .Left => Box { x, y, w: w * k, h },
+        .Right => Box { x: x + w * (1.0 - k), y, w: w * k, h },
+    }
+}
+
+/// The band that a node's wipe leaves visible for it and its children, inside `up`.
+pub fn Node.wipe_clip(n: Node, x: f32, y: f32, w: f32, h: f32, up: Clip) -> Clip {
+    if n.now_wipe <= 0.0 { return Clip { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 } }
+    if n.now_wipe >= 1.0 { return up }
+    let k = std.num.clamp(n.now_wipe, 0.0, 1.0)
+    match n.wipe_from {
+        .Top => Clip { x0: up.x0, y0: std.num.max(up.y0, y), x1: up.x1, y1: std.num.min(up.y1, y + h * k) },
+        .Bottom => Clip { x0: up.x0, y0: std.num.max(up.y0, y + h * (1.0 - k)), x1: up.x1, y1: std.num.min(up.y1, y + h) },
+        .Left => Clip { x0: std.num.max(up.x0, x), y0: up.y0, x1: std.num.min(up.x1, x + w * k), y1: up.y1 },
+        .Right => Clip { x0: std.num.max(up.x0, x + w * (1.0 - k)), y0: up.y0, x1: std.num.min(up.x1, x + w), y1: up.y1 },
+    }
+}
+
 /// Cares about the pointer.
 pub fn Node.live(n: Node) -> bool {
     n.on.any_pointer() || n.kind is .Input | .Scroll || n.cursor != 0 || n.hover_bg != 0 || n.hover_fg != 0
@@ -379,7 +415,7 @@ pub fn Node.live(n: Node) -> bool {
 pub fn Tree.under(t: Tree, x: f32, y: f32) -> Vec<u64> {
     let out: Vec<u64> = []
     if t.nodes.len() == 0 { return out }
-    let (at, _) = t.seek(0, x, y)
+    let (at, _) = t.seek(0, x, y, 0.0, 0.0, Clip {})
     while at != NONE {
         out.push(at.to_u64())
         at = t.nodes[at.to_u64()].parent
@@ -389,16 +425,23 @@ pub fn Tree.under(t: Tree, x: f32, y: f32) -> Vec<u64> {
 
 /// Keep just the winning leaf while walking in paint order. The last live branch wins,
 /// or the last passive one if none accepts input. Only the winner needs a path.
-priv fn Tree.seek(t: Tree, i: u32, x: f32, y: f32) -> (u32, bool) {
+priv fn Tree.seek(t: Tree, i: u32, x: f32, y: f32, up_x: f32, up_y: f32, up: Clip) -> (u32, bool) {
     let n = t.nodes[i.to_u64()]
-    let px = x - n.now_dx
-    let py = y - n.now_dy
-    if px < n.x - n.hit_l || px >= n.x + n.rw + n.hit_r || py < n.y - n.hit_t || py >= n.y + n.rh + n.hit_b { return (NONE, false) }
+    if n.now_wipe <= 0.0 { return (NONE, false) }
+    let dx = up_x + n.now_dx
+    let dy = up_y + n.now_dy
+    let rx = n.x + dx
+    let ry = n.y + dy
+    let band = n.wipe_clip(rx, ry, n.rw, n.rh, up)
+    if x < std.num.max(rx - n.hit_l, band.x0) || x >= std.num.min(rx + n.rw + n.hit_r, band.x1) ||
+        y < std.num.max(ry - n.hit_t, band.y0) || y >= std.num.min(ry + n.rh + n.hit_b, band.y1) {
+        return (NONE, false)
+    }
     let leaf = i
     let live = false
     let c = n.first
     while c != NONE {
-        let (hit, active) = t.seek(c, px, py)
+        let (hit, active) = t.seek(c, x, y, dx, dy, band)
         if hit != NONE && (active || !live) {
             leaf = hit
             live = active
@@ -421,6 +464,28 @@ test "the top live branch owns the pointer through passive labels and overlays" 
     t.nodes[1].cursor = 0
     assert t.under(20.0, 10.0).view_of().eq([4u64, 0])
     assert t.under(100.0, 10.0).len() == 0
+}
+
+test "a wipe takes the hidden part out of hit testing" {
+    let t = Tree.new()
+    let root = t.add(NONE, NONE, Node { rw: 100.0, rh: 100.0, now_wipe: 0.5, wipe_from: .Top, cursor: 1 })
+    let _ = t.add(root, NONE, Node { x: 10.0, y: 10.0, rw: 80.0, rh: 80.0, hit_r: 10.0, cursor: 1 })
+    assert t.under(50.0, 25.0).view_of().eq([1u64, 0])
+    assert t.under(95.0, 25.0).view_of().eq([1u64, 0])
+    assert t.under(50.0, 60.0).len() == 0
+    t.nodes[0].now_wipe = 0.0
+    assert t.under(50.0, 25.0).len() == 0
+    t.nodes[0].now_wipe = 1.4
+    assert t.under(50.0, 60.0).view_of().eq([1u64, 0])
+    t.nodes[0].now_wipe = 0.5
+    t.nodes[0].wipe_from = .Bottom
+    assert t.under(50.0, 75.0).view_of().eq([1u64, 0]) && t.under(50.0, 25.0).len() == 0
+    t.nodes[0].wipe_from = .Left
+    assert t.under(75.0, 75.0).len() == 0 && t.under(25.0, 75.0).view_of().eq([1u64, 0])
+    t.nodes[0].wipe_from = .Right
+    assert t.under(75.0, 50.0).view_of().eq([1u64, 0]) && t.under(25.0, 50.0).len() == 0
+    t.nodes[0].now_wipe = -0.2
+    assert t.under(75.0, 50.0).len() == 0
 }
 
 /// Where the first node with that key ended up.

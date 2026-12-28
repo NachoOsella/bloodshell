@@ -69,7 +69,7 @@ col {
 | `show` | `"hover"`: only visible with the pointer over it. `"idle"`: only without it. It always takes up its space. |
 | `opacity` | From 0 to 1, with everything inside it. |
 | `clip` | Does not let children draw outside. With `radius`, the round corners cut them too, inside the border. |
-| `wipe` | From 0 to 1: the share of the node and its inside that is seen, cut from the edge `wipe_from` names. 1 shows all. It does not move anything inside. |
+| `wipe` | From 0 to 1: the share of the node and its inside that is seen. At or below 0 it is hidden; at or above 1 all is shown. The edge `wipe_from` names stays put and the opposite edge moves, taking the border and round corners with it. What is inside is cut at that edge without moving, and shadows on the other sides are not clipped. |
 | `wipe_from` | `top`, `bottom`, `left` or `right`: the edge that stays put while `wipe` grows. Default `top`. |
 | `cursor` | `default`, `pointer`, `text`, `crosshair`, `grab`, `move`, `ew` or `ns`. |
 

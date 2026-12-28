@@ -47,6 +47,9 @@ pub struct Item {
     pub color_kind: u8 = 0
     pub opacity: f32 = 1.0
     pub hash: u64 = 0
+    /// What identifies the drawing without its clip or corner molds the shader can apply, so
+    /// a moving wipe can reuse a cached texture.
+    pub content: u64 = 0
 }
 
 /// How far from what is seen a shadow still needs its drawing.
@@ -77,6 +80,14 @@ priv fn fade(c: u32, k: f32) -> u32 {
     (c & 0x00ff_ffff) | (a << 24)
 }
 
+/// The two hashes of an item: what changes, and what makes its picture.
+@derive(Copy)
+priv struct Seals { all: u64, content: u64 }
+priv fn Seals.add(mut s: Seals, v: u64) {
+    s.all = bs.text.hash_u64(s.all, v)
+    s.content = bs.text.hash_u64(s.content, v)
+}
+
 /// Leaves ready what it touches and what identifies it.
 priv fn seal(mut it: Item) {
     it.area = it.rect
@@ -86,34 +97,42 @@ priv fn seal(mut it: Item) {
         it.area.x += it.ox
         it.area.y += it.oy
     }
-    let h: u64 = 7
+    let h = Seals { all: 7, content: 7 }
     let r = it.rect
     let c = it.clip
     let what: u64 = match it.what { .Fill => 1, .Frame => 2, .Text => 3, .Image => 4, .Area => 5, .Line => 6, .Segment => 7, .Arc => 8, .Path => 9, .BoxShadow => 10 }
-    for v in [what, r.x.to_u64(), r.y.to_u64(), r.w.to_u64(), r.h.to_u64(), c.x.to_u64(), c.y.to_u64(), c.w.to_u64(), c.h.to_u64(), it.color.to_u64(), (it.radius * 64.0).to_i32().to_u64(), (it.border * 64.0).to_i32().to_u64(), it.tx.to_u64(), it.ty.to_u64(), it.image] {
-        h = bs.text.hash_u64(h, v)
-    }
+    h.add(what)
+    for v in [r.x.to_u64(), r.y.to_u64(), r.w.to_u64(), r.h.to_u64()] { h.add(v) }
+    for v in [c.x.to_u64(), c.y.to_u64(), c.w.to_u64(), c.h.to_u64()] { h.all = bs.text.hash_u64(h.all, v) }
+    for v in [it.color.to_u64(), (it.radius * 64.0).to_i32().to_u64(), (it.border * 64.0).to_i32().to_u64(), it.tx.to_u64(), it.ty.to_u64(), it.image] { h.add(v) }
     if it.style is .Some(s) {
-        h = bs.text.hash_u64(h, (s.size.to_u64() << 16) ^ (s.tracking.to_u64() << 40) ^ s.weight.to_u64() ^ (if s.italic { 1u64 << 60 } else { 0u64 }))
-        h = bs.text.hash(h, s.family)
-        h = bs.text.hash(h, it.text)
+        h.add((s.size.to_u64() << 16) ^ (s.tracking.to_u64() << 40) ^ s.weight.to_u64() ^ (if s.italic { 1u64 << 60 } else { 0u64 }))
+        h.all = bs.text.hash(h.all, s.family)
+        h.content = bs.text.hash(h.content, s.family)
+        h.all = bs.text.hash(h.all, it.text)
+        h.content = bs.text.hash(h.content, it.text)
     }
     if it.layered() {
         let o = it.hole
         let g = it.span
-        for v in [(it.blur * 64.0).to_i32(), it.ox, it.oy, (it.turn * 64.0).to_i32(), it.cx, it.cy, o.x, o.y, o.w, o.h, (it.hole_radius * 64.0).to_i32(), g.x, g.y, g.w, g.h] { h = bs.text.hash_u64(h, v.to_u64()) }
+        for v in [(it.blur * 64.0).to_i32(), it.ox, it.oy, (it.turn * 64.0).to_i32(), it.cx, it.cy, o.x, o.y, o.w, o.h, (it.hole_radius * 64.0).to_i32(), g.x, g.y, g.w, g.h] { h.add(v.to_u64()) }
         if it.gradient is .Some(g) {
-            h = bs.text.hash_u64(h, (g.angle * 64.0).to_i64().to_u64() ^ (if g.radial { 1u64 << 40 } else { 0u64 }))
-            for c in g.colors { h = bs.text.hash_u64(h, c.to_u64()) }
+            h.add((g.angle * 64.0).to_i64().to_u64() ^ (if g.radial { 1u64 << 40 } else { 0u64 }))
+            for c in g.colors { h.add(c.to_u64()) }
         }
     }
     // Graph heights are fractions of the graph, so even a change smaller than 1/16 can move many pixels.
     if it.what is .Area | .Line {
-        for p in it.points { h = bs.text.hash_u64(h, p.to_bits().to_u64()) }
+        for p in it.points { h.add(p.to_bits().to_u64()) }
     } else {
-        for p in it.points { h = bs.text.hash_u64(h, (p * 16.0).to_i64().to_u64()) }
+        for p in it.points { h.add((p * 16.0).to_i64().to_u64()) }
     }
-    it.hash = h
+    for m in it.molds {
+        let r = m.rect
+        for v in [r.x, r.y, r.w, r.h, (m.radius * 64.0).to_i32()] { h.all = bs.text.hash_u64(h.all, v.to_u64()) }
+    }
+    it.hash = h.all
+    it.content = h.content
 }
 
 @derive(Copy)
@@ -128,23 +147,40 @@ pub fn build(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, size: bs.pai
     out
 }
 
-/// The part of the node that is seen while it is wiped in from one edge.
-priv fn wiped(clip: bs.paint.Rect, rect: bs.paint.Rect, share: f32, from: bs.tree.Edge) -> bs.paint.Rect {
-    if share >= 1.0 { return clip }
+/// The part of a node's own box that is seen while it is wiped in from one edge. Past 1 is all
+/// of it, and 0 or less hides it.
+priv fn wipe_slice(rect: bs.paint.Rect, share: f32, from: bs.tree.Edge) -> bs.paint.Rect {
+    if share <= 0.0 { return bs.paint.Rect {} }
+    if share >= 1.0 { return rect }
     let k = std.num.clamp(share, 0.0, 1.0).to_f64()
-    let cut = match from {
-        .Top => bs.paint.Rect { x: rect.x, y: rect.y, w: rect.w, h: (rect.h.to_f64() * k).round().to_i32() },
-        .Bottom => {
-            let h = (rect.h.to_f64() * k).round().to_i32()
-            bs.paint.Rect { x: rect.x, y: rect.bottom() - h, w: rect.w, h }
+    let w = std.num.max((rect.w.to_f64() * k).round().to_i32(), 0)
+    let h = std.num.max((rect.h.to_f64() * k).round().to_i32(), 0)
+    match from {
+        .Top => bs.paint.Rect { x: rect.x, y: rect.y, w: rect.w, h },
+        .Bottom => bs.paint.Rect { x: rect.x, y: rect.bottom() - h, w: rect.w, h },
+        .Left => bs.paint.Rect { x: rect.x, y: rect.y, w, h: rect.h },
+        .Right => bs.paint.Rect { x: rect.right() - w, y: rect.y, w, h: rect.h },
+    }
+}
+
+/// The band that the inside of a wiped node is cut to. Only the wipe axis is narrowed, so shadows
+/// and other things that stick out on the other sides are not squeezed.
+priv fn wipe_band(up: bs.paint.Rect, rect: bs.paint.Rect, share: f32, from: bs.tree.Edge) -> bs.paint.Rect {
+    if share <= 0.0 || up.is_empty() { return bs.paint.Rect {} }
+    if share >= 1.0 { return up }
+    let slice = wipe_slice(rect, share, from)
+    match from {
+        .Top | .Bottom => {
+            let top = std.num.max(up.y, slice.y)
+            let low = std.num.min(up.bottom(), slice.bottom())
+            if low <= top { bs.paint.Rect {} } else { bs.paint.Rect { x: up.x, y: top, w: up.w, h: low - top } }
         },
-        .Left => bs.paint.Rect { x: rect.x, y: rect.y, w: (rect.w.to_f64() * k).round().to_i32(), h: rect.h },
-        .Right => {
-            let w = (rect.w.to_f64() * k).round().to_i32()
-            bs.paint.Rect { x: rect.right() - w, y: rect.y, w, h: rect.h }
+        .Left | .Right => {
+            let left = std.num.max(up.x, slice.x)
+            let right = std.num.min(up.right(), slice.right())
+            if right <= left { bs.paint.Rect {} } else { bs.paint.Rect { x: left, y: up.y, w: right - left, h: up.h } }
         },
     }
-    clip.intersect(cut)
 }
 
 priv fn push(mut out: Vec<Item>, move it: Item) {
@@ -156,29 +192,40 @@ priv fn push(mut out: Vec<Item>, move it: Item) {
 priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: Up, mut out: Vec<Item>) needs { bs.native.Type } {
     let n = t.nodes[i.to_u64()]
     let opacity = up.opacity * n.now_opacity
+    if opacity <= 0.0 || n.now_wipe <= 0.0 || up.clip.is_empty() { return }
     let dx = up.dx + n.now_dx
     let dy = up.dy + n.now_dy
     let x = n.x + dx
     let y = n.y + dy
     let rect = to_device(x, y, n.rw, n.rh, scale)
+    let partial = n.now_wipe < 1.0
+    let shown = wipe_slice(rect, n.now_wipe, n.wipe_from)
+    if partial && shown.is_empty() { return }
+    let band = wipe_band(up.clip, rect, n.now_wipe, n.wipe_from)
     let radius = n.radius * scale
-    let clip = wiped(up.clip, rect, n.now_wipe, n.wipe_from)
-    if opacity <= 0.0 { return }
     let some = n.corners != 15 && radius > 0.0
-    if some { radius = std.num.min(radius, room(n.corners, rect)) }
-    let all = if some { grown(rect, n.corners, radius) } else { rect }
-    let own = if some { clip.intersect(rect) } else { clip }
+    if some { radius = std.num.min(radius, room(n.corners, shown)) }
+    let all = if some { grown(shown, n.corners, radius) } else { shown }
+    let own = if some { up.clip.intersect(shown) } else { up.clip }
     let shadow = shadow_of(n.effects)
     let bare = n.kind is .Text && n.bg == 0 && gradient_of(n.effects, 0) is .None
     if shadow is .Some(s) && !bare {
         let more = (s.spread * scale + 0.5).floor().to_i32()
-        let r = bs.effects.grow(to_device(x + s.dx, y + s.dy, n.rw, n.rh, scale), more)
+        let base = if partial {
+            // The shadow follows the moving edge instead of being cut off by it.
+            bs.paint.Rect {
+                x: shown.x + (px(x + s.dx, scale) - rect.x), y: shown.y + (px(y + s.dy, scale) - rect.y),
+                w: shown.w, h: shown.h,
+            }
+        } else { to_device(x + s.dx, y + s.dy, n.rw, n.rh, scale) }
+        let r = bs.effects.grow(base, more)
         push(mut out, Item {
-            what: .BoxShadow, rect: r, clip, color: fade(s.color, opacity), blur: s.blur * scale,
-            radius: if radius > 0.0 { std.num.max(radius + more.to_f32(), 0.0) } else { 0.0 }, hole: rect, hole_radius: radius,
+            what: .BoxShadow, rect: r, clip: up.clip, color: fade(s.color, opacity), blur: s.blur * scale,
+            radius: if radius > 0.0 { std.num.max(radius + more.to_f32(), 0.0) } else { 0.0 }, hole: shown, hole_radius: radius,
         })
     }
     if gradient_of(n.effects, 0) is .Some(g) {
+        // The gradient keeps spanning the whole box, so what is seen does not slide or squeeze.
         push(mut out, Item { what: .Fill, rect: all, clip: own, color: fade(0xffffffff, opacity), radius, gradient: .Some(g), span: rect })
     }
     // What fades from nothing or to nothing keeps its place in the list, so no other drawing moves.
@@ -188,52 +235,52 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
     }
     if n.border_w > 0.0 && (n.now_border >> 24 != 0 || fades) {
         let b = std.num.max((n.border_w * scale + 0.25).floor(), 1.0)
-        let it = Item { what: .Frame, rect: all, clip, color: fade(n.now_border, opacity), radius, border: b, span: rect }
+        let it = Item { what: .Frame, rect: all, clip: up.clip, color: fade(n.now_border, opacity), radius, border: b, span: rect }
         if n.now_border == n.border { it.gradient = gradient_of(n.effects, 2) }
         if !some && it.gradient is .None {
             it.background = i
             it.color_kind = 3
             it.opacity = opacity
         }
-        if some { square(it, rect, all, b.to_i32(), mut out) } else { push(mut out, move it) }
+        if some { square(it, shown, all, b.to_i32(), mut out) } else { push(mut out, move it) }
     }
     match n.kind {
-        .Input => emit_input(n, mut fonts, scale, to_device(x + n.pad_l, y + n.pad_t, n.rw - n.pad_l - n.pad_r, n.rh - n.pad_t - n.pad_b, scale), clip, opacity, mut out),
+        .Input => emit_input(n, mut fonts, scale, to_device(x + n.pad_l, y + n.pad_t, n.rw - n.pad_l - n.pad_r, n.rh - n.pad_t - n.pad_b, scale), band, opacity, mut out),
         .Text => {
             let inner = to_device(x + n.pad_l, y + n.pad_t, n.rw - n.pad_l - n.pad_r, n.rh - n.pad_t - n.pad_b, scale)
-            emit_text(n, mut fonts, scale, inner, clip, n.now_fg, opacity, if bare { shadow } else { .None }, if n.effects.len() == 0 { i } else { bs.tree.NONE }, mut out)
+            emit_text(n, mut fonts, scale, inner, band, n.now_fg, opacity, if bare { shadow } else { .None }, if n.effects.len() == 0 { i } else { bs.tree.NONE }, mut out)
         },
         .Image => if n.image != 0 {
-            let it = Item { what: .Image, rect, clip, image: n.image, color: fade(0xffffffff, opacity), turn: n.turn + n.spin, cx: rect.x + rect.w / 2, cy: rect.y + rect.h / 2 }
+            let it = Item { what: .Image, rect, clip: band, image: n.image, color: fade(0xffffffff, opacity), turn: n.turn + n.spin, cx: rect.x + rect.w / 2, cy: rect.y + rect.h / 2 }
             push(mut out, move it)
             // The picture comes with its four corners as they are.
             if some && out.len() > 0 { cut(mut out[out.len() - 1], Mold { rect: all, radius }) }
         },
         .Graph => {
             if n.fill >> 24 != 0 {
-                push(mut out, Item { what: .Area, rect, clip, color: fade(n.fill, opacity), points: n.points.clone(), gradient: gradient_of(n.effects, 3), span: rect })
+                push(mut out, Item { what: .Area, rect, clip: band, color: fade(n.fill, opacity), points: n.points.clone(), gradient: gradient_of(n.effects, 3), span: rect })
             }
-            let line = Item { what: .Line, rect, clip, color: fade(n.now_fg, opacity), points: n.points.clone(), border: scale * 1.5, span: rect }
+            let line = Item { what: .Line, rect, clip: band, color: fade(n.now_fg, opacity), points: n.points.clone(), border: scale * 1.5, span: rect }
             if n.now_fg == n.fg { line.gradient = gradient_of(n.effects, 1) }
             push(mut out, move line)
         },
         .Canvas => {
             let pose = Pose { turn: n.turn + n.spin, cx: (x + n.rw * 0.5) * scale, cy: (y + n.rh * 0.5) * scale }
-            for s in n.shapes { emit_shape(s, mut fonts, scale, x, y, clip, opacity, pose, mut out) }
+            for s in n.shapes { emit_shape(s, mut fonts, scale, x, y, band, opacity, pose, mut out) }
         },
         _ => {},
     }
     let cuts = n.clip || n.kind is .Scroll
     let mold = Mold { rect: all, radius: std.num.min(radius, std.num.min(all.w, all.h).to_f32() * 0.5) }
-    let inner = rect
+    let inner = shown
     let round = cuts && mold.radius >= 0.5
     if round && n.border_w > 0.0 && n.now_border >> 24 != 0 {
         // What is inside does not cover the border.
         let b = std.num.max((n.border_w * scale + 0.25).floor(), 1.0)
-        inner = bs.effects.grow(rect, -b.to_i32())
+        inner = bs.effects.grow(shown, -b.to_i32())
         mold = Mold { rect: bs.effects.grow(all, -b.to_i32()), radius: std.num.max(mold.radius - b, 0.0) }
     }
-    let inside = if cuts { clip.intersect(inner) } else { clip }
+    let inside = if cuts { band.intersect(inner) } else { band }
     let from = out.len()
     let c = n.first
     while c != bs.tree.NONE {
@@ -465,24 +512,31 @@ priv fn emit_text(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner: 
 /// one of them is already covered.
 pub fn solid(t: bs.tree.Tree) -> Vec<i32> {
     let out: Vec<i32> = []
-    if t.nodes.len() > 0 { find_solid(t, 0, 0.0, 0.0, mut out) }
+    if t.nodes.len() > 0 { find_solid(t, 0, 0.0, 0.0, bs.tree.Clip {}, mut out) }
     out
 }
-priv fn find_solid(t: bs.tree.Tree, i: u32, up_x: f32, up_y: f32, mut out: Vec<i32>) {
+priv fn find_solid(t: bs.tree.Tree, i: u32, up_x: f32, up_y: f32, up: bs.tree.Clip, mut out: Vec<i32>) {
     let n = t.nodes[i.to_u64()]
-    if n.now_opacity <= 0.0 { return }
+    if n.now_opacity <= 0.0 || n.now_wipe <= 0.0 { return }
     let dx = up_x + n.now_dx
     let dy = up_y + n.now_dy
+    let rx = n.x + dx
+    let ry = n.y + dy
+    let band = n.wipe_clip(rx, ry, n.rw, n.rh, up)
     let drawn = n.now_bg >> 24 != 0 || gradient_of(n.effects, 0) is .Some(_) || n.now_border >> 24 != 0 && n.border_w > 0.0
     if drawn || n.on.any_pointer() || n.kind is .Text | .Image | .Canvas | .Graph | .Input && n.rw >= 1.0 {
-        let x = n.x + dx - n.hit_l
-        let y = n.y + dy - n.hit_t
-        for v in [x.floor().to_i32(), y.floor().to_i32(), (n.rw + n.hit_l + n.hit_r).ceil().to_i32(), (n.rh + n.hit_t + n.hit_b).ceil().to_i32()] { out.push(v) }
+        let x = (rx - n.hit_l).floor().to_i32()
+        let y = (ry - n.hit_t).floor().to_i32()
+        let x0 = std.num.max(x, band.x0.ceil().to_i32())
+        let y0 = std.num.max(y, band.y0.ceil().to_i32())
+        let x1 = std.num.min(x + (n.rw + n.hit_l + n.hit_r).ceil().to_i32(), band.x1.floor().to_i32())
+        let y1 = std.num.min(y + (n.rh + n.hit_t + n.hit_b).ceil().to_i32(), band.y1.floor().to_i32())
+        if x1 > x0 && y1 > y0 { for v in [x0, y0, x1 - x0, y1 - y0] { out.push(v) } }
         return
     }
     let c = n.first
     while c != bs.tree.NONE {
-        find_solid(t, c, dx, dy, mut out)
+        find_solid(t, c, dx, dy, band, mut out)
         c = t.nodes[c.to_u64()].next
     }
 }
@@ -490,34 +544,80 @@ priv fn find_solid(t: bs.tree.Tree, i: u32, up_x: f32, up_y: f32, mut out: Vec<i
 /// The boxes with `blur`, as x, y, width and height in logical pixels. Rounded corners go row by row.
 pub fn blurred(t: bs.tree.Tree) -> Vec<i32> {
     let out: Vec<i32> = []
-    if t.blurs && t.nodes.len() > 0 { find_blurred(t, 0, 0.0, 0.0, mut out) }
+    if t.blurs && t.nodes.len() > 0 { find_blurred(t, 0, 0.0, 0.0, bs.tree.Clip {}, mut out) }
     out
 }
-priv fn find_blurred(t: bs.tree.Tree, i: u32, up_x: f32, up_y: f32, mut out: Vec<i32>) {
+priv fn blur_row(mut out: Vec<i32>, r: bs.paint.Rect, clip: bs.paint.Rect) {
+    let q = r.intersect(clip)
+    if q.is_empty() { return }
+    for v in [q.x, q.y, q.w, q.h] { out.push(v) }
+}
+priv fn find_blurred(t: bs.tree.Tree, i: u32, up_x: f32, up_y: f32, up: bs.tree.Clip, mut out: Vec<i32>) {
     let n = t.nodes[i.to_u64()]
-    if n.now_opacity <= 0.0 { return }
+    if n.now_opacity <= 0.0 || n.now_wipe <= 0.0 { return }
     let dx = up_x + n.now_dx
     let dy = up_y + n.now_dy
+    let rx = n.x + dx
+    let ry = n.y + dy
+    let band = n.wipe_clip(rx, ry, n.rw, n.rh, up)
     if n.blur && n.rw >= 1.0 && n.rh >= 1.0 {
-        let x = (n.x + dx).ceil().to_i32()
-        let y = (n.y + dy).ceil().to_i32()
-        let w = (n.x + dx + n.rw).floor().to_i32() - x
-        let h = (n.y + dy + n.rh).floor().to_i32() - y
-        let rad = std.num.min(n.radius, std.num.min(n.rw, n.rh) * 0.5)
-        let band = rad.ceil().to_i32()
-        for r in 0..band {
-            let far = std.num.max(rad - r.to_f32() - 0.5, 0.0)
-            let cut = (rad - std.num.max(rad * rad - far * far, 0.0).sqrt()).ceil().to_i32()
-            // What each corner takes away: top left, top right, bottom right, bottom left.
-            let cuts = [cut, cut, cut, cut]
-            for k in 0u64..4 { if (n.corners >> k.to_u8()) & 1 == 0 { cuts[k] = 0 } }
-            for v in [x + cuts[0], y + r, w - cuts[0] - cuts[1], 1, x + cuts[3], y + h - 1 - r, w - cuts[3] - cuts[2], 1] { out.push(v) }
+        // The node's own wipe narrows its box and its corners; ancestor wipes clip what is left.
+        let v = n.wipe_box(rx, ry, n.rw, n.rh)
+        let x = v.x.ceil().to_i32()
+        let y = v.y.ceil().to_i32()
+        let w = (v.x + v.w).floor().to_i32() - x
+        let h = (v.y + v.h).floor().to_i32() - y
+        let cx0 = up.x0.ceil().to_i32()
+        let cy0 = up.y0.ceil().to_i32()
+        let clip = bs.paint.Rect { x: cx0, y: cy0, w: up.x1.floor().to_i32() - cx0, h: up.y1.floor().to_i32() - cy0 }
+        if w >= 1 && h >= 1 && !clip.is_empty() {
+            let radius = n.radius
+            let some = n.corners != 15 && radius > 0.0
+            if some {
+                let room_w = if n.corners & 3 == 3 || n.corners & 12 == 12 { w.to_f32() * 0.5 } else { w.to_f32() }
+                let room_h = if n.corners & 9 == 9 || n.corners & 6 == 6 { h.to_f32() * 0.5 } else { h.to_f32() }
+                radius = std.num.min(radius, std.num.min(room_w, room_h))
+            }
+            let by = if some { radius.ceil() } else { 0.0 }
+            let left_more = if some && n.corners & 9 == 0 { by } else { 0.0 }
+            let right_more = if some && n.corners & 6 == 0 { by } else { 0.0 }
+            let top_more = if some && n.corners & 3 == 0 { by } else { 0.0 }
+            let bottom_more = if some && n.corners & 12 == 0 { by } else { 0.0 }
+            let rad = std.num.min(radius, std.num.min(w.to_f32() + left_more + right_more, h.to_f32() + top_more + bottom_more) * 0.5)
+            if rad > h.to_f32() * 0.5 {
+                // Only custom corners can have a radius larger than half the height: combine both sides row by row.
+                for r in 0..h {
+                    let top_far = std.num.max(rad - r.to_f32() - 0.5, 0.0)
+                    let top = (rad - std.num.max(rad * rad - top_far * top_far, 0.0).sqrt()).ceil().to_i32()
+                    let bottom_at = h - 1 - r
+                    let bottom_far = std.num.max(rad - bottom_at.to_f32() - 0.5, 0.0)
+                    let bottom = (rad - std.num.max(rad * rad - bottom_far * bottom_far, 0.0).sqrt()).ceil().to_i32()
+                    let top_left = if n.corners & 1 != 0 { top } else { 0 }
+                    let top_right = if n.corners & 2 != 0 { top } else { 0 }
+                    let bottom_right = if n.corners & 4 != 0 { bottom } else { 0 }
+                    let bottom_left = if n.corners & 8 != 0 { bottom } else { 0 }
+                    let left = std.num.max(top_left, bottom_left)
+                    let right = std.num.max(top_right, bottom_right)
+                    blur_row(mut out, bs.paint.Rect { x: x + left, y: y + r, w: w - left - right, h: 1 }, clip)
+                }
+            } else {
+                let rows = std.num.min(rad.ceil().to_i32(), h / 2)
+                for r in 0..rows {
+                    let far = std.num.max(rad - r.to_f32() - 0.5, 0.0)
+                    let cut = (rad - std.num.max(rad * rad - far * far, 0.0).sqrt()).ceil().to_i32()
+                    // What each corner takes away: top left, top right, bottom right, bottom left.
+                    let cuts = [cut, cut, cut, cut]
+                    for k in 0u64..4 { if (n.corners >> k.to_u8()) & 1 == 0 { cuts[k] = 0 } }
+                    blur_row(mut out, bs.paint.Rect { x: x + cuts[0], y: y + r, w: w - cuts[0] - cuts[1], h: 1 }, clip)
+                    blur_row(mut out, bs.paint.Rect { x: x + cuts[3], y: y + h - 1 - r, w: w - cuts[3] - cuts[2], h: 1 }, clip)
+                }
+                blur_row(mut out, bs.paint.Rect { x, y: y + rows, w, h: h - rows * 2 }, clip)
+            }
         }
-        for v in [x, y + band, w, h - band * 2] { out.push(v) }
     }
     let c = n.first
     while c != bs.tree.NONE {
-        find_blurred(t, c, dx, dy, mut out)
+        find_blurred(t, c, dx, dy, band, mut out)
         c = t.nodes[c.to_u64()].next
     }
 }

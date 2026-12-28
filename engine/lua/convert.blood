@@ -514,14 +514,14 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
         "border_width" => n.border_w = ctx.dim(name, v),
         "opacity" => n.opacity = ctx.dim(name, v),
         "clip" => n.clip = truthy(v),
-        "wipe" => n.wipe = num(v),
+        "wipe" => n.wipe = ctx.dim(name, v),
         "wipe_from" => n.wipe_from = ctx.word(name, v, edge(v), .Top, "top, bottom, left, right"),
         "animate" => n.animate = num(v),
         "enter" => {
             ctx.known(name, v, MOVES)
             n.enter = true
             n.enter_opacity = field_num(v, "opacity", 1.0)
-            n.enter_wipe = if field(v, "wipe") is .Some(w) { num(w) } else { -1.0 }
+            n.enter_wipe = if field(v, "wipe") is .Some(w) { ctx.dim("wipe", w) } else { -1.0 }
             n.enter_dx = field_num(v, "x", 0.0)
             n.enter_dy = field_num(v, "y", 0.0)
         },
@@ -529,7 +529,7 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
             ctx.known(name, v, MOVES)
             n.exit = true
             n.exit_opacity = field_num(v, "opacity", 1.0)
-            n.exit_wipe = if field(v, "wipe") is .Some(w) { num(w) } else { -1.0 }
+            n.exit_wipe = if field(v, "wipe") is .Some(w) { ctx.dim("wipe", w) } else { -1.0 }
             n.exit_dx = field_num(v, "x", 0.0)
             n.exit_dy = field_num(v, "y", 0.0)
         },

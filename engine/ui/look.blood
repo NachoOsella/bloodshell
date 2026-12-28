@@ -109,7 +109,8 @@ test "a wipe enters from its own value and leaves towards its exit value" {
     let _ = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { animate: 100.0, enter: true, enter_wipe: 0.0, wipe: 1.0, exit: true, exit_wipe: 0.0 })
     let s = State.new()
     assert s.resolve(mut t, 0.0) && t.nodes[0].now_wipe == 0.0
-    assert s.resolve(mut t, 50.0) && t.nodes[0].now_wipe > 0.5 && t.nodes[0].now_wipe < 1.0 && !s.only_colors()
+    s.rebuild_scene = false
+    assert s.resolve(mut t, 50.0) && t.nodes[0].now_wipe > 0.5 && t.nodes[0].now_wipe < 1.0 && !s.only_colors() && s.rebuild_scene
     assert !s.resolve(mut t, 120.0) && t.nodes[0].now_wipe == 1.0
     assert t.leave() && t.nodes[0].wipe == 0.0
     assert s.resolve(mut t, 130.0) && t.nodes[0].now_wipe == 1.0
@@ -203,8 +204,9 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
                 } else { bs.tree.NONE }
                 moving = true
                 s.live.push((at - 1).to_u32())
+                // A wipe changes geometry and clips, so it always rebuilds the scene.
                 let plain_node = n.effects.len() == 0 && !(n.kind is .Input | .Image | .Canvas) && n.corners == 15 &&
-                    !(n.clip && n.radius >= 0.5 && n.border_w > 0.0) &&
+                    !(n.clip && n.radius >= 0.5 && n.border_w > 0.0) && track.from.wipe == goal.wipe &&
                     (track.from.border == goal.border || n.border_w > 0.0)
                 if !plain_node || (Values { bg: goal.bg, fg: goal.fg, border: goal.border, ..track.from }) != goal { s.plain = false }
             }
@@ -297,13 +299,11 @@ pub fn State.step(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
             v.bg = blend(track.from.bg, v.bg, e)
             v.fg = blend(track.from.fg, v.fg, e)
             v.border = blend(track.from.border, v.border, e)
-            v.wipe = lerp(track.from.wipe, v.wipe, e)
             left.push(i)
         }
         t.nodes[at].now_bg = v.bg
         t.nodes[at].now_fg = v.fg
         t.nodes[at].now_border = v.border
-        t.nodes[at].now_wipe = v.wipe
         track.now = v
         track.at = now_ms
         s.tracks.insert(id, track)
