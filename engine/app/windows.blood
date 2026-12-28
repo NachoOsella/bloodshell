@@ -150,12 +150,16 @@ pub fn layer_spec(outputs: [Output], w: bs.window.Window) -> bs.native.LayerSpec
     }
 }
 
-/// Which side of its node a menu opens on. Unless it says so: below, or beside if the bar is vertical.
+/// Which side of its node a menu opens on. Unless it says so: below a top bar, above a bottom one, or beside a vertical bar.
 priv fn side_of(w: bs.window.Window, parent: bs.window.Window) -> str {
     let side = bs.convert.field_text(w.spec, "side")
     if side.len() > 0 { return side }
     if parent.popup { return "right" }
-    match bs.convert.anchors(parent.spec) { 7 => "right", 11 => "left", _ => "bottom" }
+    let bits = bs.convert.anchors(parent.spec)
+    if bits == 7 { return "right" }
+    if bits == 11 { return "left" }
+    if bits & 1 == 0 && bits & 2 != 0 { return "top" }
+    "bottom"
 }
 
 /// The edge and the corners of xdg_positioner on one side: centered, at the start and at the end.
@@ -204,6 +208,16 @@ test "a menu lines up with the edge asked for and grows away from it" {
     assert start.anchor == 6 && start.gravity == 8
     let side = hang("right", "end", box, 4)
     assert side.anchor == 8 && side.gravity == 7 && side.dx == 4 && side.adjust == 6
+}
+
+test "a menu opens away from the bar's edge" {
+    let menu = bs.window.Window.new("menu", bs.value.parse("{\"anchor_to\":\"clock\"}"))
+    let top = bs.window.Window.new("bar", bs.value.parse("{\"anchor\":[\"top\",\"left\",\"right\"]}"))
+    let bottom = bs.window.Window.new("bar", bs.value.parse("{\"anchor\":[\"bottom\",\"left\",\"right\"]}"))
+    let left = bs.window.Window.new("bar", bs.value.parse("{\"anchor\":[\"left\",\"top\",\"bottom\"]}"))
+    let right = bs.window.Window.new("bar", bs.value.parse("{\"anchor\":[\"right\",\"top\",\"bottom\"]}"))
+    assert side_of(menu, top) == "bottom" && side_of(menu, bottom) == "top"
+    assert side_of(menu, left) == "right" && side_of(menu, right) == "left"
 }
 
 /// Where a menu hangs: beside the `anchor_to` node of the `parent` window.
