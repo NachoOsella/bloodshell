@@ -150,11 +150,23 @@ static int converse(int count, const struct pam_message **ask, struct pam_respon
 
 // The separate process that checks: it asks through its output, reads its input and ends. Returns its
 // exit code: 0 if and only if PAM accepted the password.
-int32_t bs_auth_run(const uint8_t *user, size_t len) {
-    char name[256];
+int32_t bs_auth_run(const uint8_t *user, size_t len, const uint8_t *service, size_t slen) {
+    char name[256], svc[64];
     if (len == 0 || len >= sizeof name) return 1;
     memcpy(name, user, len);
     name[len] = 0;
+    if (slen == 0) {
+        memcpy(svc, "login", 6);
+    } else {
+        if (slen >= sizeof svc || service[0] == '.') return 1;
+        for (size_t i = 0; i < slen; i++) {
+            uint8_t c = service[i];
+            int ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
+            if (!ok) return 1;
+            svc[i] = (char)c;
+        }
+        svc[slen] = 0;
+    }
     prctl(PR_SET_DUMPABLE, 0);  // no dumps and no ptrace: the password passes through here
     // The modules and whatever they start must not be able to write to the talk channel, or to the log.
     from_shell = fcntl(0, F_DUPFD_CLOEXEC, 3);
@@ -166,7 +178,7 @@ int32_t bs_auth_run(const uint8_t *user, size_t len) {
     struct pam_conv conv = {converse, NULL};
     void *h = NULL;
     if (!pam_load()) { say("PAM_ERROR_MSG", "libpam.so.0"); return 1; }
-    int rc = pam.start("login", name, &conv, &h);
+    int rc = pam.start(svc, name, &conv, &h);
     if (rc == PAM_SUCCESS) rc = pam.authenticate(h, 0);
     // This only resets the count of failed attempts. It decides nothing: the session was already open, and a
     // good but expired password must not lock the person out.

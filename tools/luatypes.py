@@ -139,6 +139,11 @@ def build(version):
         t.taking(name, intro(windows[name]), "bloodshell.AppWindow" if name == "app_window" else "any", "Window", fields)
     t.taking("menu", intro(kit["menu"]), "any", "of.popup", t.properties(kit["menu"]))
     t.taking("dialog", intro(kit["dialog"]), "any", "of.overlay", t.properties(kit["dialog"]))
+    t.taking("lock_screen", "What is shown while the session is locked.", fields=[
+        ("view", "fun(monitor: bloodshell.monitor): any", "Returns the full-screen view for each monitor."),
+        ("pam", "string", 'PAM service name (defaults to `"login"`).'),
+    ])
+    t.call("session_lock", [], "Locks the session using `ext-session-lock-v1`.")
 
     services = {"monitors": "bloodshell.monitors"}
     t.define("monitor", t.properties(windows["monitors"]))

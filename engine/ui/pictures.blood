@@ -183,14 +183,15 @@ test "a PPM that is cut short or badly written is not drawn" {
 }
 
 /// Gets the image ready to draw. Returns its key, or 0 if it could not be read. With `tint`, only its shape is
-/// kept: everything takes that color.
-pub fn Pictures.ensure(mut p: Pictures, src: str, w: i32, h: i32, cover: bool, radius: i32, tint: u32 = 0) -> u64 needs { std.sys.Fs } {
+/// kept: everything takes that color. With `blur`, the image is softened by that many device pixels.
+pub fn Pictures.ensure(mut p: Pictures, src: str, w: i32, h: i32, cover: bool, radius: i32, tint: u32 = 0, blur: i32 = 0) -> u64 needs { std.sys.Fs } {
     if w <= 0 || h <= 0 || src.len() == 0 { return 0 }
     let k = key(src, w, h, cover, radius)
     if tint != 0 { k = bs.text.hash_u64(k, tint.to_u64()) }
+    if blur > 0 { k = bs.text.hash_u64(k, blur.to_u64() | (1u64 << 32)) }
     for q in p.ready { if q.key == k { return k } }
     if p.broken.contains(k) { return 0 }
-    let made: Option<Picture> = try p.make(k, src, w, h, cover, radius)
+    let made: Option<Picture> = try p.make(k, src, w, h, cover, radius, blur)
     if move made is .Some(pic) {
         if tint != 0 {
             let ink = bs.paint.premul(tint)
@@ -232,15 +233,204 @@ priv fn Pictures.find_raw(p: Pictures, name: str) -> Option<u64> {
     .None
 }
 
-priv fn Pictures.make(p: Pictures, k: u64, src: str, w: i32, h: i32, cover: bool, radius: i32) -> Picture needs { std.sys.Fs } fails { std.sys.IoError, svg.Error, image.Error } {
+priv fn Pictures.make(p: Pictures, k: u64, src: str, w: i32, h: i32, cover: bool, radius: i32, blur: i32) -> Picture needs { std.sys.Fs } fails { std.sys.IoError, svg.Error, image.Error } {
     let full = p.decode(src, w, h, cover)?
     let source = full.w.to_u64() * full.h.to_u64()
     let (fw, fh) = fit(full.w.to_i32(), full.h.to_i32(), w, h, cover)
     let same = full.w.to_i32() == fw && full.h.to_i32() == fh
     let small = if same { full } else { image.resample(full, fw.to_u32(), fh.to_u32(), .Lanczos)? }
-    let pic = pack(k, small, w, h, radius)
+    let pic = pack(k, small, w, h, if blur > 0 { 0 } else { radius })
+    if blur > 0 {
+        blur_image(mut pic.px, w, h, blur)
+        if radius > 0 { bs.paint.round_corners(mut pic.px, w, h, radius.to_f32()) }
+    }
     pic.light = source <= LIGHT
     pic
+}
+
+/// Edge-clamped 3-pass separable box blur over premultiplied ARGB pixels.
+/// Large blurs downsample first so a full-screen wallpaper finishes in a few milliseconds.
+@overflow(wrap)
+priv fn blur_image(mut px: Vec<u32>, w: i32, h: i32, amount: i32) {
+    let k = (((amount * amount + 1).to_f32().sqrt() - 1.0) * 0.5 + 0.5).to_i32()
+    if k <= 0 || w <= 0 || h <= 0 { return }
+    let step = if k >= 4 && w >= 64 && h >= 64 { std.num.min(k / 2, 4) } else { 1 }
+    if step == 1 {
+        let tmp = Vec.filled<u32>(px.len(), 0)
+        for _pass in 0..3 {
+            blur_rows(px, mut tmp, w.to_u64(), h.to_u64(), k.to_u64())
+            blur_cols(tmp, mut px, w.to_u64(), h.to_u64(), k.to_u64())
+        }
+        return
+    }
+    let sw = std.num.max((w + step - 1) / step, 1)
+    let sh = std.num.max((h + step - 1) / step, 1)
+    let small = downsample(px, w, h, sw, sh, step)
+    let tmp = Vec.filled<u32>(small.len(), 0)
+    let rk = std.num.max((k + step / 2) / step, 1).to_u64()
+    for _pass in 0..3 {
+        blur_rows(small, mut tmp, sw.to_u64(), sh.to_u64(), rk)
+        blur_cols(tmp, mut small, sw.to_u64(), sh.to_u64(), rk)
+    }
+    upsample(small, sw, sh, mut px, w, h)
+}
+
+@overflow(wrap)
+priv fn blur_rows(from: [u32], mut to: [u32], w: u64, h: u64, k: u64) {
+    let win = (k * 2 + 1).to_u32()
+    let half = win >> 1
+    let last = w - 1
+    for y in 0..h {
+        let base = y * w
+        let p0 = from[base]
+        let rep = (k + 1).to_u32()
+        let sa = (p0 >> 24) * rep
+        let sr = ((p0 >> 16) & 255) * rep
+        let sg = ((p0 >> 8) & 255) * rep
+        let sb = (p0 & 255) * rep
+        for i in 1..k + 1 {
+            let p = from[base + std.num.min(i, last)]
+            sa += p >> 24
+            sr += (p >> 16) & 255
+            sg += (p >> 8) & 255
+            sb += p & 255
+        }
+        for x in 0..w {
+            to[base + x] = (((sa + half) / win) << 24) | (((sr + half) / win) << 16) | (((sg + half) / win) << 8) | ((sb + half) / win)
+            let add = from[base + std.num.min(x + k + 1, last)]
+            let sub = from[base + (if x >= k { x - k } else { 0 })]
+            sa = sa + (add >> 24) - (sub >> 24)
+            sr = sr + ((add >> 16) & 255) - ((sub >> 16) & 255)
+            sg = sg + ((add >> 8) & 255) - ((sub >> 8) & 255)
+            sb = sb + (add & 255) - (sub & 255)
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn blur_cols(from: [u32], mut to: [u32], w: u64, h: u64, k: u64) {
+    let win = (k * 2 + 1).to_u32()
+    let half = win >> 1
+    let last = h - 1
+    let rep = (k + 1).to_u32()
+    let sa = Vec.filled<u32>(w, 0)
+    let sr = Vec.filled<u32>(w, 0)
+    let sg = Vec.filled<u32>(w, 0)
+    let sb = Vec.filled<u32>(w, 0)
+    for x in 0..w {
+        let p0 = from[x]
+        sa[x] = (p0 >> 24) * rep
+        sr[x] = ((p0 >> 16) & 255) * rep
+        sg[x] = ((p0 >> 8) & 255) * rep
+        sb[x] = (p0 & 255) * rep
+    }
+    for i in 1..k + 1 {
+        let row = std.num.min(i, last) * w
+        for x in 0..w {
+            let p = from[row + x]
+            sa[x] += p >> 24
+            sr[x] += (p >> 16) & 255
+            sg[x] += (p >> 8) & 255
+            sb[x] += p & 255
+        }
+    }
+    for y in 0..h {
+        let dst = y * w
+        let add_row = std.num.min(y + k + 1, last) * w
+        let sub_row = (if y >= k { y - k } else { 0 }) * w
+        for x in 0..w {
+            to[dst + x] = (((sa[x] + half) / win) << 24) | (((sr[x] + half) / win) << 16) | (((sg[x] + half) / win) << 8) | ((sb[x] + half) / win)
+            let add = from[add_row + x]
+            let sub = from[sub_row + x]
+            sa[x] = sa[x] + (add >> 24) - (sub >> 24)
+            sr[x] = sr[x] + ((add >> 16) & 255) - ((sub >> 16) & 255)
+            sg[x] = sg[x] + ((add >> 8) & 255) - ((sub >> 8) & 255)
+            sb[x] = sb[x] + (add & 255) - (sub & 255)
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn downsample(src: [u32], w: i32, h: i32, sw: i32, sh: i32, step: i32) -> Vec<u32> {
+    let out = Vec.filled<u32>((sw * sh).to_u64(), 0)
+    for sy in 0..sh {
+        let y0 = sy * step
+        let y1 = std.num.min(y0 + step, h)
+        for sx in 0..sw {
+            let x0 = sx * step
+            let x1 = std.num.min(x0 + step, w)
+            let sa: u32 = 0
+            let sr: u32 = 0
+            let sg: u32 = 0
+            let sb: u32 = 0
+            let n: u32 = 0
+            for y in y0..y1 {
+                let row = (y * w).to_u64()
+                for x in x0..x1 {
+                    let p = src[row + x.to_u64()]
+                    sa += p >> 24
+                    sr += (p >> 16) & 255
+                    sg += (p >> 8) & 255
+                    sb += p & 255
+                    n += 1
+                }
+            }
+            let half = n >> 1
+            out[(sy * sw + sx).to_u64()] = (((sa + half) / n) << 24) | (((sr + half) / n) << 16) | (((sg + half) / n) << 8) | ((sb + half) / n)
+        }
+    }
+    out
+}
+
+@overflow(wrap)
+priv fn upsample(src: [u32], sw: i32, sh: i32, mut dst: Vec<u32>, w: i32, h: i32) {
+    let sx_scale = if w > 1 { ((sw - 1) << 16) / (w - 1) } else { 0 }
+    let sy_scale = if h > 1 { ((sh - 1) << 16) / (h - 1) } else { 0 }
+    for y in 0..h {
+        let fy = y * sy_scale
+        let y0 = fy >> 16
+        let y1 = std.num.min(y0 + 1, sh - 1)
+        let wy = ((fy >> 8) & 255).to_u32()
+        let r0 = (y0 * sw).to_u64()
+        let r1 = (y1 * sw).to_u64()
+        let row = (y * w).to_u64()
+        for x in 0..w {
+            let fx = x * sx_scale
+            let x0 = fx >> 16
+            let x1 = std.num.min(x0 + 1, sw - 1)
+            let wx = ((fx >> 8) & 255).to_u32()
+            let p00 = src[r0 + x0.to_u64()]
+            let p10 = src[r0 + x1.to_u64()]
+            let p01 = src[r1 + x0.to_u64()]
+            let p11 = src[r1 + x1.to_u64()]
+            let a = bilerp(p00 >> 24, p10 >> 24, p01 >> 24, p11 >> 24, wx, wy)
+            let r = bilerp((p00 >> 16) & 255, (p10 >> 16) & 255, (p01 >> 16) & 255, (p11 >> 16) & 255, wx, wy)
+            let g = bilerp((p00 >> 8) & 255, (p10 >> 8) & 255, (p01 >> 8) & 255, (p11 >> 8) & 255, wx, wy)
+            let b = bilerp(p00 & 255, p10 & 255, p01 & 255, p11 & 255, wx, wy)
+            dst[row + x.to_u64()] = (a << 24) | (r << 16) | (g << 8) | b
+        }
+    }
+}
+
+@inline
+@overflow(wrap)
+priv fn bilerp(c00: u32, c10: u32, c01: u32, c11: u32, wx: u32, wy: u32) -> u32 {
+    let iwx = 256 - wx
+    let top = (c00 * iwx + c10 * wx + 128) >> 8
+    let bot = (c01 * iwx + c11 * wx + 128) >> 8
+    (top * (256 - wy) + bot * wy + 128) >> 8
+}
+
+test "blurring an image keeps solid edges intact and softens sharp seams" {
+    let solid = Vec.filled<u32>(80 * 80, 0xff33_6699)
+    blur_image(mut solid, 80, 80, 20)
+    assert solid[0] == 0xff33_6699 && solid[79] == 0xff33_6699 && solid[80 * 40 + 40] == 0xff33_6699 && solid[80 * 79 + 79] == 0xff33_6699
+    let split = Vec.filled<u32>(20 * 4, 0xff00_0000)
+    for y in 0u64..4 { for x in 10u64..20 { split[y * 20 + x] = 0xffff_ffff } }
+    blur_image(mut split, 20, 4, 6)
+    let left = split[20 + 9] & 255
+    let right = split[20 + 10] & 255
+    assert left > 30 && left < 160 && right > 95 && right < 225 && left < right
 }
 
 /// The whole image, shrunk so that its longest side measures `side`.

@@ -339,7 +339,10 @@ priv fn Window.list(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pi
             let frame = pictures.play(n.src, r.w, r.h, n.cover, radius, now_ms)
             n.image = frame.0
             if frame.1 > 0.0 { films.push(frame) }
-        } else { n.image = pictures.ensure(n.src, r.w, r.h, n.cover, radius, if bs.effects.tinted(n.effects) { n.now_fg } else { 0 }) }
+        } else {
+            let blur = if n.image_blur > 0.0 { (n.image_blur * scale + 0.5).to_i32() } else { 0 }
+            n.image = pictures.ensure(n.src, r.w, r.h, n.cover, radius, if bs.effects.tinted(n.effects) { n.now_fg } else { 0 }, blur)
+        }
     }
     let whole = bs.paint.Rect { w: device(w.w, w.scale), h: device(w.h, w.scale) }
     bs.scene.build(w.tree, mut fonts, scale, whole)

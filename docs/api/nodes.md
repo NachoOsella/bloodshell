@@ -65,7 +65,7 @@ col {
 | `press_bg` | While it is pressed. |
 | `shadow` | `{ x, y, blur, spread, color }`: the shadow of its box or, in a `text` without `bg`, of its letters. It is drawn outside the box, so the window or whoever clips it has to leave room. |
 | `rotate` | Degrees a `text`, an `image` or a `canvas` is turned, clockwise. A text takes up the space of the turned text, and with 90 and 270 it stays just as sharp; the others turn around their center, in the space they had. |
-| `blur` | `true`: the compositor blurs what is behind its box, following its `radius`. Works on Hyprland and niri, which decide how strong it is; on the others it does nothing. It goes with a translucent `bg`. |
+| `blur` | `true`: the compositor blurs what is behind its box, following its `radius` (works on Hyprland and niri, with a translucent `bg`). On an `image`, a number in logical pixels blurs the picture itself, on any compositor. |
 | `show` | `"hover"`: only visible with the pointer over it. `"idle"`: only without it. It always takes up its space. |
 | `opacity` | From 0 to 1, with everything inside it. |
 | `clip` | Does not let children draw outside. With `radius`, the round corners cut them too, inside the border. |

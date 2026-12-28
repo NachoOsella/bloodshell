@@ -4,9 +4,25 @@
 /// - if the config's view fails or is missing, the one defined here is shown, and typing the password always works.
 namespace bs.app
 
-/// PAM files for the `login` service. Without any of them PAM rejects everything, and there would be no way back.
-priv const SERVICE: [str; 3] = ["/etc/pam.d/login", "/usr/lib/pam.d/login", "/usr/share/pam.d/login"]
+/// Directories where PAM service files live. Without one, PAM rejects everything, and there would be no way back.
+priv const PAM_DIRS: [str; 3] = ["/etc/pam.d", "/usr/lib/pam.d", "/usr/share/pam.d"]
 priv const ID: str = "!lock"
+
+pub fn pam_service_ok(name: str) -> bool {
+    if name.len() == 0 || name.len() >= 64 || name.byte(0) == '.' { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let ok = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.'
+        if !ok { return false }
+    }
+    true
+}
+
+pub fn pam_exists(service: str) -> bool needs { std.sys.Fs } {
+    if !pam_service_ok(service) { return false }
+    for dir in PAM_DIRS { if std.sys.Fs.exists("$dir/$service") ?? false { return true } }
+    false
+}
 
 pub struct Lock {
     /// Locking was requested and not undone. Until then, all keys go to the password.
@@ -24,23 +40,30 @@ pub struct Lock {
     priv tried: bool
     priv checking: bool
     priv typed: u64
+    priv attempts: u64
+    priv caps_lock: bool
+    pub pam: str
     priv prompt: str
-    priv error: str
+    pub error: str
     priv info: str
 }
 pub fn Lock.new() -> Lock {
-    Lock { on: false, held: false, passed: false, talk: bs.talk.Talk.by_exit(.Lock), asking: false, entered: false, tried: false, checking: false, typed: 0, prompt: "", error: "", info: "" }
+    Lock {
+        on: false, held: false, passed: false, talk: bs.talk.Talk.by_exit(.Lock), asking: false, entered: false, tried: false, checking: false, typed: 0, attempts: 0, caps_lock: false,
+        pam: "login", prompt: "", error: "", info: "",
+    }
 }
 
 pub fn Lock.publish(k: Lock, mut news: bs.value.News) {
     news.set("lock", [
         ("active", .Bool(k.on)), ("locked", .Bool(k.held)), ("checking", .Bool(k.checking)),
         ("prompt", bs.value.s(k.prompt)), ("error", bs.value.s(k.error)), ("info", bs.value.s(k.info)),
+        ("attempts", .Num(k.attempts.to_f64())), ("caps_lock", .Bool(k.caps_lock)),
     ])
 }
 
 /// The config's view over an opaque background: nothing behind it can be seen.
-priv fn opaque(root: lua.Value) -> lua.Value { bs.value.node([("t", bs.value.s("stack")), ("bg", bs.value.s("#000000"))], [root.clone()]) }
+pub fn opaque(root: lua.Value) -> lua.Value { bs.value.node([("t", bs.value.s("stack")), ("bg", bs.value.s("#000000"))], [root.clone()]) }
 
 /// What is shown if the config has nothing to show.
 pub fn Lock.view(k: Lock) -> lua.Value {
@@ -68,13 +91,21 @@ priv fn App.lock_typed(mut a: App, letters: i32) {
     }
 }
 
+pub fn App.lock_pam(mut a: App, service: str) {
+    if !a.lock.on && pam_service_ok(service) { a.lock.pam = service.clone() }
+}
+
+pub fn App.lock_mods(mut a: App, caps: bool) {
+    if a.lock.caps_lock == caps { return }
+    a.lock.caps_lock = caps
+    if a.lock.on { a.lock_changed() }
+}
+
 /// Why locking is not possible. It is checked first: being locked out is worse than not locking.
 priv fn App.lock_missing(a: App) -> str needs { bs.native.Wl, bs.native.Sys, std.sys.Fs } {
     if a.outputs.len() == 0 { return "there is no monitor" }
     if bs.native.Wl.features() & 8 == 0 { return "the compositor is missing ext-session-lock-v1 or fractional scaling" }
-    let found = false
-    for path in SERVICE { if std.sys.Fs.exists(path) ?? false { found = true } }
-    if !found { return "PAM has no login service" }
+    if !pam_exists(a.lock.pam) { return "PAM has no ${a.lock.pam} service" }
     let user = Vec.filled<u8>(256, 0)
     if bs.native.Sys.user_name(bs.native.Sys.uid().to_u32(), mut user) == 0 { return "could not find the user name" }
     if bs.native.Sys.auth_ready() == 0 { return "could not load libpam.so.0" }
@@ -85,6 +116,8 @@ priv fn App.lock_missing(a: App) -> str needs { bs.native.Wl, bs.native.Sys, std
 pub fn App.lock_start(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Fs, std.sys.Stdio, std.sys.Poll } {
     if a.lock.on { return }
     a.lock.info = ""
+    a.lock.attempts = 0
+    a.lock.caps_lock = bs.native.Wl.caps_lock() != 0
     a.lock.error = a.lock_missing()
     if a.lock.error.len() == 0 { a.lock_verify() }
     if a.lock.error.len() > 0 {
@@ -135,10 +168,11 @@ priv fn App.lock_verify(mut a: App) needs { bs.native.Sys, std.sys.Poll } {
     a.lock.asking = false
     a.lock.tried = false
     a.lock.prompt = ""
-    if !a.lock.talk.spawn(mut a.poll, "/proc/self/exe\0verify-password\0") { a.lock.error = "could not start the verifier" }
+    let argv = if a.lock.pam == "login" { "/proc/self/exe\0verify-password\0" } else { "/proc/self/exe\0verify-password\0${a.lock.pam}\0" }
+    if !a.lock.talk.spawn(mut a.poll, argv) { a.lock.error = "could not start the verifier" }
 }
 
-pub fn App.lock_key(mut a: App, ev: bs.native.Event) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+pub fn App.lock_key(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     a.input.repeat = .None
     if ev.b == 0 { return }
     if ev.a == BACKSPACE && a.input.rate > 0 {
@@ -154,7 +188,7 @@ priv const KP_ENTER: i32 = 0xff8d
 priv const ESCAPE: i32 = 0xff1b
 priv const KEY_U: i32 = 0x75
 
-pub fn App.lock_press(mut a: App, ev: bs.native.Event) needs { bs.native.Sys, std.sys.Poll } {
+pub fn App.lock_press(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, bs.native.Sys, std.sys.Poll } {
     // A verifier that ended without asking (a locked account, for example) is started again with
     // the first key, not alone: otherwise it would loop forever.
     if !a.lock.talk.is_open() {
@@ -164,6 +198,7 @@ pub fn App.lock_press(mut a: App, ev: bs.native.Event) needs { bs.native.Sys, st
     let plain = ev.c & 14 == 0
     match ev.a {
         RETURN | KP_ENTER => if a.lock.typed > 0 {
+            bs.native.Wl.compose_reset()
             a.lock.entered = true
             a.lock.checking = true
             a.lock.error = ""
@@ -171,9 +206,18 @@ pub fn App.lock_press(mut a: App, ev: bs.native.Event) needs { bs.native.Sys, st
             a.lock_send()
             a.lock_changed()
         },
-        BACKSPACE => a.lock_typed(bs.native.Sys.secret_erase(if plain { 0 } else { 1 })),
-        ESCAPE => a.lock_typed(bs.native.Sys.secret_erase(1)),
-        _ => if plain { a.lock_typed(bs.native.Sys.secret_type()) } else if ev.a == KEY_U && ev.c & 2 != 0 { a.lock_typed(bs.native.Sys.secret_erase(1)) },
+        BACKSPACE => {
+            bs.native.Wl.compose_reset()
+            a.lock_typed(bs.native.Sys.secret_erase(if plain { 0 } else { 1 }))
+        },
+        ESCAPE => {
+            bs.native.Wl.compose_reset()
+            a.lock_typed(bs.native.Sys.secret_erase(1))
+        },
+        _ => if plain { a.lock_typed(bs.native.Sys.secret_type()) } else if ev.a == KEY_U && ev.c & 2 != 0 {
+            bs.native.Wl.compose_reset()
+            a.lock_typed(bs.native.Sys.secret_erase(1))
+        },
     }
 }
 
@@ -207,6 +251,7 @@ pub fn App.lock_heard(mut a: App, fd: i32) needs { bs.native.Wl, bs.native.Sys, 
                 a.lock.passed = ok
                 if ok { return a.lock_open() }
                 a.lock.checking = false
+                if a.lock.tried { a.lock.attempts += 1 }
                 if a.lock.error.len() == 0 { a.lock.error = if a.lock.tried { "Wrong password" } else { "Could not check the password" } }
                 if a.lock.tried { a.lock_verify() } else {
                     a.lock.entered = false
@@ -243,7 +288,8 @@ priv fn App.lock_end(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Po
     let _ = bs.native.Sys.secret_erase(1)
     a.lock.talk.close(mut a.poll)
     let error = a.lock.error.clone()
-    a.lock = Lock { error, talk: std.mem.replace(mut a.lock.talk, bs.talk.Talk.by_exit(.Lock)), ..Lock.new() }
+    let pam = a.lock.pam.clone()
+    a.lock = Lock { error, pam, talk: std.mem.replace(mut a.lock.talk, bs.talk.Talk.by_exit(.Lock)), ..Lock.new() }
     a.input.repeat = .None
     for w in a.windows { if w.typed.is_some() { a.gone.push(w.id.clone()) } }
     a.sweep()

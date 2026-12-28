@@ -43,6 +43,43 @@ check "a service filled in" "*\"80%\"*" "$(alone shot --eval 'fake("battery", { 
 printf 'window { name = "w", view = function() return text { system.cpu .. " " .. system.uptime } end }' > "$XDG_RUNTIME_DIR/parts.lua"
 mkdir -p "$XDG_RUNTIME_DIR/parts" && mv "$XDG_RUNTIME_DIR/parts.lua" "$XDG_RUNTIME_DIR/parts/init.lua"
 check "one that is made of parts" "*\"12 60\"*" "$(alone shot --eval 'fake("system", { cpu = 12, uptime = 60 })' --tree "$XDG_RUNTIME_DIR/parts")"
+
+# --- lock screen without locking
+mkdir -p "$out/lock_ok" "$out/lock_bad"
+cat > "$out/lock_ok/init.lua" <<'LUA'
+window { name = "bar", anchor = { "top", "left", "right" }, height = 30, view = function()
+  return row { button { key = "lock_btn", text = "Lock", on_click = session_lock } }
+end }
+lock_screen {
+  view = function(monitor)
+    return col {
+      w_frac = 1, h_frac = 1, align = "center", justify = "center", gap = 8, bg = "#1d2021",
+      text { "locked:" .. monitor.name },
+      input { key = "pw", w = 240, h = 36, grow = 0, placeholder = lock.prompt },
+      lock.caps_lock and text { "CAPS" },
+      text { "err:" .. lock.error .. ":" .. lock.attempts },
+    }
+  end,
+}
+LUA
+cat > "$out/lock_bad/init.lua" <<'LUA'
+lock_screen {
+  view = function() return col { colr = "#fff", text { lock.nope } } end,
+}
+LUA
+check "check validates lock_screen even when unlocked" 1 "$(alone check "$out/lock_bad" > /dev/null; echo $?)"
+bad_lock=$(alone check "$out/lock_bad")
+check "check reports bad property inside lock_screen" "*unknown property 'colr'*" "$bad_lock"
+check "check reports bad service field inside lock_screen" "*the service \`lock\` has no 'nope'*" "$bad_lock"
+check "normal shot stays unlocked" bar "$(alone shot --json "$out/lock_ok" | json '" ".join(w["name"] for w in d["windows"])')"
+check "shot --lock opens full-screen lock window" "1920 1200" "$(alone shot --lock --window lock --json "$out/lock_ok" | json 'd["windows"][0]["w"], d["windows"][0]["h"]' | tr -d '(),')"
+check "shot --lock --type masks password input" "•••" "$(alone shot --lock --type secret --window lock --json "$out/lock_ok" | json 'find(d["windows"][0]["tree"], "pw")["text"]')"
+check "shot --lock renders faked lock state" "*\"CAPS\"*" "$(alone shot --lock --eval 'fake("lock", { error = "Wrong", attempts = 2, caps_lock = true })' --window lock --tree "$out/lock_ok")"
+check "shot --lock shows attempts and error" "*\"err:Wrong:2\"*" "$(alone shot --lock --eval 'fake("lock", { error = "Wrong", attempts = 2 })' --window lock --tree "$out/lock_ok")"
+check "clicking a button calling session_lock opens lock in shot" "*\"locked:eDP-1\"*" "$(alone shot --click lock_btn --window lock --tree "$out/lock_ok")"
+check "shot --lock without lock_screen shows built-in view" "*\"Session locked\"*" "$(alone shot --lock --window lock --tree "$here")"
+check "shot --lock writes a PNG" 0 "$(alone shot --lock --type password "$out/lock_ok" "$out/lock_preview.png" > /dev/null; echo $?)"
+
 rm -rf "$XDG_RUNTIME_DIR/new"
 check "the first config, with what an editor needs" "*types/bloodshell.lua" "$(alone new "$XDG_RUNTIME_DIR/new")"
 

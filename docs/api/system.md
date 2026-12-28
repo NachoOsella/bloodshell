@@ -145,7 +145,7 @@ button { text = power.profile, on_click = function() power.set_profile("balanced
 The session of the user and the machine, through logind (or elogind).
 
 ```lua
-session.on("sleep", function(starts) if starts then exec { "hyprlock" } end end)
+session.on("sleep", function(starts) if starts then session_lock() end end)
 window { name = "leave", view = function()
   return button { text = "Sleep", enabled = session.can.suspend, on_click = function() session.suspend() end }
 end }

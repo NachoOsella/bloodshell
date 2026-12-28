@@ -11,6 +11,11 @@ pub fn App.answer(mut a: App, r: bs.ipc.Request) needs { bs.native.Wl, bs.native
             a.reload_soon()
             ""
         },
+        "lock" => {
+            a.lock_start()
+            ok = a.lock.on
+            if ok { "" } else { a.lock.error.clone() }
+        },
         "quit" => {
             a.leave_now()
             ok = a.quit

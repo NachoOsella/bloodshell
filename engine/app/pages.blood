@@ -34,6 +34,8 @@ A shot shows what is visible when the config starts, with every service empty. T
 | `--click clock` | Clicks on the node with that `key` or that text. |
 | `--ipc 'menu toggle'` | Calls a function registered with `ipc.on`. |
 | `--eval 'fake("battery", { available = true, percent = 15 })'` | Runs Lua. `fake(service, values)` fills in a service, with the fields its page lists. |
+| `--lock` | Previews the lock screen full-screen over opaque black, without locking the real session. |
+| `--type 'password'` | Simulates typing that many masked dots into the lock password field. |
 | `--window menu` | Only that window, by its `name`. |
 | `--size 1280x800`, `--scale 2` | The size of the screen, and how many pixels for each logical one. A small detail is seen better with 2 or 3. |
 | `--background '#808080'` | What is behind: a color, an image or `transparent`. |
@@ -41,7 +43,10 @@ A shot shows what is visible when the config starts, with every service empty. T
 
 ```sh
 bloodshell shot --eval 'fake("battery", { available = true, percent = 15 })' --click clock --window menu --scale 2 . menu.png
+bloodshell shot --lock --type "secret" --eval 'fake("lock", { error = "Wrong password", attempts = 1, caps_lock = true })' . lock.png
 ```
+
+`bloodshell check` also runs and validates `lock_screen` automatically when present, without locking anything. Any `--click` or `--ipc` step in `bloodshell shot` that calls `session_lock()` opens the simulated lock screen too.
 
 With the bar running, `bloodshell inspect --json` gives the same tree of what is on the real screen, `bloodshell ipc
 list` what can be called, and `bloodshell stats` what each window costs.
@@ -910,26 +915,41 @@ It takes everything an `overlay` does, and:
 "## },
     Page { name: "lock", text: r##"# Screen lock
 
-**Experimental and off.** Without a `lock_screen` with `experimental = true`, none of this exists. It has not gone
-through an audit and has not been tested on Hyprland. Before relying on it, try it with another terminal open on a
-TTY (`Ctrl+Alt+F3`), and read [how to get out](#if-bloodshell-crashes).
+Built-in session locker using Wayland's `ext-session-lock-v1` and PAM: an integrated alternative to `hyprlock` and
+`swaylock` that shares your theme, fonts, widgets and services.
 
 ```lua
 lock_screen {
-  experimental = true,
   view = function(monitor)                       -- one per monitor, full screen
-    return col { align = "center", justify = "center", gap = 12, bg = "#1d2021",
-      text { time.format("%H:%M"), size = 64 },
-      input { w = 280, h = 36, grow = 0, bg = "#282828", placeholder = lock.prompt },
-      text { lock.checking and "Checking..." or lock.error ~= "" and lock.error or lock.info },
+    return stack {
+      -- Optional blurred wallpaper: image { src = "/path/to/wallpaper.jpg", w_frac = 1, h_frac = 1, fit = "cover", blur = 20 },
+      col {
+        w_frac = 1, h_frac = 1, align = "center", justify = "center", gap = 12, bg = "#1d2021",
+        text { time.format("%H:%M"), size = 64, weight = 700 },
+        input { w = 280, h = 36, grow = 0, pad_x = 12, radius = 8, bg = "#282828", placeholder = lock.prompt },
+        lock.caps_lock and text { "Caps Lock is on", color = "#fabd2f" },
+        text { lock.checking and "Checking..." or lock.error ~= "" and lock.error or lock.info },
+      },
     }
   end,
 }
-ipc.on("lock", "now", session_lock)              -- bloodshell ipc call lock now
+
+session.on("lock", session_lock)                 -- loginctl lock-session
+session.on("sleep", function(starts) if starts then session_lock() end end)
 ```
 
-`session_lock()` locks the session. There is no function to unlock it: it unlocks only when PAM accepts the
-password.
+Lock from anywhere with `bloodshell lock`, or call `session_lock()` from Lua (for example on a key binding, an idle
+timer, `session.on("sleep", ...)` or a button). Even without a `lock_screen` in the config, `bloodshell lock` and
+`session_lock()` still work with the engine's built-in lock view.
+
+There is no function to unlock the session: it unlocks only when PAM accepts the password.
+
+## Options of `lock_screen`
+
+| Option | What it is |
+| --- | --- |
+| `view` | `function(monitor)` returning the full-screen tree for each monitor |
+| `pam` | PAM service name to authenticate against (defaults to `"login"`) |
 
 ## `lock`
 
@@ -940,12 +960,45 @@ password.
 | `checking` | Enter was pressed and it is being checked |
 | `prompt` | What PAM asks for, almost always `Password:` |
 | `error`, `info` | The last thing reported. Also why locking failed |
+| `attempts` | Number of failed password attempts since the session was locked |
+| `caps_lock` | Whether Caps Lock is currently active, straight from the keyboard |
 
-Locking takes a moment and can fail. To suspend, wait for the confirmation:
+Locking takes a moment and can fail. To suspend only after the compositor confirms all monitors are covered:
 
 ```lua
-watch(function() return lock.locked end, function(now) if now and want_suspend then exec("systemctl suspend") end end)
+watch(function() return lock.locked end, function(now) if now and want_suspend then session.suspend() end end)
 ```
+
+## Replacing `hyprlock` / `swaylock`
+
+- **Key binding:** bind your shortcut to `bloodshell lock` (e.g. `bind = SUPER, L, exec, bloodshell lock` in Hyprland).
+- **Idle & sleep:** in `hypridle` or `swayidle`, set `lock_cmd = bloodshell lock`, or handle it inside your config with
+  `idle` and `session.on("sleep", ...)`.
+- **Blurred wallpaper:** because a lock surface is drawn over opaque black, compositor `blur = true` does not show the
+  desktop behind it. Use `blur = 20` on an `image` widget instead to blur your wallpaper directly.
+- **Custom PAM stack:** if you already have `/etc/pam.d/hyprlock` or `/etc/pam.d/swaylock` (for example with
+  `pam_fprintd`), pass `pam = "hyprlock"` to `lock_screen`.
+- **Check prerequisites:** `bloodshell doctor` checks `ext-session-lock-v1`, `libpam.so.0` and the PAM `login` service
+  without locking the screen.
+
+## Testing without locking
+
+You (or an agent) can validate and render the lock screen without ever locking the real session:
+
+```sh
+bloodshell check --json .
+bloodshell shot --lock . lock.png
+bloodshell shot --lock --type "password" . lock-typed.png
+bloodshell shot --lock --eval 'fake("lock", { checking = true })' . lock-checking.png
+bloodshell shot --lock --eval 'fake("lock", { error = "Wrong password", attempts = 2, caps_lock = true })' --tree . lock-error.png
+```
+
+- `bloodshell check` automatically runs and checks `lock_screen.view` when declared, catching Lua errors, unknown
+  properties, missing theme colors and bad service fields.
+- `bloodshell shot --lock` opens the lock screen full-screen over opaque black, with masked password dots via `--type`
+  and full `--tree` / `--json` inspection.
+- Any `--click` or `--ipc` step that calls `session_lock()` also opens the simulated lock screen in `bloodshell shot`,
+  so you can verify the whole lock trigger without touching Wayland.
 
 ## The field
 
@@ -961,15 +1014,16 @@ clear it all.
 
 ## How it checks
 
-A separate process (`bloodshell verify-password`) uses PAM's `login` service with the session's user, and unlocks
-only if it exits with code 0. Nothing in `/etc` is created or touched. The `login` rules apply: if it counts failed
-attempts (`pam_faillock`), mistakes here count too. An account without a password unlocks by itself.
+A separate process (`bloodshell verify-password`) uses PAM's `login` service (or the `pam` service configured in
+`lock_screen`) with the session's user, and unlocks only if it exits with code 0. Nothing in `/etc` is created or
+touched. The service's rules apply: if it counts failed attempts (`pam_faillock`), mistakes here count too. An account
+without a password unlocks by itself.
 
 The password goes through a pipe and is cleared as soon as it is sent. It is not in `stats`, `inspect`, logs,
 arguments or variables, and it does not reach Lua.
 
-`session_lock()` does not lock, and it says so in `lock.error` and in the log, if the compositor lacks
-`ext-session-lock-v1` or fractional scaling, if `libpam.so.0` or the `login` service is missing, or if another
+`session_lock()` / `bloodshell lock` does not lock, and it says so in `lock.error` and in the log, if the compositor
+lacks `ext-session-lock-v1` or fractional scaling, if `libpam.so.0` or the PAM service is missing, or if another
 program is already locking.
 
 ## If bloodshell crashes
@@ -982,16 +1036,14 @@ rejects the new one, log in with your user on another TTY and:
 - **Sway** accepts another locker in place of the one that died. Using the number from
   `ls $XDG_RUNTIME_DIR/wayland-*`: `WAYLAND_DISPLAY=wayland-1 swaylock`, and unlock there. bloodshell also works: if
   it did not start again, `WAYLAND_DISPLAY=wayland-1 bloodshell run &`, and then
-  `WAYLAND_DISPLAY=wayland-1 bloodshell ipc call lock now`.
+  `WAYLAND_DISPLAY=wayland-1 bloodshell lock`.
 - **Hyprland** rejects it unless `misc:allow_session_lock_restore` is on. It can be turned on from the TTY:
   `hyprctl --instance 0 'keyword misc:allow_session_lock_restore 1'`, and then
-  `hyprctl --instance 0 'dispatch exec hyprlock'`. Not tested here.
+  `hyprctl --instance 0 'dispatch exec "bloodshell lock"'` (or `hyprlock`).
 - If none of that works, `loginctl terminate-session ID` ends the session, and anything unsaved is lost.
 
 ## Limits
 
-- **Dead keys:** a letter typed with two keys (`´` and then `a`) does not get in, here or in any other `input`. If
-  your password has one, do not use this lock. A key with its own character, such as `ñ`, works.
 - It protects against someone sitting at the machine, not against a program already running as your user: that one
   can read the process's keyboard input or replace bloodshell.
 - With a fingerprint reader, PAM may not ask for the password until the reader's timeout expires. Anything you type
@@ -1141,7 +1193,7 @@ col {
 | `press_bg` | While it is pressed. |
 | `shadow` | `{ x, y, blur, spread, color }`: the shadow of its box or, in a `text` without `bg`, of its letters. It is drawn outside the box, so the window or whoever clips it has to leave room. |
 | `rotate` | Degrees a `text`, an `image` or a `canvas` is turned, clockwise. A text takes up the space of the turned text, and with 90 and 270 it stays just as sharp; the others turn around their center, in the space they had. |
-| `blur` | `true`: the compositor blurs what is behind its box, following its `radius`. Works on Hyprland and niri, which decide how strong it is; on the others it does nothing. It goes with a translucent `bg`. |
+| `blur` | `true`: the compositor blurs what is behind its box, following its `radius` (works on Hyprland and niri, with a translucent `bg`). On an `image`, a number in logical pixels blurs the picture itself, on any compositor. |
 | `show` | `"hover"`: only visible with the pointer over it. `"idle"`: only without it. It always takes up its space. |
 | `opacity` | From 0 to 1, with everything inside it. |
 | `clip` | Does not let children draw outside. With `radius`, the round corners cut them too, inside the border. |
@@ -1769,7 +1821,7 @@ button { text = power.profile, on_click = function() power.set_profile("balanced
 The session of the user and the machine, through logind (or elogind).
 
 ```lua
-session.on("sleep", function(starts) if starts then exec { "hyprlock" } end end)
+session.on("sleep", function(starts) if starts then session_lock() end end)
 window { name = "leave", view = function()
   return button { text = "Sleep", enabled = session.can.suspend, on_click = function() session.suspend() end }
 end }
@@ -1897,6 +1949,7 @@ image { src = "cat.gif", w = 64, h = 64, play = true }
 | `src` | A path, a `file://` URL, or the `"mem:..."` that services provide. For an icon by name: `apps.icon("firefox")`. |
 | `fit` | `"cover"` fills the space and crops what is left over. With `"contain"`, the usual one, the whole image fits. |
 | `tint` | A color: of the image only its shape is kept, all in that color. For one-color icons, such as the symbolic SVG ones; `hover_color` changes it with the pointer over it. It does not apply to one that plays or is live. |
+| `blur` | Blurs the image itself, in logical pixels (up to 200). Useful for a blurred wallpaper on `lock_screen`, and cached so it costs nothing after the first draw. |
 | `play` | `true`: an animated GIF moves, as many times as it says. Otherwise its first frame is shown. It costs nothing while it cannot be seen, and it can depend on the state: `play = ui.open`. |
 
 ## `preview`
@@ -2400,7 +2453,7 @@ pub const TYPES: str = r##"---@meta
 ---@field press_bg? any While it is pressed.
 ---@field shadow? any `{ x, y, blur, spread, color }`: the shadow of its box or, in a `text` without `bg`, of its letters. It is drawn outside the box, so the window or whoever clips it has to leave room.
 ---@field rotate? any Degrees a `text`, an `image` or a `canvas` is turned, clockwise. A text takes up the space of the turned text, and with 90 and 270 it stays just as sharp; the others turn around their center, in the space they had.
----@field blur? any `true`: the compositor blurs what is behind its box, following its `radius`. Works on Hyprland and niri, which decide how strong it is; on the others it does nothing. It goes with a translucent `bg`.
+---@field blur? any `true`: the compositor blurs what is behind its box, following its `radius` (works on Hyprland and niri, with a translucent `bg`). On an `image`, a number in logical pixels blurs the picture itself, on any compositor.
 ---@field show? any `"hover"`: only visible with the pointer over it. `"idle"`: only without it. It always takes up its space.
 ---@field opacity? any From 0 to 1, with everything inside it.
 ---@field clip? any Does not let children draw outside. With `radius`, the round corners cut them too, inside the border.
@@ -2462,6 +2515,7 @@ pub const TYPES: str = r##"---@meta
 ---@field src? any A path, a `file://` URL, or the `"mem:..."` that services provide. For an icon by name: `apps.icon("firefox")`.
 ---@field fit? any `"cover"` fills the space and crops what is left over. With `"contain"`, the usual one, the whole image fits.
 ---@field tint? any A color: of the image only its shape is kept, all in that color. For one-color icons, such as the symbolic SVG ones; `hover_color` changes it with the pointer over it. It does not apply to one that plays or is live.
+---@field blur? any Blurs the image itself, in logical pixels (up to 200). Useful for a blurred wallpaper on `lock_screen`, and cached so it costs nothing after the first draw.
 ---@field play? any `true`: an animated GIF moves, as many times as it says. Otherwise its first frame is shown. It costs nothing while it cannot be seen, and it can depend on the state: `play = ui.open`.
 
 ---@class bloodshell.of.preview: bloodshell.Node
@@ -2748,6 +2802,10 @@ pub const TYPES: str = r##"---@meta
 ---@field view? any What goes between the text and the buttons.
 ---@field actions? any `{ "Label", kind, icon, disabled, stay, on_click }`. The last one is the one of Enter, and Escape closes.
 ---@field width? any 360.
+
+---@class bloodshell.of.lock_screen
+---@field view fun(monitor: bloodshell.monitor): any Returns the full-screen view for each monitor.
+---@field pam? string PAM service name (defaults to `"login"`).
 
 ---@class bloodshell.monitor
 ---@field name? any `"eDP-1"`.
@@ -3316,6 +3374,12 @@ pub const TYPES: str = r##"---@meta
 ---@field on fun(event: string, f: fun(...)): any `error` Why it could not be the agent.
 ---@field keep fun(): any It stays on even if nothing reads it.
 
+---@class bloodshell.lock_screen
+---@field view? any `function(monitor)` returning the full-screen tree for each monitor
+---@field pam? any PAM service name to authenticate against (defaults to `"login"`)
+---@field on fun(event: string, f: fun(...)): any
+---@field keep fun(): any It stays on even if nothing reads it.
+
 ---@class bloodshell.lock
 ---@field active? any Locking was requested: from then until it unlocks
 ---@field locked? any The compositor confirmed it covered all monitors
@@ -3323,6 +3387,8 @@ pub const TYPES: str = r##"---@meta
 ---@field prompt? any What PAM asks for, almost always `Password:`
 ---@field error? any The last thing reported. Also why locking failed
 ---@field info? any The last thing reported. Also why locking failed
+---@field attempts? any Number of failed password attempts since the session was locked
+---@field caps_lock? any Whether Caps Lock is currently active, straight from the keyboard
 ---@field on fun(event: string, f: fun(...)): any
 ---@field keep fun(): any It stays on even if nothing reads it.
 
@@ -3654,6 +3720,15 @@ function menu(props) end
 ---@return any
 function dialog(props) end
 
+---What is shown while the session is locked.
+---@param props bloodshell.of.lock_screen
+---@return any
+function lock_screen(props) end
+
+---Locks the session using `ext-session-lock-v1`.
+---@return any
+function session_lock() end
+
 ---A watched table. Writing a value equal to the current one wakes nobody. A list inside it is not watched: to change it, assign a new one.
 ---@generic T: table
 ---@param values T
@@ -3863,6 +3938,9 @@ keyboard = {}
 
 ---@type bloodshell.lock
 lock = {}
+
+---@type bloodshell.lock_screen
+lock_screen = {}
 
 ---@type bloodshell.media
 media = {}

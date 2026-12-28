@@ -8,7 +8,7 @@
 | 3. Windows | done |
 | 4. Services without D-Bus | done |
 | 5. D-Bus | done |
-| 6. Completion | done; niri and the lock screen are experimental |
+| 6. Completion | done; niri is experimental |
 | 7. Config port | done and tested with fake data; the [cutover](parity.md) waits for the maintainer's decision |
 | 8. Benchmarks | [measured on an Intel Arc, inside Hyprland](benchmarks.md), at scale 1.25 (including two monitors and reload); scale 1 and 30-minute long use are not in the latest quick run |
 | After the plan | what Quickshell had and this did not: [the comparison](quickshell.md) |
@@ -20,7 +20,7 @@ and GPU rendering tests also ran on an Intel Arc. The following checks still nee
 
 - **Real Hyprland:** focus with `hyprland-focus-grab-v1`, the background blur (`blur`, already seen on a real niri, and the one from `rules.lua`), and unplugging and plugging back in the HDMI monitor.
 - **Real hardware:** the lid and battery, a Bluetooth headset, Wi-Fi with iwd or NetworkManager, panel brightness and Spotify.
-- **Permissions and lock:** the polkit agent and the lock screen with Arch's PAM. The lock is off by default, and the config still uses hyprlock.
+- **Permissions and lock:** the polkit agent and the lock screen with real Hyprland and Arch's PAM.
 - **Other GPU drivers** and a full day drawing with the card, now the default, on a physical display.
 - **Global shortcuts, previews of windows, the list of windows and the `opacity` of a window in Hyprland:** only against imitations of it.
 - **Coming back after a crash with the session locked:** on Sway. Hyprland only accepts it with `misc:allow_session_lock_restore`.

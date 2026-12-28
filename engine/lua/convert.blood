@@ -569,7 +569,7 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
         },
         "style" => ctx.complain("there is no style '${text(v)}'"),
         "rotate" => n.turn = ctx.dim(name, v),
-        "blur" => n.blur = truthy(v),
+        "blur" => if v is .Num(_) { n.image_blur = std.num.clamp(ctx.dim(name, v), 0.0, 200.0) } else { n.blur = truthy(v) },
         "points" => if v is .Table(list) { for e in list { n.points.push(dim(e.value)) } },
         "markup" => n.markup = truthy(v),
         "placeholder" => n.hint = text(v),

@@ -1588,20 +1588,24 @@ windows = native("windows", { "focus", "close", "set_maximized", "set_minimized"
 
 ---------------------------------------------------------------- screen lock
 
-lock = native("lock", nil, { active = false, locked = false, checking = false, prompt = "", error = "", info = "" })
+lock = native("lock", nil, { active = false, locked = false, checking = false, prompt = "", error = "", info = "", attempts = 0, caps_lock = false })
 do
   local lock, ready = lock, false
-  -- lock_screen { experimental = true, view = f(monitor) }: what is shown while the session is locked.
+  -- lock_screen { view = f(monitor), pam = "login" }: what is shown while the session is locked.
   -- Opening, closing and unlocking belong to Blood: there is nothing to do it with here.
   function lock_screen(spec)
-    if spec.experimental ~= true then error("lock_screen is experimental: to use it, set experimental = true", 2) end
-    if type(spec.view) ~= "function" then error("lock_screen is missing view", 2) end
+    if type(spec) ~= "table" or type(spec.view) ~= "function" then error("lock_screen is missing view", 2) end
     if ready then error("there is already a lock_screen", 2) end
+    if spec.pam ~= nil then
+      if type(spec.pam) ~= "string" or #spec.pam == 0 or #spec.pam >= 64 or spec.pam:sub(1, 1) == "." or spec.pam:find("[^%w._%-]") then
+        error("lock_screen: `pam` must be a PAM service name", 2)
+      end
+      effect { op = "lock_pam", service = spec.pam }
+    end
     ready = true
-    declare("lock", { each = "monitor", view = spec.view, visible = function() return lock.active end })
+    declare("lock", { name = "lock", each = "monitor", view = spec.view, visible = function() return lock.active end })
   end
   function session_lock()
-    if not ready then error("session_lock needs a lock_screen", 2) end
     effect { op = "lock" }
   end
 end

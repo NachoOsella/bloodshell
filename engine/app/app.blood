@@ -235,6 +235,7 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
         "animate_stop" => a.tweens.retain { t => t.id != id },
         "timer_stop" => a.timers.retain { t => t.id != id },
         "lock" => a.lock_start(),
+        "lock_pam" => a.lock_pam(bs.convert.field_text(e, "service")),
         "service" => if bs.convert.field_text(e, "name") == "lock" { a.lock.publish(mut a.news) } else { a.hub.set(mut a.poll, bs.convert.field_text(e, "name"), bs.convert.field_true(e, "on"), mut a.news) },
         "call" => {
             let args = if bs.convert.field(e, "args") is .Some(v) { bs.value.items(v) } else { [] }
@@ -406,6 +407,7 @@ priv fn App.reload(mut a: App, sure: bool) needs { bs.native.Type, bs.native.Wl,
     let unused: Vec<str> = []
     for name in a.hub.running() { if !a.wants(turn, name) { unused.push(name.clone()) } }
     for w in mut a.windows { w.stale = true }
+    if !a.lock.on { a.lock.pam = "login" }
     a.apply(turn)
     let gone: Vec<str> = []
     for w in a.windows { if w.stale { gone.push(w.id.clone()) } }
@@ -479,6 +481,7 @@ priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Type, bs.na
         bs.native.EV_SCROLL => a.wheel(ev.x, ev.y),
         bs.native.EV_KEY => if a.lock.on { a.lock_key(ev) } else { a.key(ev, event_text()) },
         bs.native.EV_LOCK => a.lock_answer(ev.a != 0),
+        bs.native.EV_MODS => a.lock_mods(ev.a != 0),
         bs.native.EV_KEY_FOCUS => {
             a.input.keys = if ev.b != 0 { ev.id } else { 0 }
             a.input.repeat = .None

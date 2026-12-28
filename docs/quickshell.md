@@ -16,7 +16,7 @@ bloodshell config is Lua, and has what this engine draws and connects to.
 | `Region` as `mask`; `BackgroundEffect` | `click_through = "background"`; `blur` on any [node](api/nodes.md#look) |
 | `Variants`, `ShellScreen` | `each = "monitor"`, [`monitors`](api/windows.md#monitors) |
 | `ScreencopyView` | [`preview`](api/widgets.md#preview), `capture` |
-| `WlSessionLock` with `PamContext` | [`lock_screen`](api/lock.md), experimental |
+| `WlSessionLock` with `PamContext` | [`lock_screen`](api/lock.md) and `bloodshell lock` |
 | `Greetd` | [`greetd`](api/greeter.md) |
 | `Process`, `FileView`, `Socket`, `SocketServer`, `IpcHandler` | [`spawn`, `exec`, `file`, `socket`, `socket_server`, `ipc`](api/basics.md) |
 | `PersistentProperties`, `JsonAdapter` | [`keep`, `persist`](api/state.md#what-survives) |

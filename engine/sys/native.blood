@@ -41,6 +41,7 @@ pub const EV_IDLE: u32 = 23
 pub const EV_SHORTCUT: u32 = 24
 pub const EV_LIVE: u32 = 25
 pub const EV_SPACES: u32 = 26
+pub const EV_MODS: u32 = 27
 
 @repr(C)
 @derive(Copy)
@@ -162,6 +163,8 @@ pub extern service Wl {
     fn buf_copy(id: u32, from: u32, x: i32, y: i32, w: i32, h: i32) -> i32 = "bs_buf_copy";
     fn cursor(shape: i32) = "bs_cursor";
     fn keyboard_enable() = "bs_keyboard_enable";
+    fn caps_lock() -> i32 = "bs_wl_caps_lock";
+    fn compose_reset() = "bs_wl_compose_reset";
     fn grab_add(id: u32) = "bs_grab_add";
     fn grab_commit() = "bs_grab_commit";
     fn grab_end() = "bs_grab_end";
@@ -246,7 +249,7 @@ pub extern service Sys {
     fn secret_erase(all: i32) -> i32 = "bs_secret_erase";
     fn secret_send(fd: i32) -> i32 = "bs_secret_send";
     fn auth_ready() -> i32 = "bs_auth_ready";
-    fn auth_run(user: [u8]) -> i32 = "bs_auth_run";
+    fn auth_run(user: [u8], service: [u8]) -> i32 = "bs_auth_run";
     // See `csrc/clipboard.c`.
     fn clipboard_open() -> i32 = "bs_clipboard_open";
     fn clipboard_close() -> i32 = "bs_clipboard_close";

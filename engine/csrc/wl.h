@@ -41,5 +41,6 @@ enum {
     EV_SHORTCUT,        // id=function, a=1 pressed, 0 released
     EV_LIVE,            // id=picture, a=width and b=height of the original; 0 if it cannot go on
     EV_SPACES,          // some workspace changed
+    EV_MODS,            // a=1 if Caps Lock is on
 };
 #endif

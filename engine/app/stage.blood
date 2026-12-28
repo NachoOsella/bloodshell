@@ -2,8 +2,8 @@
 /// file. It is for whoever writes one without seeing the screen, such as a program.
 namespace bs.stage
 
-/// What can be asked of `bloodshell shot`, in order: `--ipc`, `--click` or `--eval`.
-pub enum Step { Ipc(str), Click(str), Eval(str) }
+/// What can be asked of `bloodshell shot`, in order: `--ipc`, `--click`, `--eval`, `--lock` or `--type`.
+pub enum Step { Ipc(str), Click(str), Eval(str), Lock, Type(str) }
 
 pub struct Options {
     pub w: i32 = 1920
@@ -14,6 +14,8 @@ pub struct Options {
     pub window: str = ""
     /// A color, an image or `transparent`.
     pub background: str = "#5c6370"
+    /// Also checks `lock_screen` even if no step locks the session.
+    pub check_lock: bool = false
     pub steps: Vec<Step> = []
 }
 
@@ -29,6 +31,8 @@ pub struct Stage {
     priv places: Vec<Place>
     priv size: (i32, i32)
     priv scale: i32
+    priv locked: bool
+    priv typed: u64
     pub problems: Vec<str>
     /// What the config wrote with `print`.
     pub printed: Vec<str>
@@ -48,7 +52,7 @@ priv const SOMETIMES: [str; 3] = ["audio.sink", "audio.source", "hypr.submap"]
 /// Runs the config and lets everything that is open be seen.
 pub fn Stage.new(c: bs.config.Config, o: Options) -> Stage needs { std.sys.Clock, std.sys.Env, std.sys.Fs, bs.native.Type } fails { lua.Error } {
     let s = Stage {
-        rt: bs.app.start(c, .Nil)?, fonts: bs.text.Cache.new(), pictures: bs.pictures.Pictures.new(), windows: [], places: [], size: (o.w, o.h), scale: o.scale, problems: [], printed: [],
+        rt: bs.app.start(c, .Nil)?, fonts: bs.text.Cache.new(), pictures: bs.pictures.Pictures.new(), windows: [], places: [], size: (o.w, o.h), scale: o.scale, locked: false, typed: 0, problems: [], printed: [],
     }
     let fake = bs.app.Output { id: 1, name: "eDP-1", w: o.w, h: o.h, scale: 1, pixels: o.w * o.scale / 120 }
     let _ = s.rt.call("__monitors", [bs.app.monitors([fake])])?
@@ -69,11 +73,49 @@ pub fn Stage.new(c: bs.config.Config, o: Options) -> Stage needs { std.sys.Clock
                 s.rt.eval("fake = __fake", "fake")?
                 s.rt.eval(code, "--eval")?
             },
+            .Lock => s.activate_lock()?,
+            .Type(text) => {
+                let n: u64 = 0
+                for _c in text.chars() { n += 1 }
+                s.typed = n
+                for w in mut s.windows {
+                    if w.typed.is_none() { continue }
+                    w.typed = .Some(n)
+                    w.touch()
+                }
+            },
         }
+        s.settle()?
+    }
+    if o.check_lock && !s.locked && s.has_lock_screen()? {
+        s.activate_lock()?
         s.settle()?
     }
     s.review()?
     s
+}
+
+/// Simulates locking the session without touching a compositor: `bloodshell shot --lock` and `check`.
+priv fn Stage.activate_lock(mut s: Stage) needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
+    s.locked = true
+    let _ = s.rt.call("__fake", [bs.value.s("lock"), bs.value.obj([("active", .Bool(true)), ("locked", .Bool(true)), ("prompt", bs.value.s("Password:"))])])?
+    let id = "!lock@eDP-1"
+    if !s.windows.any({ w => w.id == id }) {
+        let w = bs.window.Window.new(id, bs.value.obj([("name", bs.value.s("lock")), ("kind", bs.value.s("lock")), ("monitor", bs.value.s("eDP-1"))]))
+        w.scale = s.scale
+        w.typed = .Some(s.typed)
+        w.plain = true
+        w.set_root(bs.app.Lock.new().view())
+        s.windows.push(w)
+    }
+}
+
+priv fn Stage.has_lock_screen(mut s: Stage) -> bool needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
+    let all = s.rt.call("__review", [])?
+    if bs.convert.field(all, "specs") is .Some(specs) {
+        for spec in bs.value.items(specs) { if bs.convert.field_text(spec, "kind") == "lock" { return true } }
+    }
+    false
 }
 
 /// The function that a click on a node would call, by its key or its text.
@@ -104,13 +146,29 @@ priv fn Stage.settle(mut s: Stage) needs { std.sys.Clock, std.sys.Fs, bs.native.
             let id = bs.convert.field_text(e, "window")
             match bs.convert.field_text(e, "op") {
                 "error" => s.problems.push(bs.convert.field_text(e, "message")),
+                "lock" => {
+                    s.activate_lock()?
+                    quiet = false
+                },
                 "show" => {
+                    let is_lock = bs.convert.field_text(e, "kind") == "lock"
+                    if is_lock && s.windows.any({ w => w.id == id && w.typed.is_some() }) { continue }
                     s.windows.retain { w => w.id != id }
                     let w = bs.window.Window.new(id, e)
                     w.scale = s.scale
+                    if is_lock { w.typed = .Some(s.typed) }
                     s.windows.push(w)
                 },
-                "hide" => s.windows.retain { w => w.id != id },
+                "hide" => {
+                    if s.locked && s.windows.any({ w => w.id == id && w.typed.is_some() }) {
+                        for w in mut s.windows {
+                            if w.id == id && w.typed.is_some() {
+                                w.plain = true
+                                w.set_root(bs.app.Lock.new().view())
+                            }
+                        }
+                    } else { s.windows.retain { w => w.id != id } }
+                },
                 "fade" => for w in mut s.windows { if w.id == id { w.opacity = bs.convert.field_num(e, "to", 1.0) } },
                 // Straight to the end.
                 "animate" => {
@@ -121,7 +179,12 @@ priv fn Stage.settle(mut s: Stage) needs { std.sys.Clock, std.sys.Fs, bs.native.
             }
         }
         for w in mut s.windows {
-            for t in turn.trees { if t.0 == w.id { w.set_root(t.1.clone()) } }
+            for t in turn.trees {
+                if t.0 == w.id {
+                    w.plain = false
+                    w.set_root(if w.typed.is_some() { bs.app.opaque(t.1) } else { t.1.clone() })
+                }
+            }
             if turn.recolored || turn.touched.contains(w.id) {
                 w.rebuild = true
                 w.touch()
@@ -142,10 +205,17 @@ priv fn Stage.place(mut s: Stage) needs { std.sys.Fs, bs.native.Type } {
     for pass in 0i32..3 {
         for i in 0..s.windows.len() {
             let popup = s.windows[i].popup
-            let first = bs.app.layer_spec(outputs, s.windows[i]).exclusive != 0 && bs.convert.field(s.windows[i].spec, "reserve") is .Some(_)
+            let is_lock = s.windows[i].typed.is_some()
+            let first = !is_lock && bs.app.layer_spec(outputs, s.windows[i]).exclusive != 0 && bs.convert.field(s.windows[i].spec, "reserve") is .Some(_)
             let mine: i32 = if popup { 2 } else if first { 0 } else { 1 }
             if mine != pass { continue }
             let _ = s.windows[i].prepare(mut s.rt.ctx, mut s.fonts, mut s.pictures, 0.0)
+            if is_lock {
+                let at = bs.paint.Rect { x: 0, y: 0, w: s.size.0, h: s.size.1 }
+                s.places[i] = Place { x: 0, y: 0, layer: 5 }
+                put(mut s.windows[i], at, mut s.fonts, mut s.pictures)
+                continue
+            }
             let spec = bs.app.layer_spec(outputs, s.windows[i])
             let size = bs.paint.Rect { w: s.windows[i].ask_w, h: s.windows[i].ask_h }
             let at = size
@@ -330,7 +400,7 @@ priv fn name_of(w: bs.window.Window) -> str {
 
 priv fn Stage.order(s: Stage) -> Vec<u64> {
     let out: Vec<u64> = []
-    for layer in 0i32..5 { for i in 0..s.places.len() { if s.places[i].layer == layer { out.push(i) } } }
+    for layer in 0i32..6 { for i in 0..s.places.len() { if s.places[i].layer == layer { out.push(i) } } }
     out
 }
 

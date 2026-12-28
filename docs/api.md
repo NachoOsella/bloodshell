@@ -29,7 +29,7 @@ For the first bar: [getting started](getting-started.md). Full configs: [`exampl
 | [Programs](api/programs.md) | `apps`, `clipboard`, `notifications`, `tray` |
 | [Compositor](api/compositor.md) | `wm`, `windows`, `hypr`, `sway` |
 | [Permissions](api/permissions.md) | `polkit`: the window that asks for the administrator password |
-| [Screen lock](api/lock.md) | `lock_screen`, `session_lock` and `lock`. Experimental and off |
+| [Screen lock](api/lock.md) | `lock_screen`, `session_lock`, `bloodshell lock` and `lock` |
 | [Login screen](api/greeter.md) | `greetd`: the user, the password and the session to start |
 
 `tools/docs.py` compares these pages with the engine and runs their examples: everything listed exists, and

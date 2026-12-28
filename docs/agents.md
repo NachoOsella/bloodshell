@@ -28,6 +28,8 @@ A shot shows what is visible when the config starts, with every service empty. T
 | `--click clock` | Clicks on the node with that `key` or that text. |
 | `--ipc 'menu toggle'` | Calls a function registered with `ipc.on`. |
 | `--eval 'fake("battery", { available = true, percent = 15 })'` | Runs Lua. `fake(service, values)` fills in a service, with the fields its page lists. |
+| `--lock` | Previews the lock screen full-screen over opaque black, without locking the real session. |
+| `--type 'password'` | Simulates typing that many masked dots into the lock password field. |
 | `--window menu` | Only that window, by its `name`. |
 | `--size 1280x800`, `--scale 2` | The size of the screen, and how many pixels for each logical one. A small detail is seen better with 2 or 3. |
 | `--background '#808080'` | What is behind: a color, an image or `transparent`. |
@@ -35,7 +37,10 @@ A shot shows what is visible when the config starts, with every service empty. T
 
 ```sh
 bloodshell shot --eval 'fake("battery", { available = true, percent = 15 })' --click clock --window menu --scale 2 . menu.png
+bloodshell shot --lock --type "secret" --eval 'fake("lock", { error = "Wrong password", attempts = 1, caps_lock = true })' . lock.png
 ```
+
+`bloodshell check` also runs and validates `lock_screen` automatically when present, without locking anything. Any `--click` or `--ipc` step in `bloodshell shot` that calls `session_lock()` opens the simulated lock screen too.
 
 With the bar running, `bloodshell inspect --json` gives the same tree of what is on the real screen, `bloodshell ipc
 list` what can be called, and `bloodshell stats` what each window costs.

@@ -89,6 +89,7 @@ image { src = "cat.gif", w = 64, h = 64, play = true }
 | `src` | A path, a `file://` URL, or the `"mem:..."` that services provide. For an icon by name: `apps.icon("firefox")`. |
 | `fit` | `"cover"` fills the space and crops what is left over. With `"contain"`, the usual one, the whole image fits. |
 | `tint` | A color: of the image only its shape is kept, all in that color. For one-color icons, such as the symbolic SVG ones; `hover_color` changes it with the pointer over it. It does not apply to one that plays or is live. |
+| `blur` | Blurs the image itself, in logical pixels (up to 200). Useful for a blurred wallpaper on `lock_screen`, and cached so it costs nothing after the first draw. |
 | `play` | `true`: an animated GIF moves, as many times as it says. Otherwise its first frame is shown. It costs nothing while it cannot be seen, and it can depend on the state: `play = ui.open`. |
 
 ## `preview`

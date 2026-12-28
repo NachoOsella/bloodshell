@@ -104,6 +104,7 @@ def write_config(text):
 state = lambda: sh(BIN, "ipc", "call", "t", "state")
 error = lambda: state().split("|")[1]
 locked = lambda: state().split("|")[0]
+attempts = lambda: state().split("|")[3]
 tree = lambda: sh(BIN, "inspect")
 views = lambda: sorted(re.findall(r'"view (.*?)"', tree()))
 status = lambda: (re.findall(r'"state (.*?)"', tree()) or [None])[0]
@@ -125,16 +126,17 @@ shell = start()
 born = time.time()
 try:
     check("open, the keyboard reaches the terminal", shut, False)
-    sh(BIN, "ipc", "call", "t", "lock")
+    check("bloodshell lock refuses without PAM login service", lambda: subprocess.run([BIN, "lock"], capture_output=True, text=True).returncode != 0, True)
     check("without a login service in PAM it does not lock", error, "PAM has no login service")
     check("and still open", shut, False)
 
     policy(REAL)
-    sh(BIN, "ipc", "call", "t", "lock")
-    check("locks", locked, "true")
+    sh(BIN, "lock")
+    check("locks with `bloodshell lock`", locked, "true")
     check("with the config's view", views, ["HEADLESS-1"])
     check("the terminal gets nothing", shut, True)
     check("with a bad one, it warns", status, "Wrong password", 6)
+    check("and counts failed attempts", attempts, "1")
     sh(BIN, "ipc", "call", "t", "attack")
     time.sleep(0.3)
     check("the config cannot open it", lambda: (locked(), shut()), ("false", True))
@@ -176,6 +178,7 @@ try:
     check("while checking, it warns", status, "checking")
     check("and still locked", locked, "true", 0)
     check("the good one opens", locked, "false")
+    check("attempts reset after unlock", attempts, "0")
     check("the terminal receives input again", shut, False)
     check("no extra windows", lambda: tree().count("lock@"), 0)
     check("Lua did not see it", lambda: state().split("|")[2], "nil")

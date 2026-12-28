@@ -367,9 +367,18 @@ static void k_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t t, u
     memcpy(e->text, text, sizeof text);
     explicit_bzero(text, sizeof text);
 }
+static int caps_lock;
 static void k_mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t dep, uint32_t lat, uint32_t lock, uint32_t grp) {
-    if (xkb_state) xkb_state_update_mask(xkb_state, dep, lat, lock, 0, 0, grp);
+    if (!xkb_state) return;
+    xkb_state_update_mask(xkb_state, dep, lat, lock, 0, 0, grp);
+    int caps = xkb_state_mod_name_is_active(xkb_state, XKB_MOD_NAME_CAPS, XKB_STATE_MODS_LOCKED) > 0;
+    if (caps != caps_lock) {
+        caps_lock = caps;
+        push(EV_MODS, 0)->ev.a = caps;
+    }
 }
+int32_t bs_wl_caps_lock(void) { return caps_lock; }
+void bs_wl_compose_reset(void) { if (compose) xkb_compose_state_reset(compose); }
 static void k_repeat(void *d, struct wl_keyboard *k, int32_t rate, int32_t delay) {
     Slot *e = push(EV_REPEAT_INFO, 0);
     e->ev.a = rate; e->ev.b = delay;
@@ -731,6 +740,7 @@ static const struct ext_session_lock_v1_listener lock_listener = {lock_locked, l
 // Requests the lock. The answer arrives as EV_LOCK.
 void bs_lock(void) {
     if (!lock_mgr || lock) return;
+    bs_wl_compose_reset();
     lock_held = 0;
     lock = ext_session_lock_manager_v1_lock(lock_mgr);
     ext_session_lock_v1_add_listener(lock, &lock_listener, NULL);

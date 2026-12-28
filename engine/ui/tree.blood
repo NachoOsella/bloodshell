@@ -229,6 +229,8 @@ pub struct Node {
     pub corners: u8 = 15
     /// The compositor blurs what is behind its box.
     pub blur: bool = false
+    /// Blurs an `image` itself, in logical pixels.
+    pub image_blur: f32 = 0.0
     /// Lines already split and cut.
     pub shown: Vec<str> = []
 }
