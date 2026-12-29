@@ -125,6 +125,8 @@ class Link:
     def event(self, obj, op, body, whole):
         if obj in self.hidden and op == 0:
             return b""  # the answer to that `sync`
+        if obj in self.registries and op == 0 and text(body, 4)[0] in [kind for kind, _ in FAKES.values()]:
+            return b""  # newer versions of Sway have some of them, and the program would take the last one it hears of
         if obj == 1 and op == 1:
             self.registries.discard(struct.unpack_from("I", body)[0])
             self.shms.discard(struct.unpack_from("I", body)[0])

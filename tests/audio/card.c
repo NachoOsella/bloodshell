@@ -62,7 +62,8 @@ static int set_param(void *o, uint32_t id, uint32_t flags, const struct spa_pod 
     if (!props) return 0;
     SPA_POD_OBJECT_FOREACH((struct spa_pod_object *)props, p) {
         if (p->key == SPA_PROP_mute) spa_pod_get_bool(&p->value, &P.mute);
-        if (p->key == SPA_PROP_channelVolumes) spa_pod_copy_array(&p->value, SPA_TYPE_Float, P.volume, 2);
+        // One value alone is for every channel: that is how WirePlumber gives its default volume.
+        if (p->key == SPA_PROP_channelVolumes && spa_pod_copy_array(&p->value, SPA_TYPE_Float, P.volume, 2) == 1) P.volume[1] = P.volume[0];
     }
     params[0].flags ^= SPA_PARAM_INFO_SERIAL;  // says it changed
     tell();
