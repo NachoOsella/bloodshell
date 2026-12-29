@@ -11,13 +11,14 @@ priv struct Values {
     border: u32
     opacity: f32
     wipe: f32
+    scale: f32
     dx: f32
     dy: f32
 }
 
 /// How fast each measure moves, per second. Only a spring keeps it.
 @derive(Copy, Eq)
-priv struct Speed { w: f32 = 0.0, frac: f32 = 0.0, opacity: f32 = 0.0, wipe: f32 = 0.0, dx: f32 = 0.0, dy: f32 = 0.0 }
+priv struct Speed { w: f32 = 0.0, frac: f32 = 0.0, opacity: f32 = 0.0, wipe: f32 = 0.0, scale: f32 = 0.0, dx: f32 = 0.0, dy: f32 = 0.0 }
 
 /// `at` is when `now` was worked out. How it moves is its own: what the node says is for the next change.
 @derive(Copy)
@@ -42,7 +43,7 @@ priv struct Track {
 priv struct Count { spent: f64, last: Option<f64>, seen: u64, over: bool }
 
 /// The place of a node with `slide`, as the goal of a track. What it does not move is always the same.
-priv fn spot(x: f32, y: f32) -> Values { Values { w: -1.0, frac: -1.0, bg: 0, fg: 0, border: 0, opacity: 1.0, wipe: 1.0, dx: x, dy: y } }
+priv fn spot(x: f32, y: f32) -> Values { Values { w: -1.0, frac: -1.0, bg: 0, fg: 0, border: 0, opacity: 1.0, wipe: 1.0, scale: 1.0, dx: x, dy: y } }
 
 /// What a window remembers between frames.
 pub struct State {
@@ -204,6 +205,7 @@ priv fn Track.pushed(tr: Track) -> Speed {
             frac: if a.frac < 0.0 || b.frac < 0.0 { 0.0 } else { rush(a.frac, b.frac, tr.speed.frac, k) },
             opacity: rush(a.opacity, b.opacity, tr.speed.opacity, k),
             wipe: rush(a.wipe, b.wipe, tr.speed.wipe, k),
+            scale: rush(a.scale, b.scale, tr.speed.scale, k),
             dx: rush(a.dx, b.dx, tr.speed.dx, k),
             dy: rush(a.dy, b.dy, tr.speed.dy, k),
         }
@@ -214,7 +216,7 @@ priv fn Track.pushed(tr: Track) -> Speed {
     Speed {
         w: if a.w < 0.0 || b.w < 0.0 { 0.0 } else { (b.w - a.w) * slope },
         frac: if a.frac < 0.0 || b.frac < 0.0 { 0.0 } else { (b.frac - a.frac) * slope },
-        opacity: (b.opacity - a.opacity) * slope, wipe: (b.wipe - a.wipe) * slope, dx: (b.dx - a.dx) * slope, dy: (b.dy - a.dy) * slope,
+        opacity: (b.opacity - a.opacity) * slope, wipe: (b.wipe - a.wipe) * slope, scale: (b.scale - a.scale) * slope, dx: (b.dx - a.dx) * slope, dy: (b.dy - a.dy) * slope,
     }
 }
 
@@ -235,13 +237,14 @@ priv fn Track.advance(mut tr: Track, now_ms: f64) {
             bg: blend(a.bg, b.bg, 1.0 - k.0), fg: blend(a.fg, b.fg, 1.0 - k.0), border: blend(a.border, b.border, 1.0 - k.0),
             opacity: reach(a.opacity, b.opacity, tr.speed.opacity, k),
             wipe: reach(a.wipe, b.wipe, tr.speed.wipe, k),
+            scale: std.num.max(reach(a.scale, b.scale, tr.speed.scale, k), 0.0),
             dx: reach(a.dx, b.dx, tr.speed.dx, k),
             dy: reach(a.dy, b.dy, tr.speed.dy, k),
         }
         let p = tr.pushed()
         let tone = a.bg == b.bg && a.fg == b.fg && a.border == b.border || k.0.abs() < 0.002 && k.1 * w.to_f64() < 0.02
         if tone && calm(v.w, b.w, p.w, w, 0.05) && calm(v.frac, b.frac, p.frac, w, 0.0002) && calm(v.opacity, b.opacity, p.opacity, w, 0.002) &&
-            (v.wipe - b.wipe).abs() < 0.0002 && p.wipe.abs() < 0.0002 * w && (v.dx - b.dx).abs() < 0.05 && p.dx.abs() < 0.05 * w &&
+            calm(v.scale, b.scale, p.scale, w, 0.0002) && (v.wipe - b.wipe).abs() < 0.0002 && p.wipe.abs() < 0.0002 * w && (v.dx - b.dx).abs() < 0.05 && p.dx.abs() < 0.05 * w &&
             (v.dy - b.dy).abs() < 0.05 && p.dy.abs() < 0.05 * w {
             tr.from = b
             tr.speed = Speed {}
@@ -260,7 +263,7 @@ priv fn Track.advance(mut tr: Track, now_ms: f64) {
         frac: if b.frac < 0.0 || a.frac < 0.0 { b.frac } else { std.num.max(lerp(a.frac, b.frac, e), 0.0) },
         bg: blend(a.bg, b.bg, e), fg: blend(a.fg, b.fg, e), border: blend(a.border, b.border, e),
         opacity: std.num.clamp(lerp(a.opacity, b.opacity, e), 0.0, 1.0),
-        wipe: lerp(a.wipe, b.wipe, e), dx: lerp(a.dx, b.dx, e), dy: lerp(a.dy, b.dy, e),
+        wipe: lerp(a.wipe, b.wipe, e), scale: std.num.max(lerp(a.scale, b.scale, e), 0.0), dx: lerp(a.dx, b.dx, e), dy: lerp(a.dy, b.dy, e),
     }
     tr.live = true
 }
@@ -291,7 +294,7 @@ priv fn Track.turn(mut tr: Track, n: bs.tree.Node, goal: Values, now_ms: f64) {
             w: if old.w == goal.w { v.w } else { goal.w }, frac: if old.frac == goal.frac { v.frac } else { goal.frac },
             bg: if old.bg == goal.bg { v.bg } else { goal.bg }, fg: if old.fg == goal.fg { v.fg } else { goal.fg },
             border: if old.border == goal.border { v.border } else { goal.border },
-            opacity: if old.opacity == goal.opacity { v.opacity } else { goal.opacity }, wipe: if old.wipe == goal.wipe { v.wipe } else { goal.wipe },
+            opacity: if old.opacity == goal.opacity { v.opacity } else { goal.opacity }, wipe: if old.wipe == goal.wipe { v.wipe } else { goal.wipe }, scale: if old.scale == goal.scale { v.scale } else { goal.scale },
             dx: if old.dx == goal.dx { v.dx } else { goal.dx }, dy: if old.dy == goal.dy { v.dy } else { goal.dy },
         }
         return
@@ -369,7 +372,7 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
         if n.press_bg != 0 && s.pressed == n.id { bg = n.press_bg }
         let fg = if over && n.hover_fg != 0 { n.hover_fg } else { n.fg }
         let border = if over && n.hover_border != 0 { n.hover_border } else { n.border }
-        let goal = Values { w: n.w, frac: n.w_frac, bg, fg, border, opacity: n.opacity, wipe: n.wipe, dx: n.dx, dy: n.dy }
+        let goal = Values { w: n.w, frac: n.w_frac, bg, fg, border, opacity: n.opacity, wipe: n.wipe, scale: n.scale, dx: n.dx, dy: n.dy }
         let v = goal
         if n.animate > 0.0 || n.moves.len() > 0 {
             let track = if s.tracks.get_cloned(n.id) is .Some(known) { known } else {
@@ -377,7 +380,7 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
                 if n.move_for(.Enter) is .Some(m) {
                     let (ms, ease) = n.pace(m)
                     if ms > 0.0 {
-                        fresh.from = Values { opacity: m.opacity, wipe: if m.wipe >= 0.0 { m.wipe } else { goal.wipe }, dx: m.dx, dy: m.dy, ..goal }
+                        fresh.from = Values { opacity: m.opacity, wipe: if m.wipe >= 0.0 { m.wipe } else { goal.wipe }, scale: if m.scale >= 0.0 { m.scale } else { goal.scale }, dx: m.dx, dy: m.dy, ..goal }
                         fresh.start = now_ms + (m.delay + n.wait).to_f64()
                         fresh.ms = ms
                         fresh.ease = ease
@@ -414,6 +417,11 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
             s.tracks.insert(n.id, track)
         }
         if n.slide > 0.0 { s.plain = false }
+        // It is a single drawing with everything inside: a color that changes there makes another one.
+        if v.scale != 1.0 || n.now_scale != 1.0 {
+            s.plain = false
+            s.rebuild_scene = true
+        }
         if n.countdown > 0.0 {
             s.plain = false
             let c = s.counts.get_cloned(n.id) ?? Count { spent: 0.0, last: .None, seen: 0, over: false }
@@ -456,6 +464,7 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
         n.now_border = v.border
         n.now_opacity = opacity
         n.now_wipe = v.wipe
+        n.now_scale = v.scale
         n.now_dx = v.dx
         n.now_dy = v.dy
         if n.effects.len() > 0 && n.now_opacity > 0.0 {
@@ -514,6 +523,7 @@ priv fn sway(mut n: bs.tree.Node, now_ms: f64) -> f64 {
         if l.back && turns.floor().to_i64() % 2 == 1 { k = 1.0 - k }
         let far = ease(l.ease, k, l.time.to_f64()).to_f32()
         n.now_opacity *= std.num.clamp(1.0 + (l.opacity - 1.0) * far, 0.0, 1.0)
+        n.now_scale *= std.num.max(1.0 + (l.scale - 1.0) * far, 0.0)
         n.now_dx += l.dx * far
         n.now_dy += l.dy * far
         n.spin = l.turn * far

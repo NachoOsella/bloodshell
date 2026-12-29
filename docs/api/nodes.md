@@ -79,10 +79,12 @@ The pointer and animations do not run Lua.
 
 | | |
 | --- | --- |
-| `animate` | Milliseconds that color, width, opacity, `wipe`, `x` and `y` changes take to arrive. A change halfway starts from what is seen. |
+| `scale` | How large it is drawn, with everything inside: 0.94 is a little smaller. The others keep their place, as with `x` and `y`. The pointer finds it where it is seen. |
+| `scale_from` | The point that does not move when it is scaled: `center`, `top`, `bottom`, `left`, `right`, `top_left` and the other corners. |
+| `animate` | Milliseconds that color, width, opacity, `wipe`, `scale`, `x` and `y` changes take to arrive. A change halfway starts from what is seen. |
 | `ease` | How it advances: `"out"` (the usual one), `"in"`, `"in_out"`, `"linear"`, or `"out_back"`, `"in_back"`, `"out_elastic"` and `"out_bounce"`, which go past the end and come back. A curve of your own is written as in CSS: `{ 0.2, 0, 0, 1 }`, and there are springs, below. |
-| `loop` | Something that never stops: `{ time, opacity, x, y, rotate, ease, back, fps }`. It goes from how the node is to those values in `time` milliseconds, and comes back; with `back = false` it starts over. `rotate` works on a `text`, an `image` or a `canvas`. It takes 30 steps per second unless `fps` says otherwise. |
-| `enter` | Where it comes from when it appears: `{ opacity = 0, x = 0, y = -6, wipe = 0 }`. It takes what `animate` and `ease` say, or its own `ms` and `ease`, and `delay` is how many milliseconds it waits first. |
+| `loop` | Something that never stops: `{ time, opacity, x, y, scale, rotate, ease, back, fps }`. It goes from how the node is to those values in `time` milliseconds, and comes back; with `back = false` it starts over. `rotate` works on a `text`, an `image` or a `canvas`. It takes 30 steps per second unless `fps` says otherwise. |
+| `enter` | Where it comes from when it appears: `{ opacity = 0, x = 0, y = -6, scale = 0.94, wipe = 0 }`. It takes what `animate` and `ease` say, or its own `ms` and `ease`, and `delay` is how many milliseconds it waits first. |
 | `exit` | Where it goes when its window closes. It has the same fields: `{ opacity = 0, y = -5, ms = 120, ease = "in" }`. |
 | `leave` | Where it goes when it is no longer in the view of a window that stays open: `true`, as in `exit`, or its own fields. The others take its room at once, and until it is out it neither takes clicks nor the keyboard. If it comes back, it does from where it was. Give it a `key`: without one, it is told apart by its place. |
 | `stagger` | On the parent: milliseconds between one child and the next when several with `enter` appear together. |

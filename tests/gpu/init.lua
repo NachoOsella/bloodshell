@@ -81,6 +81,11 @@ window {
           shadow = { x = 2, y = 2, blur = 6, color = "#00000080" }, wipe = shared(), wipe_from = "left",
           row { w = 100, h = 100, bg = "#3c3836", text { "left" } },
         },
+        -- Scaled: one that changes size, one with an opacity inside a round corner, and one inside another.
+        row { w = 110, h = 90, pad = 8, gap = 6, radius = 14, bg = "#504945", border = "#d8a657", border_width = 2, scale = 0.6 + s.step * 0.1, scale_from = "left",
+          shadow = { y = 4, blur = 10, color = "#00000095" }, text { "Scaled " .. s.step }, image { paths.runtime .. "/picture.ppm", w = 40, h = 40, radius = 8, fit = "cover" } },
+        row { w = 90, h = 90, radius = 20, clip = true, bg = "#504945", row { w = 90, h = 90, bg = { "#7daea3", "#d3869b" }, scale = 1.2, x = 10, opacity = 0.6,
+          text { "twice", scale = 1.5, color = "#1d2021" } } },
       },
     }
   end,

@@ -60,7 +60,7 @@ pub enum Ease { Out, In, InOut, Linear, OutBack, InBack, OutElastic, OutBounce, 
 pub enum When { Enter, Exit, Leave }
 
 /// Where a node comes from when it appears, or goes when its window closes or when it leaves an open one. A negative
-/// `wipe` is the one it has, and a negative `ms`, or no `ease`, the ones of the node. A `Leave` with a negative `opacity`
+/// `wipe` or `scale` is the one it has, and a negative `ms`, or no `ease`, the ones of the node. A `Leave` with a negative `opacity`
 /// is the same as `Exit`.
 @derive(Copy)
 pub struct Move {
@@ -69,6 +69,7 @@ pub struct Move {
     pub dx: f32 = 0.0
     pub dy: f32 = 0.0
     pub wipe: f32 = -1.0
+    pub scale: f32 = -1.0
     pub ms: f32 = -1.0
     pub ease: Option<Ease> = .None
     /// Milliseconds before it starts.
@@ -78,6 +79,14 @@ pub struct Move {
 /// The edge that stays put while a node is wiped into view.
 @derive(Copy, Eq, std.Show)
 pub enum Edge { Top, Bottom, Left, Right }
+
+/// The point of a node that stays put when it is scaled.
+@derive(Copy, Eq, std.Show)
+pub enum Pivot { Center, Top, Bottom, Left, Right, TopLeft, TopRight, BottomLeft, BottomRight }
+
+/// From the layout to where it is seen: `x * k + dx`.
+@derive(Copy)
+pub struct View { pub k: f32 = 1.0, pub dx: f32 = 0.0, pub dy: f32 = 0.0 }
 
 /// A loose shape of a `canvas`. `p` holds its measures: x, y, width and height of a rectangle; the
 /// two ends of a line; center, radius, starting and ending angle of an arc, in turns; the steps of a
@@ -146,6 +155,9 @@ pub struct Node {
     /// Share of the node and its inside that is seen, cut from `wipe_from`. 1 is all of it.
     pub wipe: f32 = 1.0
     pub wipe_from: Edge = .Top
+    /// How large it is drawn, with what it has inside. The layout does not know.
+    pub scale: f32 = 1.0
+    pub scale_from: Pivot = .Center
     /// Milliseconds the changes of color, opacity, width, wipe and offset take to arrive.
     pub animate: f32 = 0.0
     pub ease: Ease = .Out
@@ -225,6 +237,7 @@ pub struct Node {
     pub now_border: u32 = 0
     pub now_opacity: f32 = 1.0
     pub now_wipe: f32 = 1.0
+    pub now_scale: f32 = 1.0
     pub now_dx: f32 = 0.0
     pub now_dy: f32 = 0.0
 
@@ -464,6 +477,23 @@ pub fn Node.wipe_clip(n: Node, x: f32, y: f32, w: f32, h: f32, up: Clip) -> Clip
     }
 }
 
+/// Where its `scale` starts from, as parts of its box.
+pub fn Node.pivot(n: Node) -> (f32, f32) {
+    match n.scale_from {
+        .Center => (0.5, 0.5), .Top => (0.5, 0.0), .Bottom => (0.5, 1.0), .Left => (0.0, 0.5), .Right => (1.0, 0.5),
+        .TopLeft => (0.0, 0.0), .TopRight => (1.0, 0.0), .BottomLeft => (0.0, 1.0), .BottomRight => (1.0, 1.0),
+    }
+}
+/// How it is seen, and what it has inside, if what it hangs from is seen like `up`.
+pub fn Node.view(n: Node, up: View) -> View {
+    let v = View { k: up.k, dx: up.dx + n.now_dx * up.k, dy: up.dy + n.now_dy * up.k }
+    if n.now_scale == 1.0 { return v }
+    let (fx, fy) = n.pivot()
+    let x = (n.x + n.rw * fx) * v.k + v.dx
+    let y = (n.y + n.rh * fy) * v.k + v.dy
+    View { k: v.k * n.now_scale, dx: x - (x - v.dx) * n.now_scale, dy: y - (y - v.dy) * n.now_scale }
+}
+
 /// How far a `scroll` can go. 0 for any other node.
 pub fn Node.room(n: Node) -> f32 { if n.kind is .Scroll { std.num.max(n.content_h - (n.rh - n.pad_t - n.pad_b), 0.0) } else { 0.0 } }
 
@@ -477,7 +507,7 @@ pub fn Node.live(n: Node) -> bool {
 pub fn Tree.under(t: Tree, x: f32, y: f32) -> Vec<u64> {
     let out: Vec<u64> = []
     if t.nodes.len() == 0 { return out }
-    let (at, _) = t.seek(0, x, y, 0.0, 0.0, Clip {})
+    let (at, _) = t.seek(0, x, y, View {}, Clip {})
     while at != NONE {
         out.push(at.to_u64())
         at = t.nodes[at.to_u64()].parent
@@ -487,23 +517,24 @@ pub fn Tree.under(t: Tree, x: f32, y: f32) -> Vec<u64> {
 
 /// Keep just the winning leaf while walking in paint order. The last live branch wins,
 /// or the last passive one if none accepts input. Only the winner needs a path.
-priv fn Tree.seek(t: Tree, i: u32, x: f32, y: f32, up_x: f32, up_y: f32, up: Clip) -> (u32, bool) {
+priv fn Tree.seek(t: Tree, i: u32, x: f32, y: f32, up: View, clip: Clip) -> (u32, bool) {
     let n = t.nodes[i.to_u64()]
-    if n.now_wipe <= 0.0 { return (NONE, false) }
-    let dx = up_x + n.now_dx
-    let dy = up_y + n.now_dy
-    let rx = n.x + dx
-    let ry = n.y + dy
-    let band = n.wipe_clip(rx, ry, n.rw, n.rh, up)
-    if x < std.num.max(rx - n.hit_l, band.x0) || x >= std.num.min(rx + n.rw + n.hit_r, band.x1) ||
-        y < std.num.max(ry - n.hit_t, band.y0) || y >= std.num.min(ry + n.rh + n.hit_b, band.y1) {
+    if n.now_wipe <= 0.0 || n.now_scale <= 0.0 { return (NONE, false) }
+    let v = n.view(up)
+    let rx = n.x * v.k + v.dx
+    let ry = n.y * v.k + v.dy
+    let rw = n.rw * v.k
+    let rh = n.rh * v.k
+    let band = n.wipe_clip(rx, ry, rw, rh, clip)
+    if x < std.num.max(rx - n.hit_l * v.k, band.x0) || x >= std.num.min(rx + rw + n.hit_r * v.k, band.x1) ||
+        y < std.num.max(ry - n.hit_t * v.k, band.y0) || y >= std.num.min(ry + rh + n.hit_b * v.k, band.y1) {
         return (NONE, false)
     }
     let leaf = i
     let live = false
     let c = n.first
     while c != NONE {
-        let (hit, active) = t.seek(c, x, y, dx, dy, band)
+        let (hit, active) = t.seek(c, x, y, v, band)
         if hit != NONE && (active || !live) {
             leaf = hit
             live = active
@@ -511,6 +542,30 @@ priv fn Tree.seek(t: Tree, i: u32, x: f32, y: f32, up_x: f32, up_y: f32, up: Cli
         c = t.nodes[c.to_u64()].next
     }
     (leaf, live || n.live())
+}
+
+/// A point of the window, seen from the corner of a node and in its own measures.
+pub fn Tree.within(t: Tree, i: u64, x: f32, y: f32) -> (f32, f32) {
+    let v = t.view_of(i.to_u32())
+    if v.k <= 0.0 { return (0.0, 0.0) }
+    ((x - v.dx) / v.k - t.nodes[i].x, (y - v.dy) / v.k - t.nodes[i].y)
+}
+priv fn Tree.view_of(t: Tree, i: u32) -> View {
+    let up = t.nodes[i.to_u64()].parent
+    t.nodes[i.to_u64()].view(if up == NONE { View {} } else { t.view_of(up) })
+}
+
+test "a scaled node takes the pointer where it is seen" {
+    let t = Tree.new()
+    let root = t.add(NONE, NONE, Node { rw: 200.0, rh: 200.0 })
+    let box = t.add(root, NONE, Node { x: 50.0, y: 50.0, rw: 100.0, rh: 100.0, cursor: 1, now_scale: 0.5, now_dx: 10.0 })
+    let _ = t.add(box, NONE, Node { x: 50.0, y: 50.0, rw: 20.0, rh: 20.0, cursor: 1, now_scale: 2.0, scale_from: .TopLeft })
+    // It is seen from 85 to 135, and the one inside is as large as it was.
+    assert t.under(84.0, 100.0).view_of().eq([0u64]) && t.under(134.0, 100.0).view_of().eq([1u64, 0])
+    assert t.under(86.0, 76.0).view_of().eq([2u64, 1, 0]) && t.under(104.0, 94.0).view_of().eq([2u64, 1, 0])
+    assert t.within(1, 110.0, 100.0) == (50.0, 50.0) && t.within(2, 95.0, 85.0) == (10.0, 10.0)
+    t.nodes[1].now_scale = 0.0
+    assert t.under(110.0, 100.0).view_of().eq([0u64])
 }
 
 test "the top live branch owns the pointer through passive labels and overlays" {
@@ -586,6 +641,7 @@ priv fn Node.depart(mut n: Node, m: Move) -> f64 {
     if ms <= 0.0 { return 0.0 }
     n.opacity = m.opacity
     if m.wipe >= 0.0 { n.wipe = m.wipe }
+    if m.scale >= 0.0 { n.scale = m.scale }
     n.dx += m.dx
     n.dy += m.dy
     n.animate = ms

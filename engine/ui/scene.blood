@@ -3,7 +3,7 @@
 namespace bs.scene
 
 @derive(Copy, Eq)
-pub enum What { Fill, Frame, Text, Image, Area, Line, Segment, Arc, Path, BoxShadow }
+pub enum What { Fill, Frame, Text, Image, Area, Line, Segment, Arc, Path, BoxShadow, Group }
 
 /// A box with round corners that cuts what is drawn inside of it.
 @derive(Copy, Eq)
@@ -47,6 +47,9 @@ pub struct Item {
     pub color_kind: u8 = 0
     pub opacity: f32 = 1.0
     pub hash: u64 = 0
+    /// The drawings of a `Group`: a node with `scale`. They are drawn as they are on a layer of `rect`, which is what is
+    /// scaled, with `points` as `at * points[0] + (points[1], points[2])`.
+    pub inside: Vec<Item> = []
     /// What identifies the drawing without its clip or corner molds the shader can apply, so
     /// a moving wipe can reuse a cached texture.
     pub content: u64 = 0
@@ -56,6 +59,11 @@ pub struct Item {
 priv fn Item.margin(it: Item) -> i32 {
     if it.blur < 0.0 { 0 } else { bs.effects.reach(it.blur) + std.num.max(it.ox.abs(), it.oy.abs()) }
 }
+/// Whether it shows an image, for whoever wants to let go of it.
+pub fn Item.images(it: Item, mut out: Vec<u64>) {
+    if it.image != 0 { out.push(it.image) }
+    for k in it.inside { k.images(mut out) }
+}
 /// It needs a layer of its own.
 priv fn Item.layered(it: Item) -> bool { it.gradient is .Some(_) || it.turn != 0.0 || it.blur >= 0.0 }
 
@@ -63,7 +71,7 @@ priv fn Item.layered(it: Item) -> bool { it.gradient is .Some(_) || it.turn != 0
 pub fn Item.clear(it: Item) -> bool { it.what is .Fill | .Frame && it.color >> 24 == 0 && !it.layered() }
 
 /// The card does not know how to draw it: it draws it as an image that the CPU makes.
-pub fn Item.drawn_apart(it: Item) -> bool { it.turn != 0.0 || it.blur >= 0.0 || it.what is .Path }
+pub fn Item.drawn_apart(it: Item) -> bool { it.turn != 0.0 || it.blur >= 0.0 || it.what is .Path | .Group }
 
 priv fn px(v: f32, scale: f32) -> i32 { (v * scale + 0.5).floor().to_i32() }
 
@@ -83,6 +91,12 @@ priv fn fade(c: u32, k: f32) -> u32 {
 /// The area an item can touch once its turn and blur are applied.
 priv fn extent(it: Item) -> bs.paint.Rect {
     let area = it.rect
+    if it.what is .Group {
+        let k = it.points[0]
+        let x = (area.x.to_f32() * k + it.points[1]).floor().to_i32() - 1
+        let y = (area.y.to_f32() * k + it.points[2]).floor().to_i32() - 1
+        return bs.paint.Rect { x, y, w: (area.right().to_f32() * k + it.points[1]).ceil().to_i32() + 1 - x, h: (area.bottom().to_f32() * k + it.points[2]).ceil().to_i32() + 1 - y }
+    }
     if it.turn != 0.0 { area = bs.effects.turned(area, it.cx, it.cy, it.turn) }
     if it.blur >= 0.0 {
         area = bs.effects.grow(area, bs.effects.reach(it.blur))
@@ -97,10 +111,10 @@ priv fn seal(mut it: Item) {
     it.area = extent(it)
     let content: u64 = 7
     let r = it.rect
-    let what: u64 = match it.what { .Fill => 1, .Frame => 2, .Text => 3, .Image => 4, .Area => 5, .Line => 6, .Segment => 7, .Arc => 8, .Path => 9, .BoxShadow => 10 }
+    let what: u64 = match it.what { .Fill => 1, .Frame => 2, .Text => 3, .Image => 4, .Area => 5, .Line => 6, .Segment => 7, .Arc => 8, .Path => 9, .BoxShadow => 10, .Group => 11 }
     content = bs.text.hash_u64(content, what)
     for v in [r.x.to_u64(), r.y.to_u64(), r.w.to_u64(), r.h.to_u64()] { content = bs.text.hash_u64(content, v) }
-    for v in [it.color.to_u64(), (it.radius * 64.0).to_i32().to_u64(), (it.border * 64.0).to_i32().to_u64(), it.tx.to_u64(), it.ty.to_u64(), it.image] { content = bs.text.hash_u64(content, v) }
+    for v in [if it.what is .Group { 0u64 } else { it.color.to_u64() }, (it.radius * 64.0).to_i32().to_u64(), (it.border * 64.0).to_i32().to_u64(), it.tx.to_u64(), it.ty.to_u64(), it.image] { content = bs.text.hash_u64(content, v) }
     if it.style is .Some(s) {
         content = bs.text.hash_u64(content, (s.size.to_u64() << 16) ^ (s.tracking.to_u64() << 40) ^ s.weight.to_u64() ^ (if s.italic { 1u64 << 60 } else { 0u64 }))
         content = bs.text.hash(content, s.family)
@@ -118,10 +132,17 @@ priv fn seal(mut it: Item) {
     // Graph heights are fractions of the graph, so even a change smaller than 1/16 can move many pixels.
     if it.what is .Area | .Line {
         for p in it.points { content = bs.text.hash_u64(content, p.to_bits().to_u64()) }
+    } else if it.what is .Group {
+        // Its picture is the same at any size: that goes only in `hash`, below.
     } else {
         for p in it.points { content = bs.text.hash_u64(content, (p * 16.0).to_i64().to_u64()) }
     }
+    for k in it.inside { content = bs.text.hash_u64(content, k.hash) }
     let hash = content
+    if it.what is .Group {
+        hash = bs.text.hash_u64(hash, it.color.to_u64())
+        for p in it.points { hash = bs.text.hash_u64(hash, p.to_bits().to_u64()) }
+    }
     let c = it.clip
     for v in [c.x.to_u64(), c.y.to_u64(), c.w.to_u64(), c.h.to_u64()] { hash = bs.text.hash_u64(hash, v) }
     for m in it.molds {
@@ -133,7 +154,14 @@ priv fn seal(mut it: Item) {
 }
 
 @derive(Copy)
-priv struct Up { clip: bs.paint.Rect, opacity: f32, dx: f32, dy: f32 }
+priv struct Up {
+    clip: bs.paint.Rect
+    opacity: f32
+    dx: f32
+    dy: f32
+    /// It is the node of a group, which already has its place, its opacity and its size.
+    flat: bool = false
+}
 
 /// Builds the draw list of an already measured tree.
 pub fn build(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, size: bs.paint.Rect) -> Vec<Item> needs { bs.native.Type } {
@@ -189,8 +217,9 @@ priv fn push(mut out: Vec<Item>, move it: Item) {
 
 priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: Up, mut out: Vec<Item>) needs { bs.native.Type } {
     let n = t.nodes[i.to_u64()]
-    let opacity = up.opacity * n.now_opacity
+    let opacity = if up.flat { 1.0 } else { up.opacity * n.now_opacity }
     if opacity <= 0.0 || n.now_wipe <= 0.0 || up.clip.is_empty() { return }
+    if n.now_scale != 1.0 && !up.flat { return group(t, mut fonts, scale, i, up, opacity, mut out) }
     let dx = up.dx + n.now_dx
     let dy = up.dy + n.now_dy
     let x = n.x + dx
@@ -289,6 +318,23 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
         c = t.nodes[c.to_u64()].next
     }
     if round && mold.radius >= 0.5 { for k in from..out.len() { cut(mut out[k], mold) } }
+}
+
+/// A node with `scale`: it is drawn once, and what changes from one frame to the next is where and how large. It carries
+/// its own movement too, so the picture stays the same while it goes.
+priv fn group(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: Up, opacity: f32, mut out: Vec<Item>) needs { bs.native.Type } {
+    let n = t.nodes[i.to_u64()]
+    if n.now_scale <= 0.0 { return }
+    let v = n.view(bs.tree.View { dx: up.dx, dy: up.dy })
+    let box = to_device(n.x, n.y, n.rw, n.rh, scale)
+    // What sticks out of the window may be seen once it is smaller, but not all that a long list has.
+    let far = std.num.max(std.num.max(box.w, box.h), 256)
+    let inside: Vec<Item> = []
+    emit(t, mut fonts, scale, i, Up { clip: bs.effects.grow(box, std.num.min(far, 4096)), opacity: 1.0, dx: -n.now_dx, dy: -n.now_dy, flat: true }, mut inside)
+    let rect = bs.paint.Rect {}
+    for it in inside { if !it.clear() { rect = rect.join(it.area.intersect(it.clip)) } }
+    if rect.is_empty() { return }
+    push(mut out, Item { what: .Group, rect, clip: up.clip, color: fade(0xffffffff, opacity), points: [v.k, v.dx * scale, v.dy * scale], inside })
 }
 
 /// How large the radius can be: a side with a single round corner can give it whole.
@@ -516,31 +562,32 @@ priv fn emit_text(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner: 
 /// one of them is already covered.
 pub fn solid(t: bs.tree.Tree) -> Vec<i32> {
     let out: Vec<i32> = []
-    if t.nodes.len() > 0 { find_solid(t, 0, 0.0, 0.0, bs.tree.Clip {}, mut out) }
+    if t.nodes.len() > 0 { find_solid(t, 0, bs.tree.View {}, bs.tree.Clip {}, mut out) }
     out
 }
-priv fn find_solid(t: bs.tree.Tree, i: u32, up_x: f32, up_y: f32, up: bs.tree.Clip, mut out: Vec<i32>) {
+priv fn find_solid(t: bs.tree.Tree, i: u32, from: bs.tree.View, up: bs.tree.Clip, mut out: Vec<i32>) {
     let n = t.nodes[i.to_u64()]
-    if n.now_opacity <= 0.0 || n.now_wipe <= 0.0 { return }
-    let dx = up_x + n.now_dx
-    let dy = up_y + n.now_dy
-    let rx = n.x + dx
-    let ry = n.y + dy
-    let band = n.wipe_clip(rx, ry, n.rw, n.rh, up)
+    if n.now_opacity <= 0.0 || n.now_wipe <= 0.0 || n.now_scale <= 0.0 { return }
+    let v = n.view(from)
+    let rx = n.x * v.k + v.dx
+    let ry = n.y * v.k + v.dy
+    let rw = n.rw * v.k
+    let rh = n.rh * v.k
+    let band = n.wipe_clip(rx, ry, rw, rh, up)
     let drawn = n.now_bg >> 24 != 0 || gradient_of(n.effects, 0) is .Some(_) || n.now_border >> 24 != 0 && n.border_w > 0.0
-    if drawn || n.on.any_pointer() || n.kind is .Text | .Image | .Canvas | .Graph | .Input && n.rw >= 1.0 {
-        let x = (rx - n.hit_l).floor().to_i32()
-        let y = (ry - n.hit_t).floor().to_i32()
+    if drawn || n.on.any_pointer() || n.kind is .Text | .Image | .Canvas | .Graph | .Input && rw >= 1.0 {
+        let x = (rx - n.hit_l * v.k).floor().to_i32()
+        let y = (ry - n.hit_t * v.k).floor().to_i32()
         let x0 = std.num.max(x, band.x0.ceil().to_i32())
         let y0 = std.num.max(y, band.y0.ceil().to_i32())
-        let x1 = std.num.min(x + (n.rw + n.hit_l + n.hit_r).ceil().to_i32(), band.x1.floor().to_i32())
-        let y1 = std.num.min(y + (n.rh + n.hit_t + n.hit_b).ceil().to_i32(), band.y1.floor().to_i32())
+        let x1 = std.num.min(x + (rw + (n.hit_l + n.hit_r) * v.k).ceil().to_i32(), band.x1.floor().to_i32())
+        let y1 = std.num.min(y + (rh + (n.hit_t + n.hit_b) * v.k).ceil().to_i32(), band.y1.floor().to_i32())
         if x1 > x0 && y1 > y0 { for v in [x0, y0, x1 - x0, y1 - y0] { out.push(v) } }
         return
     }
     let c = n.first
     while c != bs.tree.NONE {
-        find_solid(t, c, dx, dy, band, mut out)
+        find_solid(t, c, v, band, mut out)
         c = t.nodes[c.to_u64()].next
     }
 }
@@ -548,7 +595,7 @@ priv fn find_solid(t: bs.tree.Tree, i: u32, up_x: f32, up_y: f32, up: bs.tree.Cl
 /// The boxes with `blur`, as x, y, width and height in logical pixels. Rounded corners go row by row.
 pub fn blurred(t: bs.tree.Tree) -> Vec<i32> {
     let out: Vec<i32> = []
-    if t.blurs && t.nodes.len() > 0 { find_blurred(t, 0, 0.0, 0.0, bs.tree.Clip {}, mut out) }
+    if t.blurs && t.nodes.len() > 0 { find_blurred(t, 0, bs.tree.View {}, bs.tree.Clip {}, mut out) }
     out
 }
 priv fn blur_row(mut out: Vec<i32>, r: bs.paint.Rect, clip: bs.paint.Rect) {
@@ -556,26 +603,27 @@ priv fn blur_row(mut out: Vec<i32>, r: bs.paint.Rect, clip: bs.paint.Rect) {
     if q.is_empty() { return }
     for v in [q.x, q.y, q.w, q.h] { out.push(v) }
 }
-priv fn find_blurred(t: bs.tree.Tree, i: u32, up_x: f32, up_y: f32, up: bs.tree.Clip, mut out: Vec<i32>) {
+priv fn find_blurred(t: bs.tree.Tree, i: u32, from: bs.tree.View, up: bs.tree.Clip, mut out: Vec<i32>) {
     let n = t.nodes[i.to_u64()]
-    if n.now_opacity <= 0.0 || n.now_wipe <= 0.0 { return }
-    let dx = up_x + n.now_dx
-    let dy = up_y + n.now_dy
-    let rx = n.x + dx
-    let ry = n.y + dy
-    let band = n.wipe_clip(rx, ry, n.rw, n.rh, up)
-    if n.blur && n.rw >= 1.0 && n.rh >= 1.0 {
+    if n.now_opacity <= 0.0 || n.now_wipe <= 0.0 || n.now_scale <= 0.0 { return }
+    let v = n.view(from)
+    let rx = n.x * v.k + v.dx
+    let ry = n.y * v.k + v.dy
+    let rw = n.rw * v.k
+    let rh = n.rh * v.k
+    let band = n.wipe_clip(rx, ry, rw, rh, up)
+    if n.blur && rw >= 1.0 && rh >= 1.0 {
         // The node's own wipe narrows its box and its corners; ancestor wipes clip what is left.
-        let v = n.wipe_box(rx, ry, n.rw, n.rh)
-        let x = v.x.ceil().to_i32()
-        let y = v.y.ceil().to_i32()
-        let w = (v.x + v.w).floor().to_i32() - x
-        let h = (v.y + v.h).floor().to_i32() - y
+        let seen = n.wipe_box(rx, ry, rw, rh)
+        let x = seen.x.ceil().to_i32()
+        let y = seen.y.ceil().to_i32()
+        let w = (seen.x + seen.w).floor().to_i32() - x
+        let h = (seen.y + seen.h).floor().to_i32() - y
         let cx0 = up.x0.ceil().to_i32()
         let cy0 = up.y0.ceil().to_i32()
         let clip = bs.paint.Rect { x: cx0, y: cy0, w: up.x1.floor().to_i32() - cx0, h: up.y1.floor().to_i32() - cy0 }
         if w >= 1 && h >= 1 && !clip.is_empty() {
-            let radius = n.radius
+            let radius = n.radius * v.k
             let some = n.corners != 15 && radius > 0.0
             if some {
                 let room_w = if n.corners & 3 == 3 || n.corners & 12 == 12 { w.to_f32() * 0.5 } else { w.to_f32() }
@@ -619,10 +667,10 @@ priv fn find_blurred(t: bs.tree.Tree, i: u32, up_x: f32, up_y: f32, up: bs.tree.
             }
         }
     }
-    for g in t.ghosts { if !g.done && t.nodes[g.at.to_u64()].parent == i { find_blurred(t, g.at, dx, dy, band, mut out) } }
+    for g in t.ghosts { if !g.done && t.nodes[g.at.to_u64()].parent == i { find_blurred(t, g.at, v, band, mut out) } }
     let c = n.first
     while c != bs.tree.NONE {
-        find_blurred(t, c, dx, dy, band, mut out)
+        find_blurred(t, c, v, band, mut out)
         c = t.nodes[c.to_u64()].next
     }
 }
@@ -1040,6 +1088,16 @@ priv fn effect(it: Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Picture
     layer
 }
 
+/// The picture of a group, before it is scaled.
+pub fn inside(it: Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures) -> bs.paint.Canvas needs { bs.native.Type } {
+    let layer = bs.paint.Canvas.layer(it.rect)
+    for k in it.inside {
+        let q = k.clip.intersect(it.rect)
+        if !k.clear() && !k.area.intersect(q).is_empty() { draw_item(k, mut fonts, pictures, mut layer, q) }
+    }
+    layer
+}
+
 priv fn plain(it: Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, mut cv: bs.paint.Canvas, clip: bs.paint.Rect, color: u32) needs { bs.native.Type } {
     match it.what {
         .Fill => bs.paint.round(mut cv, clip, it.rect, it.radius, 0.0, color),
@@ -1058,6 +1116,9 @@ priv fn plain(it: Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures
         .Line => bs.paint.curve(mut cv, clip, it.rect, it.points, it.border, color),
         // Only what can end up being seen is computed, always the same whatever is being repainted.
         .Path => bs.effects.path(mut cv, clip, it.rect.intersect(bs.effects.grow(it.clip, it.margin())), it.points, it.border, color),
+        .Group => {
+            bs.effects.zoom(inside(it, mut fonts, pictures), mut cv, clip.intersect(it.area), it.points[0], it.points[1], it.points[2], color >> 24)
+        },
         .BoxShadow => {},
     }
 }

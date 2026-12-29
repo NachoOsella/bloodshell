@@ -44,6 +44,11 @@ float pick(float i, float len, float n) {
     return i <= half_n ? i : i >= len - half_n ? i - len + n : half_n;
 }
 
+// A pixel of the image, or nothing outside of it.
+vec4 texel(ivec2 p) {
+    return any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, textureSize(u_image, 0))) ? vec4(0.0) : texelFetch(u_image, p, 0);
+}
+
 void main() {
     if (EMPTY) { result = vec4(0.0); return; }
     vec2 at = gl_FragCoord.xy;
@@ -71,6 +76,11 @@ void main() {
         float a = atan(d.x, -d.y) / 6.2831853;
         a = (a < 0.0 ? a + 1.0 : a) * 100.0;
         if (!(a >= from && a <= to || a - 100.0 >= from && a - 100.0 <= to || a + 100.0 <= to)) cover = 0.0;
+    } else if (kind == 7) {
+        vec2 p = at * more.x + more.yz;
+        ivec2 i = ivec2(floor(p));
+        vec2 f = floor((p - floor(p)) * 256.0 + 0.5) / 256.0;
+        src = mix(mix(texel(i), texel(i + ivec2(1, 0)), f.x), mix(texel(i + ivec2(0, 1)), texel(i + ivec2(1, 1)), f.x), f.y);
     } else {
         float t = min((floor(at.x) - shape.x) / more.z - more.w, 1.0);
         float mid = shape.y + what.z * 0.5 + max(shape.w - what.z, 0.0) * (1.0 - (more.x + more.y * t));

@@ -205,7 +205,7 @@ pub fn Window.sieve(w: Window) -> bool { bs.convert.field_text(w.spec, "click_th
 pub fn Window.is_background(w: Window) -> bool { !w.popup && !w.app && bs.convert.field_text(w.spec, "layer") == "background" }
 
 /// Adds the images this window has on screen.
-pub fn Window.uses(w: Window, mut out: Vec<u64>) { for it in w.items { if it.image != 0 { out.push(it.image) } } }
+pub fn Window.uses(w: Window, mut out: Vec<u64>) { for it in w.items { it.images(mut out) } }
 
 /// Whether it needs the driver to stay loaded.
 pub fn Window.on_card(w: Window) -> bool { w.carded }
@@ -492,7 +492,11 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
         w.look.rebuild_scene = false
         w.playing = films.len() > 0
         // The next one is woken up for only if it can be seen.
-        for f in films { if (w.resume_at == 0.0 || f.1 < w.resume_at) && w.items.any({ it => it.image == f.0 }) { w.resume_at = f.1 } }
+        if films.len() > 0 {
+            let seen: Vec<u64> = []
+            w.uses(mut seen)
+            for f in films { if (w.resume_at == 0.0 || f.1 < w.resume_at) && seen.contains(f.0) { w.resume_at = f.1 } }
+        }
         changed
     }
     if w.look.wake > 0.0 && (w.resume_at == 0.0 || w.look.wake < w.resume_at) { w.resume_at = w.look.wake }

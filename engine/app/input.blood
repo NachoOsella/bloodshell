@@ -87,7 +87,8 @@ pub fn App.rehover(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdi
     for k in path {
         let n = a.windows[i].tree.nodes[k]
         if n.on.move_ != 0 {
-            a.dispatch(n.on.move_, [.Num(((a.input.x - n.x) / std.num.max(n.rw, 1.0)).to_f64()), .Num(((a.input.y - n.y) / std.num.max(n.rh, 1.0)).to_f64())])
+            let at = a.windows[i].tree.within(k, a.input.x, a.input.y)
+            a.dispatch(n.on.move_, [.Num((at.0 / std.num.max(n.rw, 1.0)).to_f64()), .Num((at.1 / std.num.max(n.rh, 1.0)).to_f64())])
             return
         }
     }
@@ -129,8 +130,7 @@ pub fn App.button(mut a: App, button: i32, down: bool) needs { bs.native.Wl, std
         let drags = button == LEFT && (n.on.drag != 0 || n.kind is .Input)
         if handler == 0 && !drags { continue }
         let id = n.id
-        let fx = a.input.x - n.x
-        let fy = a.input.y - n.y
+        let (fx, fy) = a.windows[i].tree.within(k, a.input.x, a.input.y)
         let args: Vec<lua.Value> = [.Num(fx.to_f64()), .Num(fy.to_f64()), .Num(n.rw.to_f64()), .Num(n.rh.to_f64())]
         if down {
             a.windows[i].look.pressed = id
@@ -170,10 +170,12 @@ priv fn App.drag(mut a: App, stage: str) needs { bs.native.Wl, std.sys.Clock, st
         a.input.drag = 0
         return
     }
-    for n in a.windows[i].tree.nodes {
+    for k in 0..a.windows[i].tree.nodes.len() {
+        let n = a.windows[i].tree.nodes[k]
         if n.id != a.input.drag { continue }
-        let fx = std.num.clamp((a.input.x - n.x) / std.num.max(n.rw, 1.0), 0.0, 1.0)
-        let fy = std.num.clamp((a.input.y - n.y) / std.num.max(n.rh, 1.0), 0.0, 1.0)
+        let at = a.windows[i].tree.within(k, a.input.x, a.input.y)
+        let fx = std.num.clamp(at.0 / std.num.max(n.rw, 1.0), 0.0, 1.0)
+        let fy = std.num.clamp(at.1 / std.num.max(n.rh, 1.0), 0.0, 1.0)
         a.dispatch(n.on.drag, [.Num(fx.to_f64()), .Num(fy.to_f64()), bs.value.s(stage)])
         return
     }
