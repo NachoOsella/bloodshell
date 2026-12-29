@@ -57,7 +57,7 @@ pub fn Login.connected(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) ne
 pub fn Login.lost(mut x: Login, mut news: bs.value.News) needs { bs.native.Sys } {
     for w in std.mem.replace(mut x.later, []) { x.failed(w.ask, "there is no connection to the system bus", mut news) }
     x.open = 0
-    x.release()
+    x.drop_fds()
 }
 
 pub fn Login.up(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
@@ -74,11 +74,10 @@ pub fn Login.down(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs {
     b.follow(mut l, NAME, false)
     x.reset()
 }
-pub fn Login.reset(mut x: Login) needs { bs.native.Sys } {
+pub fn Login.reset(mut x: Login) {
     x.path = ""
     x.props = bs.dbus.dict([])
     x.can.clear()
-    x.release()
 }
 
 /// Asks to be waited for before sleeping.
@@ -92,9 +91,8 @@ priv fn Login.let_go(mut x: Login) needs { bs.native.Sys } {
     x.guard_due = .None
 }
 
-/// Closes every inhibitor and forgets that sleeping has to wait for us.
-priv fn Login.release(mut x: Login) needs { bs.native.Sys } {
-    x.guards = false
+/// Closes every inhibitor fd while preserving `guards` so reconnect/logind restart can re-acquire the sleep delay lock.
+priv fn Login.drop_fds(mut x: Login) needs { bs.native.Sys } {
     x.let_go()
     for h in x.held { bs.native.Sys.close(h.fd) }
     x.held.clear()
@@ -150,6 +148,8 @@ pub fn Login.signal(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs
     if bs.dbus.owner_change(m) is .Some(c) {
         if c.0 != NAME { return }
         x.reset()
+        // What the previous one was holding for us went with it.
+        x.drop_fds()
         if c.1.len() > 0 {
             x.look(mut b, mut l)
             if x.guards { x.hold(mut b, mut l) }
@@ -209,7 +209,8 @@ pub fn Login.call(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, method:
 
 /// Another config is starting: nothing that the previous one held stays.
 pub fn Login.renew(mut x: Login) needs { bs.native.Sys } {
-    x.release()
+    x.guards = false
+    x.drop_fds()
 }
 
 pub fn Login.publish(x: Login, mut news: bs.value.News) {

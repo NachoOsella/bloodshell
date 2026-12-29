@@ -92,6 +92,7 @@ pub fn Stage.new(c: bs.config.Config, o: Options) -> Stage needs { std.sys.Clock
     if o.check_lock && !s.locked && has_lock(all) {
         s.activate_lock()?
         s.settle()?
+        all = s.rt.call("__review", [])?
     }
     s.review(all)
     s
