@@ -372,12 +372,12 @@ priv fn Ctx.dim(mut ctx: Ctx, name: str, v: lua.Value) -> f32 {
 
 priv const KINDS: [str; 11] = ["row", "col", "stack", "grid", "bar", "scroll", "text", "image", "graph", "canvas", "input"]
 /// To suggest the right one. `tools/docs.py` checks that none is missing.
-priv const PROPERTIES: [str; 121] = [
+priv const PROPERTIES: [str; 122] = [
     "align", "align_self", "animate", "bg", "blur", "border", "border_width", "center", "clip", "color",
     "cols", "corners", "countdown", "cursor", "draw", "ease", "elide", "enter", "exit", "fill", "fill_animate", "fit",
     "focus", "font", "fps", "gap", "grow", "h", "h_frac", "height", "hit_bottom", "hit_left", "hit_right", "hit_top",
     "hover_bg", "hover_border", "hover_color", "italic", "items", "justify", "key", "knob", "knob_color", "leading",
-    "left", "lines", "loop", "markup", "max_h", "max_w", "min_h", "min_w", "monitor", "multiline", "on", "on_change", "on_click",
+    "leave", "left", "lines", "loop", "markup", "max_h", "max_w", "min_h", "min_w", "monitor", "multiline", "on", "on_change", "on_click",
     "on_done", "on_drag", "on_expire", "on_hover", "on_middle_click", "on_move", "on_right_click", "on_scroll",
     "on_submit", "on_toggle", "on_wheel", "opacity", "pad", "pad_bottom", "pad_left", "pad_right", "pad_top", "pad_x",
     "pad_y", "password", "placeholder", "placeholder_color", "play", "points", "press_bg", "radius", "render",
@@ -445,7 +445,7 @@ priv fn Ctx.curve(mut ctx: Ctx, v: lua.Value, default: bs.tree.Ease) -> bs.tree.
     if v is .Table(list) && list.any({ e => e.key is .Str(_) }) { ctx.known("ease", v, SPRING) }
     ctx.word("ease", v, curve(v), default, CURVES)
 }
-/// `enter` and `exit`.
+/// `enter`, `exit` and `leave`.
 priv fn Ctx.motion(mut ctx: Ctx, name: str, v: lua.Value, when: bs.tree.When) -> bs.tree.Move {
     ctx.known(name, v, MOVES)
     let m = bs.tree.Move { when, opacity: field_num(v, "opacity", 1.0), dx: field_num(v, "x", 0.0), dy: field_num(v, "y", 0.0) }
@@ -542,6 +542,8 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
         "animate" => n.animate = num(v),
         "enter" => n.moves.push(ctx.motion(name, v, .Enter)),
         "exit" => n.moves.push(ctx.motion(name, v, .Exit)),
+        // `true` is as it leaves when the window closes.
+        "leave" => if v is .Table(_) { n.moves.push(ctx.motion(name, v, .Leave)) } else if truthy(v) { n.moves.push(bs.tree.Move { when: .Leave, opacity: -1.0 }) },
         "stagger" => n.stagger = std.num.clamp(ctx.dim(name, v), 0.0, LONGEST),
         "ease" => n.ease = ctx.curve(v, .Out),
         "slide" => n.slide = num(v),

@@ -280,6 +280,9 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
     }
     let inside = if cuts { band.intersect(inner) } else { band }
     let from = out.len()
+    for g in t.ghosts {
+        if !g.done && t.nodes[g.at.to_u64()].parent == i { emit(t, mut fonts, scale, g.at, Up { clip: inside, opacity, dx, dy }, mut out) }
+    }
     let c = n.first
     while c != bs.tree.NONE {
         emit(t, mut fonts, scale, c, Up { clip: inside, opacity, dx, dy }, mut out)
@@ -616,6 +619,7 @@ priv fn find_blurred(t: bs.tree.Tree, i: u32, up_x: f32, up_y: f32, up: bs.tree.
             }
         }
     }
+    for g in t.ghosts { if !g.done && t.nodes[g.at.to_u64()].parent == i { find_blurred(t, g.at, dx, dy, band, mut out) } }
     let c = n.first
     while c != bs.tree.NONE {
         find_blurred(t, c, dx, dy, band, mut out)

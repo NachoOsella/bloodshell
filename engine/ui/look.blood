@@ -572,6 +572,25 @@ pub fn State.aim(mut s: State, t: bs.tree.Tree, given: bool, now_ms: f64) {
         s.spots.insert(n.id, tr)
     }
 }
+/// The ghosts that are out are not drawn any more. Returns whether there was one.
+pub fn State.bury(mut s: State, mut t: bs.tree.Tree) -> bool {
+    let any = false
+    for g in mut t.ghosts {
+        let out = if s.tracks.get_view(t.nodes[g.at.to_u64()].id) is .Some(tr) { !tr.live } else { true }
+        if g.done || !out { continue }
+        g.done = true
+        any = true
+    }
+    if any {
+        t.bury()
+        s.rebuild_scene = true
+        // These have the number of a node that may be gone.
+        s.plain = false
+        s.live.clear()
+        s.progress = bs.tree.NONE
+    }
+    any
+}
 /// Moves the nodes with `slide` a step. Returns whether anything is still moving.
 pub fn State.follow(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
     if !t.slides && s.spots.len() == 0 { return false }
@@ -758,6 +777,41 @@ test "a node slides both ways, and one inside another only what it moves by itse
     t.nodes[2].x = 90.0
     t.nodes[3].x = 95.0
     assert !slid(mut s, mut t, 1200.0) && t.nodes[2].now_dx == 0.0
+}
+
+test "a node that leaves an open window goes out where it was, and can come back halfway" {
+    let build: fn(bool) -> bs.tree.Tree = { with =>
+        let t = bs.tree.Tree.new()
+        let root = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { x: 10.0, y: 10.0, rw: 100.0, rh: 100.0, cursor: 1 })
+        if with {
+            let one = t.add(root, bs.tree.NONE, bs.tree.Node {
+                key: "one", x: 15.0, y: 20.0, rw: 50.0, rh: 20.0, cursor: 1, on: bs.tree.Handlers { click: 3 },
+                moves: [bs.tree.Move { when: .Leave, opacity: 0.0, ms: 100.0, ease: .Some(.Linear) }],
+            })
+            let _ = t.add(one, bs.tree.NONE, bs.tree.Node { x: 16.0, y: 21.0, rw: 5.0, rh: 5.0 })
+        }
+        t
+    }
+    let old = build(true)
+    let s = State.new()
+    let _ = s.resolve(mut old, 0.0)
+    let t = build(false)
+    t.mourn(mut old)
+    assert t.ghosts.len() == 1 && t.alive() == 1 && t.nodes.len() == 3 && t.nodes[1].on.click == 0
+    assert t.under(20.0, 25.0).view_of().eq([0u64])
+    assert s.resolve(mut t, 1000.0) && s.resolve(mut t, 1040.0) && (t.nodes[1].now_opacity - 0.6).abs() < 0.01 && !s.bury(mut t)
+    // Nothing else changes: it goes on.
+    let next = build(false)
+    next.mourn(mut t)
+    assert next.ghosts.len() == 1 && s.resolve(mut next, 1050.0) && (next.nodes[1].now_opacity - 0.5).abs() < 0.01
+    // It comes back from where it was.
+    let back = build(true)
+    back.mourn(mut next)
+    assert back.ghosts.len() == 0 && s.resolve(mut back, 1050.0) && (back.nodes[1].now_opacity - 0.5).abs() < 0.01
+    assert !s.resolve(mut back, 1200.0) && back.nodes[1].now_opacity == 1.0
+    let last = build(false)
+    last.mourn(mut back)
+    assert s.resolve(mut last, 1300.0) && !s.resolve(mut last, 1400.0) && s.bury(mut last) && last.nodes.len() == 1 && last.ghosts.len() == 0
 }
 
 test "a spring keeps its speed when it is sent somewhere else, and stops" {

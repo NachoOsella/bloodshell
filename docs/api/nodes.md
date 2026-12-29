@@ -84,6 +84,7 @@ The pointer and animations do not run Lua.
 | `loop` | Something that never stops: `{ time, opacity, x, y, rotate, ease, back, fps }`. It goes from how the node is to those values in `time` milliseconds, and comes back; with `back = false` it starts over. `rotate` works on a `text`, an `image` or a `canvas`. It takes 30 steps per second unless `fps` says otherwise. |
 | `enter` | Where it comes from when it appears: `{ opacity = 0, x = 0, y = -6, wipe = 0 }`. It takes what `animate` and `ease` say, or its own `ms` and `ease`, and `delay` is how many milliseconds it waits first. |
 | `exit` | Where it goes when its window closes. It has the same fields: `{ opacity = 0, y = -5, ms = 120, ease = "in" }`. |
+| `leave` | Where it goes when it is no longer in the view of a window that stays open: `true`, as in `exit`, or its own fields. The others take its room at once, and until it is out it neither takes clicks nor the keyboard. If it comes back, it does from where it was. Give it a `key`: without one, it is told apart by its place. |
 | `stagger` | On the parent: milliseconds between one child and the next when several with `enter` appear together. |
 | `slide` | Milliseconds it takes to reach its place when a neighbor appears, leaves or changes size, in both directions and with its `ease`. One inside another adds only what it moves by itself, and scrolling a list does not count. |
 | `countdown` | Lowers `w_frac` to 0 over those milliseconds. Stops when the pointer is over it. |

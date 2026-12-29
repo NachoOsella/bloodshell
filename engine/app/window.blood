@@ -291,6 +291,7 @@ pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text
             n.nat_w = size.0.to_f32()
             n.nat_h = size.1.to_f32()
         }
+        w.tree.mourn(mut old)
         if w.closing { let _ = w.tree.leave() }
     }
     if w.fading() { return .Nothing }
@@ -369,6 +370,7 @@ priv fn Window.place(mut w: Window, mut fonts: bs.text.Cache, now_ms: f64) -> bo
         w.look.reshaped = false
     }
     if w.look.follow(mut w.tree, now_ms) { moving = true }
+    if w.tree.ghosts.len() > 0 { let _ = w.look.bury(mut w.tree) }
     w.settled = true
     moving
 }

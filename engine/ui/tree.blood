@@ -57,10 +57,11 @@ pub fn Handlers.any_pointer(h: Handlers) -> bool {
 pub enum Ease { Out, In, InOut, Linear, OutBack, InBack, OutElastic, OutBounce, Bezier(f32, f32, f32, f32), Spring(f32, f32) }
 
 @derive(Copy, Eq, std.Show)
-pub enum When { Enter, Exit }
+pub enum When { Enter, Exit, Leave }
 
-/// Where a node comes from when it appears, or goes when its window closes. A negative `wipe` is the one it has, and a
-/// negative `ms`, or no `ease`, the ones of the node.
+/// Where a node comes from when it appears, or goes when its window closes or when it leaves an open one. A negative
+/// `wipe` is the one it has, and a negative `ms`, or no `ease`, the ones of the node. A `Leave` with a negative `opacity`
+/// is the same as `Exit`.
 @derive(Copy)
 pub struct Move {
     pub when: When
@@ -277,8 +278,15 @@ pub struct Span {
     pub fixed: bool = true
 }
 
+/// A node that is no longer in the view and is still on its way out. It hangs from its old parent, but not as a child:
+/// it takes no room, it is not under the pointer, and it is drawn below the ones that stay.
+@derive(Copy)
+pub struct Ghost { pub at: u32, pub up: u64, x: f32, y: f32, pub done: bool = false }
+
 pub struct Tree {
+    /// The ghosts, with what they have inside, are the last ones.
     pub nodes: Vec<Node>
+    pub ghosts: Vec<Ghost> = []
     /// In order of `from`: the ones inside another come right after it.
     pub spans: Vec<Span> = []
     /// The font, size, color and theme it was built with.
@@ -291,6 +299,8 @@ pub struct Tree {
     pub staggers: bool = false
     /// Some node has `slide`.
     pub slides: bool = false
+    /// Some node has `leave`.
+    pub leaves: bool = false
 }
 
 /// With room for `size` nodes.
@@ -323,12 +333,18 @@ pub fn Tree.add(mut t: Tree, parent: u32, last: u32, move n: Node) -> u32 {
     t.link(parent, last, move n)
 }
 
-priv fn Tree.link(mut t: Tree, parent: u32, last: u32, move n: Node) -> u32 {
-    let at = t.nodes.len().to_u32()
+/// What some node has, so that nobody looks for it when none does.
+priv fn Tree.note(mut t: Tree, n: Node) {
     if n.hover_bg != 0 || n.hover_fg != 0 || n.hover_border != 0 || !(n.show is .Always) || n.countdown > 0.0 { t.hovers = true }
     if n.blur { t.blurs = true }
     if n.stagger > 0.0 { t.staggers = true }
     if n.slide > 0.0 { t.slides = true }
+    if n.moves.any({ m => m.when is .Leave }) { t.leaves = true }
+}
+
+priv fn Tree.link(mut t: Tree, parent: u32, last: u32, move n: Node) -> u32 {
+    let at = t.nodes.len().to_u32()
+    t.note(n)
     t.nodes.push(move n)
     if last != NONE {
         t.nodes[last.to_u64()].next = at
@@ -355,10 +371,7 @@ pub fn Tree.take(mut t: Tree, parent: u32, last: u32, mut old: Tree, i: u64) -> 
         if n.parent != NONE && n.parent >= s.from {
             n.parent = n.parent - s.from + at
             n.next = if n.next == NONE { NONE } else { n.next - s.from + at }
-            if n.hover_bg != 0 || n.hover_fg != 0 || n.hover_border != 0 || !(n.show is .Always) || n.countdown > 0.0 { t.hovers = true }
-            if n.blur { t.blurs = true }
-            if n.stagger > 0.0 { t.staggers = true }
-            if n.slide > 0.0 { t.slides = true }
+            t.note(n)
             t.nodes.push(move n)
         } else {
             n.parent = parent
@@ -530,7 +543,7 @@ test "a wipe takes the hidden part out of hit testing" {
 /// Where the first node with that key ended up.
 pub fn Tree.find(t: Tree, key: str) -> Option<Box> {
     if key.len() == 0 { return .None }
-    for n in t.nodes { if n.key == key { return .Some(Box { x: n.x, y: n.y, w: n.rw, h: n.rh }) } }
+    for n in t.nodes.view_of()[0..t.alive()] { if n.key == key { return .Some(Box { x: n.x, y: n.y, w: n.rw, h: n.rh }) } }
     .None
 }
 
@@ -557,31 +570,118 @@ pub fn Node.pace(n: Node, m: Move) -> (f32, Ease) {
     (if m.ms >= 0.0 { m.ms } else if n.animate <= 0.0 && m.ease is .Some(.Spring(_, _)) { 1.0 } else { n.animate }, ease)
 }
 
+/// Sends it where the move says. Returns the milliseconds until it is there, or 0 if it does not move.
+priv fn Node.depart(mut n: Node, m: Move) -> f64 {
+    let (ms, ease) = n.pace(m)
+    if ms <= 0.0 { return 0.0 }
+    n.opacity = m.opacity
+    if m.wipe >= 0.0 { n.wipe = m.wipe }
+    n.dx += m.dx
+    n.dy += m.dy
+    n.animate = ms
+    n.ease = ease
+    n.wait = m.delay
+    n.away = true
+    n.moves.clear()
+    m.delay.to_f64() + bs.look.lasts(ease, ms.to_f64())
+}
 /// Applies `exit` to the nodes that have it. Returns the milliseconds until the last one is out, or 0 if none moves.
 pub fn Tree.leave(mut t: Tree) -> f64 {
     let last: f64 = 0.0
     // These are no longer what Lua asked for.
     t.spans.clear()
     for n in mut t.nodes {
-        let .Some(m) = n.move_for(.Exit) else { continue }
-        let (ms, ease) = n.pace(m)
-        if ms <= 0.0 { continue }
-        n.opacity = m.opacity
-        if m.wipe >= 0.0 { n.wipe = m.wipe }
-        n.dx += m.dx
-        n.dy += m.dy
-        n.animate = ms
-        n.ease = ease
-        n.wait = m.delay
-        n.away = true
-        n.moves.clear()
-        last = std.num.max(last, m.delay.to_f64() + bs.look.lasts(ease, ms.to_f64()))
+        if n.move_for(.Exit) is .Some(m) { last = std.num.max(last, n.depart(m)) }
     }
     last
 }
 
+/// How many nodes are of the view: from there on they are ghosts.
+pub fn Tree.alive(t: Tree) -> u64 { if t.ghosts.len() > 0 { t.ghosts[0].at.to_u64() } else { t.nodes.len() } }
+
+/// Takes from the last tree the nodes with `leave` that this one no longer has. The ones that were already leaving go on,
+/// unless they came back.
+pub fn Tree.mourn(mut t: Tree, mut old: Tree) {
+    if !old.leaves && old.ghosts.len() == 0 { return }
+    let ids: Map<u64, u32> = Map.new()
+    for i in 0..t.nodes.len() { ids.insert(t.nodes[i].id, i.to_u32()) }
+    let gone: Vec<Ghost> = []
+    for g in old.ghosts { if !g.done { gone.push(g) } }
+    if old.leaves {
+        for i in 0..old.alive() {
+            let up = old.nodes[i].parent
+            if up == NONE || ids.get_cloned(old.nodes[i].id) is .Some(_) { continue }
+            let .Some(m) = old.nodes[i].move_for(.Leave) else { continue }
+            let p = old.nodes[up.to_u64()]
+            let g = Ghost { at: i.to_u32(), up: p.id, x: old.nodes[i].x - p.x, y: old.nodes[i].y - p.y + p.scroll_y }
+            if ids.get_cloned(g.up) is .None { continue }
+            if m.opacity < 0.0 { m = old.nodes[i].move_for(.Exit) ?? Move { when: .Exit, opacity: 0.0 } }
+            if old.nodes[i].depart(m) > 0.0 { gone.push(g) }
+        }
+    }
+    for g in gone {
+        // Without its parent there is nowhere to draw it.
+        let .Some(up) = ids.get_cloned(g.up) else { continue }
+        if ids.get_cloned(old.nodes[g.at.to_u64()].id) is .Some(_) { continue }
+        t.ghosts.push(Ghost { at: t.adopt(mut old, g.at, up), ..g })
+    }
+}
+/// Moves a node here with what it has inside, without anything that answers.
+priv fn Tree.adopt(mut t: Tree, mut old: Tree, i: u32, parent: u32) -> u32 {
+    let n = std.mem.replace(mut old.nodes[i.to_u64()], Node {})
+    let c = n.first
+    let at = t.nodes.len().to_u32()
+    n.parent = parent
+    n.first = NONE
+    n.next = NONE
+    n.on = Handlers {}
+    n.cursor = 0
+    n.focus = false
+    n.caret = -1
+    n.reveal = false
+    if n.countdown > 0.0 {
+        n.countdown = 0.0
+        n.w_frac = n.now_frac
+    }
+    t.note(n)
+    t.nodes.push(move n)
+    let last = NONE
+    while c != NONE {
+        let after = old.nodes[c.to_u64()].next
+        let k = t.adopt(mut old, c, at)
+        if last == NONE { t.nodes[at.to_u64()].first = k } else { t.nodes[last.to_u64()].next = k }
+        last = k
+        c = after
+    }
+    at
+}
+/// A ghost stays where it was on its parent, wherever that one goes.
+priv fn Tree.haunt(mut t: Tree) {
+    for k in 0..t.ghosts.len() {
+        let g = t.ghosts[k]
+        let n = t.nodes[g.at.to_u64()]
+        let p = t.nodes[n.parent.to_u64()]
+        let dx = p.x + g.x - n.x
+        let dy = p.y + g.y - p.scroll_y - n.y
+        if dx == 0.0 && dy == 0.0 { continue }
+        let end = if k + 1 < t.ghosts.len() { t.ghosts[k + 1].at.to_u64() } else { t.nodes.len() }
+        for i in g.at.to_u64()..end {
+            t.nodes[i].x += dx
+            t.nodes[i].y += dy
+        }
+    }
+}
+/// Forgets the ghosts at the end that are out.
+pub fn Tree.bury(mut t: Tree) {
+    while t.ghosts.len() > 0 && t.ghosts[t.ghosts.len() - 1].done {
+        t.nodes.truncate(t.ghosts[t.ghosts.len() - 1].at.to_u64())
+        t.ghosts.truncate(t.ghosts.len() - 1)
+    }
+}
+
 /// Nothing in it moves any more: everything is where it ends up.
 pub fn Tree.freeze(mut t: Tree) {
+    t.leaves = false
     for n in mut t.nodes {
         n.animate = 0.0
         n.slide = 0.0
@@ -668,6 +768,7 @@ pub fn Tree.layout(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, w: f32, h: f
     let rw = if w < 0.0 { t.nodes[0].mw } else { w }
     let rh = if h < 0.0 { t.nodes[0].mh } else { h }
     t.arrange(mut fonts, ctx, 0, 0.0, 0.0, rw, rh)
+    t.haunt()
 }
 
 /// What a layout reads and `ahead` changed.

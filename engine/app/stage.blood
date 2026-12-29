@@ -150,7 +150,7 @@ priv fn Stage.find_click(s: Stage, name: str) -> u32 {
     for w in s.windows {
         let nodes = w.tree.nodes
         if w.closing { continue }
-        for n in nodes {
+        for n in nodes.view_of()[0..w.tree.alive()] {
             if n.key != name && n.text != name { continue }
             let click = n.on.click
             let up = n.parent
