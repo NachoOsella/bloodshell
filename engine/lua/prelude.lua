@@ -1582,7 +1582,8 @@ network = group("network", { traffic = { down = 0, up = 0, down_history = {}, up
   { "set_enabled", "scan", "connect", "disconnect", "forget" },
   { available = false, enabled = false, wifi_connected = false, wired_connected = false, ssid = "", strength = 0, interface = "",
     address = "", speed = 0, networks = {}, busy = false, scanning = false, state = "", connectivity = "unknown" })
-clipboard = native("clipboard", { "copy", "read" }, { text = "" })
+-- The history is a separate part: what is copied is kept only if someone shows it.
+clipboard = group("clipboard", { history = { history = {} } }, { "copy", "read", "pick", "remove", "clear" }, { text = "" })
 -- What text fields use.
 function __paste() clipboard.read(function(text) if text ~= "" then effect { op = "insert", text = text } end end) end
 function __copy(text) clipboard.copy(text) end
