@@ -72,8 +72,7 @@ priv fn Cursor.text(mut c: Cursor, data: [u8], len: u64) -> str fails { Bad } {
     let from = c.take(data, len + 1)?
     if data[from + len] != 0 { fail Bad { why: "unterminated text" } }
     for k in from..from + len { if data[k] == 0 { fail Bad { why: "text with a zero inside" } } }
-    if !std.bytes.is_valid_utf8(data[from..from + len]) { fail Bad { why: "text that is not UTF-8" } }
-    std.text.from_utf8_lossy(data[from..from + len])
+    std.text.from_utf8_slice(data[from..from + len]) catch { std.Malformed { .. } => fail Bad { why: "text that is not UTF-8" } }
 }
 
 priv fn width(code: u8) -> u64 {
@@ -198,24 +197,27 @@ pub fn parse(data: [u8]) -> Msg fails { Bad } {
     if m.kind == 0 || m.serial == 0 { fail Bad { why: "invalid header" } }
     let fields = c.value(data, "a(yv)", 0)?
     let sig = ""
-    for f in fields.items() {
-        let kv = f.items()
-        let v = kv[1].open()
-        let code = kv[0].id()
-        // A known field with another type is an error; an unknown one is skipped.
-        let want = match code { 1u32 => "o", 2 | 3 | 4 | 6 | 7 => "s", 5 | 9 => "u", 8 => "g", _ => "" }
-        if want.len() > 0 && v.sig() != want { fail Bad { why: "header field with another type" } }
-        match code {
-            1u32 => m.path = v.str(),
-            2 => m.iface = v.str(),
-            3 => m.member = v.str(),
-            4 => m.error = v.str(),
-            5 => m.reply_to = v.id(),
-            6 => m.dest = v.str(),
-            7 => m.sender = v.str(),
-            8 => sig = v.str(),
-            9 => m.fds = v.id(),
-            _ => {},
+    if fields.items_view() is .Some(xs) {
+        for f in xs {
+            if f is .Struct(kv) && kv.len() == 2 {
+                let v = kv[1].open()
+                let code = kv[0].id()
+                // A known field with another type is an error; an unknown one is skipped.
+                let want = match code { 1u32 => "o", 2 | 3 | 4 | 6 | 7 => "s", 5 | 9 => "u", 8 => "g", _ => "" }
+                if want.len() > 0 && v.sig() != want { fail Bad { why: "header field with another type" } }
+                match code {
+                    1u32 => m.path = v.str(),
+                    2 => m.iface = v.str(),
+                    3 => m.member = v.str(),
+                    4 => m.error = v.str(),
+                    5 => m.reply_to = v.id(),
+                    6 => m.dest = v.str(),
+                    7 => m.sender = v.str(),
+                    8 => sig = v.str(),
+                    9 => m.fds = v.id(),
+                    _ => {},
+                }
+            }
         }
     }
     let whole = match m.kind {
@@ -281,22 +283,40 @@ priv fn Writer.value(mut w: Writer, v: Val) {
 /// The bytes of a message. It is always sent in little endian; `big` is for the tests.
 pub fn encode(m: Msg, big: bool) -> Vec<u8> {
     let w = Writer { out: [if big { 'B' } else { 'l' }, m.kind, m.flags, 1], big }
-    let body = Writer { out: [], big }
-    for v in m.body { body.value(v) }
-    w.uint(body.out.len(), 4)
+    w.uint(0, 4)
     w.uint(m.serial.to_u64(), 4)
-    let fields: Vec<Val> = []
-    if m.path.len() > 0 { fields.push(field(1, o(m.path))) }
-    if m.iface.len() > 0 { fields.push(field(2, s(m.iface))) }
-    if m.member.len() > 0 { fields.push(field(3, s(m.member))) }
-    if m.error.len() > 0 { fields.push(field(4, s(m.error))) }
-    if m.dest.len() > 0 { fields.push(field(6, s(m.dest))) }
-    if m.sender.len() > 0 { fields.push(field(7, s(m.sender))) }
-    if m.reply_to != 0 { fields.push(field(5, u(m.reply_to))) }
-    if m.body.len() > 0 { fields.push(field(8, .Text { code: 'g', text: sigs(m.body) })) }
-    w.value(.Array { sig: "(yv)", items: fields })
+    w.uint(0, 4)
+    let fields_at = w.out.len() - 4
     w.align(8)
-    w.out.push_bytes(body.out)
+    let from = w.out.len()
+    if m.path.len() > 0 { w.field_text(1, 'o', m.path) }
+    if m.iface.len() > 0 { w.field_text(2, 's', m.iface) }
+    if m.member.len() > 0 { w.field_text(3, 's', m.member) }
+    if m.error.len() > 0 { w.field_text(4, 's', m.error) }
+    if m.dest.len() > 0 { w.field_text(6, 's', m.dest) }
+    if m.sender.len() > 0 { w.field_text(7, 's', m.sender) }
+    if m.reply_to != 0 { w.field_uint(5, m.reply_to) }
+    if m.body.len() > 0 { w.field_text(8, 'g', sigs(m.body)) }
+    w.patch(fields_at, w.out.len() - from, 4)
+    w.align(8)
+    let body_at = w.out.len()
+    for v in m.body { w.value(v) }
+    w.patch(4, w.out.len() - body_at, 4)
     w.out
 }
-priv fn field(code: u8, move v: Val) -> Val { .Struct([.Num { code: 'y', bits: code.to_u64() }, variant(move v)]) }
+priv fn Writer.field_text(mut w: Writer, code: u8, kind: u8, text: str) {
+    w.align(8)
+    w.out.push(code)
+    w.out.push(1)
+    w.out.push(kind)
+    w.out.push(0)
+    w.text(text, if kind == 'g' { 1 } else { 4 })
+}
+priv fn Writer.field_uint(mut w: Writer, code: u8, v: u32) {
+    w.align(8)
+    w.out.push(code)
+    w.out.push(1)
+    w.out.push('u')
+    w.out.push(0)
+    w.uint(v.to_u64(), 4)
+}

@@ -57,7 +57,7 @@ pub fn Login.connected(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) ne
 pub fn Login.lost(mut x: Login, mut news: bs.value.News) needs { bs.native.Sys } {
     for w in std.mem.replace(mut x.later, []) { x.failed(w.ask, "there is no connection to the system bus", mut news) }
     x.open = 0
-    x.let_go()
+    x.drop_fds()
 }
 
 pub fn Login.up(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
@@ -89,6 +89,13 @@ priv fn Login.let_go(mut x: Login) needs { bs.native.Sys } {
     if x.guard >= 0 { bs.native.Sys.close(x.guard) }
     x.guard = -1
     x.guard_due = .None
+}
+
+/// Closes every inhibitor fd while preserving `guards` so reconnect/logind restart can re-acquire the sleep delay lock.
+priv fn Login.drop_fds(mut x: Login) needs { bs.native.Sys } {
+    x.let_go()
+    for h in x.held { bs.native.Sys.close(h.fd) }
+    x.held.clear()
 }
 
 priv fn Login.failed(mut x: Login, a: bs.dbus.Ask, why: str, mut news: bs.value.News) {
@@ -142,7 +149,7 @@ pub fn Login.signal(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs
         if c.0 != NAME { return }
         x.reset()
         // What the previous one was holding for us went with it.
-        x.let_go()
+        x.drop_fds()
         if c.1.len() > 0 {
             x.look(mut b, mut l)
             if x.guards { x.hold(mut b, mut l) }
@@ -203,9 +210,7 @@ pub fn Login.call(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, method:
 /// Another config is starting: nothing that the previous one held stays.
 pub fn Login.renew(mut x: Login) needs { bs.native.Sys } {
     x.guards = false
-    x.let_go()
-    for h in x.held { bs.native.Sys.close(h.fd) }
-    x.held.clear()
+    x.drop_fds()
 }
 
 pub fn Login.publish(x: Login, mut news: bs.value.News) {

@@ -23,19 +23,19 @@ comes: bloodshell draws directly with Vulkan 1.1, Quickshell with OpenGL (and se
 
 | | bloodshell (Vulkan) | Quickshell OpenGL | Quickshell Vulkan |
 | --- | ---: | ---: | ---: |
-| Memory at rest (PSS) | 6.96 MB | 104 MB | 104 MB |
-| Private memory at rest | 6.74 MB | 77.8 MB | 83.7 MB |
+| Memory at rest (PSS) | 5.26 MB | 104 MB | 104 MB |
+| Private memory at rest | 5.23 MB | 77.8 MB | 83.7 MB |
 | Card memory at rest (GTT) | 27.5 MB | 20.4 MB | 104 MB |
 | Startup | 49.7 ms | 150 ms | 133 ms |
-| Config reload | 37.6 ms | 87.6 ms | 104 ms |
+| Config reload | 31.0 ms | 87.6 ms | 104 ms |
 | Workspace reaction | 16.7 ms | 16.7 ms | 16.7 ms |
-| Opening a menu with a shortcut (median / p95) | 16.8 / 17.5 ms | 66.8 / 83.6 ms | 58.1 / 83.8 ms |
-| CPU, 10 workspace changes/s (bar + Hyprland) | 2.31% | 3.30% | 3.08% |
-| CPU, scrolling the clipboard (bar + Hyprland) | 7.47% | 13.6% | 12.4% |
-| CPU, marking a region (bar + Hyprland) | 9.47% | 12.0% | 12.3% |
+| Opening a menu with a shortcut (median / p95) | 16.8 / 17.3 ms | 66.8 / 83.6 ms | 58.1 / 83.8 ms |
+| CPU, 10 workspace changes/s (bar + Hyprland) | 3.38% | 3.30% | 3.08% |
+| CPU, scrolling the clipboard (bar + Hyprland) | 8.27% | 13.6% | 12.4% |
+| CPU, marking a region (bar + Hyprland) | 10.5% | 12.0% | 12.3% |
 | GPU of the bar, marking a region | 1.02% | 3.19% | 3.22% |
 
-All 24 menu openings (12 menus by click and shortcut) land in one 60 Hz frame (`16.3` to `17.6 ms`). What was measured,
+All 24 menu openings (12 menus by click and shortcut) land in one 60 Hz frame (`16.5` to `17.3 ms`). What was measured,
 where bloodshell loses, the method and the raw data are in the [benchmarks](docs/benchmarks.md#quickshell-comparison).
 
 <p align="center">
@@ -45,7 +45,7 @@ where bloodshell loses, the method and the raw data are in the [benchmarks](docs
 <!-- scope -->
 > [!NOTE]
 > Measured inside Hyprland at scale 1.25 with `bench/run --quick --hyprland --scale 1.25` (5 startups and 1 full run of each
-> scenario per backend; raw data in [`bench/results/2026-12-28-vulkan-hyprland.jsonl`](bench/results/2026-12-28-vulkan-hyprland.jsonl)).
+> scenario per backend; raw data in [`bench/results/2026-12-29-vulkan-hyprland.jsonl`](bench/results/2026-12-29-vulkan-hyprland.jsonl)).
 > Full tables, CPU/GPU breakdown, binary size, detailed `smaps` memory profile and compositor-free microbenchmarks are in
 > [benchmarks](docs/benchmarks.md).
 <!-- /scope -->

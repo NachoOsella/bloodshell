@@ -59,11 +59,49 @@ priv fn date(args: [lua.Value]) -> lua.Value needs { std.sys.Clock } {
 /// Adds to what the std understands: `%I`, `%p` and the forms without leading zeros `%-d`, `%-H`, `%-I`, `%-m`.
 priv fn format(d: std.time.DateTime, fmt: str) -> str {
     let half = if d.time.hour % 12 == 0 { 12u8 } else { d.time.hour % 12 }
-    let pad = if half < 10 { "0" } else { "" }
-    let f = fmt.replace("%-d", "${d.date.day.to_u32()}").replace("%-H", "${d.time.hour.to_u32()}").replace("%-I", "$half").replace("%-m", "${d.date.month.to_u32()}")
-        .replace("%I", "$pad$half").replace("%p", if d.time.hour < 12 { "AM" } else { "PM" })
-    if f.contains("%V") { f = f.replace("%V", "${if iso_week(d.date) < 10 { "0" } else { "" }}${iso_week(d.date)}") }
-    std.time.format_civil(d, f)
+    let out = std.bytes.Bytes.with_capacity(fmt.len() + 8)
+    let n = fmt.len()
+    let i: u64 = 0
+    while i < n {
+        let c = fmt.byte(i)
+        if c == '%' && i + 1 < n {
+            let k = fmt.byte(i + 1)
+            if k == '-' && i + 2 < n {
+                let u = fmt.byte(i + 2)
+                if u == 'd' || u == 'H' || u == 'I' || u == 'm' {
+                    if u == 'd' { out.push_u64(d.date.day.to_u64()) }
+                    else if u == 'H' { out.push_u64(d.time.hour.to_u64()) }
+                    else if u == 'I' { out.push_u64(half.to_u64()) }
+                    else { out.push_u64(d.date.month.to_u64()) }
+                    i += 3
+                    continue
+                }
+            } else if k == 'I' {
+                if half < 10 { out.push_byte('0') }
+                out.push_u64(half.to_u64())
+                i += 2
+                continue
+            } else if k == 'p' {
+                out.push_str(if d.time.hour < 12 { "AM" } else { "PM" })
+                i += 2
+                continue
+            } else if k == '%' {
+                out.push_byte('%')
+                out.push_byte('%')
+                i += 2
+                continue
+            } else if k == 'V' {
+                let week = iso_week(d.date)
+                if week < 10 { out.push_byte('0') }
+                out.push_i64(week)
+                i += 2
+                continue
+            }
+        }
+        out.push_byte(c)
+        i += 1
+    }
+    std.time.format_civil(d, out.into_str_lossy())
 }
 
 /// ISO week: the one of that week's Thursday.

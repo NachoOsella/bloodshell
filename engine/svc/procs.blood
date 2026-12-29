@@ -11,6 +11,8 @@ priv struct Job {
     err: bs.poll.Stream
     inp: bs.poll.Stream
     by_line: bool
+    /// Output is read and thrown away after the config that wanted it is gone.
+    discard: bool
     /// Close the input once everything pending has been sent.
     finish_input: bool
     on_line: u32
@@ -63,7 +65,7 @@ pub fn Procs.start(mut p: Procs, mut l: bs.poll.Loop, spec: lua.Value, mut news:
         return
     }
     let job = Job {
-        id, child, on_line, on_exit, by_line: on_line != 0, finish_input: false,
+        id, child, on_line, on_exit, by_line: on_line != 0, discard: false, finish_input: false,
         out: bs.poll.Stream.new(child.stdout), err: bs.poll.Stream.new(child.stderr), inp: bs.poll.Stream.new(child.stdin),
     }
     if child.pidfd >= 0 { l.watch(child.pidfd, .Proc, id * 4 + EXIT) }
@@ -116,6 +118,14 @@ priv fn shut(mut l: bs.poll.Loop, mut s: bs.poll.Stream) needs { bs.native.Sys, 
     s.fd = -1
 }
 
+/// Reads and throws away everything there is. Returns `false` when the other side closed.
+priv fn drain(fd: i32) -> bool needs { bs.native.Sys } {
+    let buf: [u8; 4096] = [0u8; 4096]
+    let n = bs.native.Sys.read(fd, mut buf)
+    while n > 0 { n = bs.native.Sys.read(fd, mut buf) }
+    n == -1
+}
+
 priv fn Job.deliver(mut j: Job, mut news: bs.value.News) {
     if !j.by_line { return }
     for line in j.out.lines() { news.call(j.on_line, [bs.value.s(line)]) }
@@ -128,17 +138,29 @@ pub fn Procs.ready(mut p: Procs, mut l: bs.poll.Loop, id: u32, mut news: bs.valu
         if j.id != id / 4 { continue }
         match id % 4 {
             OUT => {
-                if j.out.fd >= 0 && !j.out.fill() || j.out.input.len() > MAX_OUTPUT { shut(mut l, mut j.out) }
-                j.deliver(mut news)
+                if j.discard {
+                    if j.out.fd >= 0 && !drain(j.out.fd) { shut(mut l, mut j.out) }
+                } else {
+                    if j.out.fd >= 0 && !j.out.fill() || j.out.input.len() > MAX_OUTPUT { shut(mut l, mut j.out) }
+                    j.deliver(mut news)
+                }
             },
-            ERR => if j.err.fd >= 0 && !j.err.fill() || j.err.input.len() > MAX_OUTPUT { shut(mut l, mut j.err) },
+            ERR => if j.err.fd >= 0 {
+                if j.on_exit == 0 {
+                    if !drain(j.err.fd) { shut(mut l, mut j.err) }
+                } else if !j.err.fill() || j.err.input.len() > MAX_OUTPUT {
+                    shut(mut l, mut j.err)
+                }
+            },
             IN => j.feed(mut l),
             _ => {
                 let status = bs.native.Sys.reap(j.child.pid)
                 if status < 0 { continue }
                 // A grandchild may have kept the pipe open: what already arrived is enough.
-                if j.out.fd >= 0 { let _ = j.out.fill() }
-                if j.err.fd >= 0 { let _ = j.err.fill() }
+                if !j.discard {
+                    if j.out.fd >= 0 { let _ = j.out.fill() }
+                    if j.err.fd >= 0 && j.on_exit != 0 { let _ = j.err.fill() }
+                }
                 j.deliver(mut news)
                 if j.on_exit != 0 {
                     news.call(j.on_exit, [bs.value.s(std.text.from_utf8_lossy(j.out.input)), .Num(status.to_f64()), bs.value.s(std.text.from_utf8_lossy(j.err.input))])
@@ -163,5 +185,8 @@ pub fn Procs.orphan(mut p: Procs) needs { bs.native.Sys } {
         j.on_exit = 0
         j.on_line = 0
         j.by_line = false
+        j.discard = true
+        let _ = std.mem.replace(mut j.out.input, [])
+        let _ = std.mem.replace(mut j.err.input, [])
     }
 }

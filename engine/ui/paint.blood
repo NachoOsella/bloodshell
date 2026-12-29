@@ -153,7 +153,6 @@ pub fn fill(mut c: Canvas, clip: Rect, r: Rect, color: u32) {
 }
 
 @overflow(wrap)
-@overflow(wrap)
 priv fn span(mut row: [u32], src: u32) {
     let left = 255 - (src >> 24)
     if left == 0 {
@@ -348,14 +347,29 @@ priv fn lay(mut dst: [u32], src: [u32], alpha: u32) {
 
 /// Rounds off the corners of an image of `w` by `h`.
 pub fn round_corners(mut px: Vec<u32>, w: i32, h: i32, radius: f32) {
+    if w <= 0 || h <= 0 { return }
     let rad = std.num.min(radius, std.num.min(w, h).to_f32() * 0.5)
     let band = std.num.min(rad.ceil().to_i32(), h)
-    for y in 0..h {
-        if y >= band && y < h - band { continue }
-        for x in 0..w {
-            if x >= band && x < w - band { continue }
+    let top = std.num.clamp(band, 0, h)
+    let bottom = std.num.clamp(h - band, top, h)
+    let left = std.num.clamp(band, 0, w)
+    let right = std.num.max(left, std.num.clamp(w - band, 0, w))
+    round_corner_rows(mut px, w, h, rad, 0, top, left, right)
+    round_corner_rows(mut px, w, h, rad, bottom, h, left, right)
+}
+
+priv fn round_corner_rows(mut px: Vec<u32>, w: i32, h: i32, rad: f32, from: i32, to: i32, left: i32, right: i32) {
+    for y in from..to {
+        let dy = std.num.max(rad - (std.num.min(y, h - 1 - y).to_f32() + 0.5), 0.0)
+        for x in 0..left {
             let dx = std.num.max(rad - (std.num.min(x, w - 1 - x).to_f32() + 0.5), 0.0)
-            let dy = std.num.max(rad - (std.num.min(y, h - 1 - y).to_f32() + 0.5), 0.0)
+            let k = std.num.clamp(rad - (dx * dx + dy * dy).sqrt() + 0.5, 0.0, 1.0)
+            if k >= 1.0 { continue }
+            let at = (y * w + x).to_u64()
+            px[at] = scale(px[at], (k * 255.0 + 0.5).to_u32())
+        }
+        for x in right..w {
+            let dx = std.num.max(rad - (std.num.min(x, w - 1 - x).to_f32() + 0.5), 0.0)
             let k = std.num.clamp(rad - (dx * dx + dy * dy).sqrt() + 0.5, 0.0, 1.0)
             if k >= 1.0 { continue }
             let at = (y * w + x).to_u64()
@@ -369,18 +383,42 @@ pub fn segment(mut c: Canvas, clip: Rect, r: Rect, p: [f32], thick: f32, color: 
     let q = r.intersect(clip).intersect(c.bounds())
     if q.is_empty() { return }
     let src = premul(color)
-    let dx = p[2] - p[0]
-    let dy = p[3] - p[1]
+    if src >> 24 == 0 { return }
+    let x0 = p[0]
+    let y0 = p[1]
+    let dx = p[2] - x0
+    let dy = p[3] - y0
     let len = std.num.max(dx * dx + dy * dy, 0.0001)
+    let inv_len2 = 1.0 / len
+    let half = thick * 0.5
+    let reach = half + 1.0
+    let span = len.sqrt()
+    let left = std.num.min(x0, p[2]) - reach
+    let right = std.num.max(x0, p[2]) + reach
     for y in q.y..q.bottom() {
-        for x in q.x..q.right() {
-            let px = x.to_f32() + 0.5 - p[0]
-            let py = y.to_f32() + 0.5 - p[1]
-            let t = std.num.clamp((px * dx + py * dy) / len, 0.0, 1.0)
-            let ex = px - dx * t
-            let ey = py - dy * t
-            let cover = std.num.clamp(thick * 0.5 - (ex * ex + ey * ey).sqrt() + 0.5, 0.0, 1.0)
-            put(mut c, x, y, src, (cover * 255.0 + 0.5).to_u32())
+        let py = y.to_f32() + 0.5 - y0
+        let py_dy = py * dy
+        let from = q.x
+        let to = q.right()
+        if dy != 0.0 {
+            let center = x0 + dx * py / dy
+            let wide = reach * span / dy.abs()
+            let lo = std.num.max(left, center - wide)
+            let hi = std.num.min(right, center + wide)
+            if lo == lo && hi == hi {
+                from = std.num.max(q.x, (lo - 0.5).floor().to_i32() - 1)
+                to = std.num.min(q.right(), (hi - 0.5).ceil().to_i32() + 1)
+            }
+        }
+        if from < to {
+            for x in from..to {
+                let px = x.to_f32() + 0.5 - x0
+                let t = std.num.clamp((px * dx + py_dy) * inv_len2, 0.0, 1.0)
+                let ex = px - dx * t
+                let ey = py - dy * t
+                let cover = std.num.clamp(half - (ex * ex + ey * ey).sqrt() + 0.5, 0.0, 1.0)
+                put(mut c, x, y, src, (cover * 255.0 + 0.5).to_u32())
+            }
         }
     }
 }
@@ -390,6 +428,7 @@ pub fn arc(mut c: Canvas, clip: Rect, r: Rect, p: [f32], thick: f32, color: u32)
     let q = r.intersect(clip).intersect(c.bounds())
     if q.is_empty() { return }
     let src = premul(color)
+    if src >> 24 == 0 { return }
     // The angle does not matter in a whole circle.
     let whole = p[3] <= 0.0 && p[4] >= 100.0
     // Nothing is covered nearer than `hole` or farther than `far`; the margin is for the rounding.
@@ -463,6 +502,7 @@ pub fn curve(mut c: Canvas, clip: Rect, r: Rect, pts: [f32], thick: f32, color: 
     let q = r.intersect(clip).intersect(c.bounds())
     if q.is_empty() || pts.len() < 2 { return }
     let src = premul(color)
+    if src >> 24 == 0 { return }
     let step = curve_step(r, pts.len())
     let room = std.num.max(r.h.to_f32() - thick, 0.0)
     for x in q.x..q.right() {

@@ -99,6 +99,19 @@ pub fn Wm.stop(mut w: Wm, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Po
     w = Wm.new()
 }
 
+/// Gives back the buffers of the connection and of lists that were emptied.
+pub fn Wm.rest(mut w: Wm) {
+    if w.stream.input.len() == 0 { w.stream.input = [] }
+    if w.stream.fds.len() == 0 { w.stream.fds = [] }
+    if w.stream.owed() == 0 && w.stream.input.len() == 0 && w.stream.fds.len() == 0 {
+        let fresh = bs.poll.Stream.new(w.stream.fd)
+        fresh.takes_fds = w.stream.takes_fds
+        w.stream = fresh
+    }
+    if w.state.spaces.len() == 0 { w.state.spaces = [] }
+    w.niri.rest()
+}
+
 /// It takes the active window from the list of windows.
 pub fn Wm.uses_windows(w: Wm) -> bool { w.kind == Kind.Wayland }
 
@@ -130,12 +143,13 @@ pub fn Wm.wayland_changed(mut w: Wm, mut news: bs.value.News) needs { bs.native.
     }
     found.sort_by_key { x => x.0 }
     for x in move found { s.spaces.push(x.1) }
-    w.state = s
+    let changed = s != w.state
+    if changed { w.state = s }
     if !(w.going is .Nil) {
         w.go()
         w.going = .Nil
     }
-    w.publish(mut news)
+    if changed { w.publish(mut news) }
 }
 priv fn space_text(i: i32, which: i32) -> str needs { bs.native.Sys } {
     let buf: [u8; 256] = [0u8; 256]
@@ -165,13 +179,16 @@ pub fn Wm.ready(mut w: Wm, mut l: bs.poll.Loop, mut news: bs.value.News) needs {
         for m in bs.sway.messages(mut w.stream.input) {
             if m.0 == bs.sway.GET_TREE {
                 w.asking = false
-                w.state = bs.sway.read_tree(bs.value.pick_one(m.1, bs.sway.TREE_KEYS))
-                changed = true
+                let next = bs.sway.read_tree(bs.value.pick_one(m.1, bs.sway.TREE_KEYS))
+                if next != w.state {
+                    w.state = next
+                    changed = true
+                }
                 if w.dirty { w.ask() }
             } else if m.0 >= bs.sway.EVENTS {
                 match bs.sway.effect(m.0, bs.value.pick_one(m.1, bs.sway.EVENT_KEYS)) {
                     .Nothing => {},
-                    .Title(t) => {
+                    .Title(t) => if w.state.title != t {
                         w.state.title = t
                         changed = true
                     },
@@ -181,7 +198,10 @@ pub fn Wm.ready(mut w: Wm, mut l: bs.poll.Loop, mut news: bs.value.News) needs {
         }
     } else {
         for line in w.stream.lines() { changed = w.niri.event(bs.value.parse(line)) || changed }
-        if changed { w.state = w.niri.state() }
+        if changed {
+            let next = w.niri.state()
+            if next == w.state { changed = false } else { w.state = next }
+        }
     }
     if !alive { w.stop(mut l) }
     if changed || !alive { w.publish(mut news) }
@@ -197,28 +217,41 @@ pub fn Wm.hypr_changed(mut w: Wm, fields: [(str, lua.Value)], mut news: bs.value
     w.publish(mut news)
 }
 
+priv fn hypr_field(fields: [(str, lua.Value)], name: str) -> Option<view lua.Value> {
+    for i in 0..fields.len() {
+        if fields[i].0 == name { return .Some(fields[i].1) }
+    }
+    .None
+}
+
 priv fn from_hypr(fields: [(str, lua.Value)]) -> State {
     let s = State {}
-    let all = bs.value.obj(fields.to_vec())
     let nil = lua.Value.Nil
-    let win = bs.convert.field(all, "window") ?? nil
+    let win = hypr_field(fields, "window") ?? nil
     s.title = bs.convert.field_text(win, "title")
     s.app = bs.convert.field_text(win, "class")
-    let active = bs.convert.field_num(all, "active_workspace", 0.0)
+    let active = hypr_field(fields, "active_workspace") ?? nil
+    let active_id: f32 = if active is .Num(n) { n.to_f32() } else { 0.0 }
     let seen: Vec<f32> = []
-    for m in bs.value.items(bs.convert.field(all, "monitors") ?? nil) { seen.push(bs.convert.field_num(m, "workspace", 0.0)) }
+    let monitors = hypr_field(fields, "monitors") ?? nil
+    if monitors is .Table(entries) { for e in entries { seen.push(bs.convert.field_num(e.value, "workspace", 0.0)) } }
     let urgent: Vec<f32> = []
-    for u in bs.value.items(bs.convert.field(all, "urgent") ?? nil) { urgent.push(bs.convert.num(u)) }
-    for x in bs.value.items(bs.convert.field(all, "workspaces") ?? nil) {
-        let id = bs.convert.field_num(x, "id", 0.0)
-        let name = bs.convert.field_text(x, "name")
-        // The specials are drawers that open on top, not desktops.
-        if name.starts_with("special") { continue }
-        s.spaces.push(Space {
-            // Hyprland calls named workspaces negative ids: they have no position.
-            id: id.to_f64(), index: if id > 0.0 { id.to_f64() } else { 0.0 }, name, monitor: bs.convert.field_text(x, "monitor"),
-            focused: id == active, visible: seen.contains(id), urgent: urgent.contains(id), windows: bs.convert.field_num(x, "windows", 0.0).to_u32(),
-        })
+    let urgent_list = hypr_field(fields, "urgent") ?? nil
+    if urgent_list is .Table(entries) { for e in entries { urgent.push(bs.convert.num(e.value)) } }
+    let workspaces = hypr_field(fields, "workspaces") ?? nil
+    if workspaces is .Table(entries) {
+        for e in entries {
+            let x = e.value
+            let id = bs.convert.field_num(x, "id", 0.0)
+            let name = bs.convert.field_text(x, "name")
+            // The specials are drawers that open on top, not desktops.
+            if name.starts_with("special") { continue }
+            s.spaces.push(Space {
+                // Hyprland calls named workspaces negative ids: they have no position.
+                id: id.to_f64(), index: if id > 0.0 { id.to_f64() } else { 0.0 }, name, monitor: bs.convert.field_text(x, "monitor"),
+                focused: id == active_id, visible: seen.contains(id), urgent: urgent.contains(id), windows: bs.convert.field_num(x, "windows", 0.0).to_u32(),
+            })
+        }
     }
     s
 }

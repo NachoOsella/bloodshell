@@ -59,7 +59,7 @@ typedef struct {
 
 typedef struct { Event ev; char text[64]; } Slot;
 
-#define QUEUE 1024
+#define QUEUE 512
 static Slot queue[QUEUE];
 static uint32_t q_head, q_tail;
 static Slot current;
@@ -133,6 +133,7 @@ static struct ext_session_lock_v1 *lock;
 static int lock_held;  // the compositor confirmed the lock
 static uint32_t pointer_serial, input_serial;
 uint32_t bs_buf_new(int32_t w, int32_t h);
+void bs_buf_free(uint32_t id);
 static Output outputs[MAX_OUTPUTS];
 static Surface surfaces[MAX_SURFACES];
 static Buffer buffers[MAX_BUFFERS];
@@ -140,6 +141,11 @@ static struct xkb_context *xkb;
 static struct xkb_keymap *keymap;
 static struct xkb_state *xkb_state;
 static struct xkb_compose_state *compose;
+// Indices in the current keymap, so a key does not search for its modifier by name.
+static const char *const mod_names[4] = {XKB_MOD_NAME_SHIFT, XKB_MOD_NAME_CTRL, XKB_MOD_NAME_ALT, XKB_MOD_NAME_LOGO};
+static xkb_mod_index_t mod_idx[4] = {XKB_MOD_INVALID, XKB_MOD_INVALID, XKB_MOD_INVALID, XKB_MOD_INVALID};
+static xkb_mod_index_t mod_caps = XKB_MOD_INVALID;
+static int compose_tried;
 
 // Where the pointer and the keyboard are, and where and when the last click or key was.
 static uint32_t pointer_on, keyboard_on, input_on;
@@ -230,12 +236,22 @@ static void outside_configure(void *d, struct zwlr_layer_surface_v1 *l, uint32_t
     wl_surface_damage_buffer(o->surf, 0, 0, 1, 1);
     wl_surface_commit(o->surf);
 }
-static void outside_closed(void *d, struct zwlr_layer_surface_v1 *l) { outside_drop(d); }
+static void outside_release(void) {
+    if (!outside_buf) return;
+    bs_buf_free(outside_buf);
+    outside_buf = 0;
+}
+static void outside_closed(void *d, struct zwlr_layer_surface_v1 *l) {
+    outside_drop(d);
+    for (int i = 1; i < MAX_OUTPUTS; i++) if (outside[i].surf) return;
+    outside_release();
+}
 static const struct zwlr_layer_surface_v1_listener outside_listener = {outside_configure, outside_closed};
 // With `layer` from 0 to 3 it starts waiting for a click outside; with -1 it stops.
 void bs_outside(int32_t layer) {
     if (layer == outside_layer) return;
     for (int i = 1; i < MAX_OUTPUTS; i++) outside_drop(&outside[i]);
+    if (layer < 0) outside_release();
     outside_layer = layer;
     over_outside = 0;
     if (layer < 0 || !viewporter) return;
@@ -312,21 +328,25 @@ static void k_keymap(void *d, struct wl_keyboard *k, uint32_t fmt, int32_t fd, u
     if (keymap) xkb_keymap_unref(keymap);
     keymap = km;
     xkb_state = xkb_state_new(km);
+    for (int i = 0; i < 4; i++) mod_idx[i] = xkb_keymap_mod_get_index(km, mod_names[i]);
+    mod_caps = xkb_keymap_mod_get_index(km, XKB_MOD_NAME_CAPS);
 }
 static void k_enter(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s, struct wl_array *a) {
     if (compose) xkb_compose_state_reset(compose);
     keyboard_on = surface_id(s);
     push(EV_KEY_FOCUS, keyboard_on)->ev.b = 1;
 }
-static void k_leave(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) { push(EV_KEY_FOCUS, surface_id(s)); }
+static void k_leave(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) {
+    push(EV_KEY_FOCUS, surface_id(s));
+    keyboard_on = 0;
+}
 // Dead keys («´» then «a») and Compose. The table is loaded with the first one: it weighs about 1 MB and
 // is never used on many keyboards. Returns 0 if the key is waiting for the next one.
 static int compose_key(xkb_keysym_t *sym, char *text, size_t cap) {
-    static int tried;
     int dead = (*sym >= 0xfe50 && *sym <= 0xfe93) || *sym == XKB_KEY_Multi_key;
     if (!compose) {
-        if (!dead || tried) return 1;
-        tried = 1;
+        if (!dead || compose_tried) return 1;
+        compose_tried = 1;
         const char *names[] = {getenv("LC_ALL"), getenv("LC_CTYPE"), getenv("LANG"), "en_US.UTF-8"};
         struct xkb_compose_table *t = NULL;
         for (int i = 0; i < 4 && !t; i++)
@@ -360,10 +380,9 @@ static void k_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t t, u
     e->ev.a = (int32_t)sym;
     e->ev.x = key;  // on release it can have a different name: because of an accent or Shift
     e->ev.b = st == WL_KEYBOARD_KEY_STATE_PRESSED;
-    e->ev.d = xkb_keymap_key_repeats(keymap, key + 8);
-    static const char *mods[] = {XKB_MOD_NAME_SHIFT, XKB_MOD_NAME_CTRL, XKB_MOD_NAME_ALT, XKB_MOD_NAME_LOGO};
+    if (st == WL_KEYBOARD_KEY_STATE_PRESSED) e->ev.d = xkb_keymap_key_repeats(keymap, key + 8);
     for (int i = 0; i < 4; i++)
-        if (xkb_state_mod_name_is_active(xkb_state, mods[i], XKB_STATE_MODS_EFFECTIVE) > 0) e->ev.c |= 1 << i;
+        if (mod_idx[i] != XKB_MOD_INVALID && xkb_state_mod_index_is_active(xkb_state, mod_idx[i], XKB_STATE_MODS_EFFECTIVE) > 0) e->ev.c |= 1 << i;
     memcpy(e->text, text, sizeof text);
     explicit_bzero(text, sizeof text);
 }
@@ -371,7 +390,7 @@ static int caps_lock;
 static void k_mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t dep, uint32_t lat, uint32_t lock, uint32_t grp) {
     if (!xkb_state) return;
     xkb_state_update_mask(xkb_state, dep, lat, lock, 0, 0, grp);
-    int caps = xkb_state_mod_name_is_active(xkb_state, XKB_MOD_NAME_CAPS, XKB_STATE_MODS_LOCKED) > 0;
+    int caps = mod_caps != XKB_MOD_INVALID && xkb_state_mod_index_is_active(xkb_state, mod_caps, XKB_STATE_MODS_LOCKED) > 0;
     if (caps != caps_lock) {
         caps_lock = caps;
         push(EV_MODS, 0)->ev.a = caps;
@@ -386,6 +405,12 @@ static void k_repeat(void *d, struct wl_keyboard *k, int32_t rate, int32_t delay
 static const struct wl_keyboard_listener keyboard_listener = {k_keymap, k_enter, k_leave, k_key, k_mods, k_repeat};
 
 static int want_keyboard, has_keyboard;
+static void drop_keyboard(void) {
+    if (!keyboard) return;
+    if (wl_keyboard_get_version(keyboard) >= 3) wl_keyboard_release(keyboard);
+    else wl_keyboard_destroy(keyboard);
+    keyboard = NULL;
+}
 static void bind_keyboard(void) {
     if (keyboard || !seat || !want_keyboard || !has_keyboard) return;
     keyboard = wl_seat_get_keyboard(seat);
@@ -393,10 +418,7 @@ static void bind_keyboard(void) {
 }
 static void seat_caps(void *d, struct wl_seat *s, uint32_t caps) {
     has_keyboard = (caps & WL_SEAT_CAPABILITY_KEYBOARD) != 0;
-    if (!has_keyboard && keyboard) {
-        wl_keyboard_destroy(keyboard);
-        keyboard = NULL;
-    }
+    if (!has_keyboard) drop_keyboard();
     bind_keyboard();
     if ((caps & WL_SEAT_CAPABILITY_POINTER) && !pointer) {
         pointer = wl_seat_get_pointer(s);
@@ -955,6 +977,17 @@ void bs_cursor(int32_t shape) { if (cursor_dev) wp_cursor_shape_device_v1_set_sh
 void bs_keyboard_enable(void) {
     want_keyboard = 1;
     bind_keyboard();
+}
+// Gives the keymap, compose table and keyboard back while no surface holds the keyboard.
+void bs_keyboard_rest(void) {
+    if (keyboard_on) return;
+    drop_keyboard();
+    want_keyboard = 0;
+    if (compose) { xkb_compose_state_unref(compose); compose = NULL; }
+    compose_tried = 0;
+    if (xkb_state) { xkb_state_unref(xkb_state); xkb_state = NULL; }
+    if (keymap) { xkb_keymap_unref(keymap); keymap = NULL; }
+    if (xkb) { xkb_context_unref(xkb); xkb = NULL; }
 }
 
 static void grab_cleared(void *d, struct hyprland_focus_grab_v1 *g) { push(EV_GRAB_CLEARED, 0); }

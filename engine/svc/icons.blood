@@ -69,8 +69,15 @@ priv fn index(bases: [str], name: str) -> Option<str> needs { std.sys.Fs } {
 
 /// All the folders to search, in order and one per line. `data` are the data folders, separated by `:`.
 pub fn folders(home: str, config: str, data: str) -> str needs { std.sys.Fs } {
+    let dirs: Vec<str> = []
+    for d in data.split(":") {
+        if d.len() > 0 && !dirs.contains(d.clone()) { dirs.push(d.clone()) }
+    }
     let bases: Vec<str> = ["$home/.icons"]
-    for d in data.split(":") { if d.len() > 0 { bases.push("$d/icons") } }
+    for d in dirs {
+        let base = "$d/icons"
+        if !bases.contains(base.clone()) { bases.push(base) }
+    }
     let queue: Vec<str> = []
     for from in [("qt6ct/qt6ct.conf", "icon_theme"), ("qt5ct/qt5ct.conf", "icon_theme"), ("gtk-3.0/settings.ini", "gtk-icon-theme-name"), ("gtk-4.0/settings.ini", "gtk-icon-theme-name")] {
         let name = setting("$config/${from.0}", from.1)
@@ -94,7 +101,7 @@ pub fn folders(home: str, config: str, data: str) -> str needs { std.sys.Fs } {
     }
     // The shared one always goes, and last.
     let _ = add(bases, "hicolor", mut out)
-    for d in data.split(":") { if d.len() > 0 { put(mut out, "$d/pixmaps") } }
+    for d in dirs { put(mut out, "$d/pixmaps") }
     std.text.from_utf8_lossy(out)
 }
 

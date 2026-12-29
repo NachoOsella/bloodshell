@@ -103,10 +103,40 @@ pub fn Media.signal(mut x: Media, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs
     if x.players.len() > 0 { x.publish(mut news) }
 }
 
+/// The fields of `Metadata` that are published, read in one pass.
+priv struct Meta { trackid: str, url: str, title: str, album: str, art: str, artist: str, length: f64 }
+
+priv fn map_meta(x: Media, name: str) -> Meta {
+    let meta = x.store.get(name, PLAYER, "Metadata")
+    let out = Meta { trackid: "", url: "", title: "", album: "", art: "", artist: "", length: 0.0 }
+    if meta is .Array { items, .. } {
+        for e in items {
+            if e is .Entry(kv) && kv.len() == 2 {
+                let v = kv[1].open()
+                match kv[0].str() {
+                    "mpris:trackid" => out.trackid = v.str(),
+                    "xesam:url" => out.url = v.str(),
+                    "xesam:title" => out.title = v.str(),
+                    "xesam:album" => out.album = v.str(),
+                    "mpris:artUrl" => out.art = v.str(),
+                    "mpris:length" => out.length = v.num() / 1.0e6,
+                    "xesam:artist" => {
+                        let joined = ""
+                        for a in v.items() { joined = if joined.len() > 0 { "$joined, ${a.str()}" } else { a.str() } }
+                        out.artist = joined
+                    },
+                    _ => {},
+                }
+            }
+        }
+    }
+    out
+}
+
 /// A new track starts from zero without waiting for the player to answer where it is.
 priv fn Media.track(mut x: Media, name: str) needs { std.sys.Clock } {
-    let meta = x.store.get(name, PLAYER, "Metadata")
-    let id = "${meta.at("mpris:trackid").str()} ${meta.at("xesam:url").str()} ${meta.at("xesam:title").str()}"
+    let meta = map_meta(x, name)
+    let id = "${meta.trackid} ${meta.url} ${meta.title}"
     let fresh = false
     for p in mut x.players {
         if p.name != name || p.track == id { continue }
@@ -127,22 +157,19 @@ pub fn Media.publish(x: Media, mut news: bs.value.News) {
     for p in x.players {
         let n = p.name.clone()
         if !x.store.has(n, PLAYER) { continue }
-        let meta = x.store.get(n, PLAYER, "Metadata")
-        let artists = ""
-        for a in meta.at("xesam:artist").items() { artists = if artists.len() > 0 { "$artists, ${a.str()}" } else { a.str() } }
-        let length = meta.at("mpris:length").num() / 1.0e6
+        let meta = map_meta(x, n)
         let rate = x.store.get(n, PLAYER, "Rate").num()
         let control = x.flag(n, "CanControl", true)
         list.push(bs.value.obj([
             ("id", bs.value.s(n[PREFIX.len()..n.len()])), ("name", bs.value.s(n)), ("identity", bs.value.s(x.store.get(n, ROOT, "Identity").str())),
-            ("desktop_entry", bs.value.s(x.store.get(n, ROOT, "DesktopEntry").str())), ("title", bs.value.s(meta.at("xesam:title").str())), ("artist", bs.value.s(artists)),
-            ("album", bs.value.s(meta.at("xesam:album").str())), ("art", bs.value.s(meta.at("mpris:artUrl").str())), ("length", .Num(length)),
+            ("desktop_entry", bs.value.s(x.store.get(n, ROOT, "DesktopEntry").str())), ("title", bs.value.s(meta.title)), ("artist", bs.value.s(meta.artist)),
+            ("album", bs.value.s(meta.album)), ("art", bs.value.s(meta.art)), ("length", .Num(meta.length)),
             ("status", bs.value.s(x.store.get(n, PLAYER, "PlaybackStatus").str())), ("position", .Num(p.position / 1.0e6)), ("position_at", .Num(p.at)),
             ("rate", .Num(or_one(rate))), ("shuffle", .Bool(x.flag(n, "Shuffle", false))), ("loop", bs.value.s(x.store.get(n, PLAYER, "LoopStatus").str())),
             ("can_shuffle", .Bool(control && x.store.knows(n, PLAYER, "Shuffle"))), ("can_loop", .Bool(control && x.store.knows(n, PLAYER, "LoopStatus"))),
             ("can_next", .Bool(control && x.flag(n, "CanGoNext", false))), ("can_previous", .Bool(control && x.flag(n, "CanGoPrevious", false))),
             ("can_play", .Bool(control && (x.flag(n, "CanPlay", false) || x.flag(n, "CanPause", false)))), ("can_seek", .Bool(control && x.flag(n, "CanSeek", false))),
-            ("url", bs.value.s(meta.at("xesam:url").str())), ("volume", .Num(x.store.get(n, PLAYER, "Volume").num())), ("can_volume", .Bool(control && x.store.knows(n, PLAYER, "Volume"))),
+            ("url", bs.value.s(meta.url)), ("volume", .Num(x.store.get(n, PLAYER, "Volume").num())), ("can_volume", .Bool(control && x.store.knows(n, PLAYER, "Volume"))),
             ("min_rate", .Num(or_one(x.store.get(n, PLAYER, "MinimumRate").num()))), ("max_rate", .Num(or_one(x.store.get(n, PLAYER, "MaximumRate").num()))),
             ("fullscreen", .Bool(x.store.get(n, ROOT, "Fullscreen").yes())), ("can_fullscreen", .Bool(x.store.get(n, ROOT, "CanSetFullscreen").yes())),
             ("can_raise", .Bool(x.store.get(n, ROOT, "CanRaise").yes())), ("can_quit", .Bool(x.store.get(n, ROOT, "CanQuit").yes())),
@@ -162,7 +189,8 @@ pub fn Media.call(mut x: Media, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, method:
         },
         "seek" => {
             let usecs = std.num.max(bs.convert.num_at(args, 1).to_f64(), 0.0) * 1.0e6
-            let track = x.store.get(name, PLAYER, "Metadata").at("mpris:trackid").str()
+            let meta = map_meta(x, name)
+            let track = meta.trackid.clone()
             if bs.dbus.is_path(track) {
                 to.member = "SetPosition"
                 b.tell(mut l, to, [bs.dbus.o(track), bs.dbus.x(usecs.to_i64())])

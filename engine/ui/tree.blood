@@ -278,6 +278,20 @@ pub struct Tree {
 /// With room for `size` nodes.
 pub fn Tree.new(size: u64 = 0) -> Tree { Tree { nodes: Vec.with_capacity(size) } }
 
+/// Gives back the room of a tree that was once much larger.
+pub fn Tree.shrink(mut t: Tree) {
+    if t.nodes.len() == 0 {
+        if t.nodes.cap() > 0 { t.nodes = [] }
+        return
+    }
+    if t.nodes.cap() <= t.nodes.len() * 2 + 16 { return }
+    let size = t.nodes.len()
+    let old = std.mem.replace(mut t.nodes, Vec.with_capacity<Node>(size))
+    for i in 0..size {
+        t.nodes.push(std.mem.replace(mut old[i], Node {}))
+    }
+}
+
 /// Adds a node as the last child of `parent` and returns its index.
 pub fn Tree.add(mut t: Tree, parent: u32, last: u32, move n: Node) -> u32 {
     n.parent = parent
@@ -644,22 +658,32 @@ priv fn Tree.measure(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, av
             h = wh
         } else {
             let n: u32 = 0
+            let shrink: f32 = 0.0
             let c = t.nodes[at].first
             while c != NONE {
                 t.measure(mut fonts, ctx, c, inner)
-                w += t.nodes[c.to_u64()].mw
+                let k = c.to_u64()
+                let cw = t.nodes[k].mw
+                w += cw
+                h = std.num.max(h, t.nodes[k].mh)
+                shrink += t.nodes[k].shrink * cw
                 n += 1
-                c = t.nodes[c.to_u64()].next
+                c = t.nodes[k].next
             }
             if n > 1 { w += gap * (n - 1).to_f32() }
-            // With the width already shared out, texts split into lines can grow in height.
-            t.share(mut fonts, ctx, at, std.num.min(w, inner))
-            c = t.nodes[at].first
-            while c != NONE {
-                h = std.num.max(h, t.nodes[c.to_u64()].mh)
-                c = t.nodes[c.to_u64()].next
+            let room = std.num.min(w, inner)
+            // With the width shared out, texts split into lines can grow in height.
+            if room - w < -0.01 && shrink > 0.0 {
+                t.share(mut fonts, ctx, at, room)
+                h = 0.0
+                c = t.nodes[at].first
+                while c != NONE {
+                    let k = c.to_u64()
+                    h = std.num.max(h, t.nodes[k].mh)
+                    c = t.nodes[k].next
+                }
             }
-            w = std.num.min(w, inner)
+            w = room
             let (top, low) = t.bases(at)
             if t.nodes[at].align is .Baseline { h = std.num.max(h, top + low) }
             t.nodes[at].base = if top > 0.0 { top + t.nodes[at].pad_t } else { 0.0 }
@@ -858,10 +882,9 @@ priv fn Tree.arrange(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, x:
             }
         } else {
             t.share(mut fonts, ctx, at, iw)
-            let (used, n) = t.used(at, true)
+            let (used, n, top, low) = t.used_row(at)
             let (pen, extra) = spread(t.nodes[at].justify, iw - used, n)
             pen += ix
-            let (top, low) = t.bases(at)
             let c = t.nodes[at].first
             while c != NONE {
                 let k = c.to_u64()
@@ -1025,6 +1048,25 @@ priv fn Tree.bases(t: Tree, at: u64) -> (f32, f32) {
         c = t.nodes[k].next
     }
     (top, low)
+}
+
+/// Length the children of a row take up, and how far they stick out around their baseline.
+priv fn Tree.used_row(t: Tree, at: u64) -> (f32, u32, f32, f32) {
+    let sum: f32 = 0.0
+    let n: u32 = 0
+    let base = t.nodes[at].align is .Baseline
+    let self_base = false
+    let c = t.nodes[at].first
+    while c != NONE {
+        let k = c.to_u64()
+        sum += t.nodes[k].mw
+        if !base && t.nodes[k].self_align is .Some(.Baseline) { self_base = true }
+        n += 1
+        c = t.nodes[k].next
+    }
+    if n > 1 { sum += t.nodes[at].gap * (n - 1).to_f32() }
+    let (top, low): (f32, f32) = if base || self_base { t.bases(at) } else { (0.0, 0.0) }
+    (sum, n, top, low)
 }
 
 /// Length the children take up on the main axis, and how many there are.

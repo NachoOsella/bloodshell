@@ -31,12 +31,41 @@ pub struct Hypr {
     language: Language
     /// The desktops somebody asked for before knowing the language.
     held: Vec<str>
+    /// Somebody reads the values this service publishes.
+    priv read: bool
+    /// The state changed since the last time `wm` looked at it.
+    priv touched: bool
 }
 /// With its config in Lua, Hyprland takes its commands in Lua too.
 @derive(Copy)
 priv enum Language { Unknown, Asked, Classic, Lua }
 
-pub fn Hypr.new() -> Hypr { Hypr { dir: "", events: bs.poll.Stream.new(-1), asks: [], next: 1, dirty: false, fields: [], moves: [], late: bs.value.News.new(), again: false, urgent: [], all: false, windows: [], language: .Unknown, held: [] } }
+pub fn Hypr.new() -> Hypr { Hypr { dir: "", events: bs.poll.Stream.new(-1), asks: [], next: 1, dirty: false, fields: [], moves: [], late: bs.value.News.new(), again: false, urgent: [], all: false, windows: [], language: .Unknown, held: [], read: true, touched: false } }
+
+/// Says whether the config reads what this service publishes.
+pub fn Hypr.readers(mut h: Hypr, on: bool) { h.read = on }
+/// Whether the state changed since the last look, and forgets it.
+pub fn Hypr.take_changed(mut h: Hypr) -> bool {
+    let was = h.touched
+    h.touched = false
+    was
+}
+/// Gives back the buffers of the event stream and of lists that were emptied.
+pub fn Hypr.rest(mut h: Hypr) {
+    if h.events.input.len() == 0 { h.events.input = [] }
+    if h.events.fds.len() == 0 { h.events.fds = [] }
+    if h.events.owed() == 0 && h.events.input.len() == 0 && h.events.fds.len() == 0 {
+        let fresh = bs.poll.Stream.new(h.events.fd)
+        fresh.takes_fds = h.events.takes_fds
+        h.events = fresh
+    }
+    if h.asks.len() == 0 { h.asks = [] }
+    if h.urgent.len() == 0 { h.urgent = [] }
+    if h.moves.len() == 0 { h.moves = [] }
+    if h.held.len() == 0 { h.held = [] }
+    if h.windows.len() == 0 { h.windows = [] }
+    if h.late.is_empty() { h.late = bs.value.News.new() }
+}
 
 priv fn find_dir() -> str needs { std.sys.Env } {
     let sig = std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") ?? ""
@@ -101,6 +130,7 @@ pub fn Hypr.stop(mut h: Hypr, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sy
     h.moves.clear()
     h.late = bs.value.News.new()
     h.again = false
+    h.touched = false
     if h.language is .Asked { return }
     h.language = .Unknown
 }
@@ -151,16 +181,17 @@ pub fn Hypr.ready(mut h: Hypr, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: b
     let done = h.asks.swap_remove(i) catch { std.NotFound {} => return }
     l.forget(done.stream.fd)
     bs.native.Sys.close(done.stream.fd)
-    let text = std.text.from_utf8_lossy(done.stream.input)
     if done.handler != 0 {
         if done.handler == NOBODY { return }
         if done.handler == STATUS {
             // The ones that do not know the question only have the classic one.
-            h.language = if bs.convert.field_text(bs.value.parse(text), "configProvider") == "lua" { .Lua } else { .Classic }
+            let status = std.text.from_utf8_lossy(done.stream.input)
+            h.language = if bs.convert.field_text(bs.value.parse(status), "configProvider") == "lua" { .Lua } else { .Classic }
             for to in h.held.clone() { h.ask(mut l, visit_command(to, h.language is .Lua), NOBODY) }
             h.held.clear()
             return h.snapshot(mut news)
         }
+        let text = std.text.from_utf8_lossy(done.stream.input)
         news.call(done.handler, [bs.value.s(text)])
         return
     }
@@ -184,11 +215,17 @@ priv fn Hypr.learned(mut h: Hypr, reply: [u8], mut news: bs.value.News) {
     h.fields.push(("urgent", h.calling_docs(docs)))
     // Most of it is the same as the last time, and comparing it here is much cheaper than in Lua.
     let new: Vec<(str, lua.Value)> = []
+    let changed = false
+    let read = h.read
     for f in h.fields {
         let known = false
         for o in old { if o.0 == f.0 && o.1 == f.1 { known = true } }
-        if !known { new.push((f.0.clone(), f.1.clone())) }
+        if !known {
+            changed = true
+            if read { new.push((f.0.clone(), f.1.clone())) }
+        }
     }
+    if changed { h.touched = true }
     if new.len() > 0 { news.set("hypr", new) }
     h.moves.clear()
     h.release(mut news)
@@ -199,7 +236,7 @@ priv fn Hypr.learned(mut h: Hypr, reply: [u8], mut news: bs.value.News) {
 }
 
 pub fn Hypr.snapshot(h: Hypr, mut news: bs.value.News) {
-    if h.fields.len() == 0 { return }
+    if !h.read || h.fields.len() == 0 { return }
     news.set("hypr", h.fields.clone())
     news.set("hypr", [("lua", .Bool(h.language is .Lua))])
 }
@@ -318,7 +355,8 @@ priv fn Hypr.visit(mut h: Hypr, name: str, id: lua.Value, mut news: bs.value.New
     for n in new {
         for f in mut h.fields { if f.0 == n.0 { f.1 = n.1.clone() } }
     }
-    news.set("hypr", new)
+    h.touched = true
+    if h.read { news.set("hypr", new) }
 }
 
 priv fn number(s: str) -> lua.Value { .Num((std.num.parse_i64(s) ?? 0).to_f64()) }

@@ -209,12 +209,19 @@ pub fn Calls.signal(mut c: Calls, system: bool, m: bs.dbus.Msg, mut news: bs.val
     }
 }
 
+/// Drops the requests whose caller has already given up.
+pub fn Calls.sweep(mut c: Calls, now: u64) {
+    c.open.retain { o => o.due > now }
+}
+
 /// A request for something the config serves. Returns `false` if it was not for here.
 pub fn Calls.method(mut c: Calls, system: bool, m: bs.dbus.Msg, mut news: bs.value.News) -> bool needs { std.sys.Clock } {
     let .Some(i) = c.doors.find_index({ d => d.system == system && d.path == m.path }) else { return false }
+    let now = std.sys.Clock.now()
+    c.sweep(now)
     if c.open.len() >= MAX_OPEN { return false }
     c.token = c.token.wrapping_add(1)
-    c.open.push(Open { token: c.token, system, msg: m.clone(), due: std.sys.Clock.now() + PATIENCE })
+    c.open.push(Open { token: c.token, system, msg: m.clone(), due: now + PATIENCE })
     news.call(c.doors[i].handler, [bs.value.s("call"), bs.value.s(m.member), bs.dbus.to_lua_all(m.body), bs.value.s(m.iface), .Num(c.token.to_f64())])
     true
 }
@@ -226,7 +233,7 @@ priv fn Calls.answer(mut c: Calls, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, e: l
         if error.len() > 0 { b.refuse(mut l, o.msg, if error.contains(".") && plain(error) { error.clone() } else { "org.freedesktop.DBus.Error.Failed" }, bs.convert.field_text(e, "why")) } else { b.reply(mut l, o.msg, move body) }
     }
     // The ones the config forgot: whoever called has already given up.
-    c.open.retain { o => o.due > now }
+    c.sweep(now)
 }
 
 /// Another config is starting: nothing of the previous one stays.

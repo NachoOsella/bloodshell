@@ -83,41 +83,40 @@ pub fn Val.id(v: Val) -> u32 {
 }
 pub fn Val.int(v: Val) -> i32 { std.num.clamp(v.num(), -2147483648.0, 2147483647.0).to_i32() }
 pub fn Val.yes(v: Val) -> bool { if v.open() is .Num { code, bits } { code == 'b' && bits == 1 } else { false } }
+/// The items inside a list, structure or entry, without copying them.
+pub fn Val.items_view(v: Val) -> Option<[Val]> {
+    match v.open() {
+        .Array { items, .. } | .Struct(items) | .Entry(items) => .Some(items),
+        _ => .None,
+    }
+}
 pub fn Val.items(v: Val) -> Vec<Val> {
-    match v.open() { .Array { items, .. } | .Struct(items) | .Entry(items) => items.clone(), _ => [] }
+    if v.items_view() is .Some(xs) { xs.to_vec() } else { [] }
 }
 pub fn Val.bytes(v: Val) -> [u8] { if v.open() is .Bytes(data) { data } else { [] } }
 
-/// The same value for Lua. Raw bytes are left out.
-pub fn Val.lua(v: Val) -> lua.Value {
-    match v.open() {
-        .Num { code, .. } => if code == 'b' { .Bool(v.yes()) } else { .Num(v.num()) },
-        .Text { text, .. } => bs.value.s(text),
-        .Array { sig, .. } if sig.starts_with("{") => {
-            let out: Vec<(str, lua.Value)> = []
-            for f in v.fields() { out.push((f.0.clone(), f.1.lua())) }
-            bs.value.obj(out)
-        },
-        .Array { items, .. } | .Struct(items) => {
-            let out: Vec<lua.Value> = []
-            for x in items { out.push(x.lua()) }
-            bs.value.list(out)
-        },
-        _ => .Nil,
-    }
-}
+/// The same value for Lua.
+pub fn Val.lua(v: Val) -> lua.Value { v.to_lua() }
 
 /// A dictionary with text keys, as pairs.
 pub fn Val.fields(v: Val) -> Vec<(str, Val)> {
     let out: Vec<(str, Val)> = []
-    for e in v.items() {
-        if e is .Entry(kv) && kv.len() == 2 { out.push((kv[0].str(), kv[1].open().to_owned())) }
+    if v.items_view() is .Some(xs) {
+        for e in xs {
+            if e is .Entry(kv) && kv.len() == 2 { out.push((kv[0].str(), kv[1].open().to_owned())) }
+        }
     }
     out
 }
 pub fn Val.field(v: Val, name: str) -> Option<Val> {
-    for e in v.items() {
-        if e is .Entry(kv) && kv.len() == 2 && kv[0].str() == name { return .Some(kv[1].open().to_owned()) }
+    if v.items_view() is .Some(xs) {
+        for e in xs {
+            if e is .Entry(kv) && kv.len() == 2 {
+                if kv[0].open() is .Text { text, .. } {
+                    if text == name { return .Some(kv[1].open().to_owned()) }
+                }
+            }
+        }
     }
     .None
 }
