@@ -5,7 +5,8 @@ priv const USAGE: str = "usage:
   bloodshell run [--cpu | --gpu] [folder]        runs the config (default ~/.config/bloodshell) on the graphics card
                                                  (Vulkan 1.1, falling back to OpenGL ES 3). --cpu draws on the CPU,
                                                  --gpu also accepts a software driver
-  bloodshell new [folder]                        writes a first config, and a guide for whoever writes the rest
+  bloodshell new [--template NAME] [folder]      writes a first config, and a guide for whoever writes the rest.
+                                                 `new --template` lists the others there are
   bloodshell types [folder]                      what an editor needs to complete and check the config; again after an update
   bloodshell check [--json] [folder]             checks the config without opening windows
   bloodshell shot [options] [folder] [file.png]  draws it in an image, without a compositor. `shot --help`
@@ -196,7 +197,20 @@ pub fn main() -> u8 {
                 try_out(config_dir(args), bs.stage.Options { check_lock: true }, "", json, false, false)
             },
             "shot" => shot(args),
-            "new" => bs.manual.begin(config_dir(args)),
+            "new" => {
+                let template = bs.pages.TEMPLATES[0].0.clone()
+                if args.find_index({ x => x == "--template" }) is .Some(i) {
+                    template = if i + 1 < args.len() { args[i + 1].clone() } else { "" }
+                    let rest: Vec<str> = []
+                    for k in 0..args.len() { if k != i && k != i + 1 { rest.push(args[k].clone()) } }
+                    args = rest
+                }
+                if args.len() > 2 || args.len() > 1 && args[1].starts_with("--") {
+                    std.sys.Stdio.eprintln(USAGE)
+                    return 2
+                }
+                bs.manual.begin(config_dir(args), template)
+            },
             "types" => bs.manual.types(config_dir(args)),
             "docs" => bs.manual.show(if args.len() > 1 { args[1].clone() } else { "" }),
             "ipc" => if args.len() >= 4 && args[1] == "call" || args.len() == 2 && args[1] == "list" { ask(args.view_of()[1..args.len()]) } else if args.len() == 4 && (args[1] == "wait" || args[1] == "listen") {

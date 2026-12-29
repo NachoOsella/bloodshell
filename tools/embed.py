@@ -46,12 +46,22 @@ def lua():
     return out
 
 
+# What `bloodshell new` can write: folders of examples/ that are a desktop to go on from. The first one is the usual one.
+TEMPLATES = {
+    "first": "a bar with a menu, to go on from there",
+    "minimal": "a short bar: workspaces, time, volume and battery",
+    "full": "a whole desktop: bar with tray, menu, notifications, indicators and launcher",
+    "sway": "a taskbar at the bottom, for Sway and niri",
+}
+
+
 def pages():
     files = [root / "docs/agents.md", root / "docs/getting-started.md", *sorted((root / "docs/api").glob("*.md"))]
     version = re.search(r'version: "([\d.]+)"', (root / "engine/package.blood").read_text())[1]
     parts = [f.read_text().encode() for f in files]
     parts.append(luatypes.build(version).encode())
-    parts.append((root / "examples/first/init.lua").read_text().encode())
+    wrote = [(name, f) for name in TEMPLATES for f in sorted((root / "examples" / name).glob("*.lua"))]
+    parts += [f.read_text().encode() for _, f in wrote]
     spans = []
     pos = 0
     for b in parts:
@@ -69,8 +79,11 @@ def pages():
     out += f'pub const VERSION: str = "{version}"\n'
     out += f"pub const NAMES: [str; {len(files)}] = [{names}]\n"
     out += f"pub const SPANS: [(u64, u64); {len(spans)}] = [{span_list}]\n"
+    out += f"/// The templates, and the files of each one, which come in SPANS after the pages and the types.\n"
+    out += f"pub const TEMPLATES: [(str, str); {len(TEMPLATES)}] = [{', '.join(f'("{n}", "{t}")' for n, t in TEMPLATES.items())}]\n"
+    out += f"pub const FILES: [(str, str); {len(wrote)}] = [{', '.join(f'("{n}", "{f.name}")' for n, f in wrote)}]\n"
     out += f"pub const BUNDLE_LEN: u64 = {len(raw_bytes)}\n"
-    out += f"/// All docs, editor types and starter config, raw-deflate compressed so they sit in one cold block.\n"
+    out += f"/// All docs, editor types and starter configs, raw-deflate compressed so they sit in one cold block.\n"
     out += f"pub const BUNDLE: [u8; {len(packed)}] = [\n" + "\n".join(rows) + "\n]\n"
     return out
 

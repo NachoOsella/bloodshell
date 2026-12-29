@@ -160,5 +160,14 @@ fi
 check "new writes a config that works" "ok*" "$(alone new "$out/first" > /dev/null; alone check "$out/first")"
 echo "-- mine" > "$out/first/init.lua"; alone new "$out/first" > /dev/null
 check "and does not touch what is there" "-- mine" "$(cat "$out/first/init.lua")"
+for name in minimal full sway; do
+  alone new --template "$name" "$out/$name" > /dev/null
+  check "the template $name is its example" "" "$(for f in "$root/examples/$name"/*.lua; do cmp "$f" "$out/$name/${f##*/}" 2>&1; done)"
+  check "and works" "ok*" "$(alone check "$out/$name")"
+done
+check "a template does not go next to a config" "*init.lua was already there*" "$(alone new --template full "$out/first" 2>&1)"
+check "nor leaves half of it" "" "$(find "$out/first" -name bar.lua)"
+check "one that does not exist says which ones do" "*'other'*full: *" "$(alone new --template other "$out/other" 2>&1)"
+check "and none, too" "which template?*minimal: *" "$(alone new --template 2>&1)"
 check "the documentation of a name" "*\`radius\`*" "$(alone docs radius)"
 finish
