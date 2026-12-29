@@ -26,7 +26,8 @@ curl -fsSL https://raw.githubusercontent.com/NachoOsella/bloodshell/main/install
 bloodshell run
 ```
 
-The installer uses your package manager and creates a starter config if you do not have one. With Nix:
+The installer uses your package manager and creates a starter config if you do not have one. For a whole desktop instead of
+a bar: `bloodshell new --template full my-desktop`, and `bloodshell run my-desktop`. With Nix:
 `nix run github:NachoOsella/bloodshell -- run`. For other distributions, manual packages and building from the source, see
 [getting started](docs/getting-started.md#manual-installation).
 
@@ -129,7 +130,7 @@ there is no frame. The reasons are in [decisions](docs/decisions.md).
 | | |
 | --- | --- |
 | `bloodshell run [folder]` | Runs the config. Without a folder, `~/.config/bloodshell`. `--cpu` draws without the graphics card. |
-| `bloodshell new [folder]` | Writes a first config, a guide for coding agents, and what an editor needs. |
+| `bloodshell new [folder]` | Writes a first config, a guide for coding agents, and what an editor needs. `--template full` writes a whole desktop. |
 | `bloodshell check [folder]` | Tests the config without opening windows. |
 | `bloodshell shot [folder] out.png` | Draws it in an image, without a compositor. |
 | `bloodshell docs [name]` | The documentation of this version. |

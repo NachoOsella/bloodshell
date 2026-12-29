@@ -2,6 +2,7 @@
 
 The [examples](../examples), drawn by `bloodshell shot` with invented data ([tools/gallery.py](../tools/gallery.py)). Each one is a
 folder that can be copied to `~/.config/bloodshell`, or tried where it is: `bloodshell run examples/full`.
+`bloodshell new --template full` writes `full`, `sway` and `minimal` without having this repository.
 
 ## `integrations`
 
