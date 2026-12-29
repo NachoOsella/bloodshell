@@ -18,7 +18,7 @@ desktop "$sys/hidden" "Name=Hidden\nNoDisplay=true\nExec=true\n"
 desktop "$sys/foreign" "Name=Foreign\nOnlyShowIn=GNOME;\nExec=true\n"
 desktop "$sys/absent" "Name=Absent\nTryExec=no-such-thing\nExec=true\n"
 desktop "$sys/broken" "Name=Broken\nExec=/no/such/path\n"
-printf '#!/bin/sh\necho "$@" > %s/terminal.txt\n' "$r" > "$TERMINAL"; chmod +x "$TERMINAL"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" > %s/terminal.txt\n' "$r" > "$TERMINAL"; chmod +x "$TERMINAL"
 
 printf '#!/bin/sh\npwd > %s/output\necho "$#" "$@" >> %s/output\n' "$r" "$r" > "$r/a program"; chmod +x "$r/a program"
 

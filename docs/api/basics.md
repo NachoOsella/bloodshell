@@ -115,7 +115,8 @@ bloodshell binds >> ~/.config/hypr/hyprland.conf     # or sway, or niri: bloodsh
 
 In Hyprland the key arrives directly, without starting a process, and `description` is what `hyprctl globalshortcuts` shows.
 In the others it runs `bloodshell ipc call shortcut launcher`, and any other compositor can run that too. niri does not say
-when a key is let go, so there `on_release` comes right after `on_press`.
+when a key is let go, so there `on_release` comes right after `on_press`. In Sway each one is its own process, with `up`
+at the end for the second. If that one arrives first, it waits up to 200 ms so that `on_press` always runs before.
 
 ## Everything else
 

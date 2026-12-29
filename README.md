@@ -36,30 +36,7 @@ a bar: `bloodshell new --template full my-desktop`, and `bloodshell run my-deskt
 Paste this into a coding agent that can run commands on your machine, such as Claude Code or Codex:
 
 ```text
-Install bloodshell (https://github.com/NachoOsella/bloodshell) on this machine and set up my desktop with it.
-It is a toolkit for Wayland bars, menus and notifications, configured in Lua.
-
-1. Look first, without changing anything: distribution, architecture, compositor, monitors, and which bar and
-   notification daemon already run. It needs a Wayland compositor with wlr-layer-shell. If there is none
-   (GNOME, X11), stop and tell me.
-2. Ask me, in one message: what I want in the bar, which menus (launcher, sound, network, notifications...),
-   the colors and font, and whether it replaces the bar and notification daemon I have now.
-3. Read https://raw.githubusercontent.com/NachoOsella/bloodshell/main/install.sh, then run it as my user, not as
-   root. If sudo needs my password, give me the command to run myself. If the installer does not support this
-   distribution, follow https://github.com/NachoOsella/bloodshell/blob/main/docs/getting-started.md
-4. Run `bloodshell doctor`. Tell me which services I need are missing, and ask before installing them.
-5. The config is in ~/.config/bloodshell. If there is no init.lua, run `bloodshell new`. If there was one before
-   you started, back it up. Read the AGENTS.md there if it exists, or `bloodshell docs agents`, and follow it.
-   Look names up with `bloodshell docs <name>`: do not write them from memory. There are examples in
-   https://github.com/NachoOsella/bloodshell/tree/main/examples
-6. Write the config. Repeat until both are right: `bloodshell check --json ~/.config/bloodshell` has no problems,
-   and the image of `bloodshell shot ~/.config/bloodshell /tmp/bloodshell.png` looks good. Open the menus too:
-   `bloodshell shot --help` says how.
-7. Back up the config of my compositor. Add `bloodshell run` to its autostart, and the shortcuts that
-   `bloodshell binds COMPOSITOR` writes, without repeating keys that are taken. Disable the old bar and
-   notification daemon only if I said so, and do not uninstall them.
-8. Start `bloodshell run` detached from your terminal, and check it with `bloodshell inspect` and its output.
-9. Tell me what you installed, which files you changed, where the backups are, and how to undo it.
+Install bloodshell (https://github.com/NachoOsella/bloodshell) on this machine and set up my desktop with it. It is a toolkit for Wayland bars, menus and notifications, configured in Lua. 1. Look first, without changing anything: distribution, architecture, compositor, monitors, and which bar and notification daemon already run. It needs a Wayland compositor with wlr-layer-shell. If there is none (GNOME, X11), stop and tell me. 2. Ask me, in one message: what I want in the bar, which menus (launcher, sound, network, notifications...), the colors and font, and whether it replaces the bar and notification daemon I have now. 3. Read https://raw.githubusercontent.com/NachoOsella/bloodshell/main/install.sh, then run it as my user, not as root. If sudo needs my password, give me the command to run myself. If the installer does not support this distribution, follow https://github.com/NachoOsella/bloodshell/blob/main/docs/getting-started.md 4. Run `bloodshell doctor`. Tell me which services I need are missing, and ask before installing them. 5. The config is in ~/.config/bloodshell. If there is no init.lua, run `bloodshell new`. If there was one before you started, back it up. Read the AGENTS.md there if it exists, or `bloodshell docs agents`, and follow it. Look names up with `bloodshell docs <name>`: do not write them from memory. There are examples in https://github.com/NachoOsella/bloodshell/tree/main/examples 6. Write the config. Repeat until both are right: `bloodshell check --json ~/.config/bloodshell` has no problems, and the image of `bloodshell shot ~/.config/bloodshell /tmp/bloodshell.png` looks good. Open the menus too: `bloodshell shot --help` says how. 7. Back up the config of my compositor. Add `bloodshell run` to its autostart, and the shortcuts that `bloodshell binds COMPOSITOR` writes, without repeating keys that are taken. Disable the old bar and notification daemon only if I said so, and do not uninstall them. 8. Start `bloodshell run` detached from your terminal, and check it with `bloodshell inspect` and its output. 9. Tell me what you installed, which files you changed, where the backups are, and how to undo it.
 ```
 
 ## A bar
@@ -110,14 +87,11 @@ More in the [gallery](docs/gallery.md).
 
 The same everyday configuration in both, on Intel Core Ultra 9 288V (Intel Arc), inside Hyprland at scale 1.25:
 
-| | bloodshell (Vulkan) | Quickshell OpenGL | Quickshell Vulkan |
-| --- | ---: | ---: | ---: |
-| Memory at rest (PSS) | 5.26 MB | 104 MB | 104 MB |
-| Card memory at rest (GTT) | 27.5 MB | 20.4 MB | 104 MB |
-| Startup | 49.7 ms | 150 ms | 133 ms |
-| Opening a menu with a shortcut (median) | 16.8 ms | 66.8 ms | 58.1 ms |
-| CPU, 10 workspace changes/s (bar + Hyprland) | 3.38% | 3.30% | 3.08% |
-| CPU, scrolling the clipboard (bar + Hyprland) | 8.27% | 13.6% | 12.4% |
+<p align="center">
+  <img src="docs/benchmarks/overview.svg" width="920" alt="bloodshell with Vulkan against Quickshell with OpenGL. Memory 5.26 against 104 MB, startup 49.7 against 150 ms, opening a menu 17.3 against 83.6 ms, and CPU with 10 workspace changes per second about equal.">
+</p>
+
+It takes more memory of the card than Quickshell with OpenGL: 27.5 against 20.4 MB at rest.
 
 From a quick run: 5 startups and 1 full run of each scenario. The full tables, where bloodshell loses, the method and how to
 measure it on your machine are in the [benchmarks](docs/benchmarks.md#quickshell-comparison).

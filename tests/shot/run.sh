@@ -177,10 +177,12 @@ check "a loop draws its steps and no more" yes "$( ((b - a >= 8 && b - a <= 11))
 check "the tree of what is on the screen" True "$("$bs" inspect --json | json 'any(w["name"].startswith("loop") and w["tree"]["w"] == 60 for w in d)')"
 woken() { awk '/^voluntary/ {print $2}' "/proc/$pid/status"; }
 asleep() { local a; a=$(woken); sleep 1; echo "$(($(woken) - a))"; }
+# The battery looks for the system bus again after 1, 2, 4... seconds if there is none: one of those can fall in the
+# second that is measured, but a loop that goes on wakes it up in all of them.
 call set hidden true; sleep 0.3
-check "one that is not seen wakes up nobody" 0 "$(asleep)"
+until_is "one that is not seen wakes up nobody" 0 asleep
 call set hidden false; swaymsg -q output HEADLESS-1 power off; sleep 0.3
-check "with the screen off, neither" 0 "$(asleep)"
+until_is "with the screen off, neither" 0 asleep
 swaymsg -q output HEADLESS-1 power on
 
 # --- with the graphics card

@@ -1352,10 +1352,24 @@ function shortcut(spec)
     local f = down and spec.on_press or not down and spec.on_release
     if f then f() end
   end
+  -- Each call is a process of its own, and in a quick tap the one that lets go can get here first. Then it waits a
+  -- little for its press: the other way around, a microphone that is open while the key is down would stay open.
+  local down, early = false, nil
   ipc.on("shortcut", spec.name, function(how)
-    if how ~= "up" then heard(true) end
+    if how == "up" and not down and spec.on_press then
+      if early then early:stop() end
+      early = timer(200, function()
+        early = nil
+        heard(false)
+      end)
+      return
+    end
     -- Without another call when it is let go, it was a tap.
-    if how == "up" or how == "tap" then heard(false) end
+    local up = how == "up" or how == "tap" or early ~= nil
+    if early then early:stop() end
+    early, down = nil, not up
+    if how ~= "up" then heard(true) end
+    if up then heard(false) end
   end)
   effect { op = "shortcut", name = spec.name, key = spec.key, both = spec.on_release and true or false, description = spec.description or spec.name, id = outside(heard) }
 end
