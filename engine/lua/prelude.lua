@@ -1567,9 +1567,12 @@ function methods_of.media.position(p)
 end
 
 notifications = native("notifications", { "dismiss", "expire", "invoke", "reply", "support" }, { available = false, list = {} })
-bluetooth = native("bluetooth", { "set_enabled", "scan", "connect", "disconnect", "pair", "forget", "cancel_pair",
+-- Being the agent that asks for the PIN is a separate part: BlueZ waits for whoever says to be one.
+bluetooth = group("bluetooth", { agent = { request = false } }, { "answer", "refuse", "set_enabled", "scan", "connect", "disconnect", "pair", "forget", "cancel_pair",
   "set_trusted", "set_blocked", "rename", "set_discoverable", "set_pairable", "use" },
   { adapters = {}, available = false, enabled = false, discovering = false, discoverable = false, pairable = false, name = "", devices = {} })
+services["bluetooth.agent"].optional = "request"
+services["bluetooth.agent"].values.request = nil
 tray = native("tray", { "activate", "secondary", "context_menu", "scroll", "open_menu", "open_submenu", "menu_click", "close_menu" },
   { items = {}, menus = {} })
 
