@@ -17,14 +17,9 @@ pub fn App.show(mut a: App, spec: lua.Value) needs { bs.native.Wl } {
         }
         // It is opened again while it was leaving, or the config was reloaded: the same surface is kept.
         let fresh = bs.window.Window.new(id, spec)
-        w.stale = false
-        w.closing = false
-        w.spec = fresh.spec
-        w.want_w = fresh.want_w
-        w.want_h = fresh.want_h
-        w.rebuild = true
-        w.touch()
-        w.fade(fresh.opacity)
+        let opacity = fresh.opacity
+        w.reopen(move fresh)
+        w.fade(opacity)
         if w.app {
             bs.native.Wl.surf_app_text(w.surface, 0, bs.convert.field_text(spec, "title"))
         } else if w.surface != 0 && !w.popup { bs.native.Wl.surf_layer_apply(w.surface, layer_spec(a.outputs, w)) }

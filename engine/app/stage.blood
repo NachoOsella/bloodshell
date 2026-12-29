@@ -2,8 +2,8 @@
 /// file. It is for whoever writes one without seeing the screen, such as a program.
 namespace bs.stage
 
-/// What can be asked of `bloodshell shot`, in order: `--ipc`, `--click`, `--eval`, `--lock` or `--type`.
-pub enum Step { Ipc(str), Click(str), Eval(str), Lock, Type(str) }
+/// What can be asked of `bloodshell shot`, in order: `--ipc`, `--click`, `--eval`, `--lock`, `--type` or `--wait`.
+pub enum Step { Ipc(str), Click(str), Eval(str), Lock, Type(str), Wait(f64) }
 
 pub struct Options {
     pub w: i32 = 1920
@@ -17,11 +17,23 @@ pub struct Options {
     /// Also checks `lock_screen` even if no step locks the session.
     pub check_lock: bool = false
     pub steps: Vec<Step> = []
+    /// Milliseconds after the last step, one picture for each. Without any, everything is seen once it stops moving.
+    pub at: Vec<f64> = []
 }
 
 /// Where a window goes. They are in the same order as the windows.
 @derive(Copy)
 priv struct Place { x: i32, y: i32, layer: i32 }
+
+/// A `timer`, or an `animate` of Lua, when the clock of the pictures runs.
+@derive(Copy)
+priv struct Alarm { id: u32, due: f64, every: f64 }
+@derive(Copy)
+priv struct Tween { id: u32, start: f64, ms: f64, ease: bs.tree.Ease }
+/// The clock advances like a screen of 60 Hz: what is asked of an animation halfway depends on its last frame.
+priv const FRAME: f64 = 16.666666666666668
+/// What is at rest after this long will not start moving by itself.
+priv const CALM: f64 = 600.0
 
 pub struct Stage {
     priv rt: bs.runtime.Runtime
@@ -33,6 +45,11 @@ pub struct Stage {
     priv scale: i32
     priv locked: bool
     priv typed: u64
+    /// There is a clock: windows enter and leave as on a screen. Otherwise only the end is seen.
+    priv live: bool
+    priv now: f64
+    priv alarms: Vec<Alarm>
+    priv tweens: Vec<Tween>
     pub problems: Vec<str>
     /// What the config wrote with `print`.
     pub printed: Vec<str>
@@ -53,13 +70,18 @@ priv const SOMETIMES: [str; 3] = ["audio.sink", "audio.source", "hypr.submap"]
 @cold
 pub fn Stage.new(c: bs.config.Config, o: Options) -> Stage needs { std.sys.Clock, std.sys.Env, std.sys.Fs, bs.native.Type } fails { lua.Error } {
     let s = Stage {
-        rt: bs.app.start(c, .Nil)?, fonts: bs.text.Cache.new(), pictures: bs.pictures.Pictures.new(), windows: [], places: [], size: (o.w, o.h), scale: o.scale, locked: false, typed: 0, problems: [], printed: [],
+        rt: bs.app.start(c, .Nil)?, fonts: bs.text.Cache.new(), pictures: bs.pictures.Pictures.new(), windows: [], places: [], size: (o.w, o.h), scale: o.scale, locked: false, typed: 0, live: o.at.len() > 0, now: 1000.0, alarms: [], tweens: [], problems: [], printed: [],
     }
     let fake = bs.app.Output { id: 1, name: "eDP-1", w: o.w, h: o.h, scale: 1, pixels: o.w * o.scale / 120 }
     let _ = s.rt.call("__monitors", [bs.app.monitors([fake])])?
     s.settle()?
+    let waited = false
     for step in o.steps {
+        // Each step finds everything still, unless how long to wait was said.
+        if !(step is .Wait(_)) && !waited { s.rest()? }
+        waited = step is .Wait(_)
         match step {
+            .Wait(ms) => s.run(s.now + ms)?,
             .Ipc(line) => {
                 let words: Vec<lua.Value> = []
                 for w in line.split(" ") { if w.len() > 0 { words.push(bs.value.s(w)) } }
@@ -127,6 +149,7 @@ priv fn has_lock(all: lua.Value) -> bool {
 priv fn Stage.find_click(s: Stage, name: str) -> u32 {
     for w in s.windows {
         let nodes = w.tree.nodes
+        if w.closing { continue }
         for n in nodes {
             if n.key != name && n.text != name { continue }
             let click = n.on.click
@@ -159,6 +182,10 @@ priv fn Stage.settle(mut s: Stage) needs { std.sys.Clock, std.sys.Fs, bs.native.
                 "show" => {
                     let is_lock = bs.convert.field_text(e, "kind") == "lock"
                     if is_lock && s.windows.any({ w => w.id == id && w.typed.is_some() }) { continue }
+                    if s.live && s.windows.find_index({ w => w.id == id }) is .Some(i) {
+                        s.windows[i].reopen(bs.window.Window.new(id, e))
+                        continue
+                    }
                     s.windows.retain { w => w.id != id }
                     let w = bs.window.Window.new(id, e)
                     w.scale = s.scale
@@ -173,13 +200,34 @@ priv fn Stage.settle(mut s: Stage) needs { std.sys.Clock, std.sys.Fs, bs.native.
                                 w.set_root(bs.app.Lock.new().view())
                             }
                         }
+                    } else if s.live && s.windows.find_index({ w => w.id == id }) is .Some(i) {
+                        s.windows[i].closing = true
+                        s.windows[i].touch()
+                        if !s.windows[i].tree.leave() { s.windows.retain { w => w.id != id } }
                     } else { s.windows.retain { w => w.id != id } }
                 },
                 "fade" => for w in mut s.windows { if w.id == id { w.opacity = bs.convert.field_num(e, "to", 1.0) } },
                 // Straight to the end.
-                "animate" => {
+                "animate" => if s.live {
+                    s.tweens.push(Tween {
+                        id: bs.convert.field_num(e, "id", 0.0).to_u32(), start: s.now, ms: std.num.max(bs.convert.field_num(e, "ms", 0.0), 1.0).to_f64(),
+                        ease: if bs.convert.field(e, "ease") is .Some(v) { bs.convert.ease(v) } else { .Out },
+                    })
+                } else {
                     let _ = s.rt.call("__dispatch", [.Num(bs.convert.field_num(e, "id", 0.0).to_f64()), .Num(1.0), .Bool(true)])?
                     quiet = false
+                },
+                "animate_stop" => {
+                    let off = bs.convert.field_num(e, "id", 0.0).to_u32()
+                    s.tweens.retain { t => t.id != off }
+                },
+                "timer" => if s.live {
+                    let ms = std.num.max(bs.convert.field_num(e, "ms", 0.0), 1.0).to_f64()
+                    s.alarms.push(Alarm { id: bs.convert.field_num(e, "id", 0.0).to_u32(), due: s.now + ms, every: if bs.convert.field_true(e, "again") { ms } else { 0.0 } })
+                },
+                "timer_stop" => {
+                    let off = bs.convert.field_num(e, "id", 0.0).to_u32()
+                    s.alarms.retain { t => t.id != off }
                 },
                 _ => {},
             }
@@ -202,9 +250,51 @@ priv fn Stage.settle(mut s: Stage) needs { std.sys.Clock, std.sys.Fs, bs.native.
     for p in std.mem.replace(mut s.rt.ctx.problems, []) { s.problems.push(p.clone()) }
 }
 
+/// Lets the clock run until then, a frame at a time, with the timers of the config.
+@cold
+pub fn Stage.run(mut s: Stage, until: f64) needs { std.sys.Clock, std.sys.Fs, bs.native.Type } fails { lua.Error } {
+    if !s.live { return }
+    while s.now < until {
+        s.now = std.num.min(s.now + FRAME, until)
+        let due: Vec<u32> = []
+        for t in mut s.alarms {
+            if t.due > s.now { continue }
+            due.push(t.id)
+            t.due = if t.every > 0.0 { t.due + t.every } else { -1.0 }
+        }
+        s.alarms.retain { t => t.due >= 0.0 }
+        for id in due { let _ = s.rt.call("__dispatch", [.Num(id.to_f64())])? }
+        for t in s.tweens.clone() {
+            let k = (s.now - t.start) / t.ms
+            let _ = s.rt.call("__dispatch", [.Num(t.id.to_f64()), .Num(bs.look.ease(t.ease, k)), .Bool(k >= 1.0)])?
+        }
+        let now = s.now
+        s.tweens.retain { t => now - t.start < t.ms }
+        s.settle()?
+    }
+}
+/// Until nothing has moved for a while.
+@cold
+priv fn Stage.rest(mut s: Stage) needs { std.sys.Clock, std.sys.Fs, bs.native.Type } fails { lua.Error } {
+    if !s.live { return }
+    let end = s.now + 5000.0
+    let still = s.now
+    while s.now < end && s.now - still < CALM {
+        s.run(s.now + FRAME)?
+        if s.tweens.len() > 0 || s.windows.any({ w => w.dirty }) { still = s.now }
+    }
+}
+/// The clock when the last step ended.
+pub fn Stage.time(s: Stage) -> f64 { s.now }
+
+@cold
+priv fn Stage.complain(mut s: Stage, move text: str) { if !s.problems.contains(text) { s.problems.push(move text) } }
+
 /// Measures the windows and puts each one where a compositor would.
 @cold
 priv fn Stage.place(mut s: Stage) needs { std.sys.Fs, bs.native.Type } {
+    // One that finished leaving is gone.
+    s.windows.retain { w => !w.closing || w.dirty }
     let outputs: [bs.app.Output; 1] = [bs.app.Output { id: 1, name: "eDP-1", w: s.size.0, h: s.size.1, scale: 1 }]
     let free = bs.paint.Rect { w: s.size.0, h: s.size.1 }
     s.places = Vec.filled<Place>(s.windows.len(), Place { x: 0, y: 0, layer: 2 })
@@ -216,21 +306,21 @@ priv fn Stage.place(mut s: Stage) needs { std.sys.Fs, bs.native.Type } {
             let first = !is_lock && bs.app.layer_spec(outputs, s.windows[i]).exclusive != 0 && bs.convert.field(s.windows[i].spec, "reserve") is .Some(_)
             let mine: i32 = if popup { 2 } else if first { 0 } else { 1 }
             if mine != pass { continue }
-            let _ = s.windows[i].prepare(mut s.rt.ctx, mut s.fonts, mut s.pictures, 0.0)
+            let _ = s.windows[i].prepare(mut s.rt.ctx, mut s.fonts, mut s.pictures, s.now)
             if is_lock {
                 let at = bs.paint.Rect { x: 0, y: 0, w: s.size.0, h: s.size.1 }
                 s.places[i] = Place { x: 0, y: 0, layer: 5 }
-                put(mut s.windows[i], at, mut s.fonts, mut s.pictures)
+                s.put(i, at)
                 continue
             }
             let spec = bs.app.layer_spec(outputs, s.windows[i])
             let size = bs.paint.Rect { w: s.windows[i].ask_w, h: s.windows[i].ask_h }
             let at = size
-            if !popup && spec.anchor & 12 == 12 {} else if size.w.to_f32() >= bs.window.WIDEST { s.problems.push("${name_of(s.windows[i])}: something inside takes all the width there is: give the window, or that node, a width") }
+            if !popup && spec.anchor & 12 == 12 {} else if size.w.to_f32() >= bs.window.WIDEST { s.complain("${name_of(s.windows[i])}: something inside takes all the width there is: give the window, or that node, a width") }
             if popup {
                 if bs.app.popup_spec(s.windows, s.windows[i]) is .Some((up, p)) {
                     at = hung(p, s.places[up].x, s.places[up].y, bs.paint.Rect { w: s.size.0, h: s.size.1 })
-                } else { s.problems.push("${name_of(s.windows[i])}: its `parent`, '${bs.convert.field_text(s.windows[i].spec, "parent")}', is not an open window") }
+                } else { s.complain("${name_of(s.windows[i])}: its `parent`, '${bs.convert.field_text(s.windows[i].spec, "parent")}', is not an open window") }
             } else if s.windows[i].app {
                 at.x = free.x + (free.w - size.w) / 2
                 at.y = free.y + (free.h - size.h) / 2
@@ -239,22 +329,20 @@ priv fn Stage.place(mut s: Stage) needs { std.sys.Fs, bs.native.Type } {
                 if spec.exclusive > 0 { free = without(free, spec) }
             }
             s.places[i] = Place { x: at.x, y: at.y, layer: if popup { 4 } else if s.windows[i].app { 1 } else { spec.layer } }
-            put(mut s.windows[i], at, mut s.fonts, mut s.pictures)
+            s.put(i, at)
         }
     }
 }
 @cold
-priv fn put(mut w: bs.window.Window, at: bs.paint.Rect, mut fonts: bs.text.Cache, mut pictures: bs.pictures.Pictures) needs { std.sys.Fs, bs.native.Type } {
-    w.surface = 1
-    w.w = std.num.max(at.w, 1)
-    w.h = std.num.max(at.h, 1)
-    // Everything is seen as it is when it stops moving.
-    for n in mut w.tree.nodes {
-        n.animate = 0.0
-        n.slide = 0.0
+priv fn Stage.put(mut s: Stage, i: u64, at: bs.paint.Rect) needs { std.sys.Fs, bs.native.Type } {
+    s.windows[i].surface = 1
+    if !s.live {
+        // Everything is seen as it is when it stops moving.
+        s.windows[i].tree.freeze()
+        s.windows[i].touch()
     }
-    w.touch()
-    let _ = w.compose(mut fonts, mut pictures, 0.0)
+    s.windows[i].fit(std.num.max(at.w, 1), std.num.max(at.h, 1))
+    let _ = s.windows[i].compose(mut s.fonts, mut s.pictures, s.now)
 }
 
 /// Where the compositor puts a window that sticks to some edges.
@@ -422,6 +510,37 @@ priv fn Stage.order(s: Stage) -> Vec<u64> {
     out
 }
 
+/// One picture for each moment, side by side.
+@cold
+pub fn Stage.strip(mut s: Stage, o: Options) -> Option<image.Image> needs { std.sys.Clock, std.sys.Fs, bs.native.Type } fails { lua.Error } {
+    if o.at.len() == 0 { return s.picture(o) }
+    let shots: Vec<image.Image> = []
+    let start = s.now
+    for ms in o.at {
+        s.run(start + ms)?
+        // What is not there yet, or is already gone, is an empty place.
+        if s.picture(o) is .Some(p) { shots.push(p) } else { shots.push(image.Image { w: 0, h: 0, pixels: [] }) }
+    }
+    let w: u64 = 0
+    let h: u64 = 0
+    for p in shots {
+        w = std.num.max(w, p.w.to_u64())
+        h = std.num.max(h, p.h.to_u64())
+    }
+    if w == 0 { return .None }
+    if shots.len() == 1 { return try shots.pop() }
+    let row = (w * shots.len() + GAP * (shots.len() - 1)) * 4
+    let out = Vec.filled<u8>(row * h, 0)
+    for i in 0..shots.len() {
+        let p = shots[i]
+        let n = p.w.to_u64() * 4
+        for y in 0..p.h.to_u64() { out.items.copy_from_slice(y * row + i * (w + GAP) * 4, p.pixels, y * n, n) }
+    }
+    .Some(image.Image { w: (row / 4).to_u32(), h: h.to_u32(), pixels: out })
+}
+/// Pixels between two pictures of a strip.
+priv const GAP: u64 = 8
+
 /// Draws the screen, or a single window. None if that window is not open.
 @cold
 pub fn Stage.picture(mut s: Stage, o: Options) -> Option<image.Image> needs { std.sys.Fs, bs.native.Type } {
@@ -444,7 +563,7 @@ pub fn Stage.picture(mut s: Stage, o: Options) -> Option<image.Image> needs { st
     }
     for i in s.order() {
         if o.window.len() > 0 && name_of(s.windows[i]) != o.window { continue }
-        let items = s.windows[i].compose(mut s.fonts, mut s.pictures, 0.0)
+        let items = s.windows[i].compose(mut s.fonts, mut s.pictures, s.now)
         let w = s.windows[i]
         let at = bs.scene.to_device(s.places[i].x.to_f32(), s.places[i].y.to_f32(), w.w.to_f32(), w.h.to_f32(), k)
         let own = bs.paint.Canvas.new(std.num.max(at.w, 1), std.num.max(at.h, 1))

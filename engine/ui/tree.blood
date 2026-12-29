@@ -542,6 +542,14 @@ pub fn Tree.leave(mut t: Tree) -> bool {
     any
 }
 
+/// Nothing in it moves any more: everything is where it ends up.
+pub fn Tree.freeze(mut t: Tree) {
+    for n in mut t.nodes {
+        n.animate = 0.0
+        n.slide = 0.0
+    }
+}
+
 /// In a lock window any field is the password one, and shows `letters` dots.
 pub fn Tree.mask(mut t: Tree, letters: u64) {
     let dots = ""

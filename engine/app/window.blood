@@ -131,6 +131,17 @@ pub fn Window.set_root(mut w: Window, move root: lua.Value) {
     w.touch()
 }
 
+/// It is opened again while it was leaving, or its config was reloaded: only what was asked of it changes.
+pub fn Window.reopen(mut w: Window, move fresh: Window) {
+    w.stale = false
+    w.closing = false
+    w.spec = fresh.spec
+    w.want_w = fresh.want_w
+    w.want_h = fresh.want_h
+    w.rebuild = true
+    w.touch()
+}
+
 /// It has to be laid out and drawn again. An animation sets only `dirty`: it says itself if it changes a size.
 pub fn Window.touch(mut w: Window) {
     w.dirty = true
@@ -379,8 +390,17 @@ priv fn Window.list(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pi
 /// What the window shows now, without a compositor.
 pub fn Window.compose(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pictures.Pictures, now_ms: f64) -> Vec<bs.scene.Item> needs { bs.native.Type, std.sys.Fs } {
     let films: Vec<(u64, f64)> = []
-    let _ = w.place(mut fonts, now_ms)
+    w.dirty = w.place(mut fonts, now_ms)
     w.list(mut fonts, mut pictures, mut films, now_ms)
+}
+/// The size it has without a compositor to say it.
+pub fn Window.fit(mut w: Window, cw: i32, ch: i32) {
+    w.resizing = false
+    w.dirty = true
+    if w.w == cw && w.h == ch { return }
+    w.w = cw
+    w.h = ch
+    w.touch()
 }
 
 /// Draws what changed and hands it over. Does nothing if nothing visible changed.
