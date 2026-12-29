@@ -318,6 +318,8 @@ priv fn Stage.place(mut s: Stage) needs { std.sys.Fs, bs.native.Type } {
             if popup {
                 if bs.app.popup_spec(s.windows, s.windows[i]) is .Some((up, p)) {
                     at = hung(p, s.places[up].x, s.places[up].y, bs.paint.Rect { w: s.size.0, h: s.size.1 })
+                    bs.app.hold(mut s.windows[i], p)
+                    s.windows[i].hung(at.y - s.places[up].y, at.h)
                 } else { s.complain("${name_of(s.windows[i])}: its `parent`, '${bs.convert.field_text(s.windows[i].spec, "parent")}', is not an open window") }
             } else if s.windows[i].app {
                 at.x = free.x + (free.w - size.w) / 2

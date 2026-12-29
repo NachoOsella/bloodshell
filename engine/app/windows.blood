@@ -247,6 +247,15 @@ pub fn popup_spec(windows: [bs.window.Window], w: bs.window.Window) -> Option<(u
     .Some((i, hang(side, bs.convert.field_text(w.spec, "align"), at, bs.convert.field_num(w.spec, "offset", 0.0).to_i32())))
 }
 
+/// Which part of a menu stays put when its size changes: the opposite of where it grows to.
+pub fn hold(mut w: bs.window.Window, p: bs.native.PopupSpec) {
+    let near: fn(bool, bool) -> f32 = { back, on => if on { 0.0 } else if back { 1.0 } else { 0.5 } }
+    let g = p.gravity
+    w.pin = (near(g == 3 || g == 5 || g == 6, g == 4 || g == 7 || g == 8), near(g == 1 || g == 5 || g == 7, g == 2 || g == 6 || g == 8))
+    // Above or below, the compositor may flip it.
+    w.hinge = if p.adjust & 8 != 0 { .Some(p.ay.to_f32() + p.ah.to_f32() * 0.5) } else { .None }
+}
+
 /// Creates a normal window. Its first size is the one the config asks for or the one of its content.
 priv fn App.open_app(mut a: App, i: u64) needs { bs.native.Wl } {
     let spec = a.windows[i].spec.clone()
@@ -413,6 +422,7 @@ pub fn App.arrange(mut a: App, now_ms: f64) needs { bs.native.Wl, bs.native.Type
                 a.open_app(i)
             } else if a.windows[i].popup {
                 let .Some((up, spec)) = popup_spec(a.windows, a.windows[i]) else { continue }
+                hold(mut a.windows[i], spec)
                 a.windows[i].surface = bs.native.Wl.surf_popup(a.windows[up].surface, spec)
             } else {
                 let ns = bs.convert.field_text(a.windows[i].spec, "namespace")
@@ -423,6 +433,7 @@ pub fn App.arrange(mut a: App, now_ms: f64) needs { bs.native.Wl, bs.native.Type
             },
             .Resize => if a.windows[i].popup {
                 let .Some((up, spec)) = popup_spec(a.windows, a.windows[i]) else { continue }
+                hold(mut a.windows[i], spec)
                 let parent = a.windows[up].surface
                 if bs.native.Wl.surf_popup_move(a.windows[i].surface, spec) == 0 {
                     let old = a.windows[i].surface

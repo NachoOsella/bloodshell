@@ -34,7 +34,7 @@
 enum {
     EV_OUTPUT = 1,     // id, a=width, b=height (logical), c=whole scale, text=name
     EV_OUTPUT_GONE,    // id
-    EV_CONFIGURE,      // id=surface, a=width, b=height (logical), c=state of a normal window
+    EV_CONFIGURE,      // id=surface, a=width, b=height (logical), c=state of a normal window, d=y of a menu from its parent
     EV_CLOSED,         // id=surface
     EV_SCALE,          // id=surface, a=scale*120
     EV_FRAME,          // id=surface, a=milliseconds
@@ -102,7 +102,7 @@ typedef struct {
     struct hyprland_surface_v1 *fade;
     struct wp_alpha_modifier_surface_v1 *alpha;
     struct ext_session_lock_surface_v1 *lock;
-    int32_t pw, ph;
+    int32_t pw, ph, py;
 } Surface;
 typedef struct { struct wl_buffer *buf; uint32_t *px; size_t len; int32_t w, h; int busy; int fd; uint32_t stride; int slow; } Buffer;
 
@@ -701,11 +701,11 @@ static void xdg_configure(void *d, struct xdg_surface *x, uint32_t serial) {
     xdg_surface_ack_configure(x, serial);
     Surface *s = &surfaces[(uintptr_t)d];
     Slot *e = push(EV_CONFIGURE, (uint32_t)(uintptr_t)d);
-    e->ev.a = s->pw; e->ev.b = s->ph; e->ev.c = s->state;
+    e->ev.a = s->pw; e->ev.b = s->ph; e->ev.c = s->state; e->ev.d = s->py;
 }
 static const struct xdg_surface_listener xdg_listener = {xdg_configure};
 static void popup_configure(void *d, struct xdg_popup *p, int32_t x, int32_t y, int32_t w, int32_t h) {
-    surfaces[(uintptr_t)d].pw = w; surfaces[(uintptr_t)d].ph = h;
+    surfaces[(uintptr_t)d].pw = w; surfaces[(uintptr_t)d].ph = h; surfaces[(uintptr_t)d].py = y;
 }
 static void popup_done(void *d, struct xdg_popup *p) { push(EV_CLOSED, (uint32_t)(uintptr_t)d); }
 static void popup_moved(void *d, struct xdg_popup *p, uint32_t token) {}

@@ -87,6 +87,7 @@ The pointer and animations do not run Lua.
 | `leave` | Where it goes when it is no longer in the view of a window that stays open: `true`, as in `exit`, or its own fields. The others take its room at once, and until it is out it neither takes clicks nor the keyboard. If it comes back, it does from where it was. Give it a `key`: without one, it is told apart by its place. |
 | `stagger` | On the parent: milliseconds between one child and the next when several with `enter` appear together. |
 | `slide` | Milliseconds it takes to reach its place when a neighbor appears, leaves or changes size, in both directions and with its `ease`. One inside another adds only what it moves by itself, and scrolling a list does not count. |
+| `resize` | Milliseconds its height takes to follow its content, `h` or `h_frac`, with its `ease`. What is inside is laid out at once for the new height, and what does not fit yet is cut. A window as high as its content changes size once, not on every frame. |
 | `countdown` | Lowers `w_frac` to 0 over those milliseconds. Stops when the pointer is over it. |
 
 ```lua

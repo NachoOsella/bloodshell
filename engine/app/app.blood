@@ -471,7 +471,9 @@ priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Type, bs.na
         bs.native.EV_CONFIGURE => {
             for w in mut a.windows {
                 // Zero leaves it up to the window.
-                if w.surface == ev.id { w.configure(if ev.a > 0 { ev.a } else { w.ask_w }, if ev.b > 0 { ev.b } else { w.ask_h }) }
+                if w.surface != ev.id { continue }
+                if w.popup { w.hung(ev.d, ev.b) }
+                w.configure(if ev.a > 0 { ev.a } else { w.ask_w }, if ev.b > 0 { ev.b } else { w.ask_h })
             }
             a.app_configured(ev)
         },

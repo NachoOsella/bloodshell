@@ -83,6 +83,12 @@ pub struct Window {
     /// The millisecond at which it is drawn again, or 0. A very slow animation is not checked on every frame, and an
     /// animated image says when its next one goes.
     pub resume_at: f64 = 0.0
+    /// The surface is larger than what it shows: something is still leaving, or folding. It shrinks once, at the end.
+    pub held: bool = false
+    /// Which part of a menu stays where it was when its size changes, from 0, the left and the top, to 1.
+    pub pin: (f32, f32)
+    /// The middle of what a menu hangs from: one that ends up above it grows upwards.
+    pub hinge: Option<f32> = .None
     /// A different size was requested: nothing is drawn until it arrives.
     pub resizing: bool = false
     /// Last size asked of the compositor.
@@ -114,7 +120,7 @@ priv fn size(spec: lua.Value, name: str) -> f32 {
 pub fn Window.new(id: str, spec: lua.Value) -> Window {
     Window {
         id: id.clone(), spec: spec.clone(), monitor: bs.convert.field_text(spec, "monitor"), popup: bs.convert.field_text(spec, "kind") == "popup", app: bs.convert.field_text(spec, "kind") == "app",
-        want_w: size(spec, "width"), want_h: size(spec, "height"), opacity: bs.convert.field_num(spec, "opacity", 1.0), dirty: true,
+        want_w: size(spec, "width"), want_h: size(spec, "height"), opacity: bs.convert.field_num(spec, "opacity", 1.0), dirty: true, pin: (0.5, 0.0),
     }
 }
 /// Readable name: "bar@eDP-1".
@@ -276,6 +282,19 @@ pub fn Window.settle(mut w: Window, mut fonts: bs.text.Cache, now_ms: f64) needs
     w.tree.layout(mut fonts, bs.tree.Ctx { scale: w.factor() }, w.w.to_f32(), w.h.to_f32())
 }
 
+/// The part of the window that stays in its place on the screen when its size changes.
+priv fn Window.fixed(w: Window) -> (f32, f32) {
+    if w.popup { return w.pin }
+    if w.app { return (0.0, 0.0) }
+    let bits = bs.convert.anchors(w.spec)
+    let side: fn(i32, i32) -> f32 = { near, far => if near != 0 { 0.0 } else if far != 0 { 1.0 } else { 0.5 } }
+    (side(bits & 4, bits & 8), side(bits & 1, bits & 2))
+}
+/// Where the compositor put a menu, from its parent.
+pub fn Window.hung(mut w: Window, y: i32, h: i32) {
+    if w.hinge is .Some(at) { w.pin = (w.pin.0, if y.to_f32() + h.to_f32() * 0.5 < at { 1.0 } else { 0.0 }) }
+}
+
 /// Updates the tree and decides whether the surface must be created or resized.
 pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text.Cache, mut pictures: bs.pictures.Pictures, now_ms: f64) -> Need needs { bs.native.Type, std.sys.Fs } {
     if !w.has_root || !w.dirty || w.waiting { return .Nothing }
@@ -301,11 +320,19 @@ pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text
         w.want_h < 0.0 && w.want_w > 0.0 && w.spans(3) && !w.spans(12))
     if (w.want_w < 0.0 || w.want_h < 0.0) && !stretched {
         let _ = w.look.resolve(mut w.tree, now_ms)
-        if !w.laid || w.look.reshaped {
+        if !w.laid || w.look.reshaped || w.held {
             let (mw, mh) = w.tree.want(mut fonts, bs.tree.Ctx { scale: w.factor() }, w.want_w)
             // Something that takes all there is, without anybody saying how much there is, asks for a million.
             w.ask_w = std.num.clamp(mw.ceil(), 1.0, WIDEST).to_i32()
             w.ask_h = std.num.clamp((if w.want_h < 0.0 { mh } else { w.want_h }).ceil(), 1.0, WIDEST).to_i32()
+            let ghosts = w.tree.ghosts.len() > 0
+            w.held = w.w > 0 && (ghosts || w.tree.resizes && (!w.laid || w.look.folding))
+            if w.held {
+                let (aw, ah) = (w.ask_w, w.ask_h)
+                if w.want_h < 0.0 { w.ask_h = std.num.max(ah, w.h) }
+                if w.want_w < 0.0 && ghosts { w.ask_w = std.num.max(aw, w.w) }
+                w.held = w.ask_w != aw || w.ask_h != ah
+            }
         }
     } else if stretched {
         w.ask_w = std.num.max(w.want_w.ceil().to_i32(), 0)
@@ -350,27 +377,41 @@ pub fn Window.fade(mut w: Window, to: f32) needs { bs.native.Wl } {
 priv fn Window.place(mut w: Window, mut fonts: bs.text.Cache, now_ms: f64) -> bool needs { bs.native.Type } {
     let scale = w.factor()
     let moving = w.look.resolve(mut w.tree, now_ms)
-    if !w.laid || w.look.reshaped {
+    let folded = w.laid && w.look.fold(mut w.tree, now_ms)
+    if !w.laid || w.look.reshaped || folded {
         w.look.rebuild_scene = true
         w.stats.layouts += 1
         if w.typed is .Some(n) { w.tree.mask(n) } else { w.edit.show(mut w.tree, mut fonts, scale) }
         let (ctx, ww, wh) = (bs.tree.Ctx { scale }, w.w.to_f32(), w.h.to_f32())
-        // While a width is on its way, what slides goes to where it will be, and not after each step of it.
-        let sizing = w.tree.slides && w.look.sizing(w.tree)
-        let given = w.app || w.want_w >= 0.0 || w.spans(12)
-        if sizing && !w.laid {
-            let kept = w.tree.ahead(mut fonts, ctx, if given { ww } else { bs.tree.AUTO }, if w.want_h < 0.0 && !w.spans(3) && !w.app { bs.tree.AUTO } else { wh })
-            w.look.aim(w.tree, given, now_ms)
-            w.tree.back(kept)
+        let tracked = w.tree.slides || w.tree.resizes
+        if !tracked { w.tree.layout(mut fonts, ctx, ww, wh) } else {
+            let given = w.app || w.want_w >= 0.0 || w.spans(12)
+            let own_h = w.want_h < 0.0 && !w.app && !w.spans(3) && w.typed.is_none()
+            let pin = w.fixed()
+            w.look.origin = (if given { 0.0 } else { pin.0 * ww }, if own_h { pin.1 * wh } else { 0.0 })
+            // One with something that folds is as high as its content, in a surface that may be higher.
+            let high = if own_h && w.tree.resizes { bs.tree.AUTO } else { wh }
+            // While a width is on its way, what slides goes to where it will be, and not after each step of it.
+            let sizing = w.look.sizing(w.tree)
+            if !w.laid && (sizing || w.tree.resizes) {
+                let kept = w.tree.ahead(mut fonts, ctx, if given || !sizing { ww } else { bs.tree.AUTO }, high, wh, pin.1)
+                w.look.aim(w.tree, given, now_ms)
+                w.look.measure(mut w.tree, now_ms)
+                w.tree.back(kept)
+                let _ = w.look.fold(mut w.tree, now_ms)
+            }
+            w.tree.layout_in(mut fonts, ctx, ww, if w.look.folding || w.held { high } else { wh }, wh, pin.1)
+            if !sizing && !w.look.folding { w.look.aim(w.tree, given, now_ms) }
         }
-        w.tree.layout(mut fonts, ctx, ww, wh)
-        if w.tree.slides && !sizing { w.look.aim(w.tree, given, now_ms) }
         w.edit.settle(mut w.tree, mut fonts, scale)
         w.laid = true
         w.look.reshaped = false
     }
+    if w.look.folding { moving = true }
     if w.look.follow(mut w.tree, now_ms) { moving = true }
     if w.tree.ghosts.len() > 0 { let _ = w.look.bury(mut w.tree) }
+    // Now it can shrink.
+    if w.held && !w.look.folding && w.tree.ghosts.len() == 0 { moving = true }
     w.settled = true
     moving
 }

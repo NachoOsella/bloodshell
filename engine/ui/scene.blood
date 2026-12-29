@@ -268,7 +268,7 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
         },
         _ => {},
     }
-    let cuts = n.clip || n.kind is .Scroll
+    let cuts = n.clip || n.kind is .Scroll || n.fold >= 0.0
     let mold = Mold { rect: all, radius: std.num.min(radius, std.num.min(all.w, all.h).to_f32() * 0.5) }
     let inner = shown
     let round = cuts && mold.radius >= 0.5

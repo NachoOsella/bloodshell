@@ -151,6 +151,8 @@ pub struct Node {
     pub ease: Ease = .Out
     /// Milliseconds it takes to reach its place when the layout moves it.
     pub slide: f32 = 0.0
+    /// Milliseconds its height takes to follow its content, `h` or `h_frac`.
+    pub resize: f32 = 0.0
     /// Milliseconds in which `w_frac` goes down to 0. It stops under the pointer.
     pub countdown: f32 = 0.0
 
@@ -225,6 +227,11 @@ pub struct Node {
     pub now_wipe: f32 = 1.0
     pub now_dx: f32 = 0.0
     pub now_dy: f32 = 0.0
+
+    /// While its height is on its way, the one it has, and the one it is going to: its inside is already laid out for that
+    /// one, and what does not fit yet is cut. `AUTO` when it is still.
+    pub fold: f32 = AUTO
+    pub full_h: f32 = AUTO
 
     // What the layout computes.
     pub x: f32 = 0.0
@@ -301,6 +308,8 @@ pub struct Tree {
     pub slides: bool = false
     /// Some node has `leave`.
     pub leaves: bool = false
+    /// Some node has `resize`.
+    pub resizes: bool = false
 }
 
 /// With room for `size` nodes.
@@ -339,6 +348,7 @@ priv fn Tree.note(mut t: Tree, n: Node) {
     if n.blur { t.blurs = true }
     if n.stagger > 0.0 { t.staggers = true }
     if n.slide > 0.0 { t.slides = true }
+    if n.resize > 0.0 { t.resizes = true }
     if n.moves.any({ m => m.when is .Leave }) { t.leaves = true }
 }
 
@@ -682,9 +692,12 @@ pub fn Tree.bury(mut t: Tree) {
 /// Nothing in it moves any more: everything is where it ends up.
 pub fn Tree.freeze(mut t: Tree) {
     t.leaves = false
+    t.resizes = false
     for n in mut t.nodes {
         n.animate = 0.0
         n.slide = 0.0
+        n.resize = 0.0
+        n.fold = AUTO
         n.moves.clear()
     }
 }
@@ -757,17 +770,21 @@ pub fn Tree.dump(t: Tree, i: u32, depth: u64, mut out: str) {
 /// What the content asks for if it has `w` of width available, or as much as it wants with `AUTO`.
 pub fn Tree.want(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, w: f32) -> (f32, f32) needs { bs.native.Type } {
     if t.nodes.len() == 0 { return (1.0, 1.0) }
+    // What it will ask for: a surface that grew on each frame would be a new buffer every time.
+    if t.resizes { for n in mut t.nodes { n.fold = AUTO } }
     t.measure(mut fonts, ctx, 0, if w < 0.0 { 1.0e9 } else { w })
     (if w < 0.0 { t.nodes[0].mw } else { w }, t.nodes[0].mh)
 }
 
 /// Computes sizes and positions within `w` by `h`. With `h` at `AUTO`, the root measures what it asks for.
-pub fn Tree.layout(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, w: f32, h: f32) needs { bs.native.Type } {
+pub fn Tree.layout(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, w: f32, h: f32) needs { bs.native.Type } { t.layout_in(mut fonts, ctx, w, h, h, 0.0) }
+/// The same, but in a room of height `room`: at its top with `pin` at 0, at its bottom with 1.
+pub fn Tree.layout_in(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, w: f32, h: f32, room: f32, pin: f32) needs { bs.native.Type } {
     if t.nodes.len() == 0 { return }
     t.measure(mut fonts, ctx, 0, if w < 0.0 { 1.0e9 } else { w })
     let rw = if w < 0.0 { t.nodes[0].mw } else { w }
     let rh = if h < 0.0 { t.nodes[0].mh } else { h }
-    t.arrange(mut fonts, ctx, 0, 0.0, 0.0, rw, rh)
+    t.arrange(mut fonts, ctx, 0, 0.0, if h < 0.0 { ((room - rh) * pin).round() } else { 0.0 }, rw, rh)
     t.haunt()
 }
 
@@ -776,13 +793,14 @@ pub fn Tree.layout(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, w: f32, h: f
 pub struct Kept { w: f32, scroll_y: f32, reveal: bool }
 /// Lays it out with everything at the size where it ends up, for whoever has to know where things go. `back` undoes it,
 /// and after that it has to be laid out again.
-pub fn Tree.ahead(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, w: f32, h: f32) -> Vec<Kept> needs { bs.native.Type } {
+pub fn Tree.ahead(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, w: f32, h: f32, room: f32, pin: f32) -> Vec<Kept> needs { bs.native.Type } {
     let kept: Vec<Kept> = []
     for n in mut t.nodes {
         kept.push(Kept { w: n.now_w, scroll_y: n.scroll_y, reveal: n.reveal })
         n.now_w = n.w
+        n.fold = AUTO
     }
-    t.layout(mut fonts, ctx, w, h)
+    t.layout_in(mut fonts, ctx, w, h, room, pin)
     kept
 }
 pub fn Tree.back(mut t: Tree, kept: [Kept]) {
@@ -925,7 +943,7 @@ priv fn Tree.measure(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, av
     let mw = if fixed_w >= 0.0 { fixed_w } else { w + pad_x }
     let mh = if fixed_h >= 0.0 { fixed_h } else { h + pad_y }
     t.nodes[at].mw = limit(mw, t.nodes[at].min_w, t.nodes[at].max_w)
-    t.nodes[at].mh = limit(mh, t.nodes[at].min_h, t.nodes[at].max_h)
+    t.nodes[at].mh = if t.nodes[at].fold >= 0.0 { t.nodes[at].fold } else { limit(mh, t.nodes[at].min_h, t.nodes[at].max_h) }
 }
 
 priv fn Tree.measure_text(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, at: u64, inner: f32) -> (f32, f32) needs { bs.native.Type } {
@@ -1032,13 +1050,30 @@ pub fn Tree.refill(mut t: Tree, i: u64) -> bool {
     true
 }
 
+/// The same for the height of one that is folding: the fill of a gauge that stands up.
+pub fn Tree.refold(mut t: Tree, i: u64) -> bool {
+    let up = t.nodes[i].parent
+    let h = t.nodes[i].fold
+    if t.nodes[i].first != NONE || up == NONE || t.nodes[i].h_frac < 0.0 || h < 0.0 { return false }
+    let p = up.to_u64()
+    if !(t.nodes[p].kind is .Stack) || t.nodes[p].fold >= 0.0 { return false }
+    t.nodes[i].y = t.nodes[p].y + t.nodes[p].rh - t.nodes[p].pad_b - h
+    t.nodes[i].rh = h
+    true
+}
+
 /// Places the node in its final rectangle and shares out room among its children.
 priv fn Tree.arrange(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, x: f32, y: f32, w: f32, h: f32) needs { bs.native.Type } {
     let at = i.to_u64()
     t.nodes[at].x = x
     t.nodes[at].y = y
     t.nodes[at].rw = w
+    let h = h
     t.nodes[at].rh = h
+    if t.nodes[at].fold >= 0.0 {
+        t.nodes[at].rh = t.nodes[at].fold
+        h = t.nodes[at].full_h
+    }
     if t.nodes[at].first == NONE { return }
     let ix = x + t.nodes[at].pad_l
     let iy = y + t.nodes[at].pad_t
@@ -1141,7 +1176,7 @@ priv fn Tree.arrange(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, x:
                     cw = width
                 }
                 if t.nodes[k].h_frac >= 0.0 {
-                    ch = ih * limit(t.nodes[k].h_frac, 0.0, 1.0)
+                    ch = if t.nodes[k].fold >= 0.0 { t.nodes[k].fold } else { ih * limit(t.nodes[k].h_frac, 0.0, 1.0) }
                     cy = ih - ch
                 }
                 t.arrange(mut fonts, ctx, c, ix + cx, iy + cy, cw, ch)

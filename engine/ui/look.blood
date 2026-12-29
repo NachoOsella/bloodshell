@@ -50,6 +50,12 @@ pub struct State {
     priv counts: Map<u64, Count>
     /// Where each node with `slide` is, and where it goes if the layout moved it.
     priv spots: Map<u64, Track>
+    /// The height of each node with `resize`.
+    priv folds: Map<u64, Track>
+    /// Some height has not arrived yet.
+    pub folding: bool = false
+    /// The point of the window that does not move when it changes size: where the rest is measured from.
+    pub origin: (f32, f32)
     /// The width of the window when they were put there.
     priv wide: f32 = 0.0
     /// `on_expire` of the countdowns that finished.
@@ -78,13 +84,14 @@ pub struct State {
     priv held: u64
 }
 
-pub fn State.new() -> State { State { tracks: Map.new(), counts: Map.new(), spots: Map.new(), expired: [], round: 0, reshaped: false, hover: [], pressed: 0, pressed_button: 0, wake: 0.0, live: [], plain: false, hovered: [], held: 0 } }
+pub fn State.new() -> State { State { tracks: Map.new(), counts: Map.new(), spots: Map.new(), folds: Map.new(), origin: (0.0, 0.0), expired: [], round: 0, reshaped: false, hover: [], pressed: 0, pressed_button: 0, wake: 0.0, live: [], plain: false, hovered: [], held: 0 } }
 
 /// Gives back the buckets left by tracks that are gone.
 pub fn State.rest(mut s: State) {
     if s.tracks.len() == 0 { s.tracks = Map.new() }
     if s.counts.len() == 0 { s.counts = Map.new() }
     if s.spots.len() == 0 { s.spots = Map.new() }
+    if s.folds.len() == 0 { s.folds = Map.new() }
 }
 
 priv fn tracks_stale(tracks: Map<u64, Track>, round: u64) -> bool {
@@ -534,7 +541,7 @@ test "a loop goes and comes back, step by step, and says when the next one is" {
 
 /// Where a node is for `slide`: seen from the nearest one above that also slides, which already takes it along, and
 /// without what the lists between them are scrolled.
-priv fn place_of(t: bs.tree.Tree, i: u64) -> (f32, f32) {
+priv fn place_of(t: bs.tree.Tree, i: u64, origin: (f32, f32)) -> (f32, f32) {
     let x = t.nodes[i].x
     let y = t.nodes[i].y
     let up = t.nodes[i].parent
@@ -544,7 +551,7 @@ priv fn place_of(t: bs.tree.Tree, i: u64) -> (f32, f32) {
         if p.slide > 0.0 { return (x - p.x, y - p.y) }
         up = p.parent
     }
-    (x, y)
+    (x - origin.0, y - origin.1)
 }
 /// Some width has not arrived yet, so the layout is not the last one.
 pub fn State.sizing(s: State, t: bs.tree.Tree) -> bool {
@@ -559,7 +566,7 @@ pub fn State.aim(mut s: State, t: bs.tree.Tree, given: bool, now_ms: f64) {
     for i in 0..t.nodes.len() {
         let n = t.nodes[i]
         if n.slide <= 0.0 { continue }
-        let (x, y) = place_of(t, i)
+        let (x, y) = place_of(t, i, s.origin)
         let goal = spot(x, y)
         let tr = s.spots.get_cloned(n.id) ?? Track.still(goal, now_ms)
         if jump {
@@ -572,6 +579,46 @@ pub fn State.aim(mut s: State, t: bs.tree.Tree, given: bool, now_ms: f64) {
         s.spots.insert(n.id, tr)
     }
 }
+/// After the same layout: what each height goes to.
+pub fn State.measure(mut s: State, mut t: bs.tree.Tree, now_ms: f64) {
+    s.folding = false
+    for n in mut t.nodes {
+        if n.resize <= 0.0 { continue }
+        let goal = Values { w: n.rh, ..spot(0.0, 0.0) }
+        let tr = s.folds.get_cloned(n.id) ?? Track.still(goal, now_ms)
+        if tr.to != goal { tr.send(goal, n.resize, n.ease, 0.0, now_ms) }
+        n.full_h = n.rh
+        tr.advance(now_ms)
+        if tr.live { s.folding = true }
+        s.folds.insert(n.id, tr)
+    }
+}
+/// Moves the heights a step. Returns whether the rest has to be laid out again.
+pub fn State.fold(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
+    if !t.resizes && s.folds.len() == 0 { return false }
+    let again = false
+    let round = s.round
+    s.folding = false
+    for i in 0..t.nodes.len() {
+        if t.nodes[i].resize <= 0.0 { continue }
+        let .Some(tr) = s.folds.get_cloned(t.nodes[i].id) else { continue }
+        let was = t.nodes[i].fold
+        tr.advance(now_ms)
+        tr.seen = round
+        t.nodes[i].full_h = tr.to.w
+        t.nodes[i].fold = if tr.live { tr.now.w } else { bs.tree.AUTO }
+        if tr.live { s.folding = true }
+        s.folds.insert(t.nodes[i].id, tr)
+        if was == t.nodes[i].fold { continue }
+        s.plain = false
+        s.rebuild_scene = true
+        if !tr.live || !t.refold(i) { again = true }
+    }
+    if s.folding { s.progress = bs.tree.NONE }
+    if spots_stale(s.folds, round) { s.folds.retain { _k, p => p.seen == round } }
+    again
+}
+
 /// The ghosts that are out are not drawn any more. Returns whether there was one.
 pub fn State.bury(mut s: State, mut t: bs.tree.Tree) -> bool {
     let any = false
@@ -598,7 +645,7 @@ pub fn State.follow(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
     let round = s.round
     for i in 0..t.nodes.len() {
         if t.nodes[i].slide <= 0.0 { continue }
-        let (x, y) = place_of(t, i)
+        let (x, y) = place_of(t, i, s.origin)
         let tr = s.spots.get_cloned(t.nodes[i].id) ?? Track.still(spot(x, y), now_ms)
         tr.advance(now_ms)
         tr.seen = round
@@ -812,6 +859,40 @@ test "a node that leaves an open window goes out where it was, and can come back
     let last = build(false)
     last.mourn(mut back)
     assert s.resolve(mut last, 1300.0) && !s.resolve(mut last, 1400.0) && s.bury(mut last) && last.nodes.len() == 1 && last.ghosts.len() == 0
+}
+
+priv fn folds(mut s: State, mut fonts: bs.text.Cache, mut t: bs.tree.Tree, fresh: bool, ms: f64) -> bool needs { bs.native.Type } {
+    let ctx = bs.tree.Ctx { scale: 1.0 }
+    let _ = s.resolve(mut t, ms)
+    if fresh {
+        let kept = t.ahead(mut fonts, ctx, 100.0, bs.tree.AUTO, 200.0, 0.0)
+        s.measure(mut t, ms)
+        t.back(kept)
+    }
+    let _ = s.fold(mut t, ms)
+    t.layout_in(mut fonts, ctx, 100.0, bs.tree.AUTO, 200.0, 1.0)
+    s.folding
+}
+test "a height folds and what is inside is already in its place" {
+    let build: fn(f32) -> bs.tree.Tree = { h =>
+        let t = bs.tree.Tree.new()
+        let root = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { kind: .Col })
+        let box = t.add(root, bs.tree.NONE, bs.tree.Node { kind: .Col, resize: 100.0, ease: .Linear })
+        let one = t.add(box, bs.tree.NONE, bs.tree.Node { h: 10.0 })
+        let _ = t.add(box, one, bs.tree.Node { h })
+        let _ = t.add(root, box, bs.tree.Node { h: 5.0 })
+        t
+    }
+    let fonts = bs.text.Cache.new()
+    let s = State.new()
+    provide { bs.native.Type } {
+        let a = build(20.0)
+        assert !folds(mut s, mut fonts, mut a, true, 0.0) && a.nodes[1].rh == 30.0 && a.nodes[0].y == 165.0
+        let b = build(60.0)
+        assert folds(mut s, mut fonts, mut b, true, 1000.0) && b.nodes[1].rh == 30.0 && b.nodes[3].rh == 60.0
+        assert folds(mut s, mut fonts, mut b, false, 1050.0) && (b.nodes[1].rh - 50.0).abs() < 0.01 && (b.nodes[4].y - b.nodes[1].y - 50.0).abs() < 0.01
+        assert !folds(mut s, mut fonts, mut b, false, 1100.0) && b.nodes[1].rh == 70.0 && b.nodes[1].fold < 0.0
+    }
 }
 
 test "a spring keeps its speed when it is sent somewhere else, and stops" {
