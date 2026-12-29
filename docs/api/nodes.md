@@ -85,7 +85,7 @@ The pointer and animations do not run Lua.
 | `enter` | Where it comes from when it appears: `{ opacity = 0, x = 0, y = -6, wipe = 0 }`. It takes what `animate` and `ease` say, or its own `ms` and `ease`, and `delay` is how many milliseconds it waits first. |
 | `exit` | Where it goes when its window closes. It has the same fields: `{ opacity = 0, y = -5, ms = 120, ease = "in" }`. |
 | `stagger` | On the parent: milliseconds between one child and the next when several with `enter` appear together. |
-| `slide` | Milliseconds it takes to settle when a neighbor appears or leaves. |
+| `slide` | Milliseconds it takes to reach its place when a neighbor appears, leaves or changes size, in both directions and with its `ease`. One inside another adds only what it moves by itself, and scrolling a list does not count. |
 | `countdown` | Lowers `w_frac` to 0 over those milliseconds. Stops when the pointer is over it. |
 
 ```lua

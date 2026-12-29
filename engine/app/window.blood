@@ -353,7 +353,17 @@ priv fn Window.place(mut w: Window, mut fonts: bs.text.Cache, now_ms: f64) -> bo
         w.look.rebuild_scene = true
         w.stats.layouts += 1
         if w.typed is .Some(n) { w.tree.mask(n) } else { w.edit.show(mut w.tree, mut fonts, scale) }
-        w.tree.layout(mut fonts, bs.tree.Ctx { scale }, w.w.to_f32(), w.h.to_f32())
+        let (ctx, ww, wh) = (bs.tree.Ctx { scale }, w.w.to_f32(), w.h.to_f32())
+        // While a width is on its way, what slides goes to where it will be, and not after each step of it.
+        let sizing = w.tree.slides && w.look.sizing(w.tree)
+        let given = w.app || w.want_w >= 0.0 || w.spans(12)
+        if sizing && !w.laid {
+            let kept = w.tree.ahead(mut fonts, ctx, if given { ww } else { bs.tree.AUTO }, if w.want_h < 0.0 && !w.spans(3) && !w.app { bs.tree.AUTO } else { wh })
+            w.look.aim(w.tree, given, now_ms)
+            w.tree.back(kept)
+        }
+        w.tree.layout(mut fonts, ctx, ww, wh)
+        if w.tree.slides && !sizing { w.look.aim(w.tree, given, now_ms) }
         w.edit.settle(mut w.tree, mut fonts, scale)
         w.laid = true
         w.look.reshaped = false

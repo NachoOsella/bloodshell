@@ -148,7 +148,7 @@ pub struct Node {
     /// Milliseconds the changes of color, opacity, width, wipe and offset take to arrive.
     pub animate: f32 = 0.0
     pub ease: Ease = .Out
-    /// Milliseconds it takes to reach its place when a neighbor appears or leaves.
+    /// Milliseconds it takes to reach its place when the layout moves it.
     pub slide: f32 = 0.0
     /// Milliseconds in which `w_frac` goes down to 0. It stops under the pointer.
     pub countdown: f32 = 0.0
@@ -289,6 +289,8 @@ pub struct Tree {
     pub blurs: bool = false
     /// Some node has `stagger`.
     pub staggers: bool = false
+    /// Some node has `slide`.
+    pub slides: bool = false
 }
 
 /// With room for `size` nodes.
@@ -326,6 +328,7 @@ priv fn Tree.link(mut t: Tree, parent: u32, last: u32, move n: Node) -> u32 {
     if n.hover_bg != 0 || n.hover_fg != 0 || n.hover_border != 0 || !(n.show is .Always) || n.countdown > 0.0 { t.hovers = true }
     if n.blur { t.blurs = true }
     if n.stagger > 0.0 { t.staggers = true }
+    if n.slide > 0.0 { t.slides = true }
     t.nodes.push(move n)
     if last != NONE {
         t.nodes[last.to_u64()].next = at
@@ -355,6 +358,7 @@ pub fn Tree.take(mut t: Tree, parent: u32, last: u32, mut old: Tree, i: u64) -> 
             if n.hover_bg != 0 || n.hover_fg != 0 || n.hover_border != 0 || !(n.show is .Always) || n.countdown > 0.0 { t.hovers = true }
             if n.blur { t.blurs = true }
             if n.stagger > 0.0 { t.staggers = true }
+            if n.slide > 0.0 { t.slides = true }
             t.nodes.push(move n)
         } else {
             n.parent = parent
@@ -664,6 +668,28 @@ pub fn Tree.layout(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, w: f32, h: f
     let rw = if w < 0.0 { t.nodes[0].mw } else { w }
     let rh = if h < 0.0 { t.nodes[0].mh } else { h }
     t.arrange(mut fonts, ctx, 0, 0.0, 0.0, rw, rh)
+}
+
+/// What a layout reads and `ahead` changed.
+@derive(Copy)
+pub struct Kept { w: f32, scroll_y: f32, reveal: bool }
+/// Lays it out with everything at the size where it ends up, for whoever has to know where things go. `back` undoes it,
+/// and after that it has to be laid out again.
+pub fn Tree.ahead(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, w: f32, h: f32) -> Vec<Kept> needs { bs.native.Type } {
+    let kept: Vec<Kept> = []
+    for n in mut t.nodes {
+        kept.push(Kept { w: n.now_w, scroll_y: n.scroll_y, reveal: n.reveal })
+        n.now_w = n.w
+    }
+    t.layout(mut fonts, ctx, w, h)
+    kept
+}
+pub fn Tree.back(mut t: Tree, kept: [Kept]) {
+    for i in 0..kept.len() {
+        t.nodes[i].now_w = kept[i].w
+        t.nodes[i].scroll_y = kept[i].scroll_y
+        t.nodes[i].reveal = kept[i].reveal
+    }
 }
 
 priv fn limit(v: f32, lo: f32, hi: f32) -> f32 { std.num.max(lo, std.num.min(v, hi)) }
