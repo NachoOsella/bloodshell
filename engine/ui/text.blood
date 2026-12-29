@@ -63,6 +63,8 @@ priv struct FontEntry { family: str, weight: i32, italic: bool, id: i32 }
 pub struct Cache {
     priv fonts: Vec<FontEntry>
     priv fallback: Map<u64, i32>
+    priv metrics: Map<u64, (i32, i32)>
+    priv ascii_glyph: Map<u64, Placed>
     priv lines: Vec<Line>
     priv line_of: Map<u64, u64>
     priv glyph_of: Map<u64, Glyph>
@@ -70,18 +72,19 @@ pub struct Cache {
     priv shaped: Vec<i32>
     pub shapes: u64
     pub rasters: u64
+    pub wakes: u64
 }
 
 pub fn Cache.new() -> Cache {
     Cache {
-        fonts: [], fallback: Map.new(), lines: [], line_of: Map.new(), glyph_of: Map.new(),
-        bits: [], shaped: Vec.filled<i32>(SHAPED, 0), shapes: 0, rasters: 0,
+        fonts: [], fallback: Map.new(), metrics: Map.new(), ascii_glyph: Map.new(), lines: [], line_of: Map.new(), glyph_of: Map.new(),
+        bits: [], shaped: Vec.filled<i32>(SHAPED, 0), shapes: 0, rasters: 0, wakes: 0,
     }
 }
 
 /// Bytes held by the caches, for `bloodshell stats`.
 pub fn Cache.bytes(c: Cache) -> u64 {
-    let n = c.bits.len() + c.glyph_of.len() * 64
+    let n = c.bits.len() + c.glyph_of.len() * 64 + c.metrics.len() * 32 + c.ascii_glyph.len() * 64 + c.shaped.len() * 4
     for l in c.lines { n += l.glyphs.len() * 24 + 96 }
     n
 }
@@ -96,6 +99,7 @@ pub fn Cache.trim(mut c: Cache) {
         c.bits = []
         c.glyph_of = Map.new()
     }
+    if c.shaped.len() > SHAPED * 4 { c.shaped = Vec.filled<i32>(SHAPED, 0) }
 }
 
 /// Gives back what a very long text needed to be shaped. The lines and the glyphs stay: without them the next menu would
@@ -120,6 +124,7 @@ pub fn Cache.font(mut c: Cache, s: Style) -> i32 needs { bs.native.Type } {
     for f in c.fonts {
         if f.weight == s.weight && f.italic == s.italic && f.family == s.family { return f.id }
     }
+    c.wakes += 1
     let id = bs.native.Type.font_open(s.family, s.weight, if s.italic { 1 } else { 0 }, 0)
     c.fonts.push(FontEntry { family: s.family.clone(), weight: s.weight, italic: s.italic, id })
     id
@@ -129,6 +134,7 @@ pub fn Cache.font(mut c: Cache, s: Style) -> i32 needs { bs.native.Type } {
 priv fn Cache.emoji_for(mut c: Cache, base: i32, s: Style, cp: u32) -> i32 needs { bs.native.Type } {
     let key = (cp.to_u64() << 16) | 0xffff
     if c.fallback.get_cloned(key) is .Some(id) { return id }
+    c.wakes += 1
     let id = bs.native.Type.font_open("emoji", 400, 0, cp)
     if id < 0 { id = c.font_for(base, s, cp) }
     c.fallback.insert(key, id)
@@ -136,11 +142,26 @@ priv fn Cache.emoji_for(mut c: Cache, base: i32, s: Style, cp: u32) -> i32 needs
 }
 
 priv fn Cache.font_for(mut c: Cache, base: i32, s: Style, cp: u32) -> i32 needs { bs.native.Type } {
-    if cp < 0x80 || bs.native.Type.font_has(base, cp) != 0 { return base }
-    let key = (cp.to_u64() << 16) | s.weight.to_u64()
+    if cp < 0x80 { return base }
+    let key = hash_u64(0, base.to_u64())
+    key = hash_u64(key, s.weight.to_u64())
+    key = hash_u64(key, if s.italic { 1u64 } else { 0u64 })
+    key = hash_u64(key, cp.to_u64())
     if c.fallback.get_cloned(key) is .Some(id) { return id }
-    let id = if is_emoji(cp) { bs.native.Type.font_open("emoji", 400, 0, cp) } else { -1 }
-    if id < 0 { id = bs.native.Type.font_open(s.family, s.weight, 0, cp) }
+    c.wakes += 1
+    if bs.native.Type.font_has(base, cp) != 0 {
+        c.fallback.insert(key, base)
+        return base
+    }
+    let id: i32 = -1
+    if is_emoji(cp) {
+        c.wakes += 1
+        id = bs.native.Type.font_open("emoji", 400, 0, cp)
+    }
+    if id < 0 {
+        c.wakes += 1
+        id = bs.native.Type.font_open(s.family, s.weight, if s.italic { 1 } else { 0 }, cp)
+    }
     if id < 0 { id = base }
     c.fallback.insert(key, id)
     id
@@ -162,6 +183,31 @@ priv fn joins(cp: u32) -> bool {
     cp == 0x200d || cp == 0xfe0e || cp == 0xfe0f || cp == 0x20e3 || cp >= 0x1f3fb && cp <= 0x1f3ff || cp >= 0xe0020 && cp <= 0xe007f
 }
 
+/// Bytes a clock, a counter or a percentage is made of.
+priv fn is_fast_num_byte(b: u8) -> bool {
+    (b >= 48 && b <= 57) || b == 58 || b == 32 || b == 46 || b == 37 || b == 47 || b == 45 || b == 43 || b == 44
+}
+priv fn all_fast_num(text: str) -> bool {
+    for i in 0..text.len() {
+        if !is_fast_num_byte(text.byte(i)) { return false }
+    }
+    true
+}
+priv fn ascii_key(font: i32, size: i32, b: u8) -> u64 {
+    (font.to_u64() << 40) | (size.to_u64() << 8) | b.to_u64()
+}
+
+priv fn Cache.metrics_of(mut c: Cache, base: i32, size: i32) -> (i32, i32) needs { bs.native.Type } {
+    let key = (base.to_u64() << 32) | size.to_u64()
+    if c.metrics.get_cloned(key) is .Some(hit) { return hit }
+    let m = bs.native.Metrics {}
+    c.wakes += 1
+    let _ = bs.native.Type.font_metrics(base, size, mut m)
+    let out: (i32, i32) = (m.ascent, m.descent)
+    c.metrics.insert(key, out)
+    out
+}
+
 /// Builds the line, or returns the one that was already there. The index is valid until the next `trim`.
 pub fn Cache.line(mut c: Cache, s: Style, text: str) -> u64 needs { bs.native.Type } {
     let base = c.font(s)
@@ -172,10 +218,28 @@ pub fn Cache.line(mut c: Cache, s: Style, text: str) -> u64 needs { bs.native.Ty
         if l.font == base && l.size == s.size && l.tracking == s.tracking && l.text == text { return at }
     }
     c.shapes += 1
-    let m = bs.native.Metrics {}
-    if base >= 0 { let _ = bs.native.Type.font_metrics(base, s.size, mut m) }
-    let line = Line { text: text.clone(), font: base, size: s.size, tracking: s.tracking, glyphs: [], width: 0, ascent: m.ascent, descent: m.descent }
-    if base >= 0 {
+    let m: (i32, i32) = (0, 0)
+    if base >= 0 { m = c.metrics_of(base, s.size) }
+    let line = Line { text: text.clone(), font: base, size: s.size, tracking: s.tracking, glyphs: [], width: 0, ascent: m.0, descent: m.1 }
+    let fast = base >= 0 && s.tnum && text.len() > 0 && all_fast_num(text)
+    let ready = false
+    if fast {
+        ready = true
+        for i in 0..text.len() {
+            if c.ascii_glyph.get_cloned(ascii_key(base, s.size, text.byte(i))) is .None {
+                ready = false
+                break
+            }
+        }
+    }
+    if ready {
+        for i in 0..text.len() {
+            let k = ascii_key(base, s.size, text.byte(i))
+            let .Some(g) = c.ascii_glyph.get_cloned(k) else { continue }
+            line.glyphs.push(Placed { font: g.font, gid: g.gid, x: line.width, y: 0, advance: g.advance + s.tracking, cluster: i.to_u32() })
+            line.width += g.advance + s.tracking
+        }
+    } else if base >= 0 {
         // One stretch per font: there is almost always only one.
         let from: u64 = 0
         let at: u64 = 0
@@ -215,6 +279,23 @@ pub fn Cache.line(mut c: Cache, s: Style, text: str) -> u64 needs { bs.native.Ty
             at += d.len
         }
         c.shape_run(run, cur, text, from, at, mut line)
+        // Per-byte glyphs are only safe when HarfBuzz gave one glyph per byte with no offsets.
+        if fast && line.glyphs.len() == text.len() {
+            let x: i32 = 0
+            let okay = for i in 0..text.len() {
+                let g = line.glyphs[i]
+                if g.cluster != i.to_u32() || g.y != 0 || g.x != x { break false }
+                x += g.advance
+            } else { true }
+            if okay {
+                for i in 0..text.len() {
+                    let g = line.glyphs[i]
+                    c.ascii_glyph.insert(ascii_key(base, s.size, text.byte(i)), Placed {
+                        font: g.font, gid: g.gid, x: 0, y: 0, advance: g.advance - s.tracking, cluster: 0,
+                    })
+                }
+            }
+        }
     }
     c.lines.push(move line)
     let id = c.lines.len() - 1
@@ -227,6 +308,7 @@ priv fn Cache.shape_run(mut c: Cache, font: i32, s: Style, text: str, from: u64,
     let room = (to - from) * 5 + 40
     if c.shaped.len() < room { c.shaped = Vec.filled<i32>(room, 0) }
     let bytes: [u8] = text
+    c.wakes += 1
     let n = bs.native.Type.shape(font, s.size, bytes[from..to], if s.tnum { 1 } else { 0 }, mut c.shaped)
     for i in 0..std.num.max(n, 0).to_u64() {
         let o = i * 5
@@ -292,6 +374,13 @@ pub fn markup(src: str) -> str {
     std.text.from_utf8_lossy(out)
 }
 
+priv fn marks_of(bold: bool, italic: bool) -> str {
+    let out: Vec<u8> = []
+    if bold { out.push(BOLD) }
+    if italic { out.push(ITALIC) }
+    std.text.from_utf8_lossy(out)
+}
+
 /// The marks still open at the end of `text`, to continue on the line below.
 priv fn open_marks(text: str) -> str {
     let bold = false
@@ -305,10 +394,7 @@ priv fn open_marks(text: str) -> str {
             _ => {},
         }
     }
-    let out: Vec<u8> = []
-    if bold { out.push(BOLD) }
-    if italic { out.push(ITALIC) }
-    std.text.from_utf8_lossy(out)
+    marks_of(bold, italic)
 }
 
 test "markup keeps bold, italic and entities" {
@@ -340,10 +426,13 @@ pub fn Cache.elide(mut c: Cache, s: Style, text: str, max: i32) -> str needs { b
 }
 
 /// Splits the text into lines of up to `max` (1/64 of a pixel). The last one carries "…" if not all of it fit.
+/// Shapes a growing window of the rest, not the whole suffix on every line.
 pub fn Cache.wrap(mut c: Cache, s: Style, text: str, max: i32, max_lines: u64) -> Vec<str> needs { bs.native.Type } {
     let out: Vec<str> = []
     let paras = text.split("\n")
     let open = ""
+    let unit: u64 = if s.size > 0 { s.size.to_u64() } else { 64u64 }
+    let want: u64 = (std.num.max(max, 0).to_u64() / unit + 2) * 4 + 64
     for p in 0..paras.len() {
         let para = "$open${paras[p]}"
         open = open_marks(para)
@@ -356,17 +445,43 @@ pub fn Cache.wrap(mut c: Cache, s: Style, text: str, max: i32, max_lines: u64) -
             out.push(move para)
         } else {
             let start: u64 = 0
+            let bold = false
+            let italic = false
             while start < para.len() {
-                let rest = "${open_marks(para[0..start].clone())}${para[start..].clone()}"
-                let extra = rest.len() - (para.len() - start)
+                let prefix = marks_of(bold, italic)
+                let extra = prefix.len()
                 if out.len() + 1 == max_lines {
+                    let rest = "$prefix${para[start..].clone()}"
                     out.push(c.elide(s, rest, max))
                     return out
                 }
-                let stop = start + std.num.max(c.fit(s, rest, max), extra + 1) - extra
-                out.push(rest[0..stop - start + extra].trim().clone())
+                let end = std.num.min(para.len(), start + want)
+                while end < para.len() && !para.is_char_boundary(end) { end += 1 }
+                let win = "$prefix${para[start..end].clone()}"
+                let wid = c.line(s, win)
+                while end < para.len() {
+                    let width = c.lines[wid].width
+                    if width > max + SLACK { break }
+                    end = std.num.min(para.len(), end + (end - start))
+                    while end < para.len() && !para.is_char_boundary(end) { end += 1 }
+                    win = "$prefix${para[start..end].clone()}"
+                    wid = c.line(s, win)
+                }
+                let stop = start + std.num.max(c.fit(s, win, max), extra + 1) - extra
+                let from = start
+                let piece = "$prefix${para[start..stop].clone()}"
+                out.push(piece.trim().clone())
                 start = stop
                 while start < para.len() && para.byte(start) == ' ' { start += 1 }
+                for i in from..start {
+                    match para.byte(i) {
+                        BOLD => bold = true,
+                        THIN => bold = false,
+                        ITALIC => italic = true,
+                        UPRIGHT => italic = false,
+                        _ => {},
+                    }
+                }
             }
         }
         if out.len() >= max_lines { return out }
@@ -442,6 +557,7 @@ pub fn Cache.glyph(mut c: Cache, font: i32, size: i32, gid: u32, sub: i32) -> Gl
     c.rasters += 1
     let box = bs.native.GlyphBox {}
     let out = Glyph { w: 0, h: 0, left: 0, top: 0, color: false, start: c.bits.len().to_u32() }
+    c.wakes += 1
     if bs.native.Type.glyph(font, size, gid, sub * 16, mut box) == 0 && box.w > 0 && box.h > 0 {
         let n = (box.w * box.h).to_u64() * (if box.color != 0 { 4u64 } else { 1u64 })
         let bits = Vec.filled<u8>(n, 0)

@@ -50,6 +50,7 @@ priv const LAYERS: [str; 4] = ["background", "bottom", "top", "overlay"]
 priv const SOMETIMES: [str; 3] = ["audio.sink", "audio.source", "hypr.submap"]
 
 /// Runs the config and lets everything that is open be seen.
+@cold
 pub fn Stage.new(c: bs.config.Config, o: Options) -> Stage needs { std.sys.Clock, std.sys.Env, std.sys.Fs, bs.native.Type } fails { lua.Error } {
     let s = Stage {
         rt: bs.app.start(c, .Nil)?, fonts: bs.text.Cache.new(), pictures: bs.pictures.Pictures.new(), windows: [], places: [], size: (o.w, o.h), scale: o.scale, locked: false, typed: 0, problems: [], printed: [],
@@ -87,15 +88,17 @@ pub fn Stage.new(c: bs.config.Config, o: Options) -> Stage needs { std.sys.Clock
         }
         s.settle()?
     }
-    if o.check_lock && !s.locked && s.has_lock_screen()? {
+    let all = s.rt.call("__review", [])?
+    if o.check_lock && !s.locked && has_lock(all) {
         s.activate_lock()?
         s.settle()?
     }
-    s.review()?
+    s.review(all)
     s
 }
 
 /// Simulates locking the session without touching a compositor: `bloodshell shot --lock` and `check`.
+@cold
 priv fn Stage.activate_lock(mut s: Stage) needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
     s.locked = true
     let _ = s.rt.call("__fake", [bs.value.s("lock"), bs.value.obj([("active", .Bool(true)), ("locked", .Bool(true)), ("prompt", bs.value.s("Password:"))])])?
@@ -110,8 +113,8 @@ priv fn Stage.activate_lock(mut s: Stage) needs { std.sys.Clock, std.sys.Fs } fa
     }
 }
 
-priv fn Stage.has_lock_screen(mut s: Stage) -> bool needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
-    let all = s.rt.call("__review", [])?
+@cold
+priv fn has_lock(all: lua.Value) -> bool {
     if bs.convert.field(all, "specs") is .Some(specs) {
         for spec in bs.value.items(specs) { if bs.convert.field_text(spec, "kind") == "lock" { return true } }
     }
@@ -119,6 +122,7 @@ priv fn Stage.has_lock_screen(mut s: Stage) -> bool needs { std.sys.Clock, std.s
 }
 
 /// The function that a click on a node would call, by its key or its text.
+@cold
 priv fn Stage.find_click(s: Stage, name: str) -> u32 {
     for w in s.windows {
         let nodes = w.tree.nodes
@@ -137,6 +141,7 @@ priv fn Stage.find_click(s: Stage, name: str) -> u32 {
 }
 
 /// Runs what is pending until nothing is left, and measures again what is open.
+@cold
 priv fn Stage.settle(mut s: Stage) needs { std.sys.Clock, std.sys.Fs, bs.native.Type } fails { lua.Error } {
     for _round in 0..20 {
         let turn = s.rt.flush()?
@@ -197,6 +202,7 @@ priv fn Stage.settle(mut s: Stage) needs { std.sys.Clock, std.sys.Fs, bs.native.
 }
 
 /// Measures the windows and puts each one where a compositor would.
+@cold
 priv fn Stage.place(mut s: Stage) needs { std.sys.Fs, bs.native.Type } {
     let outputs: [bs.app.Output; 1] = [bs.app.Output { id: 1, name: "eDP-1", w: s.size.0, h: s.size.1, scale: 1 }]
     let free = bs.paint.Rect { w: s.size.0, h: s.size.1 }
@@ -236,6 +242,7 @@ priv fn Stage.place(mut s: Stage) needs { std.sys.Fs, bs.native.Type } {
         }
     }
 }
+@cold
 priv fn put(mut w: bs.window.Window, at: bs.paint.Rect, mut fonts: bs.text.Cache, mut pictures: bs.pictures.Pictures) needs { std.sys.Fs, bs.native.Type } {
     w.surface = 1
     w.w = std.num.max(at.w, 1)
@@ -250,6 +257,7 @@ priv fn put(mut w: bs.window.Window, at: bs.paint.Rect, mut fonts: bs.text.Cache
 }
 
 /// Where the compositor puts a window that sticks to some edges.
+@cold
 priv fn laid(spec: bs.native.LayerSpec, size: bs.paint.Rect, free: bs.paint.Rect) -> bs.paint.Rect {
     let out = size
     let on = spec.anchor
@@ -264,6 +272,7 @@ priv fn laid(spec: bs.native.LayerSpec, size: bs.paint.Rect, free: bs.paint.Rect
     out
 }
 /// What is left after a bar reserves its place.
+@cold
 priv fn without(free: bs.paint.Rect, spec: bs.native.LayerSpec) -> bs.paint.Rect {
     let out = free
     match spec.anchor {
@@ -283,6 +292,7 @@ priv fn without(free: bs.paint.Rect, spec: bs.native.LayerSpec) -> bs.paint.Rect
 }
 
 /// Where a menu ends up. It hangs from a point of its box, grows to one side and does not leave the screen.
+@cold
 priv fn hung(p: bs.native.PopupSpec, px: i32, py: i32, screen: bs.paint.Rect) -> bs.paint.Rect {
     let out = bs.paint.Rect { x: 0, y: 0, w: p.w, h: p.h }
     let at = hang_at(p, p.anchor, p.gravity, p.dx, p.dy)
@@ -301,12 +311,15 @@ priv fn hung(p: bs.native.PopupSpec, px: i32, py: i32, screen: bs.paint.Rect) ->
     out
 }
 /// -1, 0 or 1 across and down, for an edge or a corner of xdg_positioner.
+@cold
 priv fn sides(edge: i32) -> (i32, i32) {
     match edge { 1 => (0, -1), 2 => (0, 1), 3 => (-1, 0), 4 => (1, 0), 5 => (-1, -1), 6 => (-1, 1), 7 => (1, -1), 8 => (1, 1), _ => (0, 0) }
 }
+@cold
 priv fn flip(edge: i32, across: bool) -> i32 {
     if across { match edge { 3 => 4, 4 => 3, 5 => 7, 7 => 5, 6 => 8, 8 => 6, _ => edge } } else { match edge { 1 => 2, 2 => 1, 5 => 6, 6 => 5, 7 => 8, 8 => 7, _ => edge } }
 }
+@cold
 priv fn hang_at(p: bs.native.PopupSpec, anchor: i32, gravity: i32, dx: i32, dy: i32) -> (i32, i32) {
     let (ax, ay) = sides(anchor)
     let (gx, gy) = sides(gravity)
@@ -330,8 +343,8 @@ test "a bar takes its place away from the others, and a menu does not leave the 
 }
 
 /// What does not fail but does not do anything either: badly written names in windows and services.
-priv fn Stage.review(mut s: Stage) needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
-    let all = s.rt.call("__review", [])?
+@cold
+priv fn Stage.review(mut s: Stage, all: lua.Value) {
     if bs.convert.field(all, "specs") is .Some(specs) {
         for spec in bs.value.items(specs) {
             let kind = bs.convert.field_text(spec, "kind")
@@ -367,6 +380,7 @@ priv fn Stage.review(mut s: Stage) needs { std.sys.Clock, std.sys.Fs } fails { l
 }
 
 /// The windows, from the one at the back to the one in front, and what is inside each one.
+@cold
 pub fn Stage.describe(s: Stage, only: str) -> Vec<lua.Value> {
     let out: Vec<lua.Value> = []
     for i in s.order() {
@@ -382,6 +396,7 @@ pub fn Stage.describe(s: Stage, only: str) -> Vec<lua.Value> {
     out
 }
 /// The same, to be read by a person.
+@cold
 pub fn Stage.dump(s: Stage, only: str) -> str {
     let out = ""
     for i in s.order() {
@@ -393,11 +408,13 @@ pub fn Stage.dump(s: Stage, only: str) -> str {
     out
 }
 
+@cold
 priv fn name_of(w: bs.window.Window) -> str {
     let name = bs.convert.field_text(w.spec, "name")
     if name.len() > 0 { name } else { w.id.clone() }
 }
 
+@cold
 priv fn Stage.order(s: Stage) -> Vec<u64> {
     let out: Vec<u64> = []
     for layer in 0i32..6 { for i in 0..s.places.len() { if s.places[i].layer == layer { out.push(i) } } }
@@ -405,6 +422,7 @@ priv fn Stage.order(s: Stage) -> Vec<u64> {
 }
 
 /// Draws the screen, or a single window. None if that window is not open.
+@cold
 pub fn Stage.picture(mut s: Stage, o: Options) -> Option<image.Image> needs { std.sys.Fs, bs.native.Type } {
     let all = bs.paint.Rect { w: s.size.0, h: s.size.1 }
     if o.window.len() > 0 {
@@ -437,6 +455,7 @@ pub fn Stage.picture(mut s: Stage, o: Options) -> Option<image.Image> needs { st
 }
 
 /// From premultiplied pixels to the ones of a file.
+@cold
 priv fn loose(c: bs.paint.Canvas) -> image.Image {
     let pixels = Vec.with_capacity<u8>(c.px.len() * 4)
     for p in c.px {

@@ -61,12 +61,13 @@ priv fn digit(c: u8) -> u32 {
 }
 
 priv const EVERY: u64 = 2_000_000_000
+priv const ROUTE_EVERY: u64 = 30_000_000_000
 priv const SAMPLES: u64 = 30
 
 /// Speed of the interface it goes out through. The kernel does not report how many bytes went through: while
 /// someone shows it, the counter is read every 2 seconds.
-pub struct Traffic { priv due: Option<u64>, priv name: str, priv gateway: str, priv rx: f64, priv tx: f64, priv at: u64, priv down: Vec<f64>, priv up: Vec<f64> }
-pub fn Traffic.new() -> Traffic { Traffic { due: .None, name: "", gateway: "", rx: -1.0, tx: -1.0, at: 0, down: [], up: [] } }
+pub struct Traffic { priv due: Option<u64>, priv name: str, priv gateway: str, priv rx: f64, priv tx: f64, priv at: u64, priv route_at: u64, priv down: Vec<f64>, priv up: Vec<f64> }
+pub fn Traffic.new() -> Traffic { Traffic { due: .None, name: "", gateway: "", rx: -1.0, tx: -1.0, at: 0, route_at: 0, down: [], up: [] } }
 pub fn Traffic.deadline(t: Traffic) -> Option<u64> { t.due }
 
 pub fn Traffic.set(mut t: Traffic, on: bool, mut news: bs.value.News) needs { std.sys.Fs, std.sys.Clock } {
@@ -74,17 +75,31 @@ pub fn Traffic.set(mut t: Traffic, on: bool, mut news: bs.value.News) needs { st
     if on { t.tick(mut news) }
 }
 
+/// Bytes counted on an interface, or -1 if it does not say.
+priv fn counter(name: str, which: str) -> f64 needs { std.sys.Fs } {
+    if name.len() == 0 { return -1.0 }
+    std.num.parse_f64(read("$NET/$name/statistics/${which}_bytes").trim()) ?? -1.0
+}
+
 pub fn Traffic.tick(mut t: Traffic, mut news: bs.value.News) needs { std.sys.Fs, std.sys.Clock } {
     let now = std.sys.Clock.now()
     t.due = .Some(now + EVERY)
-    let (name, gateway) = route(read("/proc/net/route"))
-    if name != t.name {
-        t = Traffic { due: t.due, name, ..Traffic.new() }
+    let rx = counter(t.name, "rx")
+    let tx = counter(t.name, "tx")
+    // The route rarely changes; reading it every 15 ticks is enough unless the interface stops answering.
+    let stale = t.route_at == 0 || now < t.route_at || now - t.route_at >= ROUTE_EVERY || t.name.len() > 0 && (rx < 0.0 || tx < 0.0)
+    if stale {
+        let (name, gateway) = route(read("/proc/net/route"))
+        if name != t.name {
+            t = Traffic { due: t.due, name, route_at: now, ..Traffic.new() }
+            rx = counter(t.name, "rx")
+            tx = counter(t.name, "tx")
+        } else {
+            t.route_at = now
+        }
+        t.gateway = gateway
     }
-    t.gateway = gateway
     if t.name.len() > 0 {
-        let rx = std.num.parse_f64(read("$NET/${t.name}/statistics/rx_bytes").trim()) ?? -1.0
-        let tx = std.num.parse_f64(read("$NET/${t.name}/statistics/tx_bytes").trim()) ?? -1.0
         if t.rx >= 0.0 && rx >= 0.0 && tx >= 0.0 && now > t.at {
             let seconds = std.num.max((now - t.at).to_f64() / 1.0e9, 0.1)
             push(mut t.down, std.num.max((rx - t.rx) * 8.0 / seconds, 0.0))

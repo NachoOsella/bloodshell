@@ -21,15 +21,19 @@ priv const ICONS: Pack = Pack { arch: "papirus-icon-theme", debian: "papirus-ico
 
 priv struct Report { family: Family, missing: u32, broken: bool }
 
+@cold
 priv fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$text\n") ?? () }
 
+@cold
 priv fn Report.good(r: Report, what: str, how: str) needs { std.sys.Stdio } { say("ok       $what: $how") }
 /// `cure` is what to do about it.
+@cold
 priv fn Report.bad(mut r: Report, what: str, why: str, cure: str) needs { std.sys.Stdio } {
     r.missing += 1
     say("missing  $what: $why")
     if cure.len() > 0 { say("         $cure") }
 }
+@cold
 priv fn Report.install(r: Report, p: Pack) -> str {
     match r.family {
         .Arch => "sudo pacman -S ${p.arch}",
@@ -41,8 +45,10 @@ priv fn Report.install(r: Report, p: Pack) -> str {
     }
 }
 /// A program that has to be started too.
+@cold
 priv fn Report.serve(r: Report, p: Pack, unit: str) -> str { if r.family == Family.Nix || unit.len() == 0 { r.install(p) } else { "${r.install(p)} && sudo systemctl enable --now $unit" } }
 
+@cold
 priv fn family(text: str) -> Family {
     let all = " "
     for l in text.split("\n") {
@@ -62,6 +68,7 @@ test "a system is known by what it is like" {
 }
 
 /// The names of a bus: the ones that are there, and the ones that would start if somebody called them.
+@cold
 priv fn names(mut b: bs.dbus.Bus) -> Vec<str> needs { bs.native.Sys, std.sys.Poll, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
     let l = bs.poll.Loop.new()?
     let out: Vec<str> = []
@@ -85,16 +92,15 @@ priv fn names(mut b: bs.dbus.Bus) -> Vec<str> needs { bs.native.Sys, std.sys.Pol
     out
 }
 
-priv fn has(all: [str], name: str) -> bool {
-    for x in all { if x == name { return true } }
-    false
-}
+@cold
 priv fn program(name: str) -> bool needs { std.sys.Fs, std.sys.Env } {
     for dir in (std.sys.Env.var("PATH") ?? "").split(":") { if dir.len() > 0 && (std.sys.Fs.exists("$dir/$name") ?? false) { return true } }
     false
 }
+@cold
 priv fn read(path: str) -> str needs { std.sys.Fs } { (std.sys.Fs.read_text(path) ?? "").trim() }
 
+@cold
 priv fn Report.compositor(mut r: Report) needs { bs.native.Wl, std.sys.Stdio, std.sys.Env } {
     let fd = bs.native.Wl.connect()
     if fd == -1 {
@@ -123,6 +129,7 @@ priv fn Report.compositor(mut r: Report) needs { bs.native.Wl, std.sys.Stdio, st
     bs.native.Wl.close()
 }
 
+@cold
 priv fn Report.lights(mut r: Report) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, bs.native.Sys } {
     let panels = (std.sys.Fs.list("/sys/class/backlight") ?? []).len()
     if panels > 0 { r.good("brightness", "of the screen") }
@@ -142,6 +149,7 @@ priv fn Report.lights(mut r: Report) needs { std.sys.Stdio, std.sys.Fs, std.sys.
     })
 }
 
+@cold
 pub fn run() -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let r = Report { family: family(read("/etc/os-release")), missing: 0, broken: false }
     r.compositor()
@@ -153,12 +161,12 @@ pub fn run() -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.
     let bus = bs.dbus.Bus.new(.SystemBus)
     let system = names(mut bus) catch { std.sys.IoError { .. } => [] }
     if system.len() == 0 { r.bad("system bus", "D-Bus does not answer, and with it go the battery, the network and Bluetooth", "") } else {
-        if has(system, "org.freedesktop.login1") { r.good("session", "logind") } else { r.bad("session", "there is no logind to sleep, turn off or lock", "elogind does the same without systemd") }
-        if has(system, "org.freedesktop.UPower") { r.good("battery", "UPower") } else { r.bad("battery", "UPower is missing", r.serve(UPOWER, "upower")) }
-        if has(system, "org.freedesktop.UPower.PowerProfiles") || has(system, "net.hadess.PowerProfiles") { r.good("power profiles", "there are") } else { r.bad("power profiles", "power-profiles-daemon is missing", r.serve(PROFILES, "")) }
-        if has(system, "org.freedesktop.NetworkManager") { r.good("network", "NetworkManager") } else if has(system, "net.connman.iwd") { r.good("network", "iwd") } else { r.bad("network", "there is no NetworkManager nor iwd, only what the kernel says", r.serve(WIFI, "NetworkManager")) }
-        if has(system, "org.bluez") { r.good("bluetooth", "BlueZ") } else { r.bad("bluetooth", "BlueZ is missing", r.serve(BLUEZ, "bluetooth")) }
-        if has(system, "org.freedesktop.PolicyKit1") { r.good("permissions", "polkit") } else { r.bad("permissions", "polkit is missing", r.install(POLKIT)) }
+        if system.contains("org.freedesktop.login1") { r.good("session", "logind") } else { r.bad("session", "there is no logind to sleep, turn off or lock", "elogind does the same without systemd") }
+        if system.contains("org.freedesktop.UPower") { r.good("battery", "UPower") } else { r.bad("battery", "UPower is missing", r.serve(UPOWER, "upower")) }
+        if system.contains("org.freedesktop.UPower.PowerProfiles") || system.contains("net.hadess.PowerProfiles") { r.good("power profiles", "there are") } else { r.bad("power profiles", "power-profiles-daemon is missing", r.serve(PROFILES, "")) }
+        if system.contains("org.freedesktop.NetworkManager") { r.good("network", "NetworkManager") } else if system.contains("net.connman.iwd") { r.good("network", "iwd") } else { r.bad("network", "there is no NetworkManager nor iwd, only what the kernel says", r.serve(WIFI, "NetworkManager")) }
+        if system.contains("org.bluez") { r.good("bluetooth", "BlueZ") } else { r.bad("bluetooth", "BlueZ is missing", r.serve(BLUEZ, "bluetooth")) }
+        if system.contains("org.freedesktop.PolicyKit1") { r.good("permissions", "polkit") } else { r.bad("permissions", "polkit is missing", r.install(POLKIT)) }
     }
     r.lights()
     if program("curl") { r.good("curl", "for `http`") } else { r.bad("curl", "`http` needs it", r.install(CURL)) }
@@ -168,7 +176,13 @@ pub fn run() -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.
     if bs.native.Type.font_open("sans-serif", 400, 0, 0) >= 0 { r.good("fonts", "there are") } else { r.bad("fonts", "there is none", r.install(FONTS)) }
     let themes = false
     for dir in "${std.sys.Env.var("XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share"}:${std.sys.Env.var("HOME") ?? ""}/.local/share".split(":") {
-        for d in std.sys.Fs.list("$dir/icons") ?? [] { themes = themes || d.name != "hicolor" && d.name != "default" && (std.sys.Fs.exists("$dir/icons/${d.name}/index.theme") ?? false) }
+        for d in std.sys.Fs.list("$dir/icons") ?? [] {
+            if d.name != "hicolor" && d.name != "default" && (std.sys.Fs.exists("$dir/icons/${d.name}/index.theme") ?? false) {
+                themes = true
+                break
+            }
+        }
+        if themes { break }
     }
     if themes { r.good("icons", "there is a theme") } else { r.bad("icons", "there is no theme, so programs will not have one", r.install(ICONS)) }
     if r.missing == 0 { say("\nNothing is missing.") } else { say("\nWhat is missing only turns off its own service${if r.broken { ", except the compositor" } else { "" }}.") }
@@ -176,6 +190,7 @@ pub fn run() -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.
 }
 
 /// `Super+Shift+R` in the words of each compositor: the modifiers and the key.
+@cold
 priv fn keys(kind: str, key: str) -> (str, str) {
     let parts = key.split("+")
     let mods = ""
@@ -191,6 +206,7 @@ priv fn keys(kind: str, key: str) -> (str, str) {
     (mods.trim(), parts[parts.len() - 1].trim())
 }
 /// In niri nothing is run when a key is let go, so both come together.
+@cold
 priv fn bind(kind: str, name: str, key: str, about: str, both: bool) -> str {
     let (mods, last) = keys(kind, key)
     let call = "bloodshell ipc call shortcut $name"
@@ -208,6 +224,7 @@ test "a key is said in the words of each compositor" {
 }
 
 /// The keys of the config, for the compositors where a program cannot ask for them.
+@cold
 pub fn binds(dir: str, given: str) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, bs.native.Type } {
     let kind = if given.len() > 0 { given.clone() } else { bs.wm.name() }
     if kind != "hyprland" && kind != "sway" && kind != "niri" {

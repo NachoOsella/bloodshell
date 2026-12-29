@@ -56,21 +56,74 @@ priv fn cut(move dots: Vec<Dot>, n: u64) -> Vec<u32> {
             }
         }
         let .Some((i, k)) = best else { break }
-        let all = boxes[i].clone()
-        all.sort_by { a, b => channel(a, k).cmp(channel(b, k)) }
+        let len = boxes[i].len()
+        let counts: [u64; 256] = [0u64; 256]
+        for d in boxes[i] { counts[channel(d, k).to_u64()] += 1 }
         // It is cut at the largest gap near the middle, so a color is not split in two.
-        let at = all.len() / 2
-        let gap: i32 = -1
-        for j in all.len() / 4 + 1..std.num.max(all.len() * 3 / 4, all.len() / 4 + 2) {
-            if j >= all.len() { break }
-            let d = channel(all[j], k).to_i32() - channel(all[j - 1], k).to_i32()
-            if d > gap {
-                gap = d
-                at = j
+        let first = len / 4 + 1
+        let end = std.num.min(std.num.max(len * 3 / 4, len / 4 + 2), len)
+        let at = len / 2
+        if first < end {
+            at = first
+            let gap: i32 = 0
+            let seen: u64 = 0
+            let prev: i32 = -1
+            for v in 0u64..256 {
+                let count = counts[v]
+                if count == 0 { continue }
+                if prev >= 0 && seen >= first && seen < end {
+                    let d = v.to_i32() - prev
+                    if d > gap {
+                        gap = d
+                        at = seen
+                    }
+                }
+                prev = v.to_i32()
+                seen += count
             }
         }
-        boxes[i] = all.view_of()[0..at].to_vec()
-        boxes.push(all.view_of()[at..all.len()].to_vec())
+        let next: [u64; 256] = [0u64; 256]
+        let start: u64 = 0
+        let boundary: u64 = 0
+        let need: u64 = 0
+        let found = false
+        for v in 0u64..256 {
+            let count = counts[v]
+            if !found {
+                next[v] = start
+                if count > 0 && start + count >= at {
+                    boundary = v
+                    need = at - start
+                    found = true
+                }
+            } else {
+                next[v] = start - at
+            }
+            start += count
+        }
+        let left = Vec.filled<Dot>(at, Dot { r: 0, g: 0, b: 0 })
+        let right = Vec.filled<Dot>(len - at, Dot { r: 0, g: 0, b: 0 })
+        let quota = need
+        let right_at: u64 = 0
+        for d in boxes[i] {
+            let v = channel(d, k).to_u64()
+            if v < boundary {
+                left[next[v]] = d
+                next[v] += 1
+            } else if v == boundary && quota > 0 {
+                left[next[v]] = d
+                next[v] += 1
+                quota -= 1
+            } else if v == boundary {
+                right[right_at] = d
+                right_at += 1
+            } else {
+                right[next[v]] = d
+                next[v] += 1
+            }
+        }
+        boxes[i] = left
+        boxes.push(right)
     }
     boxes.sort_by { a, b => b.len().cmp(a.len()) }
     let out: Vec<u32> = []

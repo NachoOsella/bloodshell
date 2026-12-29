@@ -42,15 +42,16 @@ local function read(cell)
 end
 
 local function forget(o)
-  for cell in pairs(o.cells) do
+  local cells = o.cells
+  for cell in pairs(cells) do
     if cell.subs[o] then
       cell.subs[o] = nil
       cell.count = cell.count - 1
       local name = cell.service
       if name and cell.count == 0 then readers[name], moved[name] = readers[name] - 1, true end
     end
+    cells[cell] = nil
   end
-  o.cells = {}
 end
 
 local function changed(cell)
@@ -191,7 +192,7 @@ local function store(service)
     return c
   end
   local function set(k, v)
-    if type(v) == "table" and values[k] == v or not same(values[k], v) then
+    if not same(values[k], v) then
       values[k] = v
       if cells[k] then changed(cells[k]) end
     end
@@ -390,11 +391,11 @@ function spacer(size)
   return { t = "row", grow = 1 }
 end
 
+local empty_row = { t = "row" }
 function bar_layout(n)
   if n.style then dress(n) end
   n.t = "bar"
-  local empty = { t = "row" }
-  n[1], n[2], n[3] = n.left or empty, n.center or empty, n.right or empty
+  n[1], n[2], n[3] = n.left or empty_row, n.center or empty_row, n.right or empty_row
   n.left, n.center, n.right = nil, nil, nil
   return n
 end
@@ -873,9 +874,10 @@ function __flush()
         end
       end
     end
+    -- A dirty component stays dirty for the view that still has to run it.
+    for p in pairs(batch) do if p.up then mark(p) end end
     for o in pairs(batch) do
       if o.window and o.window.view == o and not o.dead and o.window.open then
-        for p in pairs(batch) do if p.up then mark(p) end end
         local s = o.window
         local tree, ok = attempt(o, s.id)
         if ok then trees[s.id] = { t = "stack", tree } end
@@ -903,6 +905,7 @@ function __flush()
       while root.up do root = root.up end
       if root.window then out.touched[root.window.id] = true end
     end
+    p.tree = nil
   end
   dead_parts, trees, base, __theme = {}, {}, nil, nil
   changed_parts = {}
@@ -1012,7 +1015,7 @@ function require(name)
   loading[name] = true
   local v = m.run()
   loading[name] = nil
-  m.done, m.value = true, v == nil and true or v
+  m.done, m.value, m.run = true, v == nil and true or v, nil
   return m.value
 end
 

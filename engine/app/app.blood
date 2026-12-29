@@ -80,6 +80,8 @@ pub struct App {
     sheet: bs.paint.Canvas
     /// When to give back the memory that something large left free.
     rest_at: Option<u64>
+    /// Last seen native font wake count, so any reopened font closes again after rest.
+    font_wakes: u64
 }
 
 priv const ERROR_WINDOW: str = "!error"
@@ -489,6 +491,7 @@ priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Type, bs.na
         bs.native.EV_KEY_FOCUS => {
             a.input.keys = if ev.b != 0 { ev.id } else { 0 }
             a.input.repeat = .None
+            if ev.b == 0 { a.rest_soon() }
         },
         bs.native.EV_REPEAT_INFO => {
             a.input.rate = std.num.max(ev.a, 0).to_u64()
@@ -532,6 +535,10 @@ priv fn App.draw(mut a: App) needs { bs.native.Wl, bs.native.Type, std.sys.Clock
         let used: Vec<u64> = []
         for w in a.windows { w.uses(mut used) }
         for serial in a.pictures.keep(used) { a.painter.drop_picture(serial) }
+    }
+    if a.fonts.wakes != a.font_wakes {
+        a.font_wakes = a.fonts.wakes
+        a.rest_soon()
     }
     a.fonts.trim()
     if a.painter.on { a.painter.trim() }
@@ -625,15 +632,27 @@ priv fn App.rest(mut a: App) needs { bs.native.Wl, bs.native.Type, bs.native.Sys
     let .Some(at) = a.rest_at else { return }
     if std.sys.Clock.now() < at { return }
     a.rest_at = .None
+    for w in mut a.windows { w.slim() }
     a.painter.rest()
     a.rt.trim()
     let used: Vec<u64> = []
-    for w in a.windows { w.uses(mut used) }
+    let cpu_used: Vec<u64> = []
+    for w in a.windows {
+        w.uses(mut used)
+        if !w.on_card() { w.uses(mut cpu_used) }
+    }
     for serial in a.pictures.rest(used) { a.painter.drop_picture(serial) }
+    if a.painter.on && cpu_used.len() == 0 { a.pictures.drop_pixels(262_144) }
     a.fonts.rest()
-    for w in mut a.windows { w.slim() }
     a.sheet = bs.paint.Canvas { w: 0, h: 0, px: [] }
     bs.native.Type.fonts_rest()
+    if !a.lock.on && a.input.keys == 0 && a.grabbed.len() == 0 && !a.windows.any({ w => !w.closing && bs.convert.field_true(w.spec, "keyboard") }) {
+        bs.native.Wl.keyboard_rest()
+    }
+    a.hub.rest()
+    a.ipc.rest()
+    a.sockets.rest()
+    bs.native.Sys.forget_clean()
     bs.native.Sys.stack_rest()
     let _ = std.mem.trim_heap()
 }
@@ -703,7 +722,7 @@ pub fn run(dir: str, drawing: Drawing) -> u8 needs { bs.native.Wl, bs.native.Typ
     let a = App {
         rt: started, config, poll, ipc, fonts: bs.text.Cache.new(), windows: [], outputs: [],
         pictures: bs.pictures.Pictures.new(), hub: bs.hub.Hub.new(), procs: bs.procs.Procs.new(), files: bs.files.Files.new(), news: bs.value.News.new(),
-        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, painter: bs.gpu.Painter.new(), grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], held: [], sockets: bs.sockets.Sockets.new(), insist: false, awake: false, framed: false, outputs_changed: false, reload_at: .None, try_at: .None, last_error: "", quit: false, lost: false, gone: [], sheet: bs.paint.Canvas { w: 0, h: 0, px: [] }, rest_at: .None,
+        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, painter: bs.gpu.Painter.new(), grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], held: [], sockets: bs.sockets.Sockets.new(), insist: false, awake: false, framed: false, outputs_changed: false, reload_at: .None, try_at: .None, last_error: "", quit: false, lost: false, gone: [], sheet: bs.paint.Canvas { w: 0, h: 0, px: [] }, rest_at: .None, font_wakes: 0,
     }
     match drawing {
         .Gpu => if has_card() {

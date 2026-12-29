@@ -10,6 +10,10 @@ priv const RAMPS: i32 = 64
 priv const BIG: i32 = 256
 /// What the images can take before letting go of the ones nobody has drawn in a while.
 priv const MAX_BYTES: u64 = 16 << 20
+/// What the images may keep at rest before the large or idle ones are let go.
+priv const REST_BYTES: u64 = 1 << 20
+/// An image bigger than this goes at rest once the images pass `REST_BYTES`.
+priv const LARGE_BYTES: u64 = 256 << 10
 
 /// What a box is, as the shader numbers it.
 priv const BOX: f32 = 0.0
@@ -70,8 +74,16 @@ pub fn Painter.close(mut p: Painter) needs { bs.native.Wl } {
     p = Painter { wanted: p.wanted, force_sw: p.force_sw }
 }
 
-/// Reclaims temporary GPU buffers and clean mapped driver pages while keeping the driver ready.
-pub fn Painter.rest(p: Painter) needs { bs.native.Wl } {
+/// Reclaims temporary GPU buffers, stale textures and clean mapped driver pages while keeping the driver ready.
+pub fn Painter.rest(mut p: Painter) needs { bs.native.Wl } {
+    p.boxes = []
+    if p.on && p.bytes > REST_BYTES {
+        let old: Vec<u64> = []
+        for (key, i) in p.images.entries() {
+            if i.bytes > LARGE_BYTES || i.seen + 2 < p.turn { old.push(key) }
+        }
+        for key in old { p.remove(key) }
+    }
     if p.on { bs.native.Wl.gpu_rest() }
 }
 
@@ -149,8 +161,10 @@ priv fn Painter.push(mut p: Painter, quad: bs.paint.Rect, shape: bs.paint.Rect, 
 /// The image under a key, uploading it if it is not there. 0 if there is none yet.
 priv fn Painter.find(mut p: Painter, key: u64) -> u32 {
     let .Some(i) = p.images.get_cloned(key) else { return 0 }
-    i.seen = p.turn
-    p.images.insert(key, i)
+    if i.seen != p.turn {
+        i.seen = p.turn
+        p.images.insert(key, i)
+    }
     i.id
 }
 priv fn Painter.keep(mut p: Painter, key: u64, px: [u32], w: i32, h: i32) -> u32 needs { bs.native.Wl } {
@@ -256,6 +270,7 @@ priv fn Painter.plain(mut p: Painter, it: bs.scene.Item, mut fonts: bs.text.Cach
             let pic = pictures.at(k)
             let key = bs.text.hash_u64(9, pic.serial)
             let id = p.find(key)
+            if id == 0 && pic.px.len() == 0 { return }
             if id == 0 { id = p.keep(key, pic.px, pic.w, pic.h) }
             if id == 0 { return }
             p.uses(id)
@@ -324,10 +339,9 @@ priv fn Painter.letter(mut p: Painter, mut fonts: bs.text.Cache, font: i32, size
             p.high = 0
         }
         if p.y + g.h > ATLAS {
-            // Full: it starts again, with what is on screen from now on.
+            // Full: it starts again, with what is on screen from now on. Color emoji are images of their own and stay.
             p.send()
-            for (_k, old) in p.letters.entries() { if old.image != 0 { bs.native.Wl.gpu_image_free(old.image) } }
-            p.letters = Map.new()
+            p.letters.retain { _k, old => old.image != 0 }
             p.x = 0
             p.y = 0
             p.high = 0

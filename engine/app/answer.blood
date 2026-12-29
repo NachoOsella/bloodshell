@@ -1,6 +1,7 @@
 /// What the bar answers over the socket: `ipc call`, `stats` and `inspect`.
 namespace bs.app
 
+@cold
 pub fn App.answer(mut a: App, r: bs.ipc.Request) needs { bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll } {
     let verb = if r.args.len() > 0 { r.args[0].clone() } else { "" }
     let ok = true
@@ -42,8 +43,8 @@ pub fn App.answer(mut a: App, r: bs.ipc.Request) needs { bs.native.Wl, bs.native
 }
 
 /// One value from /proc/self/smaps_rollup, in KB.
-priv fn smaps(name: str) -> u64 needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text("/proc/self/smaps_rollup") ?? ""
+@cold
+priv fn smaps(text: str, name: str) -> u64 {
     for line in text.lines() {
         if line.starts_with(name) {
             for word in line.split(" ") { if word.len() > 0 && word.byte(0) >= '0' && word.byte(0) <= '9' { return std.num.parse_u64(word) ?? 0 } }
@@ -52,6 +53,7 @@ priv fn smaps(name: str) -> u64 needs { std.sys.Fs } {
     0
 }
 
+@cold
 pub fn App.stats(mut a: App) -> str needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let runs = a.call("__runs", [])
     let out = "window                  frames    pixels  layouts   unchanged   views   components  Lua ms  KB\n"
@@ -66,15 +68,18 @@ pub fn App.stats(mut a: App) -> str needs { bs.native.Wl, std.sys.Clock, std.sys
     }
     let on = ""
     for s in a.hub.running() { on.push(" $s") }
-    out.push("\nmemory: PSS ${smaps("Pss:")} KB, private ${smaps("Private_Dirty:")} KB, glyphs and lines ${a.fonts.bytes() / 1024} KB, images ${a.pictures.bytes() / 1024} KB, Lua ${a.rt.bytes() / 1024} KB\n")
+    let smaps_text = std.sys.Fs.read_text("/proc/self/smaps_rollup") ?? ""
+    out.push("\nmemory: PSS ${smaps(smaps_text, "Pss:")} KB, private ${smaps(smaps_text, "Private_Dirty:")} KB, glyphs and lines ${a.fonts.bytes() / 1024} KB, images ${a.pictures.bytes() / 1024} KB, Lua ${a.rt.bytes() / 1024} KB\n")
     out.push("drawing: ${if a.painter.on { "GPU, ${a.painter.name}, images ${a.painter.bytes / 1024} KB" } else if a.painter.wanted { "GPU, driver not loaded" } else { "CPU" }}\n")
     out.push("services:${if on.len() == 0 { " none" } else { on }}\nprocesses: ${a.procs.count()}\n")
     out
 }
 
+@cold
 priv fn whole(r: lua.Value, name: str) -> str { "${bs.convert.field_num(r, name, 0.0).to_i64()}" }
 
 /// Pads with spaces up to `width`. A negative width aligns to the left.
+@cold
 priv fn pad(s: str, width: i32) -> str {
     let n: i32 = 0
     for _c in s.chars() { n += 1 }
@@ -83,6 +88,7 @@ priv fn pad(s: str, width: i32) -> str {
     if width < 0 { "$s$spaces" } else { "$spaces$s" }
 }
 
+@cold
 pub fn App.inspect(a: App) -> str {
     let out = ""
     for w in a.windows {
@@ -92,6 +98,7 @@ pub fn App.inspect(a: App) -> str {
     out
 }
 /// The same as JSON, for whoever reads it with a program.
+@cold
 pub fn App.describe(a: App) -> str {
     let out = "["
     for w in a.windows {

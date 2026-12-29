@@ -89,18 +89,21 @@ static int save(Job *j) {
     // A turn of 90 or 270 degrees swaps width and height.
     int turned = j->transform & 1, w = turned ? j->h : j->w, h = turned ? j->w : j->h;
     int red = red_at(j);
-    size_t size = (size_t)w * (size_t)h * 3;
-    uint8_t *out = malloc(size), *p = out;
-    if (!out) return 0;
+    size_t row_len = (size_t)w * 3;
+    // Row by row: a whole 4K picture would take 24 MB.
+    uint8_t *row = malloc(row_len);
+    if (!row) return 0;
     ptrdiff_t right = w > 1 ? point(j, w, h, 1, 0) - point(j, w, h, 0, 0) : 0;
-    for (int y = 0; y < h; y++) {
-        const uint8_t *s = point(j, w, h, 0, y);
-        for (int x = 0; x < w; x++, s += right, p += 3) { p[0] = s[red]; p[1] = s[1]; p[2] = s[2 - red]; }
-    }
     FILE *f = fopen(j->path, "wbe");
-    int ok = f && fprintf(f, "P6\n%d %d\n255\n", w, h) > 0 && fwrite(out, 1, size, f) == size;
+    int ok = f && fprintf(f, "P6\n%d %d\n255\n", w, h) > 0;
+    for (int y = 0; ok && y < h; y++) {
+        const uint8_t *s = point(j, w, h, 0, y);
+        uint8_t *p = row;
+        for (int x = 0; x < w; x++, s += right, p += 3) { p[0] = s[red]; p[1] = s[1]; p[2] = s[2 - red]; }
+        ok = fwrite(row, 1, row_len, f) == row_len;
+    }
     if (f && fclose(f) != 0) ok = 0;
-    free(out);
+    free(row);
     return ok;
 }
 
@@ -125,9 +128,11 @@ static int shrink(Job *j, int *full_w, int *full_h) {
     int nx = w / sw, ny = h / sh;
     nx = nx < 1 ? 1 : nx > 4 ? 4 : nx;
     ny = ny < 1 ? 1 : ny > 4 ? 4 : ny;
-    ptrdiff_t *at = malloc((size_t)sw * (size_t)nx * sizeof *at);
+    size_t count = (size_t)sw * (size_t)nx;
+    // A preview is made many times a second: keep the offsets on the stack when they fit.
+    ptrdiff_t stack_at[4096], *at = count <= sizeof stack_at / sizeof *stack_at ? stack_at : malloc(count * sizeof *at);
     if (!at) return 0;
-    for (int64_t i = 0; i < (int64_t)sw * nx; i++) at[i] = (ptrdiff_t)((i * 2 + 1) * w / (2 * sw * nx)) * right;
+    for (int64_t i = 0; i < (int64_t)count; i++) at[i] = (ptrdiff_t)((i * 2 + 1) * w / (2 * sw * nx)) * right;
     uint8_t *p = j->small;
     for (int y = 0; y < sh; y++) {
         const uint8_t *row[4];
@@ -148,7 +153,7 @@ static int shrink(Job *j, int *full_w, int *full_h) {
 #undef LOOSE
         }
     }
-    free(at);
+    if (at != stack_at) free(at);
     *full_w = w; *full_h = h;
     return 1;
 }

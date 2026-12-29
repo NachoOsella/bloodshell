@@ -163,6 +163,7 @@ pub extern service Wl {
     fn buf_copy(id: u32, from: u32, x: i32, y: i32, w: i32, h: i32) -> i32 = "bs_buf_copy";
     fn cursor(shape: i32) = "bs_cursor";
     fn keyboard_enable() = "bs_keyboard_enable";
+    fn keyboard_rest() = "bs_keyboard_rest";
     fn caps_lock() -> i32 = "bs_wl_caps_lock";
     fn compose_reset() = "bs_wl_compose_reset";
     fn grab_add(id: u32) = "bs_grab_add";
@@ -250,6 +251,7 @@ pub extern service Sys {
     fn setup() = "bs_process_setup";
     /// What is large leaves no hole in the heap when it is freed.
     fn large_apart() = "bs_large_apart";
+    fn forget_clean() = "bs_forget_clean";
     fn stack_rest() = "bs_stack_rest";
     fn crash_guard() -> i32 = "bs_crash_guard";
     fn crash_child(n: i32) -> i32 = "bs_crash_child";

@@ -18,6 +18,8 @@ int bs_direct_sync(int fd, int end);
 // Output by its number in the event queue, with its current transform.
 struct wl_output *bs_shared_output(int32_t id, int32_t *transform);
 const char *bs_shared_output_name(struct wl_output *out);
+// Gives back the keymap and compose table when no surface holds the keyboard.
+void bs_keyboard_rest(void);
 // Text of the last key delivered.
 char *bs_shared_text(void);
 void bs_shared_event(uint32_t kind, uint32_t id, int32_t a);

@@ -1152,20 +1152,25 @@ priv fn rehash_strings(mut vm: VmState, cap: u64, mode: MeterMode) -> bool {
     true
 }
 
-priv fn find_string(mut vm: VmState, bs: [u8]) -> Option<u32> fails { LuaErr } {
+/// Probe the bucket table with a precomputed hash. On a miss, also returns the EMPTY slot
+/// that ended the probe so insertion can reuse it without probing again.
+priv fn probe_string(
+    mut vm: VmState,
+    bs: [u8],
+    h: u64,
+) -> (Option<u32>, Option<u64>) fails { LuaErr } {
     let cap: u64 = vm.str_buckets.len()
     if cap == 0 {
-        return .None
+        return (.None, .None)
     }
-    budget_charge_byte_steps(mut vm.budget, bs.len())?
     let mask: u64 = cap - 1
-    let slot: u64 = vm.hash_key.hash13(bs) & mask
+    let slot: u64 = h & mask
     let cmp_steps: u64 = bs.len() / STEP_BYTES_STRIDE
     loop {
         budget_charge_steps(mut vm.budget, 1)?
         let id: u32 = vm.str_buckets[slot]
         if id == EMPTY_SLOT {
-            return .None
+            return (.None, .Some(slot))
         }
         let idx: u64 = id.to_u64()
         if vm.strings[idx].len() == bs.len() {
@@ -1173,11 +1178,40 @@ priv fn find_string(mut vm: VmState, bs: [u8]) -> Option<u32> fails { LuaErr } {
                 budget_charge_steps(mut vm.budget, cmp_steps)?
             }
             if std.bytes.eq(vm.strings[idx], bs) {
-                return .Some(id)
+                return (.Some(id), .None)
             }
         }
         slot = (slot + 1) & mask
     }
+}
+
+priv fn find_string(mut vm: VmState, bs: [u8]) -> Option<u32> fails { LuaErr } {
+    let cap: u64 = vm.str_buckets.len()
+    if cap == 0 {
+        return .None
+    }
+    budget_charge_byte_steps(mut vm.budget, bs.len())?
+    let h: u64 = vm.hash_key.hash13(bs)
+    let (found, _) = probe_string(mut vm, bs, h)?
+    found
+}
+
+/// Look up `bs` with one hash, and on a miss keep the hash and empty slot for insertion.
+priv fn intern_lookup(
+    mut vm: VmState,
+    bs: [u8],
+) -> (u64, Option<u32>, Option<u64>) fails { LuaErr } {
+    let cap: u64 = vm.str_buckets.len()
+    if cap == 0 {
+        let h: u64 = vm.hash_key.hash13(bs)
+        let found: Option<u32> = .None
+        let empty: Option<u64> = .None
+        return (h, found, empty)
+    }
+    budget_charge_byte_steps(mut vm.budget, bs.len())?
+    let h: u64 = vm.hash_key.hash13(bs)
+    let (found, empty) = probe_string(mut vm, bs, h)?
+    (h, found, empty)
 }
 
 /// Reserve arena, insertion byte-step budget, memory, and bucket capacity for a new string of
@@ -1204,17 +1238,36 @@ priv fn prepare_intern(mut vm: VmState, len: u64) -> (u64, u64) fails { LuaErr }
     (new_cap, payload)
 }
 
-priv fn reserve_intern_slot(mut vm: VmState, bytes: [u8]) -> u64 fails { LuaErr } {
+priv fn reserve_intern_slot(
+    mut vm: VmState,
+    bytes: [u8],
+    h: u64,
+    empty_slot: Option<u64>,
+) -> u64 fails { LuaErr } {
+    let old_cap: u64 = vm.str_buckets.len()
     let (cap, payload) = prepare_intern(mut vm, bytes.len())?
     let mask = cap - 1
-    let slot = vm.hash_key.hash13(bytes) & mask
+    let reuse: bool = cap == old_cap && empty_slot.is_some()
+    let slot: u64 = if reuse {
+        match empty_slot {
+            .Some(s) => s,
+            .None => h & mask,
+        }
+    } else {
+        h & mask
+    }
     let probe: Result<(), LuaErr> = try {
-        loop {
+        if reuse {
+            // The empty slot the lookup found is still empty; charge the insertion probe step.
             budget_charge_steps(mut vm.budget, 1)?
-            if vm.str_buckets[slot] == EMPTY_SLOT {
-                break
+        } else {
+            loop {
+                budget_charge_steps(mut vm.budget, 1)?
+                if vm.str_buckets[slot] == EMPTY_SLOT {
+                    break
+                }
+                slot = (slot + 1) & mask
             }
-            slot = (slot + 1) & mask
         }
     }
     if probe is .Err(err) {
@@ -1233,18 +1286,20 @@ priv fn commit_interned_string(mut vm: VmState, move bytes: Vec<u8>, slot: u64) 
 }
 
 priv fn intern_vec(mut vm: VmState, move bs: Vec<u8>) -> u32 fails { LuaErr } {
-    if find_string(mut vm, bs)? is .Some(id) {
+    let (h, found, empty) = intern_lookup(mut vm, bs)?
+    if found is .Some(id) {
         return id
     }
-    let slot = reserve_intern_slot(mut vm, bs)?
+    let slot = reserve_intern_slot(mut vm, bs, h, empty)?
     commit_interned_string(mut vm, move bs, slot)
 }
 
 priv fn intern_bytes(mut vm: VmState, bs: [u8]) -> u32 fails { LuaErr } {
-    if find_string(mut vm, bs)? is .Some(id) {
+    let (h, found, empty) = intern_lookup(mut vm, bs)?
+    if found is .Some(id) {
         return id
     }
-    let slot = reserve_intern_slot(mut vm, bs)?
+    let slot = reserve_intern_slot(mut vm, bs, h, empty)?
     commit_interned_string(mut vm, copy_bytes(bs), slot)
 }
 
@@ -1570,6 +1625,20 @@ priv fn Table.get_name(tbl: Table, mix: KeyMix, name: u32, mut b: Budget) -> Val
     }
 }
 
+/// `get_name` and the entry index, for the inline field cache.
+priv fn Table.get_name_slot(
+    tbl: Table,
+    mix: KeyMix,
+    name: u32,
+    mut b: Budget,
+) -> (Val, Option<u64>) fails { LuaErr } {
+    let (_, found) = tbl.find_name(mix, name, mut b)?
+    match found {
+        .Some(slot) => (tbl.entries[slot].val, .Some(slot)),
+        .None => (.Nil, .None),
+    }
+}
+
 /// `rawset_key` for a name.
 priv fn Table.set_name(mut tbl: Table, mix: KeyMix, name: u32, val: Val, mut b: Budget) fails { LuaErr } {
     let (bucket, found) = tbl.find_name(mix, name, mut b)?
@@ -1761,6 +1830,15 @@ priv fn table_rawget_str(mut vm: VmState, tid: u32, s: str) -> Val fails { LuaEr
 /// The same for a string that is already interned.
 priv fn table_rawget_name(mut vm: VmState, tid: u32, name: u32) -> Val fails { LuaErr } {
     vm.tables[tid.to_u64()].get_name(vm.key_mix, name, mut vm.budget)?
+}
+
+/// `table_rawget_name` and the slot where it was found, for the inline field cache.
+priv fn table_rawget_name_slot(
+    mut vm: VmState,
+    tid: u32,
+    name: u32,
+) -> (Val, Option<u64>) fails { LuaErr } {
+    vm.tables[tid.to_u64()].get_name_slot(vm.key_mix, name, mut vm.budget)?
 }
 
 priv fn table_rawget_int(mut vm: VmState, tid: u32, i: i64) -> Val fails { LuaErr } {

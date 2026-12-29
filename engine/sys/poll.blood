@@ -41,13 +41,12 @@ pub struct Wake { pub owner: Owner, pub id: u32, pub fd: i32 }
 pub struct Loop {
     priv poll: std.sys.Poller
     priv ready: Vec<std.sys.PollEvent>
-    priv fds: Map<u64, i32>
 }
 
 priv fn token(o: Owner, id: u32, fd: i32) -> u64 { (code(o) << 56) | ((fd.to_u64() & 0xff_ffff) << 32) | id.to_u64() }
 
 pub fn Loop.new() -> Loop needs { std.sys.Poll } fails { std.sys.IoError } {
-    Loop { poll: std.sys.Poll.open()?, ready: [], fds: Map.new() }
+    Loop { poll: std.sys.Poll.open()?, ready: [] }
 }
 
 /// Starts waiting until `fd` can be read. An `fd` that epoll does not accept is ignored.
@@ -110,6 +109,15 @@ pub fn Stream.fill(mut s: Stream) -> bool needs { bs.native.Sys } {
 pub fn Stream.queue(mut s: Stream, bytes: [u8]) { s.output.push_bytes(bytes) }
 pub fn Stream.owed(s: Stream) -> u64 { s.output.len() - s.sent }
 pub fn Stream.pending(s: Stream) -> bool { s.output.len() > s.sent }
+
+/// Releases empty input/output buffers so a large transfer does not keep its peak capacity.
+pub fn Stream.shrink(mut s: Stream) {
+    if s.input.len() == 0 { s.input = [] }
+    if !s.pending() {
+        s.output = []
+        s.sent = 0
+    }
+}
 
 /// Writes what fits. Returns `false` if the other side closed.
 pub fn Stream.push(mut s: Stream) -> bool needs { bs.native.Sys } {

@@ -196,7 +196,7 @@ function calendar(n)
   return grid(n)
 end
 
----------------------------------------------------------------- look
+---------------------------------------------------------------- theme
 
 -- The names that everything ready-made uses: the pieces of the kit do not know the config they go in. A theme that gives only some of them gets the others worked out from those.
 local parts_of, join = __inner.parts_of, __inner.join
@@ -220,6 +220,10 @@ theme {
   danger = "#ffb4ab", on_danger = over("danger"), warning = "#f0c062", success = "#8fd79b", shadow = "#00000066",
   radius_s = 6, radius = 12, radius_l = 20, gap_s = 4, gap = 8, gap_l = 16, size_s = 11, size = 13, size_l = 17,
 }
+
+---------------------------------------------------------------- palette
+
+local parts_of, join = __inner.parts_of, __inner.join
 
 ---------------- a theme from one color
 

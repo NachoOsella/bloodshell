@@ -139,7 +139,6 @@ typedef struct {
     VkImage image;
     VkImageView view;
     ImgMem mem;
-    int32_t w, h;
     int alive;
     int initialized;
 } Tex;
@@ -278,6 +277,7 @@ static int claimed; // the card is done with the slot of the next frame, and `ve
 static float cur_mold[4];
 static float cur_mold_radius;
 static int has_draw_op;
+static int32_t frame_min_x, frame_min_y, frame_max_x, frame_max_y;
 static int32_t atlas_x = -1, atlas_y = -1; // the last letter: they go in rows, until the atlas is full and starts again
 static uint64_t atlas_again;     // the frame where it started again, until the card is done with it, or 0
 static uint64_t ramps_used;
@@ -500,13 +500,15 @@ static int make_fixed(void) {
         int32_t s = slab_new(mt, 1);
         if (s < 0 || slab_carve(&slabs[s], b.size, b.alignment, &off) < 0 ||
             p_vkBindBufferMemory(device, host_buf, slabs[s].mem, off) != VK_SUCCESS ||
-            p_vkMapMemory(device, slabs[s].mem, off, HOST_RING, 0, &map) != VK_SUCCESS) return -1;
+            p_vkMapMemory(device, slabs[s].mem, 0, SLAB_SIZE, 0, &map) != VK_SUCCESS) return -1;
+        // ANV tracks host image copies against the mapped range; mapping only the ring leaks a VMA per copy.
+        host_map = (uint8_t *)map + off;
     } else {
         p_vkDestroyBuffer(device, host_buf, NULL); host_buf = 0;
         mt = image_type(a.memoryTypeBits & r.memoryTypeBits);
         if (mt == UINT32_MAX || slab_new(mt, 1) < 0 || make_buffer(HOST_RING, bci.usage, shared, host, &host_buf, &host_mem, &map) < 0) return -1;
+        host_map = map;
     }
-    host_map = map;
     if (place_image(VK_FORMAT_R8_UNORM, &atlas_img, &atlas_view, &atlas_mem) < 0) return -1;
     return place_image(VK_FORMAT_B8G8R8A8_UNORM, &ramps_img, &ramps_view, &ramps_mem);
 }
@@ -560,23 +562,29 @@ static void sweep_trash(int force) {
     trash_len = w;
 }
 
-static void destroy_swapchain(VkTarget *t) {
-    if (!t->swapchain) return;
-    p_vkQueueWaitIdle(queue);
+static void destroy_swapchain_views(VkTarget *t) {
     for (uint32_t i = 0; i < t->img_count; i++) {
         if (t->fbs[i]) p_vkDestroyFramebuffer(device, t->fbs[i], NULL);
         if (t->views[i]) p_vkDestroyImageView(device, t->views[i], NULL);
         if (t->render_sem[i]) p_vkDestroySemaphore(device, t->render_sem[i], NULL);
     }
-    p_vkDestroySwapchainKHR(device, t->swapchain, NULL);
-    t->swapchain = 0;
-    t->img_count = 0;
-    t->recreate = 0;
     memset(t->imgs, 0, sizeof t->imgs);
     memset(t->views, 0, sizeof t->views);
     memset(t->fbs, 0, sizeof t->fbs);
     memset(t->img_frame, 0, sizeof t->img_frame);
     memset(t->render_sem, 0, sizeof t->render_sem);
+    t->img_count = 0;
+}
+
+static void destroy_swapchain(VkTarget *t) {
+    if (!t->swapchain && !t->img_count) return;
+    p_vkQueueWaitIdle(queue);
+    destroy_swapchain_views(t);
+    if (t->swapchain) {
+        p_vkDestroySwapchainKHR(device, t->swapchain, NULL);
+        t->swapchain = 0;
+    }
+    t->recreate = 0;
 }
 
 static int ensure_pipeline(int32_t format) {
@@ -702,14 +710,20 @@ static int ensure_pipeline(int32_t format) {
 }
 
 static int create_swapchain(VkTarget *t, int32_t w, int32_t h) {
-    destroy_swapchain(t);
+    // Keep the old swapchain until the new one exists, so the compositor keeps its buffers.
+    VkSwapchainKHR old_sc = t->swapchain;
+    t->swapchain = 0;
+    if (old_sc) {
+        p_vkQueueWaitIdle(queue);
+        destroy_swapchain_views(t);
+    }
     VkSurfaceCapabilitiesKHR caps;
-    if (p_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(phys, t->surface, &caps) != VK_SUCCESS) return -1;
+    if (p_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(phys, t->surface, &caps) != VK_SUCCESS) goto fail;
 
     // Each of these asks the compositor again: only once, for as many as fit.
     VkSurfaceFormatKHR fmts[64];
     uint32_t fmt_n = 64;
-    if (p_vkGetPhysicalDeviceSurfaceFormatsKHR(phys, t->surface, &fmt_n, fmts) < 0 || !fmt_n) return -1;
+    if (p_vkGetPhysicalDeviceSurfaceFormatsKHR(phys, t->surface, &fmt_n, fmts) < 0 || !fmt_n) goto fail;
     int32_t fmt = fmts[0].format, cs = fmts[0].colorSpace;
     for (uint32_t i = 0; i < fmt_n; i++) {
         if (fmts[i].format == VK_FORMAT_B8G8R8A8_UNORM && fmts[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
@@ -719,7 +733,7 @@ static int create_swapchain(VkTarget *t, int32_t w, int32_t h) {
             fmt = fmts[i].format; cs = fmts[i].colorSpace;
         }
     }
-    if (ensure_pipeline(fmt) < 0) return -1;
+    if (ensure_pipeline(fmt) < 0) goto fail;
 
     int32_t pms[16];
     uint32_t pm_n = 16;
@@ -745,6 +759,7 @@ static int create_swapchain(VkTarget *t, int32_t w, int32_t h) {
     if (caps.maxImageExtent.width && ew > caps.maxImageExtent.width) ew = caps.maxImageExtent.width;
     if (caps.maxImageExtent.height && eh > caps.maxImageExtent.height) eh = caps.maxImageExtent.height;
 
+    VkSwapchainKHR made = 0;
     VkSwapchainCreateInfoKHR sci = {
         .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
         .surface = t->surface, .minImageCount = count,
@@ -754,15 +769,15 @@ static int create_swapchain(VkTarget *t, int32_t w, int32_t h) {
         .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
         .preTransform = (caps.currentTransform ? caps.currentTransform : VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR),
         .compositeAlpha = alpha, .presentMode = mode, .clipped = VK_FALSE,
+        .oldSwapchain = old_sc,
     };
-    if (p_vkCreateSwapchainKHR(device, &sci, NULL, &t->swapchain) != VK_SUCCESS) return -1;
+    if (p_vkCreateSwapchainKHR(device, &sci, NULL, &made) != VK_SUCCESS) goto fail;
+    t->swapchain = made;
 
     uint32_t n = 0;
-    p_vkGetSwapchainImagesKHR(device, t->swapchain, &n, NULL);
+    p_vkGetSwapchainImagesKHR(device, made, &n, NULL);
     if (n > MAX_SWAP) n = MAX_SWAP;
-    if (p_vkGetSwapchainImagesKHR(device, t->swapchain, &n, t->imgs) != VK_SUCCESS) {
-        destroy_swapchain(t); return -1;
-    }
+    if (p_vkGetSwapchainImagesKHR(device, made, &n, t->imgs) != VK_SUCCESS) goto fail;
     t->img_count = n;
     t->w = w;
     t->h = h;
@@ -781,12 +796,18 @@ static int create_swapchain(VkTarget *t, int32_t w, int32_t h) {
         };
         if (p_vkCreateImageView(device, &vci, NULL, &t->views[i]) != VK_SUCCESS ||
             p_vkCreateFramebuffer(device, &fbci, NULL, &t->fbs[i]) != VK_SUCCESS ||
-            p_vkCreateSemaphore(device, &sem_ci, NULL, &t->render_sem[i]) != VK_SUCCESS) {
-            destroy_swapchain(t); return -1;
-        }
+            p_vkCreateSemaphore(device, &sem_ci, NULL, &t->render_sem[i]) != VK_SUCCESS) goto fail;
         t->img_frame[i] = 0;
     }
+    if (old_sc) p_vkDestroySwapchainKHR(device, old_sc, NULL);
     return 0;
+fail:
+    destroy_swapchain_views(t);
+    if (t->swapchain) p_vkDestroySwapchainKHR(device, t->swapchain, NULL);
+    if (old_sc) p_vkDestroySwapchainKHR(device, old_sc, NULL);
+    t->swapchain = 0;
+    t->recreate = 0;
+    return -1;
 }
 
 static void resolve_drm_node(int64_t major_num, int64_t minor_num) {
@@ -1137,7 +1158,11 @@ int32_t vk_gpu_open(uint8_t *out, size_t n) {
     sigfillset(&all);
     for (size_t i = 0; i < sizeof own / sizeof *own; i++) sigdelset(&all, own[i]);
     pthread_sigmask(SIG_SETMASK, &all, &before);
-    opening = pthread_create(&opener, NULL, open_device, NULL) == 0;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 256 * 1024);
+    opening = pthread_create(&opener, &attr, open_device, NULL) == 0;
+    pthread_attr_destroy(&attr);
     pthread_sigmask(SIG_SETMASK, &before, NULL);
     const char *why = opening ? NULL : open_device(NULL);
     if (why) return vk_fail(out, n, why);
@@ -1265,10 +1290,37 @@ int32_t vk_gpu_begin(uint32_t id, int32_t w, int32_t h) {
     vertices.len = 0;
     memset(cur_mold, 0, sizeof cur_mold);
     cur_mold_radius = 0.0f;
+    frame_min_x = frame_min_y = INT32_MAX;
+    frame_max_x = frame_max_y = INT32_MIN;
 
     uint64_t last = t->img_frame[t->cur_img];
     if (!last || t->frame_seq < last || t->frame_seq - last >= 16) return 0;
     return (int32_t)(t->frame_seq - last + 1);
+}
+
+// Extends the frame's dirty box to cover a quad, clipped to the window.
+static void frame_cover(float x, float y, float w, float h, int32_t sw, int32_t sh) {
+    float x1 = x + w, y1 = y + h;
+    if (!(x == x) || !(y == y) || !(x1 == x1) || !(y1 == y1)) return;
+    float x0 = x < x1 ? x : x1;
+    x1 = x < x1 ? x1 : x;
+    float y0 = y < y1 ? y : y1;
+    y1 = y < y1 ? y1 : y;
+    if (x1 <= 0.0f || y1 <= 0.0f || x0 >= (float)sw || y0 >= (float)sh) return;
+    if (x0 < 0.0f) x0 = 0.0f;
+    if (y0 < 0.0f) y0 = 0.0f;
+    if (x1 > (float)sw) x1 = (float)sw;
+    if (y1 > (float)sh) y1 = (float)sh;
+    int32_t ix0 = (int32_t)x0;
+    int32_t iy0 = (int32_t)y0;
+    int32_t ix1 = (int32_t)x1;
+    int32_t iy1 = (int32_t)y1;
+    if ((float)ix1 < x1) ix1++;
+    if ((float)iy1 < y1) iy1++;
+    if (ix0 < frame_min_x) frame_min_x = ix0;
+    if (iy0 < frame_min_y) frame_min_y = iy0;
+    if (ix1 > frame_max_x) frame_max_x = ix1;
+    if (iy1 > frame_max_y) frame_max_y = iy1;
 }
 
 void vk_gpu_clear(int32_t x, int32_t y, int32_t w, int32_t h) {
@@ -1285,6 +1337,7 @@ void vk_gpu_clear(int32_t x, int32_t y, int32_t w, int32_t h) {
     const float quad[FIELDS] = {(float)x, (float)y, (float)w, (float)h};
     memcpy(to, quad, sizeof quad);
     vertices.len += BOX_BYTES;
+    frame_cover((float)x, (float)y, (float)w, (float)h, t->w, t->h);
     if (ops_len && ops[ops_len - 1].kind == OP_CLEAR) ops[ops_len - 1].clear.count++;
     else push_op((Op){.kind = OP_CLEAR, .clear = {first, 1}});
 }
@@ -1304,6 +1357,11 @@ void vk_gpu_draw(const float *boxes, size_t n, uint32_t image) {
     if (!to) return;
     memcpy(to, boxes, bytes);
     vertices.len += bytes;
+    VkTarget *t = &targets[cur_target];
+    for (uint32_t i = 0; i < count; i++) {
+        const float *b = boxes + (size_t)i * FIELDS;
+        frame_cover(b[0], b[1], b[2], b[3], t->w, t->h);
+    }
     Op op = {.kind = OP_DRAW, .draw = {first, count, image, {cur_mold[0], cur_mold[1], cur_mold[2], cur_mold[3]}, cur_mold_radius}};
     push_op(op);
     has_draw_op = 1;
@@ -1436,10 +1494,21 @@ int32_t vk_gpu_end(uint32_t id, const int32_t *rects, size_t n) {
     }
     flush_barriers(&q);
 
+    VkRect2D area = {{0, 0}, {(uint32_t)t->w, (uint32_t)t->h}};
+    if (frame_max_x > frame_min_x && frame_max_y > frame_min_y) {
+        int32_t x0 = frame_min_x < 0 ? 0 : frame_min_x;
+        int32_t y0 = frame_min_y < 0 ? 0 : frame_min_y;
+        int32_t x1 = frame_max_x > t->w ? t->w : frame_max_x;
+        int32_t y1 = frame_max_y > t->h ? t->h : frame_max_y;
+        if (x1 > x0 && y1 > y0) {
+            area.offset = (VkOffset2D){x0, y0};
+            area.extent = (VkExtent2D){(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)};
+        }
+    }
     VkRenderPassBeginInfo rpbi = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
         .renderPass = render_pass, .framebuffer = t->fbs[t->cur_img],
-        .renderArea = {{0, 0}, {(uint32_t)t->w, (uint32_t)t->h}},
+        .renderArea = area,
     };
     VkViewport vp = {0.0f, 0.0f, (float)t->w, (float)t->h, 0.0f, 1.0f};
     VkRect2D sc = {{0, 0}, {(uint32_t)t->w, (uint32_t)t->h}};
@@ -1458,9 +1527,13 @@ int32_t vk_gpu_end(uint32_t id, const int32_t *rects, size_t n) {
         const Op *op = &ops[i];
         if (op->kind == OP_SPLIT_UPLOAD) {
             p_vkCmdEndRenderPass(cmd);
-            emit_uploads(&q, &uploads[op->split.up_index], 1, 1);
+            size_t j = i;
+            for (; j < ops_len && ops[j].kind == OP_SPLIT_UPLOAD; j++) {
+                emit_uploads(&q, &uploads[ops[j].split.up_index], 1, 1);
+            }
             flush_barriers(&q);
             p_vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
+            i = j - 1;
             continue;
         }
         VkPipeline pipe = op->kind == OP_CLEAR ? clear_pipeline : pipeline;
@@ -1565,7 +1638,7 @@ uint32_t vk_gpu_image(const uint32_t *px, size_t n, int32_t w, int32_t h) {
         }
         idx = images_len++;
     }
-    Tex tex = {.w = w, .h = h, .alive = 1};
+    Tex tex = {.alive = 1};
     if (create_image(w, h, VK_FORMAT_B8G8R8A8_UNORM, &tex.image) < 0 || place_image(VK_FORMAT_B8G8R8A8_UNORM, &tex.image, &tex.view, &tex.mem) < 0) return 0;
     images[idx] = tex;
     uint32_t id = (uint32_t)(idx + 1);

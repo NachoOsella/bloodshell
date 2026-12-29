@@ -175,6 +175,48 @@ dropped to **2.31%** (beating Quickshell OpenGL `3.30%` and Vulkan `3.08%`).
   while avoiding `atan2` on the common path. `effects_heavy/paint` dropped from 74.8 ms to **67.7 ms** with byte-identical
   PNG output.
 
+## Static wallpapers, idle reclaim, cold pages and hotpath cleanup
+
+A desktop config with a `1920x1200` `layer = "background"` wallpaper, a bar and 15 closed menus kept ~9 MB of decoded CPU
+pixels, ~41 MB of GPU GTT (a 3-image Vulkan swapchain plus a GPU texture for a 1-frame surface), 2.5 MB of `.ttf` font
+mappings, 1.1 MB of `xkb_keymap`, and most of the binary faulted into RAM because `App.rest()` only ran once after startup
+or window close.
+
+- **Static background layers (`engine/app/window.blood`, `engine/ui/pictures.blood`, `engine/ui/film.blood`):** static
+  `layer = "background"` surfaces paint once through `wl_shm` (unless `--gpu` is explicit). Once the compositor releases the
+  buffer, `Window.slim()` frees it and drops `w.items`, letting `Pictures.rest()` evict the 9 MB CPU pixel buffer too. JPEG
+  decoding now uses native DCT scaling (`image.jpeg_decode`), GIF frame drops forward their texture serials to
+  `Painter.drop_picture()`, and tray icons cap at `256x256`.
+- **Re-armed idle reclaim and allocator tuning (`engine/app/app.blood`, `engine/csrc/sys.c`, `engine/csrc/wl.c`, `engine/ui/text.blood`):**
+  `App.rest_soon()` re-arms whenever native fonts wake or keyboard focus leaves. `bs.text.Cache` caches font metrics and
+  assembles tabular numeric strings from per-byte glyphs so 1-second clock ticks do not reopen the `.ttf` file.
+  `bs_process_setup()` sets `M_ARENA_MAX = 1` and lowers `LARGE` to `256 KB` before threads start, `bs_forget_clean()` runs
+  for both Vulkan and `--cpu` with `MADV_NOHUGEPAGE` + `MADV_DONTNEED`, and `bs_keyboard_rest()` drops `wl_keyboard` and
+  `xkb_keymap` when no window holds keyboard focus.
+- **Vulkan and binary layout (`engine/csrc/gpu_vk.c`, `tools/embed.py`, `engine/app/*.blood`):** `slabs[0]` maps its full
+  `SLAB_SIZE` once (fixing overlapping ANV `VK_EXT_host_image_copy` VMAs), consecutive atlas-wrap split uploads batch into
+  one render-pass split, `rpbi.renderArea` clamps to drawn quads, `oldSwapchain` passes on resize, and `opener` uses a
+  256 KB stack. Embedded docs, `TYPES` and `FIRST` live in one raw-deflate block (`-141 KB` `.rodata`), cold CLI modules use
+  `@cold`, and `QUEUE`/`MAX_ENV` drop to 512 (`-85 KB` `.bss`).
+- **Lua VM, UI, D-Bus and services (`vendor/lua`, `engine/lua`, `engine/ui`, `engine/dbus`, `engine/svc`):** `collect_gc()`
+  pre-sizes pools and skips global re-SipHashing on steady GC, `Vm` adds a 2 KB `field_hint` cache, `prelude.lua` clears
+  `m.run` and `p.tree` after use, `extras.lua` splits `THEME` from `PALETTE`, `convert.blood` removes double `bg`/color
+  parsing, `scene.blood` avoids temporary text `Vec<Item>` staging and double hashing in `seal()`, `paint.blood` restricts
+  `round_corners()` to the four corners, D-Bus/WM/notes/media avoid cloning whole dictionaries per field lookup, and
+  `Stream.shrink()` releases idle socket/bus buffers at rest.
+
+Measured back-to-back on Intel Core Ultra 200V (Intel Arc, Hyprland, scale 1.25):
+
+| Measure | Before | After | Delta |
+| --- | ---: | ---: | ---: |
+| Real desktop config (wallpaper + 15 menus, 12 s ticks) RSS | 35.68 MB | 9.48 MB | -73.4% |
+| Real desktop config PSS / Private_Dirty | 21.26 / 18.06 MB | 8.12 / 4.60 MB | -61.8% / -74.5% |
+| Real desktop config GPU GTT | 69.12 MB | 28.16 MB | -59.3% |
+| `bench/mem.py` default (Vulkan) idle PSS / RSS | 8.43 / 10.68 MB | 5.82 / 7.04 MB | -30.9% / -34.1% |
+| `bench/mem.py` `--cpu` after menus PSS / RSS | 6.95 / 17.06 MB | 3.65 / 4.64 MB | -47.5% / -72.8% |
+| `bench/micro.py` `startup_check/check` / `large_tree/check` | 2.89 / 13.53 ms | 2.53 / 11.98 ms | -12.4% / -11.4% |
+| `bench/micro.py` `effects_heavy/check` / `large_tree/paint` | 4.69 / 33.96 ms | 4.14 / 32.22 ms | -11.8% / -5.1% |
+
 ## Drawing with the graphics card is the default (earlier EGL/GLES3 history)
 
 It was an option while the bar submitted OpenGL work for each small change. Since thin bars share

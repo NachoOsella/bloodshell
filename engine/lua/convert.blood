@@ -112,7 +112,7 @@ pub fn Ctx.color_of(mut ctx: Ctx, v: lua.Value) -> u32 {
     } else { std.text.from_utf8_lossy(s) }
     if name == "transparent" { return 0 }
     let base: u32 = 0
-    if hex_color(std.bytes.of_str(name)) is .Some(c) { base = c } else if ctx.names.get_cloned(name) is .Some(c) { base = c } else {
+    if at < s.len() && hex_color(std.bytes.of_str(name)) is .Some(c) { base = c } else if ctx.names.get_cloned(name) is .Some(c) { base = c } else {
         let near = nearest(name, ctx.names.keys())
         ctx.complain(if name.starts_with("#") { "'$name' is not a color: it is '#rgb', '#rrggbb' or '#rrggbbaa'" } else { "there is no color '$name' in the theme$near" })
         return 0
@@ -284,7 +284,8 @@ priv fn add(mut ctx: Ctx, mut t: bs.tree.Tree, mut old: bs.tree.Tree, parts: Map
                 ctx.report(t, parent, "")
                 return last
             }
-            let n = bs.tree.Node { kind: k, family: ctx.family.clone(), size: ctx.size, fg: ctx.color }
+            let n = bs.tree.Node { kind: k, size: ctx.size, fg: ctx.color }
+            if k is .Text | .Input { n.family = ctx.family.clone() }
             if k is .Row | .Bar { n.align = .Center }
             if k is .Text { n.shrink = 1.0 }
             if k is .Input {
@@ -469,9 +470,13 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
         },
         "color" => n.fg = paint(mut ctx, mut n.effects, v, 1),
         "size" => n.size = ctx.dim(name, v),
-        "weight" => n.weight = match text(v) { "bold" => 700, "normal" => 400, _ => ctx.dim(name, v).to_i32() },
+        "weight" => n.weight = if v is .Num(_) { dim(v).to_i32() } else { match text(v) { "bold" => 700, "normal" => 400, _ => ctx.dim(name, v).to_i32() } },
         // A gradient goes below: what `hover_bg` puts on top appears little by little.
-        "bg" => n.bg = if paint(mut ctx, mut n.effects, v, 0) != 0 && v is .Table(_) { 0 } else { ctx.color_of(v) },
+        "bg" => if v is .Table(_) {
+            n.bg = if paint(mut ctx, mut n.effects, v, 0) != 0 { 0 } else { ctx.color_of(v) }
+        } else {
+            n.bg = ctx.color_of(v)
+        },
         "hover_bg" => n.hover_bg = ctx.color_of(v),
         "hover_color" => n.hover_fg = ctx.color_of(v),
         "hover_border" => n.hover_border = ctx.color_of(v),
@@ -676,7 +681,8 @@ priv fn shape(mut ctx: Ctx, mut n: bs.tree.Node, v: lua.Value) {
     if s.len() < 3 { return }
     let name = text(s[0])
     if name == "text" {
-        let label = bs.tree.Node { kind: .Text, family: n.family.clone(), size: ctx.size, fg: ctx.color, halign: .Center }
+        let family = if n.family.len() > 0 { n.family.clone() } else { ctx.family.clone() }
+        let label = bs.tree.Node { kind: .Text, family, size: ctx.size, fg: ctx.color, halign: .Center }
         if v is .Table(entries) {
             for e in entries {
                 if e.key is .Str(key) {

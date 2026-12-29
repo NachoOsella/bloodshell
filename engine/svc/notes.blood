@@ -6,12 +6,12 @@ priv const NAME: str = "org.freedesktop.Notifications"
 priv const PATH: str = "/org/freedesktop/Notifications"
 /// A program that goes haywire cannot fill the memory.
 priv const MAX_NOTES: u64 = 300
+/// Raw pixels are kept only for the newest notices.
+priv const MAX_NOTE_IMAGES: u64 = 16
 priv const MAX_TEXT: u64 = 8192
 
 /// The action that asks for a text, an extension of KDE that messaging programs use.
 priv const REPLY: str = "inline-reply"
-/// The hints that have a field of their own.
-priv const KNOWN: [str; 12] = ["image-data", "image_data", "icon_data", "image-path", "image_path", "urgency", "desktop-entry", "resident", "transient", "category", "action-icons", "x-kde-reply-placeholder-text"]
 
 /// Why it was closed, as the specification numbers it.
 priv const EXPIRED: u32 = 1
@@ -69,13 +69,14 @@ pub fn Notes.signal(mut x: Notes, m: bs.dbus.Msg, mut news: bs.value.News) {
     x.publish(mut news)
 }
 
-priv fn short(v: bs.dbus.Val) -> str {
-    let t = v.str()
-    if t.len() <= MAX_TEXT { return t }
+priv fn cap_text(t: str) -> str {
+    if t.len() <= MAX_TEXT { return t.clone() }
     let end = MAX_TEXT
     while !t.is_char_boundary(end) { end -= 1 }
     "${t[0..end]}…"
 }
+
+priv fn short(v: bs.dbus.Val) -> str { cap_text(v.str()) }
 
 /// Handles a request. Returns `false` if it was not for here.
 pub fn Notes.method(mut x: Notes, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.dbus.Msg, mut news: bs.value.News) -> bool needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
@@ -108,7 +109,6 @@ pub fn Notes.method(mut x: Notes, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs
 
 priv fn Notes.add(mut x: Notes, m: bs.dbus.Msg, mut news: bs.value.News) -> u32 needs { std.sys.Clock } {
     let replaces = m.arg(1).id()
-    let hints = m.arg(6)
     let known = x.list.find_index { n => n.id == replaces }
     let id = replaces
     if id == 0 {
@@ -120,35 +120,65 @@ priv fn Notes.add(mut x: Notes, m: bs.dbus.Msg, mut news: bs.value.News) -> u32 
     let list = m.arg(5).items()
     let can_reply = false
     for k in 0..std.num.min(list.len() / 2, 16) {
-        if list[k * 2].str() == REPLY { can_reply = true } else { actions.push((list[k * 2].str(), list[k * 2 + 1].str())) }
+        if list[k * 2].str() == REPLY { can_reply = true } else { actions.push((list[k * 2].str(), short(list[k * 2 + 1]))) }
     }
     let rest: Vec<(str, lua.Value)> = []
-    for h in hints.fields() {
-        let known_one = false
-        for k in KNOWN { if k == h.0 { known_one = true } }
-        if !known_one { rest.push((h.0.clone(), if h.1 is .Text { .. } { bs.value.s(short(h.1)) } else { h.1.lua() })) }
-    }
-    let image = ""
-    for name in ["image-data", "image_data", "icon_data"] {
-        if image.len() > 0 { break }
-        if hints.field(name) is .Some(v) {
-            if move bs.pixels.from_hint(v) is .Some(px) {
-                x.images += 1
-                image = "mem:note-$id-${x.images}"
-                news.image(image, move px)
+    let desktop_entry = ""
+    let category = ""
+    let placeholder = ""
+    let image_path = ""
+    let image_path_alt = ""
+    let urgency: u32 = 1
+    let resident = false
+    let transient = false
+    let action_icons = false
+    let raw_prio: u8 = 3
+    let raw: Option<bs.pixels.Img> = .None
+    if m.body.len() > 6 && m.body[6] is .Array { items, .. } {
+        for e in items {
+            if e is .Entry(kv) && kv.len() == 2 {
+                let name = kv[0].str()
+                let v = kv[1].open()
+                match name {
+                    "image-data" | "image_data" | "icon_data" => {
+                        let prio: u8 = if name == "image-data" { 0 } else if name == "image_data" { 1 } else { 2 }
+                        if prio < raw_prio {
+                            if move bs.pixels.from_hint(v) is .Some(px) {
+                                raw_prio = prio
+                                raw = .Some(move px)
+                            }
+                        }
+                    },
+                    "image-path" => image_path = cap_text(v.str()),
+                    "image_path" => image_path_alt = cap_text(v.str()),
+                    "urgency" => urgency = std.num.min(v.id(), 2),
+                    "desktop-entry" => desktop_entry = cap_text(v.str()),
+                    "resident" => resident = v.yes(),
+                    "transient" => transient = v.yes(),
+                    "category" => category = cap_text(v.str()),
+                    "action-icons" => action_icons = v.yes(),
+                    "x-kde-reply-placeholder-text" => placeholder = cap_text(v.str()),
+                    _ => rest.push((name.clone(), if v is .Text { .. } { bs.value.s(cap_text(v.str())) } else { v.lua() })),
+                }
             }
         }
     }
-    if image.len() == 0 { image = hints.at("image-path").str() }
-    if image.len() == 0 { image = hints.at("image_path").str() }
-    let level = if hints.field("urgency") is .Some(v) { std.num.min(v.id(), 2) } else { 1 }
+    let image = ""
+    if move raw is .Some(px) {
+        x.images += 1
+        image = "mem:note-$id-${x.images}"
+        news.image(image, move px)
+    }
+    if image.len() == 0 && image_path.len() > 0 { image = image_path }
+    if image.len() == 0 && image_path_alt.len() > 0 { image = image_path_alt }
     let n = Note {
-        id, app: short(m.arg(0)), icon: m.arg(2).str(), desktop_entry: hints.at("desktop-entry").str(), summary: short(m.arg(3)), body: short(m.arg(4)),
-        image, urgency: level, actions, timeout: m.arg(7).int(), time: std.time.wall_ns().to_f64() / 1.0e9,
-        resident: hints.at("resident").yes(), transient: hints.at("transient").yes(), category: hints.at("category").str(),
-        can_reply, placeholder: hints.at("x-kde-reply-placeholder-text").str(), action_icons: hints.at("action-icons").yes(), hints: bs.value.obj(rest),
+        id, app: short(m.arg(0)), icon: short(m.arg(2)), desktop_entry, summary: short(m.arg(3)), body: short(m.arg(4)),
+        image, urgency, actions, timeout: m.arg(7).int(), time: std.time.wall_ns().to_f64() / 1.0e9,
+        resident, transient, category,
+        can_reply, placeholder, action_icons, hints: bs.value.obj(rest),
     }
     let v = show(n)
+    let has_raw = n.image.starts_with("mem:")
     if known is .Some(at) {
         if x.list[at].image.starts_with("mem:") { news.drop_image(x.list[at].image) }
         x.list[at] = n
@@ -157,8 +187,24 @@ priv fn Notes.add(mut x: Notes, m: bs.dbus.Msg, mut news: bs.value.News) -> u32 
         x.list.push(n)
         news.emit("notifications", "added", [v])
     }
+    if has_raw { x.cap_images(id, mut news) }
     x.publish(mut news)
     id
+}
+
+/// Drops the oldest raw pixels once too many notices hold them, keeping the one just added.
+priv fn Notes.cap_images(mut x: Notes, keep: u32, mut news: bs.value.News) {
+    let held: u64 = 0
+    for n in x.list { if n.image.starts_with("mem:") { held += 1 } }
+    let at: u64 = 0
+    while held > MAX_NOTE_IMAGES && at < x.list.len() {
+        if x.list[at].id != keep && x.list[at].image.starts_with("mem:") {
+            news.drop_image(x.list[at].image)
+            x.list[at].image = ""
+            held -= 1
+        }
+        at += 1
+    }
 }
 
 priv fn Notes.trim(mut x: Notes, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {

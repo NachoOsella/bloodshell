@@ -1,32 +1,24 @@
 /// Key names for the config: "a", "Escape", "ctrl+n", "shift+Tab".
 namespace bs.keys
 
-priv const NAMED: [(u32, str); 40] = [
-    (0xff1b, "Escape"), (0xff0d, "Return"), (0xff8d, "KP_Enter"), (0xff09, "Tab"), (0xfe20, "Tab"), (0xff08, "BackSpace"),
-    (0xffff, "Delete"), (0xff63, "Insert"), (0xff50, "Home"), (0xff57, "End"), (0xff55, "Prior"), (0xff56, "Next"),
-    (0xff51, "Left"), (0xff52, "Up"), (0xff53, "Right"), (0xff54, "Down"), (0x20, "space"),
-    (0xffbe, "F1"), (0xffbf, "F2"), (0xffc0, "F3"), (0xffc1, "F4"), (0xffc2, "F5"), (0xffc3, "F6"),
-    (0xffc4, "F7"), (0xffc5, "F8"), (0xffc6, "F9"), (0xffc7, "F10"), (0xffc8, "F11"), (0xffc9, "F12"),
-    (0xff61, "Print"), (0xff67, "Menu"), (0xff95, "Home"), (0xff96, "Left"), (0xff97, "Up"), (0xff98, "Right"),
-    (0xff99, "Down"), (0xff9a, "Prior"), (0xff9b, "Next"), (0xff9c, "End"), (0xff9f, "Delete"),
-]
-
 /// `mods`: 1 shift, 2 ctrl, 4 alt, 8 super. Empty if it is only a modifier.
 pub fn name(sym: u32, mods: i32, text: str) -> str {
-    let base = ""
-    let named = false
-    for n in NAMED {
-        if n.0 == sym {
-            base = n.1.clone()
-            named = true
-        }
+    let base = match sym {
+        0xff1b => "Escape", 0xff0d => "Return", 0xff8d => "KP_Enter", 0xff09 => "Tab", 0xfe20 => "Tab", 0xff08 => "BackSpace",
+        0xffff => "Delete", 0xff63 => "Insert", 0xff50 => "Home", 0xff57 => "End", 0xff55 => "Prior", 0xff56 => "Next",
+        0xff51 => "Left", 0xff52 => "Up", 0xff53 => "Right", 0xff54 => "Down", 0x20 => "space",
+        0xffbe => "F1", 0xffbf => "F2", 0xffc0 => "F3", 0xffc1 => "F4", 0xffc2 => "F5", 0xffc3 => "F6",
+        0xffc4 => "F7", 0xffc5 => "F8", 0xffc6 => "F9", 0xffc7 => "F10", 0xffc8 => "F11", 0xffc9 => "F12",
+        0xff61 => "Print", 0xff67 => "Menu", 0xff95 => "Home", 0xff96 => "Left", 0xff97 => "Up", 0xff98 => "Right",
+        0xff99 => "Down", 0xff9a => "Prior", 0xff9b => "Next", 0xff9c => "End", 0xff9f => "Delete",
+        _ => "",
     }
+    let named = base.len() > 0
     if !named {
         // The modifiers occupy 0xffe1..0xffee.
         if sym >= 0xffe1 && sym <= 0xffee || sym >= 0xfe01 && sym <= 0xfe13 { return "" }
         if sym >= 0x21 && sym < 0x7f {
-            let c = Vec.filled<u8>(1, sym.to_u8())
-            base = std.text.from_utf8_lossy(c)
+            base = std.text.from_scalar(sym)
         } else { base = text.clone() }
     }
     let out = ""

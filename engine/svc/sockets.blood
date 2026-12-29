@@ -74,6 +74,7 @@ priv fn Link.push(mut k: Link, mut l: bs.poll.Loop) -> bool needs { bs.native.Sy
 pub fn Sockets.write(mut s: Sockets, mut l: bs.poll.Loop, id: u32, bytes: [u8]) needs { bs.native.Sys, std.sys.Poll } {
     for k in mut s.links {
         if k.id != id { continue }
+        if k.stream.owed() + bytes.len() > MAX_WAITING { continue }
         if k.framed { k.stream.queue_framed(bytes) } else { k.stream.queue(bytes) }
         let _ = k.push(mut l)
     }
@@ -98,8 +99,30 @@ pub fn Sockets.drop(mut s: Sockets, mut l: bs.poll.Loop, id: u32) needs { bs.nat
 
 /// The config that asked for them is gone.
 pub fn Sockets.clear(mut s: Sockets, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
-    let ids: Vec<u32> = []
-    for k in s.links { ids.push(k.id) }
-    for d in s.doors { ids.push(d.id) }
-    for id in ids { s.drop(mut l, id) }
+    for k in mut s.links {
+        let _ = k.stream.push()
+        l.forget(k.stream.fd)
+        bs.native.Sys.close(k.stream.fd)
+    }
+    for d in s.doors {
+        l.forget(d.fd)
+        bs.native.Sys.close(d.fd)
+    }
+    s.links = []
+    s.doors = []
+}
+
+/// Gives back the buffers of connections and lists that were emptied.
+pub fn Sockets.rest(mut s: Sockets) {
+    if s.links.len() == 0 { s.links = [] }
+    if s.doors.len() == 0 { s.doors = [] }
+    for k in mut s.links {
+        if k.stream.input.len() == 0 { k.stream.input = [] }
+        if k.stream.fds.len() == 0 { k.stream.fds = [] }
+        if k.stream.owed() == 0 && k.stream.input.len() == 0 && k.stream.fds.len() == 0 {
+            let fresh = bs.poll.Stream.new(k.stream.fd)
+            fresh.takes_fds = k.stream.takes_fds
+            k.stream = fresh
+        }
+    }
 }

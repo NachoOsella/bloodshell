@@ -32,6 +32,19 @@ pub struct Sway {
 }
 pub fn Sway.new() -> Sway { Sway { stream: bs.poll.Stream.new(-1), on: false, mode: false, listened: [], asks: [] } }
 
+/// Gives back the buffers of the connection and of lists that were emptied.
+pub fn Sway.trim(mut x: Sway) {
+    if x.stream.input.len() == 0 { x.stream.input = [] }
+    if x.stream.fds.len() == 0 { x.stream.fds = [] }
+    if x.stream.owed() == 0 && x.stream.input.len() == 0 && x.stream.fds.len() == 0 {
+        let fresh = bs.poll.Stream.new(x.stream.fd)
+        fresh.takes_fds = x.stream.takes_fds
+        x.stream = fresh
+    }
+    if x.listened.len() == 0 { x.listened = [] }
+    if x.asks.len() == 0 { x.asks = [] }
+}
+
 priv fn Sway.send(mut x: Sway, kind: u32, body: str, handler: u32) needs { bs.native.Sys } {
     if x.stream.fd < 0 { return }
     x.stream.queue(bs.sway.message(kind, body))

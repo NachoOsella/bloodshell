@@ -115,6 +115,8 @@ void bs_fonts_rest(void) {
         if (f->face) FT_Done_Face(f->face);
         f->hb = NULL;
         f->face = NULL;
+        f->size = -1;
+        f->shrink = 0;
     }
     if (buf) hb_buffer_destroy(buf);
     buf = NULL;

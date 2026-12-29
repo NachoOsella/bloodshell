@@ -183,6 +183,10 @@ pub fn Window.detach(mut w: Window) needs { bs.native.Wl } {
 /// Clicks land only on what is drawn; between one thing and the next they pass through.
 pub fn Window.sieve(w: Window) -> bool { bs.convert.field_text(w.spec, "click_through") == "background" }
 
+/// A background layer (such as a wallpaper) paints once and stays still; using a single shared buffer avoids
+/// pinning a fullscreen Vulkan swapchain and GPU texture for a static surface.
+pub fn Window.is_background(w: Window) -> bool { !w.popup && !w.app && bs.convert.field_text(w.spec, "layer") == "background" }
+
 /// Adds the images this window has on screen.
 pub fn Window.uses(w: Window, mut out: Vec<u64>) { for it in w.items { if it.image != 0 { out.push(it.image) } } }
 
@@ -195,8 +199,32 @@ pub fn Window.bytes(w: Window) -> u64 {
     device(w.w, w.scale).to_u64() * device(w.h, w.scale).to_u64() * 4 * w.buffers.len()
 }
 
-/// Frees the buffers left over from an animation. The one on screen stays.
+/// Frees the buffers left over from an animation. For a static background layer whose buffer the compositor
+/// has already released, frees that buffer too and drops its draw list so its decoded wallpaper can go.
 pub fn Window.slim(mut w: Window) needs { bs.native.Wl } {
+    if !w.waiting && !w.dirty && !w.playing && !w.closing {
+        if w.is_background() {
+            if w.last is .Some(_) {
+                let kept: Vec<Buffer> = []
+                for i in 0..w.buffers.len() {
+                    if bs.native.Wl.buf_busy(w.buffers[i].id) != 0 {
+                        kept.push(Buffer { id: w.buffers[i].id, stale: std.mem.take(mut w.buffers[i].stale) })
+                    } else { bs.native.Wl.buf_free(w.buffers[i].id) }
+                }
+                w.buffers = kept
+                w.last = if w.buffers.len() > 0 { .Some(0) } else { .None }
+            }
+            if w.items.len() > 0 {
+                w.items = []
+                w.past = []
+                w.look.rebuild_scene = true
+            }
+        }
+        w.tree.shrink()
+        w.look.rest()
+        if w.items.len() == 0 { w.items = [] }
+        if !w.carded && w.past.len() > 0 { w.past = [] }
+    }
     let .Some(last) = w.last else { return }
     if w.buffers.len() < 2 || w.waiting || w.dirty { return }
     let kept: Vec<Buffer> = []
@@ -360,13 +388,13 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     if w.surface == 0 || w.w <= 0 || w.h <= 0 || w.waiting || w.resizing || !w.dirty || !w.has_root { return }
     let cw = device(w.w, w.scale)
     let ch = device(w.h, w.scale)
+    let gl = painter.wanted && !(w.is_background() && !painter.force_sw && !w.playing && !w.carded)
     let slot = 0u64
-    if !painter.wanted {
+    if !gl {
         let found = w.free_buffer(cw, ch)
         // With all slots in use EV_RELEASE will wake us.
         if found is .Some(i) { slot = i } else { return }
     }
-    let gl = painter.wanted
     if gl && !painter.on {
         w.stuck = true
         return
@@ -393,28 +421,30 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     }
     if w.look.wake > 0.0 && (w.resume_at == 0.0 || w.look.wake < w.resume_at) { w.resume_at = w.look.wake }
     let other = false
-    if w.tree.blurs || w.blur.len() > 0 {
-        let blur = bs.scene.blurred(w.tree)
-        if !blur.view_of().eq(w.blur.view_of()) {
-            bs.native.Wl.surf_blur(w.surface, blur)
-            w.blur = blur
+    if !fast {
+        if w.tree.blurs || w.blur.len() > 0 {
+            let blur = bs.scene.blurred(w.tree)
+            if !blur.view_of().eq(w.blur.view_of()) {
+                bs.native.Wl.surf_blur(w.surface, blur)
+                w.blur = blur
+                other = true
+            }
+        }
+        // A fully covered buffer stays opaque under source-over blending. The region belongs
+        // to the surface and uses logical coordinates, even when the buffer is scaled.
+        let opaque = bs.scene.covered(w.items, whole)
+        if w.opaque != opaque || first && opaque {
+            bs.native.Wl.surf_opaque(w.surface, if opaque { w.w } else { 0 }, if opaque { w.h } else { 0 })
+            w.opaque = opaque
             other = true
         }
-    }
-    // A fully covered buffer stays opaque under source-over blending. The region belongs
-    // to the surface and uses logical coordinates, even when the buffer is scaled.
-    let opaque = bs.scene.covered(w.items, whole)
-    if w.opaque != opaque || first && opaque {
-        bs.native.Wl.surf_opaque(w.surface, if opaque { w.w } else { 0 }, if opaque { w.h } else { 0 })
-        w.opaque = opaque
-        other = true
-    }
-    if w.sieve() {
-        let solid = bs.scene.solid(w.tree)
-        if first || !solid.view_of().eq(w.solid.view_of()) {
-            bs.native.Wl.surf_input(w.surface, solid)
-            w.solid = solid
-            other = true
+        if w.sieve() {
+            let solid = bs.scene.solid(w.tree)
+            if first || !solid.view_of().eq(w.solid.view_of()) {
+                bs.native.Wl.surf_input(w.surface, solid)
+                w.solid = solid
+                other = true
+            }
         }
     }
     if damage.len() == 0 && !other {

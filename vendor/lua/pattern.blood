@@ -574,6 +574,20 @@ priv fn find_plain_kmp(
         }
         return .None
     }
+    if nn == 2 {
+        let p0: u8 = vm.strings[pat_id.to_u64()][0]
+        let p1: u8 = vm.strings[pat_id.to_u64()][1]
+        let last: u64 = sn - 2
+        let i: u64 = start
+        while i <= last {
+            budget_charge_steps(mut vm.budget, 1)?
+            if vm.strings[src_id.to_u64()][i] == p0 && vm.strings[src_id.to_u64()][i + 1] == p1 {
+                return .Some((i, i + 2))
+            }
+            i += 1
+        }
+        return .None
+    }
     if nn > std.u32.MAX.to_u64() {
         fail limit_err("script exceeded maximum memory limit")
     }
@@ -854,6 +868,7 @@ priv fn pattern_gsub(
     let p_start: u64 = if anchored { 1 } else { 0 }
     let out: OutBuf = buf_new()
     let s: u64 = 0
+    let copied: u64 = 0
     let count: u64 = 0
     let ms: MatchState = MatchState.new(0)
     let run_res: Result<(), LuaErr> = try {
@@ -877,6 +892,8 @@ priv fn pattern_gsub(
             }
             if mres is .Some(me) {
                 count += 1
+                push_source_span(mut vm, mut out, src_id, copied, s)?
+                copied = s
                 match replacement {
                     .Text(id) => append_repl_str(mut vm, mut out, ms, id, src_id, s, me)?,
                     .Number(number) => {
@@ -899,16 +916,13 @@ priv fn pattern_gsub(
                 }
                 if me > s {
                     s = me
+                    copied = me
                 } else if s < sn {
-                    let b: u8 = vm.strings[src_id.to_u64()][s]
-                    buf_push_byte(mut vm.budget, mut out, b)?
                     s += 1
                 } else {
                     break
                 }
             } else if s < sn {
-                let b: u8 = vm.strings[src_id.to_u64()][s]
-                buf_push_byte(mut vm.budget, mut out, b)?
                 s += 1
             } else {
                 break
@@ -917,12 +931,15 @@ priv fn pattern_gsub(
                 break
             }
         }
-        if s < sn {
-            push_source_span(mut vm, mut out, src_id, s, sn)?
+        if count > 0 && copied < sn {
+            push_source_span(mut vm, mut out, src_id, copied, sn)?
         }
     }
     budget_release_mem(mut vm.budget, out.charged)
     run_res?
+    if count == 0 {
+        return (src_id, 0)
+    }
     let res_id: u32 = intern_vec(mut vm, out.bytes.into_vec())?
     (res_id, count)
 }
