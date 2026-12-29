@@ -64,7 +64,47 @@ window {
 | `connect(id)`, `disconnect(id)`, `pair(id)`, `cancel_pair(id)`, `forget(id)` | |
 | `set_trusted(id, on)`, `set_blocked(id, on)` | A trusted one connects by itself; a blocked one cannot. |
 | `rename(id, name)` | What it is called here. With `""`, it goes back to its own name. |
+| `request` | What a device asks to pair, or `nil`: see below. |
+| `answer(value)`, `refuse()` | Answers it, or rejects it. |
 | `on("error", f)` | `f(message, id)`. |
 
-There is no agent for typing a PIN: only devices that do not ask for one get paired, or those handled by another
-agent that is already running.
+Some devices ask for a PIN, or for somebody to compare a number. bloodshell is the agent for that while someone reads
+`bluetooth.request`, or with `bluetooth.keep("agent")`: BlueZ then waits for an answer, so a config that reads it has to
+show it. Otherwise only the devices that ask for nothing get paired, or those handled by another agent that is
+running.
+
+```lua
+local typed = state { text = "" }
+overlay {
+  name = "pairing", width = 320, keyboard = "exclusive",
+  visible = function() return bluetooth.request ~= nil end,
+  on_key = function(key) if key == "Escape" then bluetooth.refuse() end end,
+  view = function()
+    local r = bluetooth.request
+    if not r then return end
+    local function accept() bluetooth.answer(typed.text); typed.text = "" end
+    local asks = r.kind == "pin" or r.kind == "passkey"
+    return col { pad = 16, gap = 12, bg = "#1d2021",
+      text { r.name, weight = 600 },
+      r.code ~= "" and text { r.code, size = 24, tnum = true } or nil,
+      asks and input { key = r.id, text = typed.text, focus = true, on_change = function(t) typed.text = t end, on_submit = accept } or nil,
+      row { gap = 8,
+        button { text = "Cancel", on_click = bluetooth.refuse },
+        r.kind ~= "show" and button { text = "Accept", on_click = accept } or nil },
+    }
+  end,
+}
+```
+
+A request has `id`, a number different for each one; `device`, its `id` in `devices`; `name`; and `kind`, which says
+what to do:
+
+- `"confirm"`: ask whether `code` is the number on the other screen. `answer()` says that it is.
+- `"show"`: show `code`, to be typed on the device. `entered` is how many digits it has so far. It goes away by itself, and
+  `refuse()` stops the pairing.
+- `"pin"`, `"passkey"`: ask for a text of up to 16 characters, or a number of up to 6 digits, and `answer` with it. If it
+  is not valid, `"error"` says so and the request stays.
+- `"pair"`: a device wants to pair, without a number to compare.
+- `"service"`: a device that is paired but not `trusted` wants to use this computer. `service` is the UUID of what for.
+
+If BlueZ stops waiting, `request` goes back to `nil`.
