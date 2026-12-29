@@ -57,6 +57,7 @@ pub fn Hub.set(mut h: Hub, mut l: bs.poll.Loop, name: str, on: bool, mut news: b
         "audio" => if on { h.audio.start(mut l, mut news) } else { h.audio.stop(mut l) },
         "apps" => if on { h.apps.start(mut l, mut news) } else { h.apps.stop(mut l) },
         "clipboard" => if on { h.clipboard.start(mut l, mut news) } else { h.clipboard.stop(mut l) },
+        "clipboard.history" => h.clipboard.remember(mut l, on, mut news),
         "windows" => if on { bs.toplevels.start(mut news) } else { h.rest_windows() },
         "network.traffic" => if on && was { h.traffic.publish(mut news) } else { h.traffic.set(on, mut news) },
         "gpu" => h.system.set(mut l, name, on, mut news),
@@ -106,7 +107,7 @@ pub fn Hub.ready(mut h: Hub, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: bs.
 /// Notices from the compositor that are not about our own windows.
 pub fn Hub.event(mut h: Hub, mut l: bs.poll.Loop, ev: bs.native.Event, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
     match ev.kind {
-        bs.native.EV_CLIPBOARD => h.clipboard.changed(mut l, ev.a != 0, mut news),
+        bs.native.EV_CLIPBOARD => h.clipboard.changed(mut l, ev.a, mut news),
         bs.native.EV_CLIPBOARD_SEND => h.clipboard.send(mut l, ev.a),
         bs.native.EV_CLIPBOARD_LOST => h.clipboard.lost(mut l),
         bs.native.EV_WINDOWS => {
@@ -143,6 +144,7 @@ pub fn Hub.call(mut h: Hub, mut l: bs.poll.Loop, service: str, method: str, args
         "clipboard" => match method {
             "copy" => h.clipboard.offer(bs.convert.text_at(args, 0), mut news),
             "read" => h.clipboard.read(mut l, bs.convert.num_at(args, 0).to_u32(), mut news),
+            "pick" | "remove" | "clear" => h.clipboard.history(method, std.num.max(bs.convert.num_at(args, 0), 0.0).to_u64(), mut news),
             _ => {},
         },
         "windows" => bs.toplevels.call(method, args),
@@ -169,6 +171,7 @@ pub fn Hub.snapshot(mut h: Hub, mut news: bs.value.News) needs { bs.native.Sys, 
     h.system.snapshot(mut news)
     if h.on.contains("apps") { h.apps.publish(mut news) }
     if h.on.contains("clipboard") { h.clipboard.publish(mut news) }
+    if h.on.contains("clipboard.history") { h.clipboard.publish_history(mut news) }
     if h.on.contains("windows") { bs.toplevels.start(mut news) }
     if h.on.contains("audio") { h.audio.publish(mut news) }
     if h.on.contains("brightness") || h.on.contains("brightness.list") { h.brightness.publish(mut news) }
@@ -176,6 +179,9 @@ pub fn Hub.snapshot(mut h: Hub, mut news: bs.value.News) needs { bs.native.Sys, 
     if h.on.contains("network.traffic") { h.traffic.publish(mut news) }
     if h.on.contains("minute") || h.on.contains("second") { h.clock.publish(mut news) }
 }
+
+/// The program is closing.
+pub fn Hub.leave(mut h: Hub) needs { std.sys.Fs } { h.clipboard.forget() }
 
 /// Gives back the buffers of the services that are idle.
 pub fn Hub.rest(mut h: Hub) {

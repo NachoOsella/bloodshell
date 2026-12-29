@@ -42,6 +42,7 @@ pub const EV_SHORTCUT: u32 = 24
 pub const EV_LIVE: u32 = 25
 pub const EV_SPACES: u32 = 26
 pub const EV_MODS: u32 = 27
+pub const EV_TOUCH: u32 = 28
 
 @repr(C)
 @derive(Copy)
@@ -268,8 +269,10 @@ pub extern service Sys {
     // See `csrc/clipboard.c`.
     fn clipboard_open() -> i32 = "bs_clipboard_open";
     fn clipboard_close() -> i32 = "bs_clipboard_close";
-    fn clipboard_read() -> i32 = "bs_clipboard_read";
-    fn clipboard_own() -> i32 = "bs_clipboard_own";
+    fn clipboard_has() -> i32 = "bs_clipboard_has";
+    fn clipboard_image() -> i32 = "bs_clipboard_image";
+    fn clipboard_read(image: i32) -> i32 = "bs_clipboard_read";
+    fn clipboard_own(image: i32) -> i32 = "bs_clipboard_own";
     // See `csrc/windows.c`.
     fn windows_open() -> i32 = "bs_windows_open";
     fn windows_close() = "bs_windows_close";

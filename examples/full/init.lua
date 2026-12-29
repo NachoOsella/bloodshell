@@ -1,5 +1,6 @@
--- A whole desktop: bar, quick menu, toasts, volume and brightness indicator, and launcher.
+-- A whole desktop: bar, quick menu, toasts, volume and brightness indicator, launcher and clipboard.
 -- From the compositor, open them like this: bloodshell ipc call launcher toggle · bloodshell ipc call menu toggle
+-- · bloodshell ipc call clipboard toggle
 local theme = require("theme")
 defaults { font = "sans-serif", size = 13, color = theme.ink }
 
@@ -11,3 +12,4 @@ require("menu")(ui)
 require("toasts")(ui)
 require("osd")
 require("launcher")(ui)
+require("clipboard")

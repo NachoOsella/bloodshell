@@ -419,6 +419,9 @@ pub fn Node.wipe_clip(n: Node, x: f32, y: f32, w: f32, h: f32, up: Clip) -> Clip
     }
 }
 
+/// How far a `scroll` can go. 0 for any other node.
+pub fn Node.room(n: Node) -> f32 { if n.kind is .Scroll { std.num.max(n.content_h - (n.rh - n.pad_t - n.pad_b), 0.0) } else { 0.0 } }
+
 /// Cares about the pointer.
 pub fn Node.live(n: Node) -> bool {
     n.on.any_pointer() || n.kind is .Input | .Scroll || n.cursor != 0 || n.hover_bg != 0 || n.hover_fg != 0
