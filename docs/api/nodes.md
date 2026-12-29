@@ -109,6 +109,11 @@ recording, and lower its `fps` if it is not noticed.
 | `on_expire` | Its `countdown` finished. |
 | `hit_left`, `hit_right`, `hit_top`, `hit_bottom` | Pixels the click area grows by, toward each side. |
 
+On a touch screen nothing has to be written: a tap is `on_click`, a finger that stays still for half a second is
+`on_right_click`, and one that moves is `on_drag`, or scrolls the `scroll` or the `list` it is on. While it is down, what is
+under it has its `hover_` look. Only the first finger counts, it does not send `on_wheel`, and what is scrolled stops
+where the finger leaves it.
+
 ## Identity
 
 | | |

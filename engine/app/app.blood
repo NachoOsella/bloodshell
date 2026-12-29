@@ -449,6 +449,7 @@ priv fn output_text(id: u32, which: i32) -> str needs { bs.native.Wl } {
 }
 
 priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Type, bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll } {
+    if a.pointer_aside(ev) { return }
     match ev.kind {
         bs.native.EV_OUTPUT => {
             let more: [i32; 5] = [0, 0, 0, 0, 0]
@@ -485,6 +486,7 @@ priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Type, bs.na
         bs.native.EV_POINTER_MOVE => a.pointer_move(ev.x, ev.y),
         bs.native.EV_BUTTON => a.button(ev.a, ev.b != 0),
         bs.native.EV_SCROLL => a.wheel(ev.x, ev.y),
+        bs.native.EV_TOUCH => a.touch(ev),
         bs.native.EV_KEY => if a.lock.on { a.lock_key(ev) } else { a.key(ev, event_text()) },
         bs.native.EV_LOCK => a.lock_answer(ev.a != 0),
         bs.native.EV_MODS => a.lock_mods(ev.a != 0),
@@ -770,6 +772,7 @@ pub fn run(dir: str, drawing: Drawing) -> u8 needs { bs.native.Wl, bs.native.Typ
         a.hub.tick(mut a.poll, mut a.news)
         a.run_tweens()
         a.repeat_key()
+        a.hold()
         a.flush()
         a.draw()
         // What is under the pointer may have moved.
