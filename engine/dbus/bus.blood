@@ -4,7 +4,7 @@ namespace bs.dbus
 
 /// Who a reply belongs to.
 @derive(Copy, Eq, Show)
-pub enum Who { Bus, Battery, Power, Media, Notes, Bluetooth, Tray, Network, Polkit, Calls, Login }
+pub enum Who { Bus, Battery, Power, Media, Notes, Bluetooth, Tray, Network, Polkit, Calls, Login, Pairing }
 
 /// What to remember about a request to understand its reply.
 pub struct Ask { pub who: Who, pub what: str, pub arg: str = "" }

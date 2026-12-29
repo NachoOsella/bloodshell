@@ -1,0 +1,208 @@
+/// The Bluetooth agent: when a device asks for a PIN, or for somebody to compare a number, BlueZ asks here. It is
+/// apart from `bluetooth` because BlueZ waits for whoever says to be an agent: only a config that shows the question
+/// can be one. Without an agent, the devices that ask for nothing pair as always.
+namespace bs.pairing
+
+priv const NAME: str = "org.bluez"
+priv const DEVICE: str = "org.bluez.Device1"
+priv const AGENT: str = "/bloodshell/bluetooth_agent"
+priv const REJECTED: str = "org.bluez.Error.Rejected"
+priv const CANCELED: str = "org.bluez.Error.Canceled"
+priv const LAST_PASSKEY: u64 = 999_999
+
+/// BlueZ asks one thing at a time.
+priv struct Request {
+    id: f64
+    kind: str
+    device: str
+    name: str = ""
+    code: str = ""
+    entered: f64 = 0.0
+    service: str = ""
+    /// What has to be answered. A code that is only shown was answered when it arrived.
+    msg: Option<bs.dbus.Msg> = .None
+}
+
+pub struct Pairing {
+    /// Owner of the name of BlueZ: the only one we listen to.
+    priv owner: str
+    priv asking: bool
+    /// Empty, or the one on screen.
+    priv now: Vec<Request>
+    priv next: f64
+}
+pub fn Pairing.new() -> Pairing { Pairing { owner: "", asking: false, now: [], next: 1.0 } }
+
+priv fn ask(what: str, arg: str) -> bs.dbus.Ask { bs.dbus.Ask { who: .Pairing, what: what.clone(), arg: arg.clone() } }
+priv fn manager(member: str) -> bs.dbus.To { bs.dbus.To { dest: NAME, path: "/org/bluez", iface: "org.bluez.AgentManager1", member: member.clone() } }
+
+pub fn Pairing.up(mut x: Pairing, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    b.follow(mut l, NAME, true)
+    x.register(mut b, mut l)
+}
+priv fn Pairing.register(mut x: Pairing, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    x.asking = true
+    b.call(mut l, manager("RegisterAgent"), [bs.dbus.o(AGENT), bs.dbus.s("KeyboardDisplay")], ask("register", ""), bs.dbus.TIMEOUT)
+}
+pub fn Pairing.down(mut x: Pairing, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    x.refuse(mut b, mut l, CANCELED)
+    b.follow(mut l, NAME, false)
+    if x.owner.len() > 0 { b.tell(mut l, manager("UnregisterAgent"), [bs.dbus.o(AGENT)]) }
+    x.reset()
+}
+pub fn Pairing.reset(mut x: Pairing) {
+    x.owner = ""
+    x.asking = false
+    x.now.clear()
+}
+
+pub fn Pairing.reply(mut x: Pairing, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a: bs.dbus.Ask, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    if a.what == "name" {
+        if m.kind == bs.dbus.ERROR { return }
+        if x.now.len() > 0 && x.now[0].device == a.arg { x.now[0].name = m.arg(0).at("Alias").str() }
+        return x.publish(mut news)
+    }
+    x.asking = false
+    if m.kind != bs.dbus.ERROR {
+        x.owner = m.sender.clone()
+        // This one is also asked when the other side starts.
+        return b.tell(mut l, manager("RequestDefaultAgent"), [bs.dbus.o(AGENT)])
+    }
+    // Without BlueZ there is nothing to say: it registers when BlueZ appears.
+    if m.error.starts_with("org.bluez.") { news.emit("bluetooth", "error", [bs.value.s(m.arg(0).str()), bs.value.s("")]) }
+}
+
+pub fn Pairing.signal(mut x: Pairing, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    if bs.dbus.owner_change(m) is .Some(c) {
+        // Our own registration can be what starts BlueZ.
+        if c.0 != NAME || c.1 == x.owner || x.asking && c.1.len() > 0 { return }
+        x.reset()
+        if c.1.len() > 0 { x.register(mut b, mut l) }
+        return x.publish(mut news)
+    }
+    // A code stops being needed when the device is paired.
+    if m.member == "PropertiesChanged" && m.arg(0).str() == DEVICE && m.arg(1).at("Paired").yes() { x.over(m.path, mut news) }
+}
+
+/// Pairing with that device ended, well or not.
+pub fn Pairing.over(mut x: Pairing, device: str, mut news: bs.value.News) {
+    if x.now.len() == 0 || x.now[0].device != device || x.now[0].msg.is_some() { return }
+    x.now.clear()
+    x.publish(mut news)
+}
+
+/// BlueZ asks for something, or for us to stop asking.
+pub fn Pairing.method(mut x: Pairing, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.dbus.Msg, mut news: bs.value.News) -> bool needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
+    if m.path != AGENT { return false }
+    if x.owner.len() == 0 || m.sender != x.owner {
+        b.refuse(mut l, m, "org.freedesktop.DBus.Error.AccessDenied", "only BlueZ may use this agent")
+        return true
+    }
+    let kind = match m.member {
+        "RequestPinCode" => "pin",
+        "RequestPasskey" => "passkey",
+        "DisplayPinCode" | "DisplayPasskey" => "show",
+        "RequestConfirmation" => "confirm",
+        "RequestAuthorization" => "pair",
+        "AuthorizeService" => "service",
+        "Cancel" | "Release" => {
+            // BlueZ no longer waits for the answer, but every call has one.
+            x.refuse(mut b, mut l, CANCELED)
+            b.reply(mut l, m, [])
+            if m.member == "Release" { x.owner = "" }
+            x.publish(mut news)
+            return true
+        },
+        _ => return false,
+    }
+    let device = m.arg(0).str()
+    let code = match m.member {
+        "DisplayPinCode" => m.arg(1).str(),
+        "DisplayPasskey" | "RequestConfirmation" => six(m.arg(1).id()),
+        _ => "",
+    }
+    let entered = if m.member == "DisplayPasskey" { m.arg(2).num() } else { 0.0 }
+    // The same code comes again with each key that is pressed on the device.
+    if kind == "show" && x.now.any({ r => r.kind == kind && r.device == device && r.code == code }) {
+        x.now[0].entered = entered
+        b.reply(mut l, m, [])
+        x.publish(mut news)
+        return true
+    }
+    x.refuse(mut b, mut l, CANCELED)
+    let r = Request { id: x.next, kind: kind.clone(), device: device.clone(), code, entered }
+    x.next += 1.0
+    if kind == "service" { r.service = m.arg(1).str() }
+    if kind == "show" { b.reply(mut l, m, []) } else { r.msg = .Some(m.clone()) }
+    x.now.push(r)
+    b.get_all(mut l, NAME, device, DEVICE, ask("name", device))
+    x.publish(mut news)
+    true
+}
+
+/// Both sides show the number with six digits.
+priv fn six(n: u32) -> str {
+    let out = "$n"
+    while out.len() < 6 { out = "0$out" }
+    out
+}
+
+/// What a person typed as a passkey. The one that is not a number up to 999999 is `None`.
+priv fn passkey(text: str) -> Option<u32> {
+    let t = text.trim()
+    if t.len() == 0 || t.len() > 6 { return .None }
+    let n: u64 = 0
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if c < '0' || c > '9' { return .None }
+        n = n * 10 + (c - '0').to_u64()
+    }
+    if n > LAST_PASSKEY { .None } else { .Some(n.to_u32()) }
+}
+test "a passkey has up to six digits, and is shown with all of them" {
+    assert six(42) == "000042" && six(123456) == "123456"
+    assert passkey(" 000042 ") == .Some(42) && passkey("999999") == .Some(999999)
+    assert passkey("") == .None && passkey("1234567") == .None && passkey("12a") == .None && passkey("-1") == .None
+}
+
+priv fn Pairing.refuse(mut x: Pairing, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, error: str) needs { bs.native.Sys, std.sys.Poll } {
+    for r in x.now { if r.msg is .Some(m) { b.refuse(mut l, m, error, "Refused") } }
+    x.now.clear()
+}
+
+/// `answer(value)` and `refuse()`.
+pub fn Pairing.call(mut x: Pairing, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, method: str, args: [lua.Value], mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+    if x.now.len() == 0 { return }
+    let r = x.now[0]
+    if method == "refuse" {
+        // A code that is only shown has nothing to refuse: what stops is the pairing.
+        if r.msg.is_none() { b.tell(mut l, bs.dbus.To { dest: NAME, path: r.device.clone(), iface: DEVICE, member: "CancelPairing" }, []) }
+        x.refuse(mut b, mut l, REJECTED)
+        return x.publish(mut news)
+    }
+    let text = bs.convert.text_at(args, 0)
+    let body: Vec<bs.dbus.Val> = []
+    if r.kind == "pin" {
+        if text.len() == 0 || text.len() > 16 { return news.emit("bluetooth", "error", [bs.value.s("a PIN has from 1 to 16 characters"), bs.value.s(r.device)]) }
+        body.push(bs.dbus.s(text))
+    } else if r.kind == "passkey" {
+        let .Some(n) = passkey(text) else { return news.emit("bluetooth", "error", [bs.value.s("the code is a number of up to 6 digits"), bs.value.s(r.device)]) }
+        body.push(bs.dbus.u(n))
+    }
+    if r.msg is .Some(m) { b.reply(mut l, m, body) }
+    x.now.clear()
+    x.publish(mut news)
+}
+
+pub fn Pairing.publish(x: Pairing, mut news: bs.value.News) {
+    // `nil` does not travel in a table: the prologue puts it in place of `false`.
+    let now: lua.Value = .Bool(false)
+    if x.now.len() > 0 {
+        let r = x.now[0]
+        now = bs.value.obj([
+            ("id", .Num(r.id)), ("kind", bs.value.s(r.kind)), ("device", bs.value.s(r.device)), ("name", bs.value.s(r.name)),
+            ("code", bs.value.s(r.code)), ("entered", .Num(r.entered)), ("service", bs.value.s(r.service)),
+        ])
+    }
+    news.set("bluetooth.agent", [("request", now)])
+}
