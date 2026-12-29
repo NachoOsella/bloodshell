@@ -45,3 +45,8 @@ end)
 window { name = "w", anchor = { "top" }, width = 200, height = 20, view = function() return text { "test" } end }
 local held
 ipc.on("t", "inhibit", function(what) if what then held = session.inhibit(what, "Copying") else held.stop() end end)
+-- The Bluetooth agent is there while somebody reads the request.
+local agent
+ipc.on("t", "agent", function(stop)
+  if stop then agent.stop() else agent = watch(function() return bluetooth.request end, function() end) end
+end)

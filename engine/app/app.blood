@@ -795,6 +795,7 @@ pub fn run(dir: str, drawing: Drawing) -> u8 needs { bs.native.Wl, bs.native.Typ
         for w in a.poll.wait(nap)? { a.wake(w) }
     }
     let _ = a.leave()
+    a.hub.leave()
     if a.quit { return 0 }
     log("the connection to the compositor was closed")
     1

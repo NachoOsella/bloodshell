@@ -463,6 +463,12 @@ dependency fewer. What was copied stays available when the menu closes, because 
 bloodshell closes, the last thing copied from it is lost. `wlr-` is used and not `ext-data-control` because Hyprland,
 niri and Sway 1.9 have it; the new one is missing in the last.
 
+The history is the same: `cliphist` needs `wl-paste --watch`, a process for each copy and a database on disk, where
+passwords stay too. Here an image goes to a file in `XDG_RUNTIME_DIR` and not to our memory, because `image` already draws
+files and scales them down; decoded, one of a 4K screen would take 33 MB. The config receives only the beginning of each
+text, since the whole list travels with each change. It is a part of the service, `clipboard.history`, so who only copies and
+pastes keeps nothing.
+
 ## The outside click on a menu is caught on a transparent surface
 
 Hyprland has its own request (`hyprland-focus-grab`). On Sway and niri, while a menu with keyboard focus is open, each

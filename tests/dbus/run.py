@@ -230,6 +230,65 @@ def test_bluetooth():
     field("off", "bluetooth", "enabled", False)
 
 
+def test_pairing():
+    fake("'bluez' in globals() or start_bluez()")
+    field("the device is there", "bluetooth", "devices", lambda v: "Auris" in [d["name"] for d in v])
+    check("nobody asked to be the agent", lambda: fake("pairer.agent"), "None")
+    ipc("agent")
+    check("registered", lambda: eval(fake("calls[-2:]")), [("RegisterAgent", "KeyboardDisplay"), "RequestDefaultAgent"])
+    ear, dull = "/org/bluez/hci0/dev_AA_BB", "/org/bluez/hci0/dev_11_22"
+    request = lambda: get("bluetooth", "request")
+    seen = lambda *keys: lambda: request() and [request()[k] for k in keys]
+    last = lambda: eval(fake("pairer.answers[-1:]"))
+    check("nothing to answer", request, None)
+
+    fake(f"pairer.ask('RequestConfirmation', dbus.ObjectPath('{ear}'), dbus.UInt32(42))")
+    check("compares a number, with its six digits", seen("kind", "name", "code", "device"), ["confirm", "Auris", "000042", ear])
+    ipc("call", "bluetooth", "answer")
+    check("confirmed", last, [["RequestConfirmation"]])
+    check("and gone", request, None)
+
+    fake(f"pairer.ask('RequestPinCode', dbus.ObjectPath('{ear}'))")
+    check("asks for a PIN", seen("kind"), ["pin"])
+    ipc("events")
+    ipc("call", "bluetooth", "answer", "x" * 17)
+    check("one that is too long is not sent", lambda: (ipc("events"), seen("kind")()), (f'[["bluetooth","error","a PIN has from 1 to 16 characters","{ear}"]]', ["pin"]))
+    ipc("call", "bluetooth", "answer", "0000")
+    check("the PIN", last, [["RequestPinCode", "0000"]])
+
+    fake(f"pairer.ask('RequestPasskey', dbus.ObjectPath('{ear}'))")
+    check("asks for a number", seen("kind"), ["passkey"])
+    ipc("call", "bluetooth", "answer", "12a")
+    check("letters are not a number", lambda: "up to 6 digits" in ipc("events") and seen("kind")(), ["passkey"])
+    ipc("call", "bluetooth", "answer", "001234")
+    check("the number", last, [["RequestPasskey", "1234"]])
+
+    fake(f"pairer.ask('RequestAuthorization', dbus.ObjectPath('{dull}'))")
+    check("one wants to pair", seen("kind"), ["pair"])
+    ipc("call", "bluetooth", "refuse")
+    check("refused", last, [["RequestAuthorization", "org.bluez.Error.Rejected"]])
+    fake(f"pairer.ask('AuthorizeService', dbus.ObjectPath('{ear}'), '0000110d')")
+    check("a service", seen("kind", "service"), ["service", "0000110d"])
+    fake("pairer.ask('Cancel')")
+    check("BlueZ stops waiting", request, None)
+    check("and both calls have an answer", lambda: eval(fake("sorted(pairer.answers[-2:])")), [["AuthorizeService", "org.bluez.Error.Canceled"], ["Cancel"]])
+
+    show = lambda n: fake(f"pairer.ask('DisplayPasskey', dbus.ObjectPath('{ear}'), dbus.UInt32(7), dbus.UInt16({n}))")
+    show(0)
+    check("shows a code", seen("kind", "code", "entered"), ["show", "000007", 0])
+    number = request()["id"]
+    show(3)
+    check("the same one, as it is typed", seen("id", "entered"), [number, 3])
+    check("showing it does not keep BlueZ waiting", last, [["DisplayPasskey"]])
+    fake(f"bluez.children['{ear}'].put(BZ + '.Device1', 'Paired', True)")
+    check("paired, it goes away", request, None)
+
+    r = subprocess.run(["gdbus", "call", "--address", os.environ["DBUS_SYSTEM_BUS_ADDRESS"], "--dest", eval(fake("str(pairer.agent[0])")), "--object-path", "/bloodshell/bluetooth_agent", "--method", "org.bluez.Agent1.RequestPinCode", ear], capture_output=True, text=True)
+    check("only BlueZ can ask", lambda: ("AccessDenied" in r.stderr, request()), (True, None))
+    ipc("agent", "stop")
+    check("nobody reads it: no longer the agent", lambda: fake("pairer.agent"), "None")
+
+
 def test_network():
     fake("start_iwd()")
     nets = field("networks by signal", "network", "networks", lambda v: [n["name"] for n in v] == ["home", "cafe"])
@@ -549,7 +608,7 @@ def start_fakes():
     fakes.stdout.readline()
 
 
-TESTS = [test_queue, test_battery, test_power, test_media, test_notifications, test_bluetooth, test_network, test_nm, test_tray, test_weird, test_session, test_polkit, test_restart]
+TESTS = [test_queue, test_battery, test_power, test_media, test_notifications, test_bluetooth, test_pairing, test_network, test_nm, test_tray, test_weird, test_session, test_polkit, test_restart]
 
 try:
     os.environ["DBUS_SYSTEM_BUS_ADDRESS"], system_daemon = bus("system")

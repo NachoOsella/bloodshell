@@ -11,6 +11,7 @@ pub struct Desk {
     priv media: bs.media.Media
     priv notes: bs.notes.Notes
     priv bluetooth: bs.bluetooth.Bluetooth
+    priv pairing: bs.pairing.Pairing
     priv network: bs.network.Network
     priv tray: bs.tray.Tray
     priv polkit: bs.polkit.Polkit
@@ -22,11 +23,11 @@ pub fn Desk.new() -> Desk {
     Desk {
         system: bs.dbus.Bus.new(.SystemBus), session: bs.dbus.Bus.new(.SessionBus), on: [],
         battery: bs.battery.Battery.new(), power: bs.power.Power.new(), media: bs.media.Media.new(), notes: bs.notes.Notes.new(),
-        bluetooth: bs.bluetooth.Bluetooth.new(), network: bs.network.Network.new(), tray: bs.tray.Tray.new(), polkit: bs.polkit.Polkit.new(), calls: bs.calls.Calls.new(), login: bs.login.Login.new(),
+        bluetooth: bs.bluetooth.Bluetooth.new(), pairing: bs.pairing.Pairing.new(), network: bs.network.Network.new(), tray: bs.tray.Tray.new(), polkit: bs.polkit.Polkit.new(), calls: bs.calls.Calls.new(), login: bs.login.Login.new(),
     }
 }
 
-priv const SYSTEM: [str; 6] = ["battery", "power", "bluetooth", "network", "polkit", "session"]
+priv const SYSTEM: [str; 7] = ["battery", "power", "bluetooth", "bluetooth.agent", "network", "polkit", "session"]
 priv const SESSION: [str; 3] = ["media", "notifications", "tray"]
 
 priv fn on_system(name: str) -> bool {
@@ -81,6 +82,7 @@ priv fn Desk.up(mut d: Desk, mut l: bs.poll.Loop, name: str) needs { bs.native.S
         "media" => d.media.up(mut d.session, mut l),
         "notifications" => d.notes.up(mut d.session, mut l),
         "bluetooth" => d.bluetooth.up(mut d.system, mut l),
+        "bluetooth.agent" => d.pairing.up(mut d.system, mut l),
         "network" => d.network.up(mut d.system, mut l),
         "tray" => d.tray.up(mut d.session, mut l),
         "polkit" => d.polkit.up(mut d.system, mut l),
@@ -96,6 +98,7 @@ priv fn Desk.down(mut d: Desk, mut l: bs.poll.Loop, name: str, mut news: bs.valu
         "media" => d.media.down(mut d.session, mut l),
         "notifications" => d.notes.down(mut d.session, mut l, mut news),
         "bluetooth" => d.bluetooth.down(mut d.system, mut l),
+        "bluetooth.agent" => d.pairing.down(mut d.system, mut l),
         "network" => {
             d.network.down(mut d.system, mut l)
             d.network.stop(mut l)
@@ -114,6 +117,7 @@ priv fn Desk.lost(mut d: Desk, mut l: bs.poll.Loop, name: str, mut news: bs.valu
         "media" => d.media.reset(),
         "notifications" => d.notes.lost(),
         "bluetooth" => d.bluetooth.reset(),
+        "bluetooth.agent" => d.pairing.reset(),
         "network" => d.network.reset(),
         "tray" => d.tray.reset(mut news),
         "polkit" => d.polkit.reset(mut l),
@@ -129,6 +133,7 @@ priv fn Desk.publish(d: Desk, name: str, mut news: bs.value.News) needs { bs.nat
         "media" => d.media.publish(mut news),
         "notifications" => d.notes.publish(mut news),
         "bluetooth" => d.bluetooth.publish(mut news),
+        "bluetooth.agent" => d.pairing.publish(mut news),
         "network" => d.network.publish(mut news),
         "tray" => d.tray.publish(mut news),
         "polkit" => d.polkit.publish(mut news),
@@ -169,7 +174,11 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
                 .Battery => d.battery.reply(mut d.system, mut l, ask, g.msg, mut news),
                 .Power => d.power.reply(mut d.system, mut l, ask, g.msg, mut news),
                 .Media => d.media.reply(mut d.session, mut l, ask, g.msg, mut news),
-                .Bluetooth => d.bluetooth.reply(ask, g.msg, mut news),
+                .Bluetooth => {
+                    d.bluetooth.reply(ask, g.msg, mut news)
+                    if ask.what == "pair" { d.pairing.over(ask.arg, mut news) }
+                },
+                .Pairing => d.pairing.reply(mut d.system, mut l, ask, g.msg, mut news),
                 .Network => d.network.reply(mut d.system, mut l, ask, g.msg, mut news),
                 .Tray => d.tray.reply(mut d.session, mut l, ask, g.msg, mut news),
                 .Polkit => d.polkit.reply(mut d.system, mut l, ask, g.msg, mut news),
@@ -192,6 +201,7 @@ priv fn Desk.route(mut d: Desk, mut l: bs.poll.Loop, system: bool, got: [bs.dbus
                 "media" => d.media.signal(mut d.session, mut l, g.msg, mut news),
                 "notifications" => d.notes.signal(g.msg, mut news),
                 "bluetooth" => d.bluetooth.signal(mut d.system, mut l, g.msg, mut news),
+                "bluetooth.agent" => d.pairing.signal(mut d.system, mut l, g.msg, mut news),
                 "network" => d.network.signal(mut d.system, mut l, g.msg, mut news),
                 "tray" => d.tray.signal(mut d.session, mut l, g.msg, mut news),
                 "polkit" => d.polkit.signal(mut d.system, mut l, g.msg, mut news),
@@ -220,6 +230,7 @@ priv fn Desk.method(mut d: Desk, mut l: bs.poll.Loop, system: bool, m: bs.dbus.M
     if !system && d.on.contains("notifications") && d.notes.method(mut d.session, mut l, m, mut news) { return }
     if !system && d.on.contains("tray") && d.tray.method(mut d.session, mut l, m) { return }
     if system && d.on.contains("network") && d.network.method(mut d.system, mut l, m) { return }
+    if system && d.on.contains("bluetooth.agent") && d.pairing.method(mut d.system, mut l, m, mut news) { return }
     if system && d.on.contains("polkit") && d.polkit.method(mut d.system, mut l, m, mut news) { return }
     if d.calls.method(system, m, mut news) { return }
     let why = "bloodshell has no ${m.iface}.${m.member} in ${m.path}"
@@ -239,7 +250,7 @@ pub fn Desk.call(mut d: Desk, mut l: bs.poll.Loop, service: str, method: str, ar
         "power" => if method == "set_profile" { d.power.choose(mut d.system, mut l, bs.convert.text_at(args, 0)) },
         "media" => d.media.call(mut d.session, mut l, method, args, mut news),
         "notifications" => d.notes.call(mut d.session, mut l, method, args, mut news),
-        "bluetooth" => d.bluetooth.call(mut d.system, mut l, method, args, mut news),
+        "bluetooth" => if method == "answer" || method == "refuse" { d.pairing.call(mut d.system, mut l, method, args, mut news) } else { d.bluetooth.call(mut d.system, mut l, method, args, mut news) },
         "network" => d.network.call(mut d.system, mut l, method, args, mut news),
         "tray" => d.tray.call(mut d.session, mut l, method, args, mut news),
         "polkit" => d.polkit.call(mut d.system, mut l, method, args, mut news),
