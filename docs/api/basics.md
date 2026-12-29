@@ -30,7 +30,7 @@ window { name = "clock", view = function() return text { time.format("%H:%M") } 
 | | |
 | --- | --- |
 | `timer(ms, f)` | Once. `timer { every = ms, run = f }` repeats. Has `stop()`. |
-| `animate { from, to, ms, ease, step, done }` | Calls `step(value)` once per frame. Has `stop()`. To move a node, its `animate` property is enough. |
+| `animate { from, to, ms, ease, step, done }` | Calls `step(value)` once per frame. Has `stop()`. `ease` is that of a [node](nodes.md#animation), springs too, and those take their own time. To move a node, its `animate` property is enough. |
 | `time.format(format, seconds)` | Without `seconds`, the current time: in a view it updates itself, every second if the format shows them, and otherwise every minute. |
 | `time.date(seconds)` | `{ year, month, day, hour, min, sec, weekday, yday }`. `weekday` goes from 1, Monday, to 7. In a view it updates every minute. |
 | `time.now()` | Seconds since 1970, with decimals. |

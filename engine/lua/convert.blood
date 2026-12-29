@@ -372,7 +372,7 @@ priv fn Ctx.dim(mut ctx: Ctx, name: str, v: lua.Value) -> f32 {
 
 priv const KINDS: [str; 11] = ["row", "col", "stack", "grid", "bar", "scroll", "text", "image", "graph", "canvas", "input"]
 /// To suggest the right one. `tools/docs.py` checks that none is missing.
-priv const PROPERTIES: [str; 120] = [
+priv const PROPERTIES: [str; 121] = [
     "align", "align_self", "animate", "bg", "blur", "border", "border_width", "center", "clip", "color",
     "cols", "corners", "countdown", "cursor", "draw", "ease", "elide", "enter", "exit", "fill", "fill_animate", "fit",
     "focus", "font", "fps", "gap", "grow", "h", "h_frac", "height", "hit_bottom", "hit_left", "hit_right", "hit_top",
@@ -382,7 +382,7 @@ priv const PROPERTIES: [str; 120] = [
     "on_submit", "on_toggle", "on_wheel", "opacity", "pad", "pad_bottom", "pad_left", "pad_right", "pad_top", "pad_x",
     "pad_y", "password", "placeholder", "placeholder_color", "play", "points", "press_bg", "radius", "render",
     "reserve", "reveal", "right", "rotate", "row", "scroll_step", "selected", "selection_color", "shadow", "show",
-    "shrink", "size", "slide", "snap", "src", "step", "style", "text", "text_align", "tint", "tnum", "track", "tracking",
+    "shrink", "size", "slide", "snap", "src", "stagger", "step", "style", "text", "text_align", "tint", "tnum", "track", "tracking",
     "valign", "value", "vertical", "w", "w_frac", "weight", "width", "window", "wipe", "wipe_from", "wrap", "x", "y",
 ]
 
@@ -437,8 +437,26 @@ priv fn Ctx.known(mut ctx: Ctx, name: str, v: lua.Value, fields: [str]) {
         if !fields.any({ f => f == key }) { ctx.complain("`$name` has no field '$key'${nearest(key, fields)}") }
     }
 }
-priv const MOVES: [str; 4] = ["opacity", "wipe", "x", "y"]
-priv const CURVES: str = "out, in, in_out, linear, out_back, in_back, out_elastic, out_bounce, or { x1, y1, x2, y2 }"
+priv const MOVES: [str; 7] = ["delay", "ease", "ms", "opacity", "wipe", "x", "y"]
+priv const CURVES: str = "out, in, in_out, linear, out_back, in_back, out_elastic, out_bounce, { x1, y1, x2, y2 } or { spring = 32 }"
+priv const SPRING: [str; 5] = ["bounce", "damping", "mass", "spring", "stiffness"]
+
+priv fn Ctx.curve(mut ctx: Ctx, v: lua.Value, default: bs.tree.Ease) -> bs.tree.Ease {
+    if v is .Table(list) && list.any({ e => e.key is .Str(_) }) { ctx.known("ease", v, SPRING) }
+    ctx.word("ease", v, curve(v), default, CURVES)
+}
+/// `enter` and `exit`.
+priv fn Ctx.motion(mut ctx: Ctx, name: str, v: lua.Value, when: bs.tree.When) -> bs.tree.Move {
+    ctx.known(name, v, MOVES)
+    let m = bs.tree.Move { when, opacity: field_num(v, "opacity", 1.0), dx: field_num(v, "x", 0.0), dy: field_num(v, "y", 0.0) }
+    if field(v, "wipe") is .Some(w) { m.wipe = ctx.dim("wipe", w) }
+    if field(v, "ms") is .Some(ms) { m.ms = std.num.max(ctx.dim("ms", ms), 0.0) }
+    if field(v, "delay") is .Some(ms) { m.delay = std.num.clamp(ctx.dim("delay", ms), 0.0, LONGEST) }
+    if field(v, "ease") is .Some(e) { m.ease = .Some(ctx.curve(e, .Out)) }
+    m
+}
+/// Nobody waits more than this, in milliseconds, for something to start moving.
+priv const LONGEST: f32 = 60_000.0
 
 priv fn seen(v: lua.Value) -> Option<bs.tree.Seen> {
     let out: bs.tree.Seen = match text(v) { "always" => .Always, "hover" => .Hover, "idle" => .Idle, _ => return .None }
@@ -522,23 +540,10 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
         "wipe" => n.wipe = ctx.dim(name, v),
         "wipe_from" => n.wipe_from = ctx.word(name, v, edge(v), .Top, "top, bottom, left, right"),
         "animate" => n.animate = num(v),
-        "enter" => {
-            ctx.known(name, v, MOVES)
-            n.enter = true
-            n.enter_opacity = field_num(v, "opacity", 1.0)
-            n.enter_wipe = if field(v, "wipe") is .Some(w) { ctx.dim("wipe", w) } else { -1.0 }
-            n.enter_dx = field_num(v, "x", 0.0)
-            n.enter_dy = field_num(v, "y", 0.0)
-        },
-        "exit" => {
-            ctx.known(name, v, MOVES)
-            n.exit = true
-            n.exit_opacity = field_num(v, "opacity", 1.0)
-            n.exit_wipe = if field(v, "wipe") is .Some(w) { ctx.dim("wipe", w) } else { -1.0 }
-            n.exit_dx = field_num(v, "x", 0.0)
-            n.exit_dy = field_num(v, "y", 0.0)
-        },
-        "ease" => n.ease = ctx.word(name, v, curve(v), .Out, CURVES),
+        "enter" => n.moves.push(ctx.motion(name, v, .Enter)),
+        "exit" => n.moves.push(ctx.motion(name, v, .Exit)),
+        "stagger" => n.stagger = std.num.clamp(ctx.dim(name, v), 0.0, LONGEST),
+        "ease" => n.ease = ctx.curve(v, .Out),
         "slide" => n.slide = num(v),
         "countdown" => n.countdown = num(v),
         "wrap" => n.wrap = truthy(v),
@@ -572,7 +577,7 @@ priv fn set(mut ctx: Ctx, mut n: bs.tree.Node, name: str, v: lua.Value) {
                 turn: field_num(v, "rotate", 0.0), step: 1000.0 / std.num.clamp(field_num(v, "fps", 30.0), 1.0, 240.0),
             }
             if field(v, "back") is .Some(b) { l.back = truthy(b) }
-            l.ease = if field(v, "ease") is .Some(e) { ctx.word("ease", e, curve(e), .Out, CURVES) } else if l.back { .InOut } else { .Linear }
+            l.ease = if field(v, "ease") is .Some(e) { ctx.curve(e, .Out) } else if l.back { .InOut } else { .Linear }
             ctx.known("loop", v, ["time", "opacity", "x", "y", "rotate", "fps", "back", "ease"])
             n.effects.push(.Loop(l))
         },
@@ -623,11 +628,26 @@ pub fn hex(c: u32) -> str {
 }
 test "a color as text" { assert hex(0x0a1bff) == "#0a1bff" }
 
-/// The name of a curve, or `{ x1, y1, x2, y2 }`.
+/// The name of a curve, `{ x1, y1, x2, y2 }`, `{ spring, bounce }` or `{ stiffness, damping, mass }`.
 pub fn ease(v: lua.Value) -> bs.tree.Ease { curve(v) ?? .Out }
+/// How long an `animate` of Lua takes, and how it advances.
+pub fn tween(e: lua.Value) -> (f64, bs.tree.Ease) {
+    let kind: bs.tree.Ease = if field(e, "ease") is .Some(v) { ease(v) } else { .Out }
+    (bs.look.lasts(kind, std.num.max(field_num(e, "ms", 0.0), 1.0).to_f64()), kind)
+}
 priv fn curve(v: lua.Value) -> Option<bs.tree.Ease> {
     if v is .Table(_) {
+        let soft = field_num(v, "spring", 0.0)
+        if soft > 0.0 { return .Some(spring(soft, 1.0 - field_num(v, "bounce", 0.0))) }
+        let stiff = field_num(v, "stiffness", 0.0)
+        if stiff > 0.0 {
+            let mass = std.num.max(field_num(v, "mass", 1.0), 0.001)
+            // Without `damping`, what it takes not to go past the end.
+            let held = (stiff * mass).sqrt() * 2.0
+            return .Some(spring((stiff / mass).sqrt(), field_num(v, "damping", held) / held))
+        }
         let p = bs.value.items(v)
+        if p.len() == 0 { return .None }
         return .Some(.Bezier(std.num.clamp(num_at(p, 0), 0.0, 1.0), num_at(p, 1), std.num.clamp(num_at(p, 2), 0.0, 1.0), num_at(p, 3)))
     }
     let out: bs.tree.Ease = match text(v) {
@@ -643,6 +663,9 @@ priv fn curve(v: lua.Value) -> Option<bs.tree.Ease> {
     }
     .Some(out)
 }
+
+/// One that hardly pulls, or that nothing holds back, would move for a minute.
+priv fn spring(w: f32, z: f32) -> bs.tree.Ease { .Spring(std.num.clamp(w, 2.0, 1000.0), std.num.clamp(z, 0.05, 10.0)) }
 
 /// The number at index `i` of a list, or 0.
 pub fn num_at(s: [lua.Value], i: u64) -> f32 { if i < s.len() { num(s[i]) } else { 0.0 } }

@@ -265,6 +265,9 @@ priv fn Window.free_buffer(mut w: Window, cw: i32, ch: i32) -> Option<u64> needs
 /// Only the colors of some nodes are moving: neither the layout nor the rest of the drawing change.
 priv fn Window.fading(w: Window) -> bool { w.laid && !w.rebuild && !w.playing && !w.look.rebuild_scene && w.look.only_colors() }
 
+/// Something in it moves, or is waiting for its turn to.
+pub fn Window.busy(w: Window) -> bool { w.dirty || w.look.pending }
+
 /// Computes the layout without drawing, to know where the button that a menu hangs from is.
 pub fn Window.settle(mut w: Window, mut fonts: bs.text.Cache, now_ms: f64) needs { bs.native.Type } {
     if !w.dirty || w.w == 0 || w.fading() { return }
@@ -288,7 +291,7 @@ pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text
             n.nat_w = size.0.to_f32()
             n.nat_h = size.1.to_f32()
         }
-        if w.closing { w.tree.leave() }
+        if w.closing { let _ = w.tree.leave() }
     }
     if w.fading() { return .Nothing }
     // A layer stretched across the output already has its width (or height) from the compositor.

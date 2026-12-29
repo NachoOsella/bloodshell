@@ -203,16 +203,14 @@ priv fn Stage.settle(mut s: Stage) needs { std.sys.Clock, std.sys.Fs, bs.native.
                     } else if s.live && s.windows.find_index({ w => w.id == id }) is .Some(i) {
                         s.windows[i].closing = true
                         s.windows[i].touch()
-                        if !s.windows[i].tree.leave() { s.windows.retain { w => w.id != id } }
+                        if s.windows[i].tree.leave() <= 0.0 { s.windows.retain { w => w.id != id } }
                     } else { s.windows.retain { w => w.id != id } }
                 },
                 "fade" => for w in mut s.windows { if w.id == id { w.opacity = bs.convert.field_num(e, "to", 1.0) } },
                 // Straight to the end.
                 "animate" => if s.live {
-                    s.tweens.push(Tween {
-                        id: bs.convert.field_num(e, "id", 0.0).to_u32(), start: s.now, ms: std.num.max(bs.convert.field_num(e, "ms", 0.0), 1.0).to_f64(),
-                        ease: if bs.convert.field(e, "ease") is .Some(v) { bs.convert.ease(v) } else { .Out },
-                    })
+                    let (ms, ease) = bs.convert.tween(e)
+                    s.tweens.push(Tween { id: bs.convert.field_num(e, "id", 0.0).to_u32(), start: s.now, ms, ease })
                 } else {
                     let _ = s.rt.call("__dispatch", [.Num(bs.convert.field_num(e, "id", 0.0).to_f64()), .Num(1.0), .Bool(true)])?
                     quiet = false
@@ -266,7 +264,7 @@ pub fn Stage.run(mut s: Stage, until: f64) needs { std.sys.Clock, std.sys.Fs, bs
         for id in due { let _ = s.rt.call("__dispatch", [.Num(id.to_f64())])? }
         for t in s.tweens.clone() {
             let k = (s.now - t.start) / t.ms
-            let _ = s.rt.call("__dispatch", [.Num(t.id.to_f64()), .Num(bs.look.ease(t.ease, k)), .Bool(k >= 1.0)])?
+            let _ = s.rt.call("__dispatch", [.Num(t.id.to_f64()), .Num(bs.look.ease(t.ease, k, t.ms)), .Bool(k >= 1.0)])?
         }
         let now = s.now
         s.tweens.retain { t => now - t.start < t.ms }
@@ -281,7 +279,7 @@ priv fn Stage.rest(mut s: Stage) needs { std.sys.Clock, std.sys.Fs, bs.native.Ty
     let still = s.now
     while s.now < end && s.now - still < CALM {
         s.run(s.now + FRAME)?
-        if s.tweens.len() > 0 || s.windows.any({ w => w.dirty }) { still = s.now }
+        if s.tweens.len() > 0 || s.windows.any({ w => w.busy() }) { still = s.now }
     }
 }
 /// The clock when the last step ended.
@@ -294,7 +292,7 @@ priv fn Stage.complain(mut s: Stage, move text: str) { if !s.problems.contains(t
 @cold
 priv fn Stage.place(mut s: Stage) needs { std.sys.Fs, bs.native.Type } {
     // One that finished leaving is gone.
-    s.windows.retain { w => !w.closing || w.dirty }
+    s.windows.retain { w => !w.closing || w.busy() }
     let outputs: [bs.app.Output; 1] = [bs.app.Output { id: 1, name: "eDP-1", w: s.size.0, h: s.size.1, scale: 1 }]
     let free = bs.paint.Rect { w: s.size.0, h: s.size.1 }
     s.places = Vec.filled<Place>(s.windows.len(), Place { x: 0, y: 0, layer: 2 })

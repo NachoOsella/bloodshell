@@ -51,9 +51,28 @@ pub fn Handlers.any_pointer(h: Handlers) -> bool {
     (h.click | h.right | h.middle | h.wheel | h.hover | h.drag | h.move_) != 0
 }
 
-/// How an animation advances. The last one is a curve with two control points, as in CSS.
+/// How an animation advances. `Bezier` is a curve with two control points, as in CSS; `Spring` has how hard it pulls and
+/// how much it is held back (see `bs.spring`).
 @derive(Copy, Eq, std.Show)
-pub enum Ease { Out, In, InOut, Linear, OutBack, InBack, OutElastic, OutBounce, Bezier(f32, f32, f32, f32) }
+pub enum Ease { Out, In, InOut, Linear, OutBack, InBack, OutElastic, OutBounce, Bezier(f32, f32, f32, f32), Spring(f32, f32) }
+
+@derive(Copy, Eq, std.Show)
+pub enum When { Enter, Exit }
+
+/// Where a node comes from when it appears, or goes when its window closes. A negative `wipe` is the one it has, and a
+/// negative `ms`, or no `ease`, the ones of the node.
+@derive(Copy)
+pub struct Move {
+    pub when: When
+    pub opacity: f32 = 1.0
+    pub dx: f32 = 0.0
+    pub dy: f32 = 0.0
+    pub wipe: f32 = -1.0
+    pub ms: f32 = -1.0
+    pub ease: Option<Ease> = .None
+    /// Milliseconds before it starts.
+    pub delay: f32 = 0.0
+}
 
 /// The edge that stays put while a node is wiped into view.
 @derive(Copy, Eq, std.Show)
@@ -186,19 +205,14 @@ pub struct Node {
 
     pub on: Handlers = Handlers {}
 
-    /// Starting values the first time it appears, if `animate` is greater than 0.
-    pub enter: bool = false
-    pub enter_opacity: f32 = 1.0
-    pub enter_dx: f32 = 0.0
-    pub enter_dy: f32 = 0.0
-    pub enter_wipe: f32 = -1.0
-
-    /// Where it goes when the window closes.
-    pub exit: bool = false
-    pub exit_opacity: f32 = 0.0
-    pub exit_dx: f32 = 0.0
-    pub exit_dy: f32 = 0.0
-    pub exit_wipe: f32 = -1.0
+    /// How it appears and how it leaves.
+    pub moves: Vec<Move> = []
+    /// Milliseconds between one child and the next when several appear together.
+    pub stagger: f32 = 0.0
+    /// Milliseconds before what changed starts to move. Only the engine sets it.
+    pub wait: f32 = 0.0
+    /// It is on its way out.
+    pub away: bool = false
 
     // What is seen in this frame: the style with hover, pressed and animation already applied.
     pub now_w: f32 = AUTO
@@ -273,6 +287,8 @@ pub struct Tree {
     pub hovers: bool = false
     /// Some node has `blur`.
     pub blurs: bool = false
+    /// Some node has `stagger`.
+    pub staggers: bool = false
 }
 
 /// With room for `size` nodes.
@@ -309,6 +325,7 @@ priv fn Tree.link(mut t: Tree, parent: u32, last: u32, move n: Node) -> u32 {
     let at = t.nodes.len().to_u32()
     if n.hover_bg != 0 || n.hover_fg != 0 || n.hover_border != 0 || !(n.show is .Always) || n.countdown > 0.0 { t.hovers = true }
     if n.blur { t.blurs = true }
+    if n.stagger > 0.0 { t.staggers = true }
     t.nodes.push(move n)
     if last != NONE {
         t.nodes[last.to_u64()].next = at
@@ -337,6 +354,7 @@ pub fn Tree.take(mut t: Tree, parent: u32, last: u32, mut old: Tree, i: u64) -> 
             n.next = if n.next == NONE { NONE } else { n.next - s.from + at }
             if n.hover_bg != 0 || n.hover_fg != 0 || n.hover_border != 0 || !(n.show is .Always) || n.countdown > 0.0 { t.hovers = true }
             if n.blur { t.blurs = true }
+            if n.stagger > 0.0 { t.staggers = true }
             t.nodes.push(move n)
         } else {
             n.parent = parent
@@ -525,21 +543,37 @@ pub fn Tree.inherit(mut t: Tree, old: Tree) {
     }
 }
 
-/// Applies `exit` to the nodes that have it. Returns whether there is something to animate.
-pub fn Tree.leave(mut t: Tree) -> bool {
-    let any = false
+pub fn Node.move_for(n: Node, when: When) -> Option<Move> {
+    for m in n.moves { if m.when == when { return .Some(m) } }
+    .None
+}
+/// How long one of its moves takes and how it advances. A spring needs no duration: any number says that it moves.
+pub fn Node.pace(n: Node, m: Move) -> (f32, Ease) {
+    let ease = m.ease ?? n.ease
+    (if m.ms >= 0.0 { m.ms } else if n.animate <= 0.0 && m.ease is .Some(.Spring(_, _)) { 1.0 } else { n.animate }, ease)
+}
+
+/// Applies `exit` to the nodes that have it. Returns the milliseconds until the last one is out, or 0 if none moves.
+pub fn Tree.leave(mut t: Tree) -> f64 {
+    let last: f64 = 0.0
     // These are no longer what Lua asked for.
     t.spans.clear()
     for n in mut t.nodes {
-        if !n.exit || n.animate <= 0.0 { continue }
-        n.opacity = n.exit_opacity
-        if n.exit_wipe >= 0.0 { n.wipe = n.exit_wipe }
-        n.dx += n.exit_dx
-        n.dy += n.exit_dy
-        n.exit = false
-        any = true
+        let .Some(m) = n.move_for(.Exit) else { continue }
+        let (ms, ease) = n.pace(m)
+        if ms <= 0.0 { continue }
+        n.opacity = m.opacity
+        if m.wipe >= 0.0 { n.wipe = m.wipe }
+        n.dx += m.dx
+        n.dy += m.dy
+        n.animate = ms
+        n.ease = ease
+        n.wait = m.delay
+        n.away = true
+        n.moves.clear()
+        last = std.num.max(last, m.delay.to_f64() + bs.look.lasts(ease, ms.to_f64()))
     }
-    any
+    last
 }
 
 /// Nothing in it moves any more: everything is where it ends up.
@@ -547,6 +581,7 @@ pub fn Tree.freeze(mut t: Tree) {
     for n in mut t.nodes {
         n.animate = 0.0
         n.slide = 0.0
+        n.moves.clear()
     }
 }
 

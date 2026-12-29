@@ -15,8 +15,27 @@ priv struct Values {
     dy: f32
 }
 
-/// `at` is when `now` was worked out.
-priv struct Track { from: Values, to: Values, now: Values, start: f64, at: f64, seen: u64 }
+/// How fast each measure moves, per second. Only a spring keeps it.
+@derive(Copy, Eq)
+priv struct Speed { w: f32 = 0.0, frac: f32 = 0.0, opacity: f32 = 0.0, wipe: f32 = 0.0, dx: f32 = 0.0, dy: f32 = 0.0 }
+
+/// `at` is when `now` was worked out. How it moves is its own: what the node says is for the next change.
+@derive(Copy)
+priv struct Track {
+    from: Values
+    to: Values
+    now: Values
+    speed: Speed = Speed {}
+    start: f64
+    at: f64
+    ms: f32 = 0.0
+    ease: bs.tree.Ease = .Out
+    /// It had not arrived the last time it was looked at.
+    live: bool = false
+    /// It was on its way out.
+    away: bool = false
+    seen: u64 = 0
+}
 
 /// Countdown: what has already passed, and when it was last looked at if it was running.
 @derive(Copy)
@@ -45,8 +64,10 @@ pub struct State {
     /// Node pressed, or 0.
     pub pressed: u64
     pub pressed_button: i32
-    /// The millisecond of the next step of a loop, or 0.
+    /// The millisecond of the next step of a loop, or of the start of what waits for its turn. 0 if there is none.
     pub wake: f64
+    /// Something has not started to move yet.
+    pub pending: bool = false
     /// Nodes that are still moving, by index in the last tree that was resolved whole.
     priv live: Vec<u32>
     /// Only their colors move, so `step` is enough while the tree and the pointer stay the same.
@@ -77,7 +98,8 @@ priv fn spots_stale(spots: Map<u64, Spot>, round: u64) -> bool {
     false
 }
 
-pub fn ease(kind: bs.tree.Ease, t: f64) -> f64 {
+/// How far it is after `t` of its `ms`, from 0 to 1.
+pub fn ease(kind: bs.tree.Ease, t: f64, ms: f64) -> f64 {
     let k = std.num.clamp(t, 0.0, 1.0)
     let u = 1.0 - k
     match kind {
@@ -91,8 +113,11 @@ pub fn ease(kind: bs.tree.Ease, t: f64) -> f64 {
         .OutElastic => if k <= 0.0 || k >= 1.0 { k } else { 1.0 + std.f64.pow(2.0, -10.0 * k) * ((k * 10.0 - 0.75) * 2.0943951).sin() },
         .OutBounce => bounce(k),
         .Bezier(x1, y1, x2, y2) => bezier(x1.to_f64(), y1.to_f64(), x2.to_f64(), y2.to_f64(), k),
+        .Spring(w, z) => if k >= 1.0 { 1.0 } else { 1.0 - bs.spring.at(w, z, k * ms).0 },
     }
 }
+/// The milliseconds it takes: a spring has its own.
+pub fn lasts(kind: bs.tree.Ease, ms: f64) -> f64 { if kind is .Spring(w, z) { bs.spring.lasts(w, z) } else { ms } }
 priv fn bounce(k: f64) -> f64 {
     let (at, floor): (f64, f64) = if k < 1.0 / 2.75 { (0.0, 0.0) } else if k < 2.0 / 2.75 { (1.5, 0.75) } else if k < 2.5 / 2.75 { (2.25, 0.9375) } else { (2.625, 0.984375) }
     let d = k - at / 2.75
@@ -115,24 +140,24 @@ priv fn along(a: f64, b: f64, t: f64) -> f64 {
 }
 test "every curve starts at 0 and ends at 1" {
     let css = bs.tree.Ease.Bezier(0.25, 0.1, 0.25, 1.0)
-    let all: Vec<bs.tree.Ease> = [.Out, .In, .InOut, .Linear, .OutBack, .InBack, .OutElastic, .OutBounce, css]
+    let all: Vec<bs.tree.Ease> = [.Out, .In, .InOut, .Linear, .OutBack, .InBack, .OutElastic, .OutBounce, css, .Spring(30.0, 1.0)]
     for e in all {
-        assert ease(e, 0.0).abs() < 0.0001 && (ease(e, 1.0) - 1.0).abs() < 0.0001
+        assert ease(e, 0.0, 300.0).abs() < 0.0001 && (ease(e, 1.0, 300.0) - 1.0).abs() < 0.0001
     }
-    assert ease(.OutBack, 0.6) > 1.0 && ease(.InBack, 0.3) < 0.0
+    assert ease(.OutBack, 0.6, 1.0) > 1.0 && ease(.InBack, 0.3, 1.0) < 0.0
     // What a browser gives for `ease`.
-    assert (ease(css, 0.5) - 0.8024).abs() < 0.001
-    assert (ease(.OutBounce, 0.363636) - 1.0).abs() < 0.001
+    assert (ease(css, 0.5, 1.0) - 0.8024).abs() < 0.001
+    assert (ease(.OutBounce, 0.363636, 1.0) - 1.0).abs() < 0.001
 }
 test "a wipe enters from its own value and leaves towards its exit value" {
     let t = bs.tree.Tree.new()
-    let _ = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { animate: 100.0, enter: true, enter_wipe: 0.0, wipe: 1.0, exit: true, exit_wipe: 0.0 })
+    let _ = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { animate: 100.0, moves: [bs.tree.Move { when: .Enter, wipe: 0.0 }, bs.tree.Move { when: .Exit, wipe: 0.0 }] })
     let s = State.new()
     assert s.resolve(mut t, 0.0) && t.nodes[0].now_wipe == 0.0
     s.rebuild_scene = false
     assert s.resolve(mut t, 50.0) && t.nodes[0].now_wipe > 0.5 && t.nodes[0].now_wipe < 1.0 && !s.only_colors() && s.rebuild_scene
     assert !s.resolve(mut t, 120.0) && t.nodes[0].now_wipe == 1.0
-    assert t.leave() && t.nodes[0].wipe == 0.0
+    assert t.leave() == 100.0 && t.nodes[0].wipe == 0.0
     assert s.resolve(mut t, 130.0) && t.nodes[0].now_wipe == 1.0
     assert s.resolve(mut t, 180.0) && t.nodes[0].now_wipe > 0.0 && t.nodes[0].now_wipe < 1.0
     assert !s.resolve(mut t, 260.0) && t.nodes[0].now_wipe == 0.0
@@ -148,11 +173,154 @@ priv fn blend(a: u32, b: u32, k: f64) -> u32 {
     if k >= 1.0 { b } else { bs.paint.mix(x, y, std.num.max(k, 0.0)) }
 }
 
+/// Where one measure is: what is left of the way, plus what its speed adds.
+priv fn reach(from: f32, to: f32, speed: f32, k: (f64, f64)) -> f32 { to + (from - to) * k.0.to_f32() + speed * k.1.to_f32() }
+priv fn rush(from: f32, to: f32, speed: f32, k: (f64, f64)) -> f32 { (from - to) * k.0.to_f32() + speed * k.1.to_f32() }
+/// `reach` for a width that may not be set: that one goes straight there.
+priv fn wide(from: f32, to: f32, speed: f32, k: (f64, f64)) -> f32 {
+    if to < 0.0 || from < 0.0 { to } else { std.num.max(reach(from, to, speed, k), 0.0) }
+}
+/// A spring brings a measure to rest when neither how far it is nor how fast it goes can be seen.
+priv fn calm(now: f32, to: f32, speed: f32, w: f32, tiny: f32) -> bool { to < 0.0 || (now - to).abs() < tiny && speed.abs() < tiny * w }
+
+priv fn Track.still(goal: Values, now_ms: f64) -> Track { Track { from: goal, to: goal, now: goal, start: now_ms, at: now_ms } }
+
+/// How fast it was going the last time it was looked at.
+priv fn Track.pushed(tr: Track) -> Speed {
+    let (a, b) = (tr.from, tr.to)
+    if tr.ease is .Spring(w, z) {
+        let k = bs.spring.rate(w, z, bs.spring.at(w, z, tr.at - tr.start))
+        return Speed {
+            w: if a.w < 0.0 || b.w < 0.0 { 0.0 } else { rush(a.w, b.w, tr.speed.w, k) },
+            frac: if a.frac < 0.0 || b.frac < 0.0 { 0.0 } else { rush(a.frac, b.frac, tr.speed.frac, k) },
+            opacity: rush(a.opacity, b.opacity, tr.speed.opacity, k),
+            wipe: rush(a.wipe, b.wipe, tr.speed.wipe, k),
+            dx: rush(a.dx, b.dx, tr.speed.dx, k),
+            dy: rush(a.dy, b.dy, tr.speed.dy, k),
+        }
+    }
+    let ms = tr.ms.to_f64()
+    let k = (tr.at - tr.start) / ms
+    let slope = ((ease(tr.ease, k + 0.001, ms) - ease(tr.ease, k - 0.001, ms)) / (0.000002 * ms)).to_f32()
+    Speed {
+        w: if a.w < 0.0 || b.w < 0.0 { 0.0 } else { (b.w - a.w) * slope },
+        frac: if a.frac < 0.0 || b.frac < 0.0 { 0.0 } else { (b.frac - a.frac) * slope },
+        opacity: (b.opacity - a.opacity) * slope, wipe: (b.wipe - a.wipe) * slope, dx: (b.dx - a.dx) * slope, dy: (b.dy - a.dy) * slope,
+    }
+}
+
+/// Moves it to `now_ms`. Leaves in `live` whether it still has some way to go.
+priv fn Track.advance(mut tr: Track, now_ms: f64) {
+    let (a, b) = (tr.from, tr.to)
+    tr.at = now_ms
+    tr.live = false
+    tr.now = b
+    if a == b && tr.speed == (Speed {}) { return }
+    let ms = std.num.max(now_ms - tr.start, 0.0)
+    if tr.ease is .Spring(w, z) {
+        let k = bs.spring.at(w, z, ms)
+        let v = Values {
+            w: wide(a.w, b.w, tr.speed.w, k),
+            frac: wide(a.frac, b.frac, tr.speed.frac, k),
+            // A color past its end is not one.
+            bg: blend(a.bg, b.bg, 1.0 - k.0), fg: blend(a.fg, b.fg, 1.0 - k.0), border: blend(a.border, b.border, 1.0 - k.0),
+            opacity: reach(a.opacity, b.opacity, tr.speed.opacity, k),
+            wipe: reach(a.wipe, b.wipe, tr.speed.wipe, k),
+            dx: reach(a.dx, b.dx, tr.speed.dx, k),
+            dy: reach(a.dy, b.dy, tr.speed.dy, k),
+        }
+        let p = tr.pushed()
+        let tone = a.bg == b.bg && a.fg == b.fg && a.border == b.border || k.0.abs() < 0.002 && k.1 * w.to_f64() < 0.02
+        if tone && calm(v.w, b.w, p.w, w, 0.05) && calm(v.frac, b.frac, p.frac, w, 0.0002) && calm(v.opacity, b.opacity, p.opacity, w, 0.002) &&
+            (v.wipe - b.wipe).abs() < 0.0002 && p.wipe.abs() < 0.0002 * w && (v.dx - b.dx).abs() < 0.05 && p.dx.abs() < 0.05 * w &&
+            (v.dy - b.dy).abs() < 0.05 && p.dy.abs() < 0.05 * w {
+            tr.from = b
+            tr.speed = Speed {}
+            return
+        }
+        v.opacity = std.num.clamp(v.opacity, 0.0, 1.0)
+        tr.now = v
+        tr.live = true
+        return
+    }
+    let k = ms / tr.ms.to_f64()
+    if k >= 1.0 { return }
+    let e = ease(tr.ease, k, tr.ms.to_f64())
+    tr.now = Values {
+        w: if b.w < 0.0 || a.w < 0.0 { b.w } else { std.num.max(lerp(a.w, b.w, e), 0.0) },
+        frac: if b.frac < 0.0 || a.frac < 0.0 { b.frac } else { std.num.max(lerp(a.frac, b.frac, e), 0.0) },
+        bg: blend(a.bg, b.bg, e), fg: blend(a.fg, b.fg, e), border: blend(a.border, b.border, e),
+        opacity: std.num.clamp(lerp(a.opacity, b.opacity, e), 0.0, 1.0),
+        wipe: lerp(a.wipe, b.wipe, e), dx: lerp(a.dx, b.dx, e), dy: lerp(a.dy, b.dy, e),
+    }
+    tr.live = true
+}
+
+/// It has to go somewhere else. One that was moving goes on from its last frame: starting now, what changes on every
+/// frame would never move.
+priv fn Track.turn(mut tr: Track, n: bs.tree.Node, goal: Values, now_ms: f64) {
+    let ms = n.animate
+    let ease = n.ease
+    if tr.away && !n.away {
+        // It comes back before it was gone: as it enters, or if it does not say how, as it was leaving.
+        let back = if n.move_for(.Enter) is .Some(m) { n.pace(m) } else { (ms, ease) }
+        if back.0 <= 0.0 { back = (tr.ms, tr.ease) }
+        ms = back.0
+        ease = back.1
+    }
+    let old = tr.to
+    tr.to = goal
+    tr.away = n.away
+    if ms <= 0.0 {
+        // This change is not animated. What was already moving goes on.
+        if !tr.live {
+            tr.from = goal
+            return
+        }
+        let v = tr.from
+        tr.from = Values {
+            w: if old.w == goal.w { v.w } else { goal.w }, frac: if old.frac == goal.frac { v.frac } else { goal.frac },
+            bg: if old.bg == goal.bg { v.bg } else { goal.bg }, fg: if old.fg == goal.fg { v.fg } else { goal.fg },
+            border: if old.border == goal.border { v.border } else { goal.border },
+            opacity: if old.opacity == goal.opacity { v.opacity } else { goal.opacity }, wipe: if old.wipe == goal.wipe { v.wipe } else { goal.wipe },
+            dx: if old.dx == goal.dx { v.dx } else { goal.dx }, dy: if old.dy == goal.dy { v.dy } else { goal.dy },
+        }
+        return
+    }
+    // It has not left yet.
+    if tr.live && tr.start > tr.at && !n.away { return }
+    let speed = if tr.live && ease is .Spring(_, _) { Track { to: old, ..tr }.pushed() } else { Speed {} }
+    tr.from = tr.now
+    tr.speed = speed
+    tr.start = (if tr.live { tr.at } else { now_ms }) + n.wait.to_f64()
+    tr.ms = ms
+    tr.ease = ease
+}
+
+/// The children that appear together under one with `stagger` wait for each other.
+priv fn State.queue(s: State, mut t: bs.tree.Tree) {
+    let turns: Vec<(u32, f32)> = []
+    for i in 0..t.nodes.len() {
+        let up = t.nodes[i].parent
+        if up == bs.tree.NONE || t.nodes[up.to_u64()].stagger <= 0.0 || t.nodes[i].move_for(.Enter).is_none() || s.tracks.get_view(t.nodes[i].id) is .Some(_) { continue }
+        let step = t.nodes[up.to_u64()].stagger
+        let at = turns.find_index({ k => k.0 == up })
+        let wait: f32 = 0.0
+        if at is .Some(k) {
+            wait = turns[k].1 + step
+            turns[k].1 = wait
+        } else { turns.push((up, 0.0)) }
+        t.nodes[i].wait = wait
+    }
+}
+
 /// Fills the `now_*` fields of the tree. Returns whether anything is still moving.
 pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
     s.round += 1
     s.wake = 0.0
+    s.pending = false
     s.progress = bs.tree.NONE
+    if t.staggers { s.queue(mut t) }
     let moving = false
     // A text inside a button is highlighted with the button: what counts is the box that takes clicks.
     let hot: Vec<bool> = []
@@ -190,41 +358,34 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
         let border = if over && n.hover_border != 0 { n.hover_border } else { n.border }
         let goal = Values { w: n.w, frac: n.w_frac, bg, fg, border, opacity: n.opacity, wipe: n.wipe, dx: n.dx, dy: n.dy }
         let v = goal
-        if n.animate > 0.0 {
-            let track = s.tracks.get_cloned(n.id) ?? Track {
-                from: if n.enter {
-                    Values {
-                        opacity: n.enter_opacity,
-                        wipe: if n.enter_wipe >= 0.0 { n.enter_wipe } else { goal.wipe },
-                        dx: n.enter_dx, dy: n.enter_dy, ..goal
+        if n.animate > 0.0 || n.moves.len() > 0 {
+            let track = if s.tracks.get_cloned(n.id) is .Some(known) { known } else {
+                let fresh = Track.still(goal, now_ms)
+                if n.move_for(.Enter) is .Some(m) {
+                    let (ms, ease) = n.pace(m)
+                    if ms > 0.0 {
+                        fresh.from = Values { opacity: m.opacity, wipe: if m.wipe >= 0.0 { m.wipe } else { goal.wipe }, dx: m.dx, dy: m.dy, ..goal }
+                        fresh.start = now_ms + (m.delay + n.wait).to_f64()
+                        fresh.ms = ms
+                        fresh.ease = ease
                     }
-                } else { goal },
-                to: goal, now: goal, start: now_ms, at: now_ms, seen: 0,
-            }
-            if track.to != goal {
-                // One that was moving goes on from its last frame. Starting now, what changes on every frame would never move.
-                let going = track.from != track.to && track.at - track.start < n.animate.to_f64()
-                track.from = track.now
-                track.to = goal
-                track.start = if going { track.at } else { now_ms }
-            }
-            // The fill of a slider goes with the pointer.
-            if dragged != bs.tree.NONE && n.parent == dragged { track.from.frac = goal.frac }
-            let k = (now_ms - track.start) / n.animate.to_f64()
-            if track.from != goal && k < 1.0 {
-                let e = ease(n.ease, k)
-                v = Values {
-                    w: if goal.w < 0.0 || track.from.w < 0.0 { goal.w } else { std.num.max(lerp(track.from.w, goal.w, e), 0.0) },
-                    frac: if goal.frac < 0.0 || track.from.frac < 0.0 { goal.frac } else { std.num.max(lerp(track.from.frac, goal.frac, e), 0.0) },
-                    bg: blend(track.from.bg, goal.bg, e),
-                    fg: blend(track.from.fg, goal.fg, e),
-                    border: blend(track.from.border, goal.border, e),
-                    opacity: std.num.clamp(lerp(track.from.opacity, goal.opacity, e), 0.0, 1.0),
-                    wipe: lerp(track.from.wipe, goal.wipe, e),
-                    dx: lerp(track.from.dx, goal.dx, e),
-                    dy: lerp(track.from.dy, goal.dy, e),
                 }
-                s.progress = if !moving && n.ease is .Linear && track.from.frac >= 0.0 && goal.frac >= 0.0 &&
+                fresh
+            }
+            if track.to != goal { track.turn(n, goal, now_ms) }
+            // The fill of a slider goes with the pointer.
+            if dragged != bs.tree.NONE && n.parent == dragged {
+                track.from.frac = goal.frac
+                track.speed.frac = 0.0
+            }
+            track.advance(now_ms)
+            v = track.now
+            if track.live && track.start > now_ms {
+                s.pending = true
+                s.plain = false
+                if s.wake == 0.0 || track.start < s.wake { s.wake = track.start }
+            } else if track.live {
+                s.progress = if !moving && track.ease is .Linear && track.from.frac >= 0.0 && goal.frac >= 0.0 &&
                     track.from.frac <= 1.0 && goal.frac <= 1.0 && (Values { frac: goal.frac, ..track.from }) == goal {
                     (at - 1).to_u32()
                 } else { bs.tree.NONE }
@@ -232,12 +393,10 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
                 s.live.push((at - 1).to_u32())
                 // A wipe changes geometry and clips, so it always rebuilds the scene.
                 let plain_node = n.effects.len() == 0 && !(n.kind is .Input | .Image | .Canvas) && n.corners == 15 &&
-                    !(n.clip && n.radius >= 0.5 && n.border_w > 0.0) && track.from.wipe == goal.wipe &&
+                    !(n.clip && n.radius >= 0.5 && n.border_w > 0.0) && track.from.wipe == goal.wipe && track.speed == (Speed {}) &&
                     (track.from.border == goal.border || n.border_w > 0.0)
                 if !plain_node || (Values { bg: goal.bg, fg: goal.fg, border: goal.border, ..track.from }) != goal { s.plain = false }
             }
-            track.now = v
-            track.at = now_ms
             track.seen = s.round
             s.tracks.insert(n.id, track)
         }
@@ -318,20 +477,11 @@ pub fn State.step(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
         let at = i.to_u64()
         let id = t.nodes[at].id
         let .Some(track) = s.tracks.get_cloned(id) else { continue }
-        let k = (now_ms - track.start) / t.nodes[at].animate.to_f64()
-        let v = track.to
-        if k < 1.0 {
-            let e = ease(t.nodes[at].ease, k)
-            v.bg = blend(track.from.bg, v.bg, e)
-            v.fg = blend(track.from.fg, v.fg, e)
-            v.border = blend(track.from.border, v.border, e)
-            left.push(i)
-        }
-        t.nodes[at].now_bg = v.bg
-        t.nodes[at].now_fg = v.fg
-        t.nodes[at].now_border = v.border
-        track.now = v
-        track.at = now_ms
+        track.advance(now_ms)
+        if track.live { left.push(i) }
+        t.nodes[at].now_bg = track.now.bg
+        t.nodes[at].now_fg = track.now.fg
+        t.nodes[at].now_border = track.now.border
         s.tracks.insert(id, track)
     }
     s.live = left
@@ -349,7 +499,7 @@ priv fn sway(mut n: bs.tree.Node, now_ms: f64) -> f64 {
         let turns = at / l.time.to_f64()
         let k = turns - turns.floor()
         if l.back && turns.floor().to_i64() % 2 == 1 { k = 1.0 - k }
-        let far = ease(l.ease, k).to_f32()
+        let far = ease(l.ease, k, l.time.to_f64()).to_f32()
         n.now_opacity *= std.num.clamp(1.0 + (l.opacity - 1.0) * far, 0.0, 1.0)
         n.now_dx += l.dx * far
         n.now_dy += l.dy * far
@@ -385,7 +535,7 @@ pub fn State.follow(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
         if n.slide <= 0.0 { continue }
         let p = s.spots.get_cloned(n.id) ?? Spot { y: n.y, from: n.y, start: 0.0, seen: round }
         if p.start == 0.0 { p.start = now_ms - n.slide.to_f64() }
-        let e = ease(.Out, (now_ms - p.start) / n.slide.to_f64())
+        let e = ease(.Out, (now_ms - p.start) / n.slide.to_f64(), n.slide.to_f64())
         if p.y != n.y {
             p.from = lerp(p.from, p.y, e)
             p.y = n.y
@@ -420,13 +570,13 @@ pub fn State.next_pixel(s: State, t: bs.tree.Tree, scale: f32, now_ms: f64) -> f
         up = t.nodes[up.to_u64()].parent
     }
     let .Some(track) = s.tracks.get_view(n.id) else { return 0.0 }
-    let end = track.start + n.animate.to_f64()
+    let end = track.start + track.ms.to_f64()
     let room = parent.rw - parent.pad_l - parent.pad_r
     let speed = (track.to.frac - track.from.frac) * room * scale
     if room <= 0.0 || speed == 0.0 { return 0.0 }
     let edge = (n.x + n.rw) * scale
     let next = (edge + 0.5).floor() + (if speed > 0.0 { 0.5f32 } else { -0.5f32 })
-    std.num.min(end, now_ms + ((next - edge) / speed).to_f64() * n.animate.to_f64() + 0.1)
+    std.num.min(end, now_ms + ((next - edge) / speed).to_f64() * track.ms.to_f64() + 0.1)
 }
 
 test "a linear progress fill can sleep until its next pixel unless something else moves" {
@@ -534,6 +684,82 @@ test "a step of a fade gives the same as going through the whole tree" {
     b.nodes[1].dx = 5.0
     let _ = short.resolve(mut b, 130.0)
     assert !short.only_colors()
+}
+
+test "a spring keeps its speed when it is sent somewhere else, and stops" {
+    let t = bs.tree.Tree.new()
+    let _ = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { animate: 1.0, ease: .Spring(30.0, 1.0) })
+    let s = State.new()
+    let _ = s.resolve(mut t, 0.0)
+    t.nodes[0].dx = 100.0
+    let ms: f64 = 1000.0
+    let before: f32 = -1.0
+    while ms < 1060.0 {
+        assert s.resolve(mut t, ms) && t.nodes[0].now_dx > before
+        before = t.nodes[0].now_dx
+        ms += 5.0
+    }
+    // Sent back, it still goes on a little before it turns around.
+    t.nodes[0].dx = 0.0
+    let _ = s.resolve(mut t, ms)
+    assert t.nodes[0].now_dx > before
+    while s.resolve(mut t, ms) {
+        assert ms < 1600.0
+        ms += 5.0
+    }
+    assert t.nodes[0].now_dx == 0.0 && ms > 1200.0
+}
+
+test "one that bounces does not take a width or an opacity out of range" {
+    let t = bs.tree.Tree.new()
+    let _ = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { animate: 1.0, ease: .Spring(30.0, 0.1), w: 100.0, w_frac: 1.0 })
+    let s = State.new()
+    let _ = s.resolve(mut t, 0.0)
+    t.nodes[0].w = 0.0
+    t.nodes[0].w_frac = 0.0
+    t.nodes[0].opacity = 0.0
+    t.nodes[0].dx = 10.0
+    let far: f32 = 0.0
+    let ms: f64 = 10.0
+    while s.resolve(mut t, ms) {
+        let n = t.nodes[0]
+        assert n.now_w >= 0.0 && n.now_frac >= 0.0 && n.now_opacity >= 0.0 && n.now_opacity <= 1.0 && ms < 4000.0
+        far = std.num.max(far, n.now_dx)
+        ms += 8.0
+    }
+    assert far > 15.0 && t.nodes[0].now_dx == 10.0 && t.nodes[0].now_w == 0.0
+}
+
+test "a node enters and leaves in its own time, and comes back from where it was" {
+    let t = bs.tree.Tree.new()
+    let quick = bs.tree.Move { when: .Exit, opacity: 0.0, ms: 40.0, ease: .Some(.Linear) }
+    let _ = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { moves: [bs.tree.Move { when: .Enter, opacity: 0.0, ms: 200.0, ease: .Some(.Linear) }, quick] })
+    let s = State.new()
+    assert s.resolve(mut t, 0.0) && t.nodes[0].now_opacity == 0.0
+    // What is not animated goes at once, and the rest goes on.
+    t.nodes[0].bg = 0xff102030
+    assert s.resolve(mut t, 100.0) && (t.nodes[0].now_opacity - 0.5).abs() < 0.01 && t.nodes[0].now_bg == 0xff102030
+    assert !s.resolve(mut t, 200.0)
+    let whole = t.nodes[0].moves.clone()
+    assert t.leave() == 40.0 && s.resolve(mut t, 300.0) && s.resolve(mut t, 320.0) && (t.nodes[0].now_opacity - 0.5).abs() < 0.01
+    t.nodes[0].opacity = 1.0
+    t.nodes[0].animate = 0.0
+    t.nodes[0].away = false
+    t.nodes[0].moves = whole
+    assert s.resolve(mut t, 320.0) && s.resolve(mut t, 420.0) && (t.nodes[0].now_opacity - 0.75).abs() < 0.01
+}
+
+test "what appears together waits for its turn, asleep" {
+    let t = bs.tree.Tree.new()
+    let root = t.add(bs.tree.NONE, bs.tree.NONE, bs.tree.Node { stagger: 50.0 })
+    let last = bs.tree.NONE
+    for _i in 0..3 { last = t.add(root, last, bs.tree.Node { animate: 100.0, ease: .Linear, moves: [bs.tree.Move { when: .Enter, opacity: 0.0, delay: 10.0 }] }) }
+    let s = State.new()
+    assert !s.resolve(mut t, 1000.0) && s.pending && s.wake == 1010.0
+    assert s.resolve(mut t, 1060.0) && s.wake == 1110.0
+    assert (t.nodes[1].now_opacity - 0.5).abs() < 0.01 && t.nodes[2].now_opacity == 0.0 && t.nodes[3].now_opacity == 0.0
+    assert s.resolve(mut t, 1160.0) && !s.pending && t.nodes[1].now_opacity == 1.0 && (t.nodes[3].now_opacity - 0.5).abs() < 0.01
+    assert !s.resolve(mut t, 1300.0)
 }
 
 test "the progress of a leaf in a stack leaves the rest of the layout alone" {
