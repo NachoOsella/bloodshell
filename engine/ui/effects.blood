@@ -29,6 +29,7 @@ pub struct Loop {
     pub dx: f32 = 0.0
     pub dy: f32 = 0.0
     pub turn: f32 = 0.0
+    pub scale: f32 = 1.0
     /// It returns the way it came. If not, it jumps to the start.
     pub back: bool = true
     /// Milliseconds between one step and the next.
@@ -357,6 +358,21 @@ priv fn sample(c: bs.paint.Canvas, u: f32, v: f32) -> u32 {
 priv fn pixel(c: bs.paint.Canvas, x: i32, y: i32) -> u32 {
     if x < 0 || y < 0 || x >= c.w || y >= c.h { 0 } else { c.px[(y * c.w + x).to_u64()] }
 }
+
+/// Draws a layer at another size: the point `p` of the layer goes to `p * k + (dx, dy)`. The shader has the same formula.
+pub fn zoom(from: bs.paint.Canvas, mut to: bs.paint.Canvas, clip: bs.paint.Rect, k: f32, dx: f32, dy: f32, alpha: u32) {
+    let q = clip.intersect(to.bounds())
+    if q.is_empty() || k <= 0.0 { return }
+    let (step, ox, oy) = zoom_back(k, dx, dy, from.x, from.y)
+    let row: Vec<u32> = Vec.filled<u32>(q.w.to_u64(), 0)
+    for y in q.y..q.bottom() {
+        let v = (y.to_f32() + 0.5) * step + oy
+        for x in q.x..q.right() { row[(x - q.x).to_u64()] = sample(from, (x.to_f32() + 0.5) * step + ox, v) }
+        bs.paint.image(mut to, bs.paint.Rect { y, h: 1, ..q }, q.x, y, q.w, 1, row, alpha)
+    }
+}
+/// From the center of a pixel to the layer: the step, and what is added. A sample on a whole number is that pixel.
+pub fn zoom_back(k: f32, dx: f32, dy: f32, x: i32, y: i32) -> (f32, f32, f32) { (1.0 / k, -dx / k - x.to_f32() - 0.5, -dy / k - y.to_f32() - 0.5) }
 
 // ---------------------------------------------------------------- paths
 

@@ -1,0 +1,56 @@
+/// A mass on a spring: what an animation follows with `ease = { spring = 32 }`. It has no duration, it ends when it is
+/// still, and when it is sent somewhere else halfway it takes its speed with it, as the windows of Hyprland do.
+namespace bs.spring
+
+/// At `ms` after it was let go: what is left of the way, and the seconds of its first speed that are still added to it.
+/// `w` is how hard it pulls, the root of the stiffness over the mass. With `z` at 1 it arrives without going past the
+/// end; below, it bounces.
+pub fn at(w: f32, z: f32, ms: f64) -> (f64, f64) {
+    let w = w.to_f64()
+    let z = z.to_f64()
+    let t = std.num.max(ms, 0.0) / 1000.0
+    if (z - 1.0).abs() < 0.0001 {
+        let e = std.f64.exp(-w * t)
+        return (e * (1.0 + w * t), e * t)
+    }
+    if z < 1.0 {
+        let d = w * (1.0 - z * z).sqrt()
+        let e = std.f64.exp(-z * w * t)
+        let (sin, cos) = ((d * t).sin(), (d * t).cos())
+        return (e * (cos + z * w / d * sin), e * sin / d)
+    }
+    let q = (z * z - 1.0).sqrt()
+    let slow = -w * (z - q)
+    let fast = -w * (z + q)
+    let (a, b) = (std.f64.exp(slow * t), std.f64.exp(fast * t))
+    ((slow * b - fast * a) / (slow - fast), (a - b) / (slow - fast))
+}
+/// How fast those two change, per second.
+pub fn rate(w: f32, z: f32, now: (f64, f64)) -> (f64, f64) {
+    let w = w.to_f64()
+    (-w * w * now.1, now.0 - 2.0 * z.to_f64() * w * now.1)
+}
+/// The milliseconds in which it covers all but a thousandth of the way.
+pub fn lasts(w: f32, z: f32) -> f64 {
+    let w = w.to_f64()
+    let z = z.to_f64()
+    if z >= 1.0 { 9300.0 / (w * (z - (z * z - 1.0).sqrt())) } else { std.num.max(9300.0, 7300.0 / z) / w }
+}
+
+test "a spring starts where it was let go, keeps the speed it had and ends still" {
+    for z in [0.3f32, 0.7, 1.0, 1.8] {
+        let start = at(20.0, z, 0.0)
+        assert (start.0 - 1.0).abs() < 1.0e-9 && start.1.abs() < 1.0e-9
+        let speed = rate(20.0, z, start)
+        assert speed.0.abs() < 1.0e-9 && (speed.1 - 1.0).abs() < 1.0e-9
+        // The rate is the slope.
+        let a = at(20.0, z, 60.0)
+        let b = at(20.0, z, 60.01)
+        let r = rate(20.0, z, a)
+        assert ((b.0 - a.0) / 0.00001 - r.0).abs() < 0.05 && ((b.1 - a.1) / 0.00001 - r.1).abs() < 0.05
+        assert at(20.0, z, lasts(20.0, z)).0.abs() < 0.0011
+    }
+    // Without a bounce it does not go past the end; with it, it does.
+    for i in 1..200 { assert at(32.0, 1.0, i.to_f64() * 5.0).0 > 0.0 }
+    assert at(32.0, 0.5, 115.0).0 < -0.1
+}

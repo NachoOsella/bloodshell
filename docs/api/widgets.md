@@ -146,6 +146,7 @@ slider { value = audio.volume, on_change = audio.set_volume, w = 160, h = 10, ra
 | `color`, `track` | Fill and background. |
 | `knob`, `knob_color` | Width and color of a knob at the end of the fill. |
 | `fill_animate` | Milliseconds the fill takes to move. While it is dragged, it goes with the pointer. |
+| `fill_ease` | How the fill advances: a curve or a spring, as `ease` of [a node](nodes.md#animation). |
 
 ## `switch`
 
@@ -191,6 +192,7 @@ meter { value = battery.percent / 100, w = 80, h = 6, radius = 3, color = "#a9b6
 | `value` | From 0 to 1. |
 | `color`, `track` | Fill and background. |
 | `vertical` | Upright. |
+| `fill_animate`, `fill_ease` | Milliseconds the fill takes to move, upright too, and with which curve or spring. |
 
 ## `graph`
 
@@ -260,6 +262,7 @@ list { items = apps.list, row = 32, h = 320, selected = 1, render = function(app
 | `h` | Maximum height; with few rows it measures less. |
 | `gap` | Space between rows. |
 | `selected` | The number of the chosen one, which is kept in view. |
+| `mark` | What is drawn behind the chosen one, and slides to the next: `{ bg = "#3c3836", radius = 6, animate = 160, ease = { spring = 32 } }`. The rows go without a background. It takes any property of [a node](nodes.md). |
 | `w`, `grow` | Width. It does not take the other node properties: they go on whatever surrounds it. |
 
 ## `ring`
