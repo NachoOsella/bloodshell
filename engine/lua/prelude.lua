@@ -437,12 +437,14 @@ function icon(n)
   return text(n)
 end
 
--- meter { value = 0..1, color, track, h, radius, vertical }: a progress bar.
+-- meter { value = 0..1, color, track, h, radius, vertical, fill_animate, fill_ease }: a progress bar.
 function meter(n)
   if n.style then dress(n) end
   local value, vertical = unit(pick(n, "value", 0)), pick(n, "vertical")
-  local fill = { t = "row", bg = pick(n, "color", tone("accent", "#ffffff")), radius = n.radius, animate = n.animate }
-  if vertical then fill.w_frac, fill.h_frac = 1, value else fill.w_frac = value end
+  local fill = { t = "row", bg = pick(n, "color", tone("accent", "#ffffff")), radius = n.radius, animate = n.animate, ease = pick(n, "fill_ease") }
+  local ms = pick(n, "fill_animate")
+  -- `animate` moves a width; a height has `resize`.
+  if vertical then fill.w_frac, fill.h_frac, fill.resize = 1, value, ms else fill.w_frac, fill.animate = value, ms or n.animate end
   n.bg = pick(n, "track", n.bg or tone("line"))
   n.h = n.h or (not vertical and 6 or nil)
   n[#n + 1] = fill
@@ -469,7 +471,7 @@ function slider(n)
     if change then change(v) end
     if done then done(v) end
   end
-  table.insert(n, 1, { t = "row", bg = color, w_frac = value, h_frac = 1, radius = n.radius, animate = pick(n, "fill_animate"),
+  table.insert(n, 1, { t = "row", bg = color, w_frac = value, h_frac = 1, radius = n.radius, animate = pick(n, "fill_animate"), ease = pick(n, "fill_ease"),
     justify = "end", knob and { t = "row", w = knob, h = n.h, bg = pick(n, "knob_color", "#ffffff"), radius = n.radius } or nil })
   n.knob_color = nil
   return stack(n)
