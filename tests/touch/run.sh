@@ -12,14 +12,15 @@ hand() { for order in "$@"; do echo "$order" >&"${INPUT[1]}"; read -r _ <&"${INP
 color() { WAYLAND_DISPLAY=$real pixel "$@"; }
 export WAYLAND_DISPLAY=wayland-finger
 start "$root/tests/touch" 0.3
+# The button is looked at away from the finger: older versions of Sway draw the cursor in what is captured.
 hand "size 1920 1200" "move 100 25"
-check "without touching there is nothing" "202020" "$(color 100 25)"
+check "without touching there is nothing" "202020" "$(color 160 40)"
 
 hand "down left"
-until_is "lit under the finger" "00ff00" color 100 25
+until_is "lit under the finger" "00ff00" color 160 40
 hand "up left"
 until_is "a tap is a click, where it was" "click 100,25" call said
-until_is "and nothing stays lit" "202020" color 100 25
+until_is "and nothing stays lit" "202020" color 160 40
 hand "down left" "move 104 28" "up left"
 until_is "a finger that trembles also clicks" "click 100,25" call said
 
@@ -52,7 +53,7 @@ hand "move 100 25" "down left" "down right" "up right" "up left"
 until_is "a second finger does not count" "click 100,25" call said
 hand "down left" "down middle" "up middle" "up left"; sleep 0.1
 check "one that the compositor takes away does nothing" "" "$(call said)"
-until_is "and leaves nothing lit" "202020" color 100 25
+until_is "and leaves nothing lit" "202020" color 160 40
 hand "click left"
 until_is "the next one works" "click 100,25" call said
 

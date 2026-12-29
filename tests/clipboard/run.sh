@@ -46,10 +46,12 @@ printf 'two' | wl-copy
 until_is "the newest goes first" "two|one" call history
 printf 'one' | wl-copy
 until_is "the same again is not another one" "one|two" call history
-printf 'hunter2' | wl-copy --sensitive
-sleep 0.3
-check "a password is not kept" "one|two" "$(call history)"
-magick -size 40x30 xc:red "$XDG_RUNTIME_DIR/red.png"
+if wl-copy --help 2>&1 | grep -q -e --sensitive; then
+  printf 'hunter2' | wl-copy --sensitive
+  sleep 0.3
+  check "a password is not kept" "one|two" "$(call history)"
+else echo "skip  this wl-copy cannot say that something is a password"; fi
+python3 -c 'import sys; from PIL import Image; Image.new("RGB", (40, 30), "red").save(sys.argv[1])' "$XDG_RUNTIME_DIR/red.png"
 size=$(stat -c %s "$XDG_RUNTIME_DIR/red.png")
 wl-copy -t image/png < "$XDG_RUNTIME_DIR/red.png"
 until_is "an image" "image/png:$size|one|two" call history
