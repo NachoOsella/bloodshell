@@ -42,6 +42,7 @@ pub const EV_SHORTCUT: u32 = 24
 pub const EV_LIVE: u32 = 25
 pub const EV_SPACES: u32 = 26
 pub const EV_MODS: u32 = 27
+pub const EV_TOUCH: u32 = 28
 
 @repr(C)
 @derive(Copy)

@@ -44,5 +44,6 @@ enum {
     EV_LIVE,            // id=picture, a=width and b=height of the original; 0 if it cannot go on
     EV_SPACES,          // some workspace changed
     EV_MODS,            // a=1 if Caps Lock is on
+    EV_TOUCH,           // id=surface, a=0 a finger went down, 1 moved, 2 up, 3 the compositor took it; x, y
 };
 #endif

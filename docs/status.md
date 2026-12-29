@@ -30,6 +30,7 @@ and GPU rendering tests also ran on an Intel Arc. The following checks still nee
   the kernel and of their sockets.
 - **The packages:** the ones of Debian and Nix were built and run in the container, and the one of ARM in an emulator. Nobody has
   installed the ones of Arch and Fedora yet.
+- **A touch screen:** with a pointer disguised as a finger, in Sway.
 - **Suspend and resume**, and a full day of use.
 
 ## Known limits

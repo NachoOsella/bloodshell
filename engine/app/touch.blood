@@ -1,0 +1,128 @@
+/// A finger on the screen. It does what the pointer does, except for what a finger has no way to: it moves what is
+/// scrolled by dragging it, and it asks for the right click by staying still. Only the first finger counts.
+namespace bs.app
+
+/// What `EV_TOUCH` brings in `a`.
+priv const DOWN: i32 = 0
+priv const MOVE: i32 = 1
+priv const UP: i32 = 2
+/// How far a finger moves without meaning it, in logical pixels.
+priv const SLOP: f32 = 10.0
+priv const HOLD: u64 = 500_000_000
+
+@derive(Copy, Eq)
+pub enum Finger {
+    Off
+    /// It can still be a click, a drag or something else.
+    Press
+    Scroll
+    /// What it did is done: letting go does nothing.
+    Done
+}
+
+pub fn App.touch(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let x = ev.x.to_f32()
+    let y = ev.y.to_f32()
+    match ev.a {
+        DOWN => a.finger_down(ev.id, x, y),
+        MOVE => a.finger_move(x, y),
+        _ => a.finger_up(ev.a == UP),
+    }
+}
+
+priv fn App.finger_down(mut a: App, surface: u32, x: f32, y: f32) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    if !(a.input.finger is .Off) || a.input.drag != 0 { return }
+    // The pointer waits where it was: it will not say again which window it is on.
+    a.input.mouse = Spot { surface: a.input.over, x: a.input.x, y: a.input.y }
+    a.unpress(a.input.over)
+    a.unhover()
+    a.input.over = surface
+    a.input.x = x
+    a.input.y = y
+    a.input.from = Spot { surface, x, y }
+    a.input.finger = .Press
+    a.input.hold_at = std.sys.Clock.now() + HOLD
+    a.rehover()
+    a.button(LEFT, true)
+    if a.input.drag != 0 { a.input.hold_at = 0 }
+}
+
+priv fn App.finger_move(mut a: App, x: f32, y: f32) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    if a.input.finger is .Press {
+        if a.input.drag != 0 { return a.pointer_move(x.to_f64(), y.to_f64()) }
+        let dx = (x - a.input.from.x).abs()
+        let dy = y - a.input.from.y
+        if std.num.max(dx, dy.abs()) <= SLOP { return }
+        a.input.hold_at = 0
+        let node = if dy.abs() >= dx { a.scrollable(-dy) } else { 0 }
+        if node == 0 { return a.pointer_move(x.to_f64(), y.to_f64()) }
+        a.input.finger = .Scroll
+        a.input.scrolled = node
+        a.unpress(a.input.over)
+        a.unhover()
+        // Everything but what it took to notice: a quick finger is already far away.
+        a.input.y = a.input.from.y + std.num.clamp(dy, -SLOP, SLOP)
+    }
+    if a.input.finger is .Scroll {
+        let by = a.input.y - y
+        if a.at_surface(a.input.over) is .Some(i) && a.windows[i].tree.nodes.find_index({ n => n.id == a.input.scrolled }) is .Some(k) { let _ = a.scroll_by(i, k, by) }
+    }
+    a.input.x = x
+    a.input.y = y
+}
+
+/// The node to scroll with a finger that goes that way: the innermost one that can, or if none can go further, the
+/// innermost one that has something to scroll. 0 if there is none.
+priv fn App.scrollable(a: App, by: f32) -> u64 {
+    let .Some(i) = a.at_surface(a.input.over) else { return 0 }
+    let first: u64 = 0
+    for k in a.windows[i].tree.under(a.input.x, a.input.y) {
+        let n = a.windows[i].tree.nodes[k]
+        let room = n.room()
+        if room <= 0.0 { continue }
+        if by > 0.0 && n.scroll_y < room || by < 0.0 && n.scroll_y > 0.0 { return n.id }
+        if first == 0 { first = n.id }
+    }
+    first
+}
+
+priv fn App.finger_up(mut a: App, whole: bool) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    if a.input.finger is .Off { return }
+    if a.input.drag != 0 || whole && a.input.finger is .Press { a.button(LEFT, false) } else { a.unpress(a.input.over) }
+    // Nothing stays lit under a finger that is gone.
+    a.unhover()
+    a.input.finger = .Off
+    a.input.hold_at = 0
+    a.input.over = a.input.mouse.surface
+    a.input.x = a.input.mouse.x
+    a.input.y = a.input.mouse.y
+    a.input.shape = 0
+    a.rehover()
+}
+
+priv fn App.unhover(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } { if a.at_surface(a.input.over) is .Some(i) { a.set_hover(i, []) } }
+
+/// A finger that stays still is a right click, where there is one.
+pub fn App.hold(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    if a.input.hold_at == 0 || std.sys.Clock.now() < a.input.hold_at { return }
+    a.input.hold_at = 0
+    let .Some(i) = a.at_surface(a.input.over) else { return }
+    if !a.windows[i].tree.under(a.input.x, a.input.y).any({ k => a.windows[i].tree.nodes[k].on.right != 0 }) { return }
+    a.unpress(a.input.over)
+    a.button(RIGHT, true)
+    a.button(RIGHT, false)
+    a.input.finger = .Done
+}
+
+/// With a finger on the screen the pointer only leaves word of where it is. Returns whether the event was one of its own.
+pub fn App.pointer_aside(mut a: App, ev: bs.native.Event) -> bool {
+    if a.input.finger is .Off { return false }
+    match ev.kind {
+        bs.native.EV_POINTER_ENTER => a.input.mouse = Spot { surface: ev.id, x: ev.x.to_f32(), y: ev.y.to_f32() },
+        bs.native.EV_POINTER_LEAVE => if a.input.mouse.surface == ev.id { a.input.mouse.surface = 0 },
+        bs.native.EV_POINTER_MOVE => a.input.mouse = Spot { surface: a.input.mouse.surface, x: ev.x.to_f32(), y: ev.y.to_f32() },
+        bs.native.EV_BUTTON | bs.native.EV_SCROLL => {},
+        _ => return false,
+    }
+    true
+}
