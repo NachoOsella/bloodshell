@@ -694,12 +694,27 @@ function image_size(path)
   return s[1], s[2]
 end
 
--- toast_stack { name, each, anchor, margin, width, gap, ms, items = f(monitor), render = f(item, close) }
+-- What `ease` takes: a spring says it by itself. The same as `bs.spring.lasts`.
+local function lasts(ms, e)
+  if type(e) ~= "table" or not (e.spring or e.stiffness) then return ms end
+  local mass = e.mass or 1
+  local w, z = e.spring, 1 - (e.bounce or 0)
+  if not w then
+    w = math.sqrt(e.stiffness / mass)
+    z = e.damping and e.damping / (2 * mass * w) or 1
+  end
+  z = math.max(z, 0.05)
+  return (z >= 1 and 9300 / (z - math.sqrt(z * z - 1)) or math.max(9300, 7300 / z)) / w
+end
+
+-- toast_stack { name, each, anchor, margin, width, gap, ms, ease, enter, exit, items = f(monitor), render = f(item, close) }
 -- A stack of toasts. `items` gives the list to show, each one with `id`. New ones come in from the
 -- side, the ones leaving slide out, and the rest rearrange. `visible` works as it does for `window`.
 function toast_stack(spec)
   local ms, slide = spec.ms or 200, spec.slide or 24
   local items, render, visible = spec.items, spec.render, spec.visible
+  local enter, exit, ease = spec.enter or { opacity = 0, x = slide }, spec.exit or { opacity = 0, x = slide + 8 }, spec.ease
+  local out_ms, out_ease = exit.ms or ms, exit.ease or ease or "in"
   -- An item that is no longer in the list stays drawn until it finishes leaving.
   local live = {}
   spec.anchor, spec.items, spec.render = spec.anchor or { "top", "right" }, nil, nil
@@ -720,7 +735,7 @@ function toast_stack(spec)
         if on then
           old.leaving = true
           out[#out + 1] = old
-          if not old.timer then old.timer = timer(ms, function() old.gone = true; s.tick.n = s.tick.n + 1 end) end
+          if not old.timer then old.timer = timer(lasts(out_ms, out_ease), function() old.gone = true; s.tick.n = s.tick.n + 1 end) end
         end
       end
     end
@@ -733,9 +748,11 @@ function toast_stack(spec)
   spec.view = function(m)
     local out = { gap = spec.gap or 6 }
     for _, e in ipairs(sync(m)) do
+      local to = e.leaving and exit or {}
       out[#out + 1] = {
-        t = "col", key = tostring(e.item.id), animate = ms, slide = ms, enter = { opacity = 0, x = slide },
-        opacity = e.leaving and 0 or 1, x = e.leaving and slide + 8 or 0, ease = e.leaving and "in" or "out",
+        t = "col", key = tostring(e.item.id), animate = e.leaving and out_ms or ms, slide = ms, enter = enter,
+        opacity = to.opacity or 1, x = to.x or 0, y = to.y, scale = to.scale, wipe = to.wipe, scale_from = spec.scale_from,
+        ease = e.leaving and out_ease or ease,
         card { key = e.item.id, item = e.item, monitor = m },
       }
     end

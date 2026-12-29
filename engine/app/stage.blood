@@ -56,10 +56,10 @@ pub struct Stage {
 }
 
 /// What a window can be given. `tools/docs.py` checks that it matches the documentation.
-priv const WINDOW: [str; 37] = [
-    "align", "anchor", "anchor_to", "app_id", "click_through", "each", "fullscreen", "gap", "height", "inhibit_shortcuts", "items", "keyboard", "layer", "margin",
+priv const WINDOW: [str; 41] = [
+    "align", "anchor", "anchor_to", "app_id", "click_through", "each", "ease", "enter", "exit", "fullscreen", "gap", "height", "inhibit_shortcuts", "items", "keyboard", "layer", "margin",
     "max_height", "max_width", "maximized", "min_height", "min_width", "monitor", "ms", "name", "namespace", "offset", "on_close", "on_key", "opacity", "parent",
-    "render", "reserve", "side", "slide", "title", "view", "visible", "width", "index",
+    "render", "reserve", "scale_from", "side", "slide", "title", "view", "visible", "width", "index",
 ]
 priv const EDGES: [str; 4] = ["top", "bottom", "left", "right"]
 priv const LAYERS: [str; 4] = ["background", "bottom", "top", "overlay"]

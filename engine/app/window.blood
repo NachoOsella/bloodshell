@@ -290,6 +290,13 @@ priv fn Window.fixed(w: Window) -> (f32, f32) {
     let side: fn(i32, i32) -> f32 = { near, far => if near != 0 { 0.0 } else if far != 0 { 1.0 } else { 0.5 } }
     (side(bits & 4, bits & 8), side(bits & 1, bits & 2))
 }
+/// Nothing is seen but what is inside, as in a stack of toasts. The one that takes the place of another would be cut
+/// on its way if the surface shrank before. With a background, the cut is at the edge of what is seen.
+priv fn Window.bare(w: Window) -> bool {
+    if w.tree.nodes.len() == 0 { return false }
+    let n = w.tree.nodes[0]
+    n.bg >> 24 == 0 && n.border_w <= 0.0 && n.src.len() == 0 && n.effects.len() == 0 && !n.blur
+}
 /// Where the compositor put a menu, from its parent.
 pub fn Window.hung(mut w: Window, y: i32, h: i32) {
     if w.hinge is .Some(at) { w.pin = (w.pin.0, if y.to_f32() + h.to_f32() * 0.5 < at { 1.0 } else { 0.0 }) }
@@ -326,7 +333,7 @@ pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text
             w.ask_w = std.num.clamp(mw.ceil(), 1.0, WIDEST).to_i32()
             w.ask_h = std.num.clamp((if w.want_h < 0.0 { mh } else { w.want_h }).ceil(), 1.0, WIDEST).to_i32()
             let ghosts = w.tree.ghosts.len() > 0
-            w.held = w.w > 0 && (ghosts || w.tree.resizes && (!w.laid || w.look.folding))
+            w.held = w.w > 0 && (ghosts || w.tree.resizes && (!w.laid || w.look.folding) || w.tree.slides && w.bare() && (!w.laid || w.look.sliding))
             if w.held {
                 let (aw, ah) = (w.ask_w, w.ask_h)
                 if w.want_h < 0.0 { w.ask_h = std.num.max(ah, w.h) }
@@ -389,8 +396,9 @@ priv fn Window.place(mut w: Window, mut fonts: bs.text.Cache, now_ms: f64) -> bo
             let own_h = w.want_h < 0.0 && !w.app && !w.spans(3) && w.typed.is_none()
             let pin = w.fixed()
             w.look.origin = (if given { 0.0 } else { pin.0 * ww }, if own_h { pin.1 * wh } else { 0.0 })
-            // One with something that folds is as high as its content, in a surface that may be higher.
-            let high = if own_h && w.tree.resizes { bs.tree.AUTO } else { wh }
+            // One with something that folds is as high as its content, in a surface that may be higher. So is one
+            // that would be out of its place in the higher surface.
+            let high = if own_h && (w.tree.resizes || w.held && (pin.1 > 0.0 || w.bare())) { bs.tree.AUTO } else { wh }
             // While a width is on its way, what slides goes to where it will be, and not after each step of it.
             let sizing = w.look.sizing(w.tree)
             if !w.laid && (sizing || w.tree.resizes) {
@@ -411,7 +419,7 @@ priv fn Window.place(mut w: Window, mut fonts: bs.text.Cache, now_ms: f64) -> bo
     if w.look.follow(mut w.tree, now_ms) { moving = true }
     if w.tree.ghosts.len() > 0 { let _ = w.look.bury(mut w.tree) }
     // Now it can shrink.
-    if w.held && !w.look.folding && w.tree.ghosts.len() == 0 { moving = true }
+    if w.held && !w.look.folding && !w.look.sliding && w.tree.ghosts.len() == 0 { moving = true }
     w.settled = true
     moving
 }

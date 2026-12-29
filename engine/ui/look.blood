@@ -55,6 +55,8 @@ pub struct State {
     priv folds: Map<u64, Track>
     /// Some height has not arrived yet.
     pub folding: bool = false
+    /// Something with `slide` has not arrived yet.
+    pub sliding: bool = false
     /// The point of the window that does not move when it changes size: where the rest is measured from.
     pub origin: (f32, f32)
     /// The width of the window when they were put there.
@@ -650,6 +652,7 @@ pub fn State.bury(mut s: State, mut t: bs.tree.Tree) -> bool {
 }
 /// Moves the nodes with `slide` a step. Returns whether anything is still moving.
 pub fn State.follow(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
+    s.sliding = false
     if !t.slides && s.spots.len() == 0 { return false }
     let moving = false
     let round = s.round
@@ -669,6 +672,7 @@ pub fn State.follow(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
     }
     if s.spots.len() > 0 && spots_stale(s.spots, round) { s.spots.retain { _k, p => p.seen == round } }
     if moving { s.plain = false }
+    s.sliding = moving
     moving
 }
 

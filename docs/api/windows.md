@@ -140,6 +140,10 @@ toast_stack {
 | `gap` | Space between toasts: 6. |
 | `ms` | How long they take to enter, leave and rearrange: 200. |
 | `slide` | From how many pixels to the right they enter: 24. |
+| `ease` | How they move, with the curves and springs of [a node](nodes.md#animation). Without it, `"out"`, and `"in"` for the one that leaves. |
+| `enter` | Where one comes from, instead of `slide`, with the fields it has on a node: `{ scale = 0.94, opacity = 0 }`. |
+| `exit` | Where one goes: `{ scale = 0.94, opacity = 0, ms = 120, ease = "in" }`. All the fields but `delay`. |
+| `scale_from` | The point of a toast that does not move when `enter` or `exit` scale it. |
 
 ## `monitors`
 
