@@ -1,16 +1,37 @@
 /// What the program knows about itself: a first config to copy, and the documentation of this same version.
 namespace bs.manual
 
+@cold
 priv fn say(text: str) needs { std.sys.Stdio } {
     let line = "$text\n"
     std.sys.Stdio.write_out(line) ?? ()
 }
 
+@cold
+priv fn unpack() -> str {
+    let raw = std.compress.deflate.inflate_raw(bs.pages.BUNDLE, bs.pages.BUNDLE_LEN) ?? []
+    std.text.from_utf8_lossy(raw)
+}
+
+@cold
+priv fn slice_of(all: str, index: u64) -> str {
+    let (at, len) = bs.pages.SPANS[index]
+    if at + len <= all.len() { all[at..at + len].clone() } else { "" }
+}
+
 /// Writes a first config and its guide, without touching what is already there.
+@cold
 pub fn begin(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let all = unpack()
     let guide = ""
-    for p in bs.pages.ALL { if p.name == "agents" { guide = p.text.clone() } }
-    let files: [(str, str); 2] = [("init.lua", bs.pages.FIRST), ("AGENTS.md", guide)]
+    for i in 0..bs.pages.NAMES.len() {
+        if bs.pages.NAMES[i] == "agents" {
+            guide = slice_of(all, i)
+            break
+        }
+    }
+    let first = slice_of(all, bs.pages.NAMES.len() + 1)
+    let files: [(str, str); 2] = [("init.lua", first), ("AGENTS.md", guide)]
     let failed = false
     for f in files {
         let path = "$dir/${f.0}"
@@ -23,11 +44,14 @@ pub fn begin(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
 }
 
 /// What the editor needs to complete and explain a config. The one of another version is replaced.
+@cold
 pub fn types(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let settings = "$dir/.luarc.json"
     let path = "$dir/types/bloodshell.lua"
+    let all = unpack()
+    let text = slice_of(all, bs.pages.NAMES.len())
     if !(std.sys.Fs.exists(settings) ?? false) && bs.app.write_file(settings, std.bytes.of_str(LUARC), false) { say(settings) }
-    if !bs.app.write_file(path, std.bytes.of_str(bs.pages.TYPES), false) {
+    if !bs.app.write_file(path, std.bytes.of_str(text), false) {
         std.sys.Stdio.eprintln("could not write $path")
         return 1
     }
@@ -42,25 +66,26 @@ const LUARC: str = r#"{
 
 /// A page, or everything that is said of a name: its section, or its rows in the tables. Without anything, what
 /// pages there are.
+@cold
 pub fn show(what: str) -> u8 needs { std.sys.Stdio } {
+    let all = unpack()
     if what.len() == 0 {
-        for p in bs.pages.ALL {
-            for title in p.text.lines() {
-                say("${p.name}: ${title[2..title.len()]}")
-                break
-            }
+        for i in 0..bs.pages.NAMES.len() {
+            let text = slice_of(all, i)
+            let end = text.find("\n") ?? text.len()
+            say("${bs.pages.NAMES[i]}: ${text[2..end]}")
         }
         say("\n`bloodshell docs <page>` writes one, and `bloodshell docs <name>` what it says of a widget, a property or a function.")
         return 0
     }
-    for p in bs.pages.ALL {
-        if p.name == what {
-            say(p.text.trim_end())
+    for i in 0..bs.pages.NAMES.len() {
+        if bs.pages.NAMES[i] == what {
+            say(slice_of(all, i).trim_end())
             return 0
         }
     }
     let out = ""
-    for p in bs.pages.ALL { about(p, what, mut out) }
+    for i in 0..bs.pages.NAMES.len() { about(bs.pages.NAMES[i], slice_of(all, i), what, mut out) }
     if out.len() == 0 {
         std.sys.Stdio.eprintln("nothing is called '$what'. `bloodshell docs` lists the pages")
         return 1
@@ -70,6 +95,7 @@ pub fn show(what: str) -> u8 needs { std.sys.Stdio } {
 }
 
 /// `name`, or the name of a function or of a field of a service: `focus_workspace(id)`, `wm.workspaces`.
+@cold
 priv fn names(cell: str, what: str) -> bool {
     let i: u64 = 0
     for part in cell.split("`") {
@@ -80,15 +106,16 @@ priv fn names(cell: str, what: str) -> bool {
     false
 }
 
-priv fn about(p: bs.pages.Page, what: str, mut out: str) {
+@cold
+priv fn about(name: str, text: str, what: str, mut out: str) {
     // Inside of a section about it, everything is written.
     let whole = false
     let section = ""
-    for line in p.text.lines() {
+    for line in text.lines() {
         if line.starts_with("## ") {
             section = line[3..line.len()].clone()
             whole = names(section, what)
-            if whole { out.push("${p.name}: $section\n") }
+            if whole { out.push("$name: $section\n") }
             continue
         }
         if whole {
@@ -101,6 +128,6 @@ priv fn about(p: bs.pages.Page, what: str, mut out: str) {
             first = cell.clone()
             break
         }
-        if names(first, what) { out.push("${p.name}${if section.len() > 0 { ", $section" } else { "" }}: $line\n") }
+        if names(first, what) { out.push("$name${if section.len() > 0 { ", $section" } else { "" }}: $line\n") }
     }
 }

@@ -6,13 +6,13 @@ pub fn n(v: f64) -> lua.Value { .Num(v) }
 pub fn b(v: bool) -> lua.Value { .Bool(v) }
 
 pub fn obj(move fields: Vec<(str, lua.Value)>) -> lua.Value {
-    let t: Vec<lua.Entry> = []
+    let t: Vec<lua.Entry> = Vec.with_capacity(fields.len())
     for f in move fields { t.push(lua.Entry { key: lua.Value.from_str(f.0), value: move f.1 }) }
     .Table(t)
 }
 
 pub fn list(move items: Vec<lua.Value>) -> lua.Value {
-    let t: Vec<lua.Entry> = []
+    let t: Vec<lua.Entry> = Vec.with_capacity(items.len())
     let i: f64 = 0.0
     for v in move items {
         i += 1.0
@@ -23,7 +23,7 @@ pub fn list(move items: Vec<lua.Value>) -> lua.Value {
 
 /// A node like the ones the config builds: properties and children.
 pub fn node(move fields: Vec<(str, lua.Value)>, move children: Vec<lua.Value>) -> lua.Value {
-    let t: Vec<lua.Entry> = []
+    let t: Vec<lua.Entry> = Vec.with_capacity(fields.len() + children.len())
     for f in move fields { t.push(lua.Entry { key: lua.Value.from_str(f.0), value: move f.1 }) }
     let i: f64 = 0.0
     for v in move children {
@@ -270,16 +270,41 @@ pub fn to_json(v: lua.Value, depth: u32, mut out: str) {
         .Table(entries) => {
             // Nobody writes something this deep: it is a table that contains itself.
             if depth > 64 { return out.push("null") }
-            let list = items(v)
-            if list.len() > 0 && list.len() == entries.len() {
-                for i in 0..list.len() {
+            // The usual list is in order: no clone of its values is needed to read it.
+            let ordered = entries.len() > 0
+            for i in 0..entries.len() {
+                if !(entries[i].key is .Num(k) && k == (i + 1).to_f64()) { ordered = false }
+            }
+            if ordered {
+                for i in 0..entries.len() {
                     out.push(if i == 0 { "[" } else { "," })
-                    to_json(list[i], depth + 1, mut out)
+                    to_json(entries[i].value, depth + 1, mut out)
+                }
+                return out.push("]")
+            }
+            // A list out of order still comes out in the order of its keys.
+            let order: Vec<u64> = Vec.with_capacity(entries.len())
+            if entries.len() > 0 {
+                for i in 1..=entries.len() {
+                    let at: Option<u64> = .None
+                    for j in 0..entries.len() {
+                        if entries[j].key is .Num(k) && k == i.to_f64() {
+                            at = .Some(j)
+                            break
+                        }
+                    }
+                    if at is .Some(j) { order.push(j) } else { break }
+                }
+            }
+            if order.len() > 0 && order.len() == entries.len() {
+                for i in 0..order.len() {
+                    out.push(if i == 0 { "[" } else { "," })
+                    to_json(entries[order[i]].value, depth + 1, mut out)
                 }
                 return out.push("]")
             }
             // Sorted, so the same table always gives the same text.
-            let keys: Vec<(str, u64)> = []
+            let keys: Vec<(str, u64)> = Vec.with_capacity(entries.len())
             for i in 0..entries.len() { keys.push((bs.convert.text(entries[i].key), i)) }
             keys.sort_by { a, b => a.0.cmp(b.0) }
             out.push("{")

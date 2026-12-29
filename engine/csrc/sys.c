@@ -15,6 +15,7 @@
 #include <signal.h>
 #include <spawn.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
@@ -29,7 +30,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define LARGE (1 << 20)
+#include "plain.h"
+
+// Medium-large buffers go to mmap and return to the OS as soon as they are freed instead of splitting the heap.
+#define LARGE (256 << 10)
 
 extern char **environ;
 
@@ -321,7 +325,44 @@ int32_t bs_user_name(uint32_t uid, uint8_t *out, size_t cap) {
     memcpy(out, pw.pw_name, strlen(pw.pw_name));
     return (int32_t)strlen(pw.pw_name);
 }
-void bs_process_setup(void) { signal(SIGPIPE, SIG_IGN); }
+void bs_process_setup(void) {
+    signal(SIGPIPE, SIG_IGN);
+#ifdef __GLIBC__
+    // Keep background threads from creating permanent 64 MB non-main arenas, and let large blocks go to mmap.
+    mallopt(M_ARENA_MAX, 1);
+    mallopt(M_MMAP_THRESHOLD, LARGE);
+    mallopt(M_TRIM_THRESHOLD, LARGE);
+#endif
+}
+
+// Releases clean file-backed pages and stops the heap and file mappings from growing 2 MB transparent huge pages.
+void bs_forget_clean(void) {
+    FILE *f = fopen("/proc/self/smaps", "re");
+    if (!f) return;
+    char line[512], mode[5] = "";
+    unsigned long from = 0, to = 0, inode = 0, kb, own = 0;
+    while (fgets(line, sizeof line, f)) {
+        unsigned long a, b, i;
+        char m[5];
+        if (bs_sscanf(line, "%lx-%lx %4s %*s %*s %lu", &a, &b, m, &i) == 4) {
+            from = a; to = b; inode = i; own = 0;
+            memcpy(mode, m, sizeof mode);
+            if (strstr(line, "[heap]")) {
+#ifdef MADV_NOHUGEPAGE
+                madvise((void *)from, to - from, MADV_NOHUGEPAGE);
+#endif
+            }
+        } else if (bs_sscanf(line, "Private_Dirty: %lu", &kb) == 1 || bs_sscanf(line, "Anonymous: %lu", &kb) == 1 || bs_sscanf(line, "Swap: %lu", &kb) == 1) {
+            own += kb;
+        } else if (!strncmp(line, "VmFlags:", 8) && inode && !own && mode[0] == 'r' && mode[1] == '-' && mode[3] == 'p') {
+#ifdef MADV_NOHUGEPAGE
+            madvise((void *)from, to - from, MADV_NOHUGEPAGE);
+#endif
+            madvise((void *)from, to - from, MADV_DONTNEED);
+        }
+    }
+    fclose(f);
+}
 
 // Loading the config goes deep into the stack once, and those pages stay taken: this lets go of the ones below what is
 // in use now, leaving some room. It stops where the stack ends.

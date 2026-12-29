@@ -76,6 +76,7 @@ pub fn tint(mut layer: bs.paint.Canvas, g: Gradient, area: bs.paint.Rect) {
     let cy = area.y.to_f32() + h * 0.5
     let (sin, cos) = turn_of(g.angle)
     let span = std.num.max(w * sin.abs() + h * cos.abs(), 1.0)
+    let inv_span = 1.0 / span
     let at: u64 = 0
     for y in 0..layer.h {
         let dy = (layer.y + y).to_f32() + 0.5 - cy
@@ -87,7 +88,7 @@ pub fn tint(mut layer: bs.paint.Canvas, g: Gradient, area: bs.paint.Rect) {
                     let u = dx / w * 2.0
                     let v = dy / h * 2.0
                     (u * u + v * v).sqrt()
-                } else { (dx * sin - dy * cos) / span + 0.5 }
+                } else { (dx * sin - dy * cos) * inv_span + 0.5 }
                 layer.px[at] = bs.paint.scale(ramp[(std.num.clamp(t, 0.0, 1.0) * 255.0 + 0.5).to_u64()], cover)
             }
             at += 1
@@ -126,10 +127,13 @@ pub fn blur(mut layer: bs.paint.Canvas, amount: f32, color: u32) {
         // Coverage with 8 more bits, so that averaging three times leaves no visible bands.
         let a: Vec<u32> = Vec.with_capacity(layer.px.len())
         for p in layer.px { a.push((p >> 24) << 8) }
-        let b: Vec<u32> = Vec.filled(layer.px.len(), 0)
+        let b = Vec.with_capacity<u32>(layer.px.len())
+        let sum = Vec.with_capacity<u32>(w)
+        let kk = k.to_u64()
+        let share = share_of(kk)
         for _i in 0..3 {
-            rows(a, mut b, w, k.to_u64())
-            columns(b, mut a, w, h, k.to_u64())
+            rows(a, mut b, w, kk, share)
+            columns(b, mut a, mut sum, w, h, kk, share)
         }
         for i in 0..layer.px.len() { layer.px[i] = bs.paint.scale(src, (a[i] + 128) >> 8) }
     } else {
@@ -144,8 +148,8 @@ priv fn share_of(k: u64) -> u64 { 4294967296 / (k * 2 + 1) + 1 }
 priv fn part(sum: u32, share: u64) -> u32 { ((sum.to_u64() * share) >> 32).to_u32() }
 
 @overflow(wrap)
-priv fn rows(from: [u32], mut to: [u32], w: u64, k: u64) {
-    let share = share_of(k)
+priv fn rows(from: [u32], mut to: Vec<u32>, w: u64, k: u64, share: u64) {
+    to.clear()
     let start: u64 = 0
     while start < from.len() {
         let line = from[start..start + w]
@@ -154,7 +158,7 @@ priv fn rows(from: [u32], mut to: [u32], w: u64, k: u64) {
         for x in 0..w {
             if x + k < w { sum += line[x + k] }
             if x > k { sum -= line[x - k - 1] }
-            to[start + x] = part(sum, share)
+            to.push(part(sum, share))
         }
         start += w
     }
@@ -162,10 +166,16 @@ priv fn rows(from: [u32], mut to: [u32], w: u64, k: u64) {
 
 /// The same downwards, but advancing by whole rows: jumping from row to row on each pixel is much slower.
 @overflow(wrap)
-priv fn columns(from: [u32], mut to: [u32], w: u64, h: u64, k: u64) {
-    let share = share_of(k)
-    let sum: Vec<u32> = Vec.filled(w, 0)
-    for y in 0..std.num.min(k, h) { for x in 0..w { sum[x] += from[y * w + x] } }
+priv fn columns(from: [u32], mut to: [u32], mut sum: Vec<u32>, w: u64, h: u64, k: u64, share: u64) {
+    if w == 0 || h == 0 { return }
+    sum.clear()
+    let first = std.num.min(k, h)
+    if first == 0 {
+        for x in 0..w { sum.push(0) }
+    } else {
+        for x in 0..w { sum.push(from[x]) }
+        for y in 1..first { for x in 0..w { sum[x] += from[y * w + x] } }
+    }
     for y in 0..h {
         if y + k < h { for x in 0..w { sum[x] += from[(y + k) * w + x] } }
         if y > k { for x in 0..w { sum[x] -= from[(y - k - 1) * w + x] } }
@@ -203,19 +213,22 @@ pub fn box_shadow(mut c: bs.paint.Canvas, clip: bs.paint.Rect, r: bs.paint.Rect,
     let tile = t.draw(color)
     // The stretch of each row that the box covers whole.
     let band = hole_radius.ceil().to_i32()
+    let empty = hole.is_empty()
     for y in q.y..q.bottom() {
         let from = pick(y - r.y, r.h, t.h) + t.far
+        let row = from * tile.w + t.far
+        let in_y = y >= hole.y && y < hole.bottom()
         let side = if y >= hole.y + band && y < hole.bottom() - band { 0 } else { band }
         let l = hole.x + side
-        let stop = if y >= hole.y && y < hole.bottom() { hole.right() - side } else { l }
+        let stop = if in_y { hole.right() - side } else { l }
         let x: i32 = q.x
         while x < q.right() {
             if x >= l && x < stop {
                 x = stop
                 continue
             }
-            let open = 255 - bs.paint.round_cover(hole, hole_radius, x, y)
-            if open > 0 { bs.paint.put(mut c, x, y, tile.px[(from * tile.w + pick(x - r.x, r.w, t.w) + t.far).to_u64()], open) }
+            let open = if empty || !in_y { 255 } else { 255 - bs.paint.round_cover(hole, hole_radius, x, y) }
+            if open > 0 { bs.paint.put(mut c, x, y, tile.px[(row + pick(x - r.x, r.w, t.w)).to_u64()], open) }
             x += 1
         }
     }
@@ -254,12 +267,64 @@ pub fn turned(r: bs.paint.Rect, cx: i32, cy: i32, degrees: f32) -> bs.paint.Rect
 pub fn turn(from: bs.paint.Canvas, mut to: bs.paint.Canvas, cx: i32, cy: i32, degrees: f32) {
     let (sin, cos) = turn_of(degrees)
     let at: u64 = 0
+    if sin == 0.0 && cos == 1.0 {
+        let ox = to.x - from.x
+        let oy = to.y - from.y
+        for y in 0..to.h {
+            let sy = y + oy
+            for x in 0..to.w {
+                to.px[at] = pixel(from, x + ox, sy)
+                at += 1
+            }
+        }
+        return
+    }
+    if sin == 1.0 && cos == 0.0 {
+        let bu = to.y - cy + cx - from.x
+        let bv = cx + cy - from.y - 1 - to.x
+        for y in 0..to.h {
+            let u = y + bu
+            for x in 0..to.w {
+                to.px[at] = pixel(from, u, bv - x)
+                at += 1
+            }
+        }
+        return
+    }
+    if sin == 0.0 && cos == -1.0 {
+        let bu = cx + cx - from.x - 1 - to.x
+        let bv = cy + cy - from.y - 1 - to.y
+        for y in 0..to.h {
+            let v = bv - y
+            for x in 0..to.w {
+                to.px[at] = pixel(from, bu - x, v)
+                at += 1
+            }
+        }
+        return
+    }
+    if sin == -1.0 && cos == 0.0 {
+        let bu = cy + cx - from.x - 1 - to.y
+        let bv = to.x - cx + cy - from.y
+        for y in 0..to.h {
+            let u = bu - y
+            for x in 0..to.w {
+                to.px[at] = pixel(from, u, bv + x)
+                at += 1
+            }
+        }
+        return
+    }
+    let ox = (cx - from.x).to_f32()
+    let oy = (cy - from.y).to_f32()
     for y in 0..to.h {
         let dy = (to.y + y - cy).to_f32() + 0.5
+        let dy_sin = dy * sin
+        let dy_cos = dy * cos
         for x in 0..to.w {
             let dx = (to.x + x - cx).to_f32() + 0.5
-            let u = dx * cos + dy * sin + (cx - from.x).to_f32() - 0.5
-            let v = dy * cos - dx * sin + (cy - from.y).to_f32() - 0.5
+            let u = dx * cos + dy_sin + ox - 0.5
+            let v = dy_cos - dx * sin + oy - 0.5
             to.px[at] = sample(from, u, v)
             at += 1
         }
@@ -286,6 +351,9 @@ priv fn sample(c: bs.paint.Canvas, u: f32, v: f32) -> u32 {
     }
     out
 }
+
+@inline
+@overflow(wrap)
 priv fn pixel(c: bs.paint.Canvas, x: i32, y: i32) -> u32 {
     if x < 0 || y < 0 || x >= c.w || y >= c.h { 0 } else { c.px[(y * c.w + x).to_u64()] }
 }
@@ -332,13 +400,17 @@ pub fn place(p: [f32], x: f32, y: f32, scale: f32) -> Vec<f32> {
 
 /// Turns the points of a path, clockwise and in degrees.
 pub fn spin(mut p: Vec<f32>, cx: f32, cy: f32, degrees: f32) {
+    let (sin, cos) = turn_of(degrees)
     let i: u64 = 0
     while i < p.len() {
         let n = COORDS[p[i].to_u64()]
         for k in 0..n / 2 {
-            let (x, y) = around(p[i + 1 + k * 2], p[i + 2 + k * 2], cx, cy, degrees)
-            p[i + 1 + k * 2] = x
-            p[i + 2 + k * 2] = y
+            let x = p[i + 1 + k * 2]
+            let y = p[i + 2 + k * 2]
+            let dx = x - cx
+            let dy = y - cy
+            p[i + 1 + k * 2] = cx + dx * cos - dy * sin
+            p[i + 2 + k * 2] = cy + dx * sin + dy * cos
         }
         i += n + 1
     }

@@ -57,6 +57,26 @@ pub struct State {
 
 pub fn State.new() -> State { State { tracks: Map.new(), counts: Map.new(), spots: Map.new(), expired: [], round: 0, reshaped: false, hover: [], pressed: 0, pressed_button: 0, wake: 0.0, live: [], plain: false, hovered: [], held: 0 } }
 
+/// Gives back the buckets left by tracks that are gone.
+pub fn State.rest(mut s: State) {
+    if s.tracks.len() == 0 { s.tracks = Map.new() }
+    if s.counts.len() == 0 { s.counts = Map.new() }
+    if s.spots.len() == 0 { s.spots = Map.new() }
+}
+
+priv fn tracks_stale(tracks: Map<u64, Track>, round: u64) -> bool {
+    for tr in tracks.values_view() { if tr.seen != round { return true } }
+    false
+}
+priv fn counts_stale(counts: Map<u64, Count>, round: u64) -> bool {
+    for c in counts.values_view() { if c.seen != round { return true } }
+    false
+}
+priv fn spots_stale(spots: Map<u64, Spot>, round: u64) -> bool {
+    for p in spots.values_view() { if p.seen != round { return true } }
+    false
+}
+
 pub fn ease(kind: bs.tree.Ease, t: f64) -> f64 {
     let k = std.num.clamp(t, 0.0, 1.0)
     let u = 1.0 - k
@@ -146,7 +166,13 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
     }
     s.live.clear()
     s.plain = true
-    s.hovered = s.hover.clone()
+    if s.hovered.len() != s.hover.len() || !s.hovered.view_of().eq(s.hover.view_of()) {
+        s.hovered.clear()
+        for k in 0..s.hover.len() {
+            let id = s.hover[k]
+            s.hovered.push(id)
+        }
+    }
     s.held = s.pressed
     let dragged = bs.tree.NONE
     if s.pressed != 0 {
@@ -277,8 +303,8 @@ pub fn State.resolve(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
     }
     // What is no longer in the tree is forgotten: if it comes back, it enters again.
     let round = s.round
-    if s.tracks.len() > 0 { s.tracks.retain { _k, tr => tr.seen == round } }
-    if s.counts.len() > 0 { s.counts.retain { _k, c => c.seen == round } }
+    if s.tracks.len() > 0 && tracks_stale(s.tracks, round) { s.tracks.retain { _k, tr => tr.seen == round } }
+    if s.counts.len() > 0 && counts_stale(s.counts, round) { s.counts.retain { _k, c => c.seen == round } }
     moving
 }
 
@@ -374,7 +400,7 @@ pub fn State.follow(mut s: State, mut t: bs.tree.Tree, now_ms: f64) -> bool {
         }
         s.spots.insert(n.id, p)
     }
-    if s.spots.len() > 0 { s.spots.retain { _k, p => p.seen == round } }
+    if s.spots.len() > 0 && spots_stale(s.spots, round) { s.spots.retain { _k, p => p.seen == round } }
     if moving { s.plain = false }
     moving
 }

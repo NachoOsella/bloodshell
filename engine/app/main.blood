@@ -30,6 +30,7 @@ priv fn config_dir(args: [str]) -> str needs { std.sys.Env } {
     "$base/bloodshell"
 }
 
+@cold
 priv fn say(text: str) needs { std.sys.Stdio } {
     let line = "$text\n"
     std.sys.Stdio.write_out(line) ?? ()
@@ -50,12 +51,14 @@ Draws every open window where a compositor would put it. Without a file it only 
   --json               the same as JSON, with the problems found
 --ipc, --click, --eval, --lock and --type can be repeated, and go in the order given."
 
+@cold
 priv fn commas(list: [lua.Value], mut out: str) {
     for i in 0..list.len() {
         if i > 0 { out.push(",") }
         bs.value.to_json(list[i], 0, mut out)
     }
 }
+@cold
 priv fn give(ok: bool, problems: [str], move windows: Vec<lua.Value>) needs { std.sys.Stdio } {
     let list: Vec<lua.Value> = []
     for p in problems { list.push(bs.value.s(p)) }
@@ -68,6 +71,7 @@ priv fn give(ok: bool, problems: [str], move windows: Vec<lua.Value>) needs { st
     say(out)
 }
 
+@cold
 priv fn save(img: image.Image, file: str) -> bool needs { std.sys.Fs } {
     let data: Option<Vec<u8>> = try image.png_encode(img)
     let .Some(bytes) = data else { return false }
@@ -76,6 +80,7 @@ priv fn save(img: image.Image, file: str) -> bool needs { std.sys.Fs } {
 }
 
 /// Runs the whole config once, with a fake monitor, says what is wrong and, if a file is given, draws it.
+@cold
 priv fn try_out(dir: str, o: bs.stage.Options, file: str, json: bool, tree: bool, quiet: bool) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, bs.native.Type } {
     let problems: Vec<str> = []
     let windows: Vec<lua.Value> = []
@@ -102,6 +107,7 @@ priv fn try_out(dir: str, o: bs.stage.Options, file: str, json: bool, tree: bool
     if ok { 0 } else { 1 }
 }
 
+@cold
 priv fn shot(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, bs.native.Type } {
     let o = bs.stage.Options {}
     let file = ""
@@ -145,6 +151,7 @@ priv fn shot(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env, 
 }
 
 /// Talks to the bar that is already running.
+@cold
 priv fn ask(args: [str]) -> u8 needs { bs.native.Sys, std.sys.Poll, std.sys.Env, std.sys.Stdio } {
     let out = try { bs.ipc.ask(bs.ipc.path(), args)? } catch { std.sys.IoError { .. } => .None }
     let .Some((ok, body)) = out else {

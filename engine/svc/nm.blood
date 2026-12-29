@@ -122,7 +122,10 @@ pub fn Nm.reply(mut x: Nm, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a: bs.dbus.A
             x.doing = .Joining { active: m.arg(if made { 1 } else { 0 }).str(), made: if made { m.arg(0).str() } else { "" } }
             x.check_join(mut b, mut l, mut news)
         },
-        "nm done" => x.finish(mut b, mut l, if failed { reason(m) } else { "" }, mut news),
+        "nm done" => {
+            if failed { x.scanning = false }
+            x.finish(mut b, mut l, if failed { reason(m) } else { "" }, mut news)
+        },
         _ => {},
     }
 }
@@ -159,6 +162,7 @@ priv fn Nm.activate(mut x: Nm, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, profile:
 /// work is not left behind with its wrong password.
 priv fn Nm.finish(mut x: Nm, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, error: str, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
     if error.len() > 0 {
+        x.scanning = false
         if x.doing is .Joining { made, .. } { if made.len() > 0 { b.tell(mut l, at(made, PROFILE, "Delete"), []) } }
         news.emit("network", "error", [bs.value.s(error)])
     }

@@ -338,6 +338,43 @@ priv fn render_fixed(ax: f64, prec: u64, form: AltForm) -> Vec<u8> {
         }
         return out.into_vec()
     }
+    if prec <= 3 && ax < 1.0e12 {
+        // Exact round-half-even of ax * 10^prec with u64 integer math; no BigInt needed.
+        let (m, e2, _) = unpack_f64(ax)
+        let e: u64 = if e2 < 0 { (-e2).to_u64() } else { 0 }
+        let scale: u64 = if prec == 0 { 1 } else if prec == 1 { 10 } else if prec == 2 { 100 } else { 1000 }
+        let num: u64 = m * scale
+        let n: u64 = if e >= 64 {
+            0
+        } else if e == 0 {
+            num
+        } else {
+            let q: u64 = num >> e
+            let rem: u64 = num & ((1u64 << e) - 1u64)
+            let half: u64 = 1u64 << (e - 1)
+            if rem > half || (rem == half && (q & 1u64) == 1u64) { q + 1 } else { q }
+        }
+        let div: u64 = scale
+        let int_part: u64 = n / div
+        if int_part == 0 { out.push_byte('0') } else { out.push_u64(int_part) }
+        if prec > 0 || alt {
+            out.push_byte('.')
+            if prec > 0 {
+                let frac: u64 = n % div
+                if prec == 3 {
+                    out.push_byte('0' + (frac / 100).to_u8())
+                    out.push_byte('0' + ((frac / 10) % 10).to_u8())
+                    out.push_byte('0' + (frac % 10).to_u8())
+                } else if prec == 2 {
+                    out.push_byte('0' + (frac / 10).to_u8())
+                    out.push_byte('0' + (frac % 10).to_u8())
+                } else {
+                    out.push_byte('0' + frac.to_u8())
+                }
+            }
+        }
+        return out.into_vec()
+    }
     let exact_exp: i64 = exact_f64_exp10(ax)
     let want_i: i64 = (exact_exp + 1) + prec.to_i64()
     if want_i <= 0 {

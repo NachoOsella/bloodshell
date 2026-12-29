@@ -90,6 +90,7 @@ pub fn System.set(mut s: System, mut l: bs.poll.Loop, name: str, on: bool, mut n
         }
         if name == "processes" {
             s.walk_fd = drop_fd(mut l, s.walk_fd)
+            s.walk = Walk { pids: [], found: [], ticks: Map.new() }
             s.ticks.clear()
         }
         if name == "gpu" { s.cards.clear() }
@@ -123,13 +124,11 @@ priv fn drop_fd(mut l: bs.poll.Loop, fd: i32) -> i32 needs { bs.native.Sys, std.
 priv fn service(name: str) -> str { if name == "gpu" { "gpu" } else { "system.$name" } }
 
 /// Publishes a part and remembers it for whoever reads it later.
-priv fn System.publish(mut s: System, name: str, fields: Vec<(str, lua.Value)>, mut news: bs.value.News) {
+priv fn System.publish(mut s: System, name: str, move fields: Vec<(str, lua.Value)>, mut news: bs.value.News) {
     if fields.len() == 0 { return }
-    for p in mut s.parts {
-        if p.name != name { continue }
-        news.set(service(name), fields.clone())
-        p.fields = fields.clone()
-    }
+    let .Some(i) = s.parts.find_index { p => p.name == name } else { return }
+    s.parts[i].fields = fields.clone()
+    news.set(service(name), move fields)
 }
 
 /// Measures what is already due and schedules the next wakeup in round seconds, so that all the
@@ -140,7 +139,7 @@ priv fn System.measure(mut s: System, mut l: bs.poll.Loop, mut news: bs.value.Ne
     for i in 0..s.parts.len() {
         let every = s.period(s.parts[i].name)
         // `due` too far away: someone set the clock back.
-        if s.parts[i].due <= now || s.parts[i].due > now + every {
+        if s.parts[i].due <= now || every > 0 && s.parts[i].due > now + every {
             let name = s.parts[i].name.clone()
             let first = s.parts[i].due == 0
             let fields = if first && name == "sensors" && s.warm { s.recall(mut l) } else { s.read(mut l, name) }

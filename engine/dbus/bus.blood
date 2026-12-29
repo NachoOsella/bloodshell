@@ -128,6 +128,9 @@ pub fn Bus.close(mut b: Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys
     b.retry_at = .None
 }
 
+/// Releases empty input/output buffers so a large message does not keep its memory.
+pub fn Bus.rest(mut b: Bus) { b.stream.shrink() }
+
 priv fn Bus.lost(mut b: Bus, mut l: bs.poll.Loop, why: str) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     b.close(mut l)
     b.trouble = why.clone()
@@ -158,14 +161,23 @@ priv fn Bus.send(mut b: Bus, mut l: bs.poll.Loop, move m: Msg) -> u32 needs { bs
 /// Where a method lives.
 pub struct To { pub dest: str, pub path: str, pub iface: str, pub member: str }
 
+/// The message to `to`, with a kind and flags.
+priv fn to_msg(to: To, kind: u8, flags: u8, move body: Vec<Val>) -> Msg {
+    Msg { kind, flags, path: to.path.clone(), iface: to.iface.clone(), member: to.member.clone(), dest: to.dest.clone(), body: move body }
+}
+/// A reply or refusal to `to`.
+priv fn back_msg(to: Msg, kind: u8, error: str, move body: Vec<Val>) -> Msg {
+    Msg { kind, flags: NO_REPLY, reply_to: to.serial, dest: to.sender.clone(), error: error.clone(), body: move body }
+}
+
 /// Calls a method; the reply comes back through `ready` with `ask`. `patience` in nanoseconds.
 pub fn Bus.call(mut b: Bus, mut l: bs.poll.Loop, to: To, move body: Vec<Val>, move ask: Ask, patience: u64) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
-    let serial = b.send(mut l, Msg { kind: CALL, path: to.path.clone(), iface: to.iface.clone(), member: to.member.clone(), dest: to.dest.clone(), body: move body })
+    let serial = b.send(mut l, to_msg(to, CALL, 0, move body))
     if serial != 0 { b.waits.push(Wait { serial, due: std.sys.Clock.now() + patience, ask: move ask }) }
 }
 /// Calls without waiting for a reply.
 pub fn Bus.tell(mut b: Bus, mut l: bs.poll.Loop, to: To, move body: Vec<Val>) needs { bs.native.Sys, std.sys.Poll } {
-    let _ = b.send(mut l, Msg { kind: CALL, flags: NO_REPLY, path: to.path.clone(), iface: to.iface.clone(), member: to.member.clone(), dest: to.dest.clone(), body: move body })
+    let _ = b.send(mut l, to_msg(to, CALL, NO_REPLY, move body))
 }
 /// A method of the bus itself.
 pub fn Bus.own(mut b: Bus, mut l: bs.poll.Loop, member: str, move body: Vec<Val>) needs { bs.native.Sys, std.sys.Poll } {
@@ -189,16 +201,16 @@ pub fn Bus.listen(mut b: Bus, mut l: bs.poll.Loop, rule: str, on: bool) needs { 
 
 /// Emits a signal; an empty `to.dest` means everyone.
 pub fn Bus.signal(mut b: Bus, mut l: bs.poll.Loop, to: To, move body: Vec<Val>) needs { bs.native.Sys, std.sys.Poll } {
-    let _ = b.send(mut l, Msg { kind: SIGNAL, flags: NO_REPLY, path: to.path.clone(), iface: to.iface.clone(), member: to.member.clone(), dest: to.dest.clone(), body: move body })
+    let _ = b.send(mut l, to_msg(to, SIGNAL, NO_REPLY, move body))
 }
 /// Replies to a request that came in. If the other side does not expect a reply, none is sent.
 pub fn Bus.reply(mut b: Bus, mut l: bs.poll.Loop, to: Msg, move body: Vec<Val>) needs { bs.native.Sys, std.sys.Poll } {
     if (to.flags & NO_REPLY) != 0 { return }
-    let _ = b.send(mut l, Msg { kind: REPLY, flags: NO_REPLY, reply_to: to.serial, dest: to.sender.clone(), body: move body })
+    let _ = b.send(mut l, back_msg(to, REPLY, "", move body))
 }
 pub fn Bus.refuse(mut b: Bus, mut l: bs.poll.Loop, to: Msg, name: str, why: str) needs { bs.native.Sys, std.sys.Poll } {
     if (to.flags & NO_REPLY) != 0 { return }
-    let _ = b.send(mut l, Msg { kind: ERROR, flags: NO_REPLY, reply_to: to.serial, dest: to.sender.clone(), error: name.clone(), body: [s(why)] })
+    let _ = b.send(mut l, back_msg(to, ERROR, name, [s(why)]))
 }
 
 /// Reads what there is. A malformed message closes the connection: it is no longer known where the

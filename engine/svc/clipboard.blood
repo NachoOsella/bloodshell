@@ -49,7 +49,8 @@ priv fn shut(mut l: bs.poll.Loop, mut s: bs.poll.Stream) needs { bs.native.Sys, 
     l.forget(s.fd)
     bs.native.Sys.close(s.fd)
     s.fd = -1
-    s.input.clear()
+    // `clear` would keep the capacity of what was read.
+    s.input = []
 }
 
 /// Someone copied something. `has_text` is false if it is an image or nothing was left.

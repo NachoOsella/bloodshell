@@ -54,40 +54,74 @@ pub fn effect(kind: u32, event: lua.Value) -> Effect {
     }
 }
 
-priv fn children(n: lua.Value) -> Vec<lua.Value> {
+priv fn child_count(n: lua.Value) -> u64 {
     let nil = lua.Value.Nil
-    let out = bs.value.items(bs.convert.field(n, "nodes") ?? nil)
-    for c in bs.value.items(bs.convert.field(n, "floating_nodes") ?? nil) { out.push(c.clone()) }
-    out
+    let count: u64 = 0
+    let nodes = bs.convert.field(n, "nodes") ?? nil
+    if nodes is .Table(entries) { count += entries.len() }
+    let floating = bs.convert.field(n, "floating_nodes") ?? nil
+    if floating is .Table(entries) { count += entries.len() }
+    count
+}
+
+priv fn walk_list(parent: lua.Value, name: str, mut space: bs.wm.Space, mut s: bs.wm.State) {
+    let nil = lua.Value.Nil
+    let list = bs.convert.field(parent, name) ?? nil
+    if list is .Table(entries) {
+        for e in entries { walk(e.value, mut space, mut s) }
+    }
 }
 
 pub fn read_tree(root: lua.Value) -> bs.wm.State {
     let s = bs.wm.State {}
-    for o in children(root) {
-        let output = bs.convert.field_text(o, "name")
-        // A made-up one, with its windows kept.
-        if output == "__i3" { continue }
-        let current = bs.convert.field_text(o, "current_workspace")
-        for w in children(o) {
-            if bs.convert.field_text(w, "type") != "workspace" { continue }
-            let name = bs.convert.field_text(w, "name")
-            let space = bs.wm.Space {
-                id: bs.convert.field_num(w, "id", 0.0).to_f64(), name: name.clone(), monitor: output.clone(), visible: name == current,
-                urgent: bs.convert.field_true(w, "urgent"), focused: bs.convert.field_true(w, "focused"),
-            }
-            for c in children(w) { walk(c, mut space, mut s) }
-            s.spaces.push(space)
-        }
+    let nil = lua.Value.Nil
+    let top = bs.convert.field(root, "nodes") ?? nil
+    if top is .Table(entries) {
+        for e in entries { read_output(e.value, mut s) }
+    }
+    let floating = bs.convert.field(root, "floating_nodes") ?? nil
+    if floating is .Table(entries) {
+        for e in entries { read_output(e.value, mut s) }
     }
     s
 }
 
+priv fn read_output(o: lua.Value, mut s: bs.wm.State) {
+    let output = bs.convert.field_text(o, "name")
+    // A made-up one, with its windows kept.
+    if output == "__i3" { return }
+    let current = bs.convert.field_text(o, "current_workspace")
+    let nil = lua.Value.Nil
+    let nodes = bs.convert.field(o, "nodes") ?? nil
+    if nodes is .Table(entries) {
+        for e in entries { read_workspace(e.value, output, current, mut s) }
+    }
+    let floating = bs.convert.field(o, "floating_nodes") ?? nil
+    if floating is .Table(entries) {
+        for e in entries { read_workspace(e.value, output, current, mut s) }
+    }
+}
+
+priv fn read_workspace(w: lua.Value, output: str, current: str, mut s: bs.wm.State) {
+    if bs.convert.field_text(w, "type") != "workspace" { return }
+    let name = bs.convert.field_text(w, "name")
+    let visible = name == current
+    let space = bs.wm.Space {
+        id: bs.convert.field_num(w, "id", 0.0).to_f64(), name, monitor: output.clone(), visible,
+        urgent: bs.convert.field_true(w, "urgent"), focused: bs.convert.field_true(w, "focused"),
+    }
+    walk_list(w, "nodes", mut space, mut s)
+    walk_list(w, "floating_nodes", mut space, mut s)
+    s.spaces.push(space)
+}
+
 priv fn walk(n: lua.Value, mut space: bs.wm.Space, mut s: bs.wm.State) {
-    let inside = children(n)
     let focused = bs.convert.field_true(n, "focused")
     space.focused = space.focused || focused
-    for c in inside { walk(c, mut space, mut s) }
-    if inside.len() > 0 { return }
+    let inside = child_count(n)
+    walk_list(n, "nodes", mut space, mut s)
+    walk_list(n, "floating_nodes", mut space, mut s)
+    if inside > 0 { return }
     space.windows += 1
     if !focused { return }
     let nil = lua.Value.Nil

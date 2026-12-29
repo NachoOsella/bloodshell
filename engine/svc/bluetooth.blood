@@ -13,6 +13,7 @@ pub fn Bluetooth.reset(mut x: Bluetooth) {
     x.store.clear()
     x.pairing.clear()
     x.busy.clear()
+    x.chosen = ""
 }
 
 priv fn ask(what: str, arg: str) -> bs.dbus.Ask { bs.dbus.Ask { who: .Bluetooth, what: what.clone(), arg: arg.clone() } }
@@ -24,6 +25,8 @@ pub fn Bluetooth.up(mut x: Bluetooth, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) n
     b.objects(mut l, NAME, ask("objects", ""))
 }
 pub fn Bluetooth.down(mut x: Bluetooth, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+    let a = x.adapter()
+    if a.len() > 0 && x.store.get(a, ADAPTER, "Discovering").yes() { b.tell(mut l, at(a, ADAPTER, "StopDiscovery"), []) }
     b.follow(mut l, NAME, false)
     x.reset()
 }

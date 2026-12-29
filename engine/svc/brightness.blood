@@ -154,24 +154,34 @@ priv fn Brightness.prepare(mut b: Brightness) needs { std.sys.Fs, std.sys.Env } 
 
 pub fn Brightness.stop(mut b: Brightness, mut l: bs.poll.Loop, all: bool) needs { bs.native.Sys, std.sys.Poll } {
     if all { b.all = false } else { b.main = false }
-    if b.fd < 0 || b.all || b.main { return }
-    l.forget(b.fd)
-    bs.native.Sys.close(b.fd)
-    b.fd = -1
+    if b.all || b.main { return }
+    if b.job_fd >= 0 {
+        l.forget(b.job_fd)
+        bs.native.Sys.close(b.job_fd)
+        b.job_fd = -1
+    }
+    b.jobs.clear()
+    if b.fd >= 0 {
+        l.forget(b.fd)
+        bs.native.Sys.close(b.fd)
+        b.fd = -1
+    }
 }
 
 pub fn Brightness.publish(b: Brightness, mut news: bs.value.News) {
-    let list: Vec<lua.Value> = []
-    for x in b.lights {
-        if x.percent < 0.0 { continue }
-        list.push(bs.value.obj([("id", bs.value.s(x.id)), ("kind", bs.value.s(x.kind)), ("name", bs.value.s(x.name)), ("monitor", bs.value.s(x.monitor)), ("percent", .Num(x.percent))]))
-    }
     if b.main {
         let percent = -1.0
         if b.first() is .Some(i) { percent = b.lights[i].percent }
         news.set("brightness", [("available", .Bool(percent >= 0.0)), ("percent", .Num(std.num.max(percent, 0.0))), ("error", bs.value.s(b.error))])
     }
-    if b.all { news.set("brightness.list", [("list", bs.value.list(list))]) }
+    if b.all {
+        let list: Vec<lua.Value> = []
+        for x in b.lights {
+            if x.percent < 0.0 { continue }
+            list.push(bs.value.obj([("id", bs.value.s(x.id)), ("kind", bs.value.s(x.kind)), ("name", bs.value.s(x.name)), ("monitor", bs.value.s(x.monitor)), ("percent", .Num(x.percent))]))
+        }
+        news.set("brightness.list", [("list", bs.value.list(list))])
+    }
 }
 
 /// The screen of the laptop or, without one, the first monitor that answered.

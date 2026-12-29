@@ -80,59 +80,56 @@ priv fn fade(c: u32, k: f32) -> u32 {
     (c & 0x00ff_ffff) | (a << 24)
 }
 
-/// The two hashes of an item: what changes, and what makes its picture.
-@derive(Copy)
-priv struct Seals { all: u64, content: u64 }
-priv fn Seals.add(mut s: Seals, v: u64) {
-    s.all = bs.text.hash_u64(s.all, v)
-    s.content = bs.text.hash_u64(s.content, v)
+/// The area an item can touch once its turn and blur are applied.
+priv fn extent(it: Item) -> bs.paint.Rect {
+    let area = it.rect
+    if it.turn != 0.0 { area = bs.effects.turned(area, it.cx, it.cy, it.turn) }
+    if it.blur >= 0.0 {
+        area = bs.effects.grow(area, bs.effects.reach(it.blur))
+        area.x += it.ox
+        area.y += it.oy
+    }
+    area
 }
 
 /// Leaves ready what it touches and what identifies it.
 priv fn seal(mut it: Item) {
-    it.area = it.rect
-    if it.turn != 0.0 { it.area = bs.effects.turned(it.area, it.cx, it.cy, it.turn) }
-    if it.blur >= 0.0 {
-        it.area = bs.effects.grow(it.area, bs.effects.reach(it.blur))
-        it.area.x += it.ox
-        it.area.y += it.oy
-    }
-    let h = Seals { all: 7, content: 7 }
+    it.area = extent(it)
+    let content: u64 = 7
     let r = it.rect
-    let c = it.clip
     let what: u64 = match it.what { .Fill => 1, .Frame => 2, .Text => 3, .Image => 4, .Area => 5, .Line => 6, .Segment => 7, .Arc => 8, .Path => 9, .BoxShadow => 10 }
-    h.add(what)
-    for v in [r.x.to_u64(), r.y.to_u64(), r.w.to_u64(), r.h.to_u64()] { h.add(v) }
-    for v in [c.x.to_u64(), c.y.to_u64(), c.w.to_u64(), c.h.to_u64()] { h.all = bs.text.hash_u64(h.all, v) }
-    for v in [it.color.to_u64(), (it.radius * 64.0).to_i32().to_u64(), (it.border * 64.0).to_i32().to_u64(), it.tx.to_u64(), it.ty.to_u64(), it.image] { h.add(v) }
+    content = bs.text.hash_u64(content, what)
+    for v in [r.x.to_u64(), r.y.to_u64(), r.w.to_u64(), r.h.to_u64()] { content = bs.text.hash_u64(content, v) }
+    for v in [it.color.to_u64(), (it.radius * 64.0).to_i32().to_u64(), (it.border * 64.0).to_i32().to_u64(), it.tx.to_u64(), it.ty.to_u64(), it.image] { content = bs.text.hash_u64(content, v) }
     if it.style is .Some(s) {
-        h.add((s.size.to_u64() << 16) ^ (s.tracking.to_u64() << 40) ^ s.weight.to_u64() ^ (if s.italic { 1u64 << 60 } else { 0u64 }))
-        h.all = bs.text.hash(h.all, s.family)
-        h.content = bs.text.hash(h.content, s.family)
-        h.all = bs.text.hash(h.all, it.text)
-        h.content = bs.text.hash(h.content, it.text)
+        content = bs.text.hash_u64(content, (s.size.to_u64() << 16) ^ (s.tracking.to_u64() << 40) ^ s.weight.to_u64() ^ (if s.italic { 1u64 << 60 } else { 0u64 }))
+        content = bs.text.hash(content, s.family)
+        content = bs.text.hash(content, it.text)
     }
     if it.layered() {
         let o = it.hole
         let g = it.span
-        for v in [(it.blur * 64.0).to_i32(), it.ox, it.oy, (it.turn * 64.0).to_i32(), it.cx, it.cy, o.x, o.y, o.w, o.h, (it.hole_radius * 64.0).to_i32(), g.x, g.y, g.w, g.h] { h.add(v.to_u64()) }
+        for v in [(it.blur * 64.0).to_i32(), it.ox, it.oy, (it.turn * 64.0).to_i32(), it.cx, it.cy, o.x, o.y, o.w, o.h, (it.hole_radius * 64.0).to_i32(), g.x, g.y, g.w, g.h] { content = bs.text.hash_u64(content, v.to_u64()) }
         if it.gradient is .Some(g) {
-            h.add((g.angle * 64.0).to_i64().to_u64() ^ (if g.radial { 1u64 << 40 } else { 0u64 }))
-            for c in g.colors { h.add(c.to_u64()) }
+            content = bs.text.hash_u64(content, (g.angle * 64.0).to_i64().to_u64() ^ (if g.radial { 1u64 << 40 } else { 0u64 }))
+            for c in g.colors { content = bs.text.hash_u64(content, c.to_u64()) }
         }
     }
     // Graph heights are fractions of the graph, so even a change smaller than 1/16 can move many pixels.
     if it.what is .Area | .Line {
-        for p in it.points { h.add(p.to_bits().to_u64()) }
+        for p in it.points { content = bs.text.hash_u64(content, p.to_bits().to_u64()) }
     } else {
-        for p in it.points { h.add((p * 16.0).to_i64().to_u64()) }
+        for p in it.points { content = bs.text.hash_u64(content, (p * 16.0).to_i64().to_u64()) }
     }
+    let hash = content
+    let c = it.clip
+    for v in [c.x.to_u64(), c.y.to_u64(), c.w.to_u64(), c.h.to_u64()] { hash = bs.text.hash_u64(hash, v) }
     for m in it.molds {
         let r = m.rect
-        for v in [r.x, r.y, r.w, r.h, (m.radius * 64.0).to_i32()] { h.all = bs.text.hash_u64(h.all, v.to_u64()) }
+        for v in [r.x, r.y, r.w, r.h, (m.radius * 64.0).to_i32()] { hash = bs.text.hash_u64(hash, v.to_u64()) }
     }
-    it.hash = h.all
-    it.content = h.content
+    it.hash = hash
+    it.content = content
 }
 
 @derive(Copy)
@@ -140,7 +137,7 @@ priv struct Up { clip: bs.paint.Rect, opacity: f32, dx: f32, dy: f32 }
 
 /// Builds the draw list of an already measured tree.
 pub fn build(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, size: bs.paint.Rect) -> Vec<Item> needs { bs.native.Type } {
-    let out: Vec<Item> = []
+    let out = Vec.with_capacity<Item>(t.nodes.len())
     if t.nodes.len() > 0 {
         emit(t, mut fonts, scale, 0, Up { clip: size, opacity: 1.0, dx: 0.0, dy: 0.0 }, mut out)
     }
@@ -184,8 +181,9 @@ priv fn wipe_band(up: bs.paint.Rect, rect: bs.paint.Rect, share: f32, from: bs.t
 }
 
 priv fn push(mut out: Vec<Item>, move it: Item) {
-    seal(mut it)
+    it.area = extent(it)
     if it.area.intersect(it.clip).is_empty() { return }
+    seal(mut it)
     out.push(move it)
 }
 
@@ -474,6 +472,7 @@ priv fn emit_text(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner: 
         room.x -= room.w / 2
     }
     let items: Vec<Item> = []
+    let direct = shadow is .None
     for r in 0..n.shown.len() {
         if n.shown[r].len() == 0 { continue }
         let id = fonts.line(style, n.shown[r])
@@ -501,11 +500,13 @@ priv fn emit_text(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner: 
             it.opacity = opacity
         }
         it.span = if inner.w > 0 { inner } else { bs.paint.Rect { x: tx >> 6, y: top, w: (line.width >> 6) + 1, h: high } }
-        items.push(move it)
+        if direct { push(mut out, move it) } else { items.push(move it) }
     }
     // All the shadows go below, so one line does not darken the previous one.
-    if shadow is .Some(s) { for it in items { cast(it, s, scale, opacity, mut out) } }
-    for it in move items { push(mut out, move it) }
+    if shadow is .Some(s) {
+        for it in items { cast(it, s, scale, opacity, mut out) }
+        for it in move items { push(mut out, move it) }
+    }
 }
 
 /// The boxes that something is drawn on or that handle the pointer, as x, y, width and height. What is inside

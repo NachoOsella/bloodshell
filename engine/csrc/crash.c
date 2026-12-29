@@ -18,7 +18,7 @@
 
 #define NOTE "BLOODSHELL_CRASHED="
 // If it crashes before this, it would do it again: it ends, as any other program does.
-enum { TRAP = 101, YOUNG = 10, MAX_ENV = 4096, MAX_ARGS = 64 };
+enum { TRAP = 101, YOUNG = 10, MAX_ENV = 512, MAX_ARGS = 64 };
 
 int bs_locked(void);              // wl.c
 int32_t bs_secret_erase(int32_t); // auth.c

@@ -64,6 +64,7 @@ pub fn Audio.stop(mut a: Audio, mut l: bs.poll.Loop) needs { bs.native.Sys, std.
     a.dir_fd = -1
     a.retry_fd = -1
     a.nodes.clear()
+    a.listeners.clear()
 }
 
 priv fn Audio.retry(mut a: Audio, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
@@ -246,12 +247,13 @@ pub fn Audio.call(mut a: Audio, mut l: bs.poll.Loop, method: str, args: [lua.Val
             }
         },
         "listen" => {
+            let node = first.to_u32()
             let handler = bs.convert.num_at(args, 1).to_u32()
-            a.listeners.push(Listener { node: first.to_u32(), handler, last: 0 })
-            if bs.native.Sys.audio_listen(first.to_u32()) < 0 && a.fd >= 0 {
-                a.listeners.retain { x => x.handler != handler }
+            if a.fd < 0 || bs.native.Sys.audio_listen(node) < 0 {
                 news.call(handler, [.Nil])
+                return
             }
+            a.listeners.push(Listener { node, handler, last: 0 })
         },
         "deafen" => {
             let node: u32 = 0

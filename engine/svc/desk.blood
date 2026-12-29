@@ -53,11 +53,17 @@ pub fn Desk.set(mut d: Desk, mut l: bs.poll.Loop, name: str, on: bool, mut news:
     }
     d.on.retain { x => x != name }
     d.down(mut l, name, mut news)
-    d.rest(mut l)
+    d.idle(mut l)
+}
+
+/// Gives back the buffers that the open connections are not using.
+pub fn Desk.rest(mut d: Desk) {
+    if d.session.is_up() { d.session.rest() }
+    if d.system.is_up() { d.system.rest() }
 }
 
 /// Closes the connections that nobody uses.
-priv fn Desk.rest(mut d: Desk, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
+priv fn Desk.idle(mut d: Desk, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
     let system = d.calls.uses(true) || d.login.busy()
     let session = d.calls.uses(false)
     for x in d.on { if on_system(x) { system = true } else { session = true } }
@@ -140,7 +146,7 @@ pub fn Desk.ready(mut d: Desk, mut l: bs.poll.Loop, owner: bs.poll.Owner, mut ne
     d.route(mut l, system, got, mut news)
     let is = if system { d.system.is_up() } else { d.session.is_up() }
     if !is && (if system { d.system.is_off() } else { d.session.is_off() }) { d.gone(system, mut news) }
-    if is && was { return d.rest(mut l) }
+    if is && was { return d.idle(mut l) }
     if was == is { return }
     if is && system { d.login.connected(mut d.system, mut l) }
     if is { if system { d.calls.up(mut d.system, mut l, true) } else { d.calls.up(mut d.session, mut l, false) } }
@@ -228,7 +234,7 @@ pub fn Desk.call(mut d: Desk, mut l: bs.poll.Loop, service: str, method: str, ar
             if system { d.system.open(mut l) } else { d.session.open(mut l) }
             let wrong = if system { d.calls.call(mut d.system, mut l, true, method, args[0], mut news) } else { d.calls.call(mut d.session, mut l, false, method, args[0], mut news) }
             if wrong.len() > 0 { news.wrong.push(wrong) }
-            if method == "stop" { d.rest(mut l) }
+            if method == "stop" { d.idle(mut l) }
         },
         "power" => if method == "set_profile" { d.power.choose(mut d.system, mut l, bs.convert.text_at(args, 0)) },
         "media" => d.media.call(mut d.session, mut l, method, args, mut news),
@@ -265,6 +271,7 @@ pub fn Desk.deadline(d: Desk) -> Option<u64> {
 
 pub fn Desk.tick(mut d: Desk, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     let now = std.sys.Clock.now()
+    d.calls.sweep(now)
     d.login.tick()
     if (d.system.deadline() ?? std.u64.MAX) <= now {
         let got = d.system.tick(mut l)

@@ -247,6 +247,9 @@ static void forget(void) {
         } else if (bs_sscanf(line, "Private_Dirty: %lu", &kb) == 1 || bs_sscanf(line, "Anonymous: %lu", &kb) == 1 || bs_sscanf(line, "Swap: %lu", &kb) == 1) {
             own += kb;
         } else if (!strncmp(line, "VmFlags:", 8) && inode && !own && mode[0] == 'r' && mode[1] == '-' && mode[3] == 'p') {
+#ifdef MADV_NOHUGEPAGE
+            madvise((void *)from, to - from, MADV_NOHUGEPAGE);
+#endif
             madvise((void *)from, to - from, MADV_DONTNEED);
         }
     }

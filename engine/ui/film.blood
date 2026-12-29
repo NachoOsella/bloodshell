@@ -80,7 +80,7 @@ priv fn Pictures.step(mut p: Pictures, mut f: Film, now: f64) -> bool {
     if next is .None {
         // The end, or a file that is cut short.
         if f.at < 2 {
-            p.ready.retain { q => q.film != f.key }
+            p.drop_frames(f.key)
             return false
         }
         if f.left is .None { f.left = .Some(match f.loops() { .None => 0, .Some(n) => if n == 0 { u32.MAX } else { n } }) }
@@ -101,18 +101,28 @@ priv fn Pictures.step(mut p: Pictures, mut f: Film, now: f64) -> bool {
         f.due = f64.INFINITY
         return true
     }
-    let .Some(img) = f.small() else { return false }
+    let .Some(r) = f.reader else { return false }
+    let full = r.frame()
+    let fw = full.w.to_i32()
+    let fh = full.h.to_i32()
+    let (w, h) = fit(fw, fh, f.w, f.h, f.cover)
+    let native = fw == w && fh == h
+    let small: Option<image.Image> = if native { .None } else { try image.resample(full, w.to_u32(), h.to_u32(), .Bilinear) }
+    if !native && small is .None { return false }
+    let made = bs.text.hash_u64(f.key, f.at + 1)
+    let pic = match small {
+        .Some(s) => pack(made, s, f.w, f.h, f.radius),
+        .None => pack(made, full, f.w, f.h, f.radius),
+    }
     f.at += 1
-    let made = bs.text.hash_u64(f.key, f.at)
     if f.stored {
         f.delays.push(ms)
-        if f.delays.len() * img.w.to_u64() * img.h.to_u64() * 4 > FILM_BYTES {
+        if f.delays.len() * f.w.to_u64() * f.h.to_u64() * 4 > FILM_BYTES {
             f.stored = false
             f.delays = []
         }
     }
-    if !f.stored { p.ready.retain { q => q.film != f.key } }
-    let pic = pack(made, img, f.w, f.h, f.radius)
+    if !f.stored { p.drop_frames(f.key) }
     pic.film = f.key
     p.add(pic)
     f.now = made
@@ -131,7 +141,7 @@ priv fn Pictures.again(mut p: Pictures, mut f: Film) -> bool {
     f.data = []
     f.reader = .None
     f.delays = []
-    p.ready.retain { q => q.film != f.key || q.key == f.now }
+    p.drop_frames_but(f.key, f.now)
     false
 }
 
@@ -149,18 +159,29 @@ priv fn Film.read(mut f: Film) -> Option<u32> {
     .Some(g.delay_ms)
 }
 priv fn Film.loops(f: Film) -> Option<u32> { if f.reader is .Some(r) { r.loop_count() } else { .None } }
-priv fn Film.small(f: Film) -> Option<image.Image> {
-    let .Some(r) = f.reader else { return .None }
-    let full = r.frame()
-    let (w, h) = fit(full.w.to_i32(), full.h.to_i32(), f.w, f.h, f.cover)
-    if full.w.to_i32() == w && full.h.to_i32() == h { return .Some(full.to_owned()) }
-    try image.resample(full, w.to_u32(), h.to_u32(), .Bilinear)
+
+/// Removes every stored frame of a film and queues their serials for the painter.
+priv fn Pictures.drop_frames(mut p: Pictures, film: u64) {
+    let gone: Vec<u64> = []
+    for q in p.ready { if q.film == film { gone.push(q.serial) } }
+    if gone.len() == 0 { return }
+    for s in gone { p.discarded.push(s) }
+    p.ready.retain { q => q.film != film }
+}
+
+/// Removes every stored frame of a film except `keep`.
+priv fn Pictures.drop_frames_but(mut p: Pictures, film: u64, keep: u64) {
+    let gone: Vec<u64> = []
+    for q in p.ready { if q.film == film && q.key != keep { gone.push(q.serial) } }
+    if gone.len() == 0 { return }
+    for s in gone { p.discarded.push(s) }
+    p.ready.retain { q => q.film != film || q.key == keep }
 }
 
 priv fn Pictures.drop_film(mut p: Pictures, i: u64) {
     let key = p.films[i].key
     p.films.retain { f => f.key != key }
-    p.ready.retain { q => q.film != key }
+    p.drop_frames(key)
 }
 
 /// Lets go of the animations that no window shows.

@@ -17,7 +17,11 @@ pub struct Hub {
     priv clipboard: bs.clipboard.Clipboard
 }
 
-pub fn Hub.new() -> Hub { Hub { on: [], clock: bs.clock.Clock.new(), hypr: bs.hypr.Hypr.new(), wm: bs.wm.Wm.new(), sway: bs.swaymsg.Sway.new(), system: bs.system.System.new(), brightness: bs.brightness.Brightness.new(), audio: bs.audio.Audio.new(), apps: bs.apps.Apps.new(), desk: bs.desk.Desk.new(), traffic: bs.links.Traffic.new(), clipboard: bs.clipboard.Clipboard.new() } }
+pub fn Hub.new() -> Hub {
+    let h = Hub { on: [], clock: bs.clock.Clock.new(), hypr: bs.hypr.Hypr.new(), wm: bs.wm.Wm.new(), sway: bs.swaymsg.Sway.new(), system: bs.system.System.new(), brightness: bs.brightness.Brightness.new(), audio: bs.audio.Audio.new(), apps: bs.apps.Apps.new(), desk: bs.desk.Desk.new(), traffic: bs.links.Traffic.new(), clipboard: bs.clipboard.Clipboard.new() }
+    h.hypr.readers(false)
+    h
+}
 pub fn Hub.running(h: Hub) -> [str] { h.on }
 
 /// Looks after the processes that a crash left without anybody.
@@ -28,6 +32,7 @@ pub fn Hub.set(mut h: Hub, mut l: bs.poll.Loop, name: str, on: bool, mut news: b
     let was = h.on.contains(name)
     if on && !was { h.on.push(name.clone()) }
     if !on { h.on.retain { x => x != name } }
+    if name == "hypr" { h.hypr.readers(on) }
     match name {
         "minute" | "second" => h.clock.set(mut l, name, on, mut news),
         "hypr" => if on { h.hypr.start(mut l, mut news) } else { h.rest_hypr(mut l) },
@@ -74,7 +79,8 @@ pub fn Hub.ready(mut h: Hub, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: bs.
         .Clock => h.clock.ready(mut news),
         .Hypr | .HyprAsk => {
             h.hypr.ready(mut l, w, mut news)
-            if h.on.contains("wm") { h.wm.hypr_changed(h.hypr.fields, mut news) }
+            let changed = h.hypr.take_changed()
+            if changed && h.on.contains("wm") { h.wm.hypr_changed(h.hypr.fields, mut news) }
         },
         .Wm => h.wm.ready(mut l, mut news),
         .Sway => h.sway.ready(mut l, mut news),
@@ -169,6 +175,14 @@ pub fn Hub.snapshot(mut h: Hub, mut news: bs.value.News) needs { bs.native.Sys, 
     h.desk.snapshot(mut news)
     if h.on.contains("network.traffic") { h.traffic.publish(mut news) }
     if h.on.contains("minute") || h.on.contains("second") { h.clock.publish(mut news) }
+}
+
+/// Gives back the buffers of the services that are idle.
+pub fn Hub.rest(mut h: Hub) {
+    h.hypr.rest()
+    h.wm.rest()
+    h.sway.trim()
+    h.desk.rest()
 }
 
 /// Another config is starting: what the previous one declared does not count.

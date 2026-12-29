@@ -35,7 +35,7 @@ pub fn Niri.event(mut n: Niri, line: lua.Value) -> bool {
                     active: bs.convert.field_true(w, "is_active"), focused: bs.convert.field_true(w, "is_focused"), urgent: bs.convert.field_true(w, "is_urgent"),
                 })
             }
-            n.spaces.sort_by { a, b => if a.monitor < b.monitor || a.monitor == b.monitor && a.idx < b.idx { .Less } else { .Greater } }
+            n.spaces.sort_by { a, b => if a.monitor < b.monitor || a.monitor == b.monitor && a.idx < b.idx { .Less } else if a.monitor > b.monitor || a.monitor == b.monitor && a.idx > b.idx { .Greater } else { .Equal } }
         },
         "WorkspaceActivated" => {
             let id = number(e, "id")
@@ -69,6 +69,12 @@ pub fn Niri.event(mut n: Niri, line: lua.Value) -> bool {
         _ => return false,
     }
     true
+}
+
+/// Gives back the buffers of lists that were emptied.
+pub fn Niri.rest(mut n: Niri) {
+    if n.spaces.len() == 0 { n.spaces = [] }
+    if n.windows.len() == 0 { n.windows = [] }
 }
 
 pub fn Niri.state(n: Niri) -> bs.wm.State {

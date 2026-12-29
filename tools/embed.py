@@ -3,7 +3,7 @@
 
 engine/lua/prelude.lua and extras.lua go to engine/lua/prelude.blood, and docs/ to engine/app/pages.blood.
 With --check it writes nothing and fails if they differ."""
-import pathlib, re, sys
+import pathlib, re, sys, zlib
 import luatypes
 
 root = pathlib.Path(__file__).resolve().parent.parent
@@ -48,12 +48,31 @@ def lua():
 
 def pages():
     files = [root / "docs/agents.md", root / "docs/getting-started.md", *sorted((root / "docs/api").glob("*.md"))]
-    out = HEAD.format("docs/", "bs.pages") + "pub struct Page { pub name: str, pub text: str }\n\n"
-    out += f"pub const ALL: [Page; {len(files)}] = [\n"
-    out += "".join(f'    Page {{ name: "{f.stem}", text: {raw(f.read_text())} }},\n' for f in files)
     version = re.search(r'version: "([\d.]+)"', (root / "engine/package.blood").read_text())[1]
-    out += f']\n\npub const VERSION: str = "{version}"\n/// Of tools/luatypes.py, for the editor.\npub const TYPES: str = {raw(luatypes.build(version))}\n'
-    return out + f"/// The config that `bloodshell new` writes.\npub const FIRST: str = {raw((root / 'examples/first/init.lua').read_text())}\n"
+    parts = [f.read_text().encode() for f in files]
+    parts.append(luatypes.build(version).encode())
+    parts.append((root / "examples/first/init.lua").read_text().encode())
+    spans = []
+    pos = 0
+    for b in parts:
+        spans.append((pos, len(b)))
+        pos += len(b)
+    raw_bytes = b"".join(parts)
+    comp = zlib.compressobj(level=9, wbits=-15)
+    packed = comp.compress(raw_bytes) + comp.flush()
+    names = ", ".join(f'"{f.stem}"' for f in files)
+    span_list = ", ".join(f"({a}u64, {b}u64)" for a, b in spans)
+    rows = []
+    for i in range(0, len(packed), 24):
+        rows.append("    " + ", ".join(f"{b}u8" for b in packed[i:i + 24]) + ",")
+    out = HEAD.format("docs/", "bs.pages")
+    out += f'pub const VERSION: str = "{version}"\n'
+    out += f"pub const NAMES: [str; {len(files)}] = [{names}]\n"
+    out += f"pub const SPANS: [(u64, u64); {len(spans)}] = [{span_list}]\n"
+    out += f"pub const BUNDLE_LEN: u64 = {len(raw_bytes)}\n"
+    out += f"/// All docs, editor types and starter config, raw-deflate compressed so they sit in one cold block.\n"
+    out += f"pub const BUNDLE: [u8; {len(packed)}] = [\n" + "\n".join(rows) + "\n]\n"
+    return out
 
 
 stale = []

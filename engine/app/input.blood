@@ -286,6 +286,11 @@ pub fn App.closed_popup(mut a: App, surface: u32) needs { bs.native.Wl, std.sys.
 
 /// Asks for the keyboard for the menus that need it, and gives it back when none is left.
 pub fn App.sync_grab(mut a: App) needs { bs.native.Wl } {
+    let any_popup = for w in a.windows { if w.popup && !w.closing && w.surface != 0 { break true } } else { false }
+    if !any_popup && a.grabbed.len() == 0 {
+        a.sync_shortcuts()
+        return
+    }
     let want: Vec<u32> = []
     let layer: i32 = -1
     for i in 0..a.windows.len() {
