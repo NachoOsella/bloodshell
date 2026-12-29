@@ -262,6 +262,7 @@ list { items = apps.list, row = 32, h = 320, selected = 1, render = function(app
 | `h` | Maximum height; with few rows it measures less. |
 | `gap` | Space between rows. |
 | `selected` | The number of the chosen one, which is kept in view. |
+| `mark` | What is drawn behind the chosen one, and slides to the next: `{ bg = "#3c3836", radius = 6, animate = 160, ease = { spring = 32 } }`. The rows go without a background. It takes any property of [a node](nodes.md). |
 | `w`, `grow` | Width. It does not take the other node properties: they go on whatever surrounds it. |
 
 ## `ring`

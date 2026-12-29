@@ -575,6 +575,7 @@ end
 
 
 
+
 list = component(function(p)
 local m = remember(function() return { first = 0, moved = state { n = 0 } } end)
 local _ = m.moved.n
@@ -602,7 +603,15 @@ from = math.max(math.min(from, top[n + 1] - gap - p.h), 0)
 m.at, m.first = at, math.floor(from / step) * step
 local first = 1
 while first < n and top[first + 1] <= from do first = first + 1 end
-out[1] = { t = "row", h = top[first] or 0 }
+if p.mark and out.reveal then
+
+local mark = { t = "row", key = "mark", animate = 160 }
+for k, v in pairs(p.mark) do mark[k] = v end
+mark.y, mark.h = (mark.y or 0) + out.reveal[1], out.reveal[2]
+if type(tall) == "function" then mark.resize = mark.resize or mark.animate end
+out[1] = { t = "col", key = "mark", h = 0, mark }
+end
+out[#out + 1] = { t = "row", h = top[first] or 0 }
 local last = first
 for i = first, n do
 if top[i] > from + p.h + step then break end

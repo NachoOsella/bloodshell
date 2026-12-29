@@ -571,7 +571,8 @@ end
 
 -- list { items = {...}, row = 32, h = 300, render = f(item, i), gap = 4, selected = i }
 -- Virtualized: it builds only the rows that are visible, so each one measures `row` high; it can be a
--- function(item, i) if they are not all equal. `selected` is kept in view.
+-- function(item, i) if they are not all equal. `selected` is kept in view, and `mark = { bg, radius, ... }` is
+-- drawn behind it and slides to the next one.
 list = component(function(p)
   local m = remember(function() return { first = 0, moved = state { n = 0 } } end)
   local _ = m.moved.n
@@ -599,7 +600,15 @@ list = component(function(p)
   m.at, m.first = at, math.floor(from / step) * step
   local first = 1
   while first < n and top[first + 1] <= from do first = first + 1 end
-  out[1] = { t = "row", h = top[first] or 0 }
+  if p.mark and out.reveal then
+    -- It takes no room. Its place is inside the list, so scrolling carries it along with the rows.
+    local mark = { t = "row", key = "mark", animate = 160 }
+    for k, v in pairs(p.mark) do mark[k] = v end
+    mark.y, mark.h = (mark.y or 0) + out.reveal[1], out.reveal[2]
+    if type(tall) == "function" then mark.resize = mark.resize or mark.animate end
+    out[1] = { t = "col", key = "mark", h = 0, mark }
+  end
+  out[#out + 1] = { t = "row", h = top[first] or 0 }
   local last = first
   for i = first, n do
     if top[i] > from + p.h + step then break end
