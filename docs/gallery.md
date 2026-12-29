@@ -13,7 +13,7 @@ not bring, in [a file for each one](../examples/integrations). The colors come f
 
 ## `full`
 
-A whole desktop: bar with tray, menu, notifications, indicators and launcher, in [seven files](../examples/full).
+A whole desktop: bar with tray, menu, notifications, indicators and launcher, in [a file for each part](../examples/full).
 
 <img src="gallery/full.png" width="960" alt="A dark bar with an open menu: a song, volume, brightness, Bluetooth and do not disturb.">
 

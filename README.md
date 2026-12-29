@@ -110,14 +110,11 @@ More in the [gallery](docs/gallery.md).
 
 The same everyday configuration in both, on Intel Core Ultra 9 288V (Intel Arc), inside Hyprland at scale 1.25:
 
-| | bloodshell (Vulkan) | Quickshell OpenGL | Quickshell Vulkan |
-| --- | ---: | ---: | ---: |
-| Memory at rest (PSS) | 5.26 MB | 104 MB | 104 MB |
-| Card memory at rest (GTT) | 27.5 MB | 20.4 MB | 104 MB |
-| Startup | 49.7 ms | 150 ms | 133 ms |
-| Opening a menu with a shortcut (median) | 16.8 ms | 66.8 ms | 58.1 ms |
-| CPU, 10 workspace changes/s (bar + Hyprland) | 3.38% | 3.30% | 3.08% |
-| CPU, scrolling the clipboard (bar + Hyprland) | 8.27% | 13.6% | 12.4% |
+<p align="center">
+  <img src="docs/benchmarks/overview.svg" width="920" alt="bloodshell with Vulkan against Quickshell with OpenGL. Memory 5.26 against 104 MB, startup 49.7 against 150 ms, opening a menu 17.3 against 83.6 ms, and CPU with 10 workspace changes per second about equal.">
+</p>
+
+It takes more memory of the card than Quickshell with OpenGL: 27.5 against 20.4 MB at rest.
 
 From a quick run: 5 startups and 1 full run of each scenario. The full tables, where bloodshell loses, the method and how to
 measure it on your machine are in the [benchmarks](docs/benchmarks.md#quickshell-comparison).
