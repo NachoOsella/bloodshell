@@ -59,8 +59,18 @@ start "$XDG_RUNTIME_DIR/shell"
 check "without Hyprland the first config does not complain" "" "$(cat "$XDG_RUNTIME_DIR/bs.log")"
 if [[ -x $root/build/bench/input ]]; then
   "$bs" binds sway "$XDG_RUNTIME_DIR/shell" | grep -v '^#' | while read -r line; do swaymsg -q -- "${line/exec bloodshell/exec $bs}"; done
+  # The two calls are two processes, and the second one can arrive first.
+  call stop; call clear
+  "$bs" ipc call shortcut menu up; "$bs" ipc call shortcut menu
+  check "let go before it went down, it still ends up" "down up" "$(call log)"
+  "$bs" ipc call shortcut menu; "$bs" ipc call shortcut menu up
+  check "and the next one does not wait" "down up down up" "$(call log)"
+  sleep 0.4
+  check "nor is any left over" "down up down up" "$(call log)"
+  call clear; "$bs" ipc call shortcut menu up
+  until_is "one that never went down is heard too" "up" call log
   # Without the idle notice, that would come between the two if this took long to get here.
   call stop; call clear; input key ctrl+alt+m
-  until_is "in Sway, with what binds wrote" "*down up*" call log
+  until_is "in Sway, with what binds wrote" "down up" call log
 fi
 finish
