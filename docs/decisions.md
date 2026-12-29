@@ -611,3 +611,54 @@ service, or `pam_dir` to read a service file with `pam_start_confdir` without in
 directory and service file must be owned by the user or root and not writable by group or others; symlinks are
 followed and the target is checked. If something needed to check the password is missing, it does not lock, and it
 warns: being locked out is worse.
+
+## A spring is a formula, not steps
+
+`ease = { spring = 32 }` is solved at each moment from where it was let go and at what speed, so it gives the same with
+60 frames per second as with 144, and a frame that is lost does not change where it goes. What is sent somewhere else halfway
+keeps its speed. Hyprland's critically damped springs were being imitated with a bezier, that starts from rest each time.
+
+It ends when it has covered all but a thousandth of the way, and then the window sleeps as with any other curve. A spring
+may go past the end, and what has a range (an opacity, a width, a color) is kept in it where it is used, not in the spring.
+
+## What slides goes where the layout says, once
+
+A node with `slide` used to compare its place with the one of the previous frame, so a list that scrolled, or a parent
+that slid too, moved it twice. Now it knows the place inside its closest parent that slides or scrolls, and when a
+width is on its way it is laid out one more time with everything at its final size. That second layout is only made if something in the
+window has `slide` or `resize`, and only when its content changes.
+
+## What leaves an open window is drawn by a ghost
+
+`leave` keeps the nodes that are no longer in the view, outside the layout and below their siblings, until they
+arrive. It has to be asked for: with `exit` alone everything would start to fade in configs that only thought of the window
+closing. Windows without `leave` do not look for anything when they change.
+
+## A window that folds changes size once
+
+Every change of size is a new buffer, a trip to the compositor and, for a menu, a new place. With `resize` the surface
+goes to its last size before growing, or after shrinking, and what moves is drawn inside, stuck to the side that does not
+move. Opening and folding 100 pixels asks for two sizes and not one per frame; `tests/motion` counts them. A stack of
+toasts waits the same way: it used to shrink at once and cut the ones on their way to their new place.
+
+## What is scaled is drawn once
+
+Scaling the letters on every frame would mean new glyphs at every size, and text that trembles. The node is drawn on a layer of its
+own at its size, and only that picture is stretched; the layer is kept while its content does not change. With the
+graphics card, a card of 400 by 520 with 48 texts takes 0.34 ms of processor per frame while it is scaled, and 0.54
+while it is only moved. Drawing on the CPU it takes 7.5 ms at a scale of 1.25: it fits in a frame, but it is not for something that never stops.
+
+## What all of this costs to who does not use it
+
+Before and after, with configs that have none of it:
+
+| | Before | After |
+|---|---|---|
+| `check` of an empty config (20 runs) | 2.65 ms | 2.69 ms |
+| `check` of a large tree | 12.41 ms | 12.40 ms |
+| Private memory written at rest, `bench/config` | 2,188 KB | 2,212 KB |
+| Of that, Lua | 400 KB | 404 KB |
+| CPU of a frame of a bar with 25 elements | 0.332 ms | 0.330 ms |
+| Program | 4,676 KB | 4,735 KB |
+
+The first two and the last but one are less than what changes from run to run.

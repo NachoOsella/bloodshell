@@ -94,6 +94,7 @@ bloodshell run examples/full
 | [`widgets`](../examples/widgets/init.lua) | Rings, tabs, a calendar and the rest of the widgets, with a light and a dark theme. |
 | [`first`](../examples/first/init.lua) | What `bloodshell new` writes. With `--template` it also writes `minimal`, `full` and `sway`. |
 | [`integrations`](../examples/integrations/init.lua) | The weather, containers and failed services: the web, a command and D-Bus. |
+| [`motion`](../examples/motion/init.lua) | What can move: springs, heights, cards that come and go, and a mark that slides. |
 | [`drawing`](../examples/drawing/init.lua) | What can be drawn: gradients, shadows, turned text, shapes and blur. |
 
 They are drawn in the [gallery](gallery.md). Stop it with `ctrl+c`. If another bar is already running, both show; if there is another notifications program, the
