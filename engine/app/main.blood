@@ -5,7 +5,8 @@ priv const USAGE: str = "usage:
   bloodshell run [--cpu | --gpu] [folder]        runs the config (default ~/.config/bloodshell) on the graphics card
                                                  (Vulkan 1.1, falling back to OpenGL ES 3). --cpu draws on the CPU,
                                                  --gpu also accepts a software driver
-  bloodshell new [folder]                        writes a first config, and a guide for whoever writes the rest
+  bloodshell new [--template NAME] [folder]      writes a first config, and a guide for whoever writes the rest.
+                                                 `new --template` lists the others there are
   bloodshell types [folder]                      what an editor needs to complete and check the config; again after an update
   bloodshell check [--json] [folder]             checks the config without opening windows
   bloodshell shot [options] [folder] [file.png]  draws it in an image, without a compositor. `shot --help`
@@ -46,10 +47,13 @@ Draws every open window where a compositor would put it. Without a file it only 
   --click NAME         clicks on the node with that key or that text
   --eval CODE          runs some Lua. fake(\"battery\", { available = true, percent = 80 }) fills in a service
   --lock               previews the lock screen without locking the session
+  --wait MS            lets that much time go by before the next step. Without it, each one finds everything still
+  --at MS              how it is that long after the last step, or after opening: 80. With several, 0,40,80, they
+                       go side by side in the picture. Without it, everything is where it ends up
   --type TEXT          simulates typing that many characters into the lock password field
   --tree               writes the tree, with the place and size of each node
   --json               the same as JSON, with the problems found
---ipc, --click, --eval, --lock and --type can be repeated, and go in the order given."
+--ipc, --click, --eval, --lock, --type and --wait can be repeated, and go in the order given."
 
 @cold
 priv fn commas(list: [lua.Value], mut out: str) {
@@ -90,10 +94,10 @@ priv fn try_out(dir: str, o: bs.stage.Options, file: str, json: bool, tree: bool
         try {
             let stage = bs.stage.Stage.new(c, o)?
             if file.len() > 0 {
-                if stage.picture(o) is .Some(img) {
+                if stage.strip(o)? is .Some(img) {
                     if !save(img, file) { problems.push("could not write $file") }
                 } else { problems.push("there is no open window called '${o.window}'") }
-            }
+            } else if o.at.len() > 0 { stage.run(stage.time() + o.at[o.at.len() - 1])? }
             for line in stage.printed { std.sys.Stdio.eprintln(line) }
             for p in stage.problems { problems.push(p.clone()) }
             if json { windows = stage.describe(o.window) } else if tree { say(stage.dump(o.window).trim_end()) }
@@ -130,6 +134,16 @@ priv fn shot(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env, 
                 "--click" => o.steps.push(.Click(v)),
                 "--eval" => o.steps.push(.Eval(v)),
                 "--type" => o.steps.push(.Type(v)),
+                "--wait" => o.steps.push(.Wait(std.num.clamp(std.num.parse_f64(v) ?? 0.0, 0.0, 60000.0))),
+                "--at" => for n in v.split(",") {
+                    let ms = std.num.parse_f64(n) catch { std.Malformed { .. } => {
+                        bad = true
+                        break
+                    } }
+                    // Time only goes forward.
+                    if ms < 0.0 || ms > 60000.0 || o.at.len() >= 60 || o.at.len() > 0 && ms < o.at[o.at.len() - 1] { bad = true }
+                    o.at.push(ms)
+                },
                 "--scale" => o.scale = (std.num.clamp(std.num.parse_f64(v) ?? 1.0, 0.5, 4.0) * 120.0 + 0.5).to_i32(),
                 "--size" => {
                     let p: Vec<i32> = []
@@ -196,7 +210,20 @@ pub fn main() -> u8 {
                 try_out(config_dir(args), bs.stage.Options { check_lock: true }, "", json, false, false)
             },
             "shot" => shot(args),
-            "new" => bs.manual.begin(config_dir(args)),
+            "new" => {
+                let template = bs.pages.TEMPLATES[0].0.clone()
+                if args.find_index({ x => x == "--template" }) is .Some(i) {
+                    template = if i + 1 < args.len() { args[i + 1].clone() } else { "" }
+                    let rest: Vec<str> = []
+                    for k in 0..args.len() { if k != i && k != i + 1 { rest.push(args[k].clone()) } }
+                    args = rest
+                }
+                if args.len() > 2 || args.len() > 1 && args[1].starts_with("--") {
+                    std.sys.Stdio.eprintln(USAGE)
+                    return 2
+                }
+                bs.manual.begin(config_dir(args), template)
+            },
             "types" => bs.manual.types(config_dir(args)),
             "docs" => bs.manual.show(if args.len() > 1 { args[1].clone() } else { "" }),
             "ipc" => if args.len() >= 4 && args[1] == "call" || args.len() == 2 && args[1] == "list" { ask(args.view_of()[1..args.len()]) } else if args.len() == 4 && (args[1] == "wait" || args[1] == "listen") {

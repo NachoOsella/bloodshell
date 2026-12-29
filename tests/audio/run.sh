@@ -4,22 +4,27 @@
 source "$(dirname "$0")/../lib.sh"
 export XDG_STATE_HOME=$XDG_RUNTIME_DIR/state XDG_CONFIG_HOME=$XDG_RUNTIME_DIR/cfg
 export PIPEWIRE_RUNTIME_DIR=$XDG_RUNTIME_DIR
-mkdir -p "$XDG_STATE_HOME" "$XDG_CONFIG_HOME"
+mkdir -p "$XDG_STATE_HOME" "$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d"
+echo 'wireplumber.profiles = { main = { hardware.audio = disabled, hardware.bluetooth = disabled, hardware.video-capture = disabled } }' > "$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d/no-hardware.conf"
 null_node() {
   pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=$1 node.description=\"$2\" media.class=$3 object.linger=true audio.position=[$4] ${5:-} }" > /dev/null
 }
 up() {
   pipewire > /dev/null 2>&1 & pw=$!
   sleep 0.3
-  # WirePlumber 0.4 in two parts, without the Bluetooth one: that one closes itself if there is no logind.
-  wireplumber -c main.conf > /dev/null 2>&1 & wp=$!
-  wireplumber -c policy.conf > /dev/null 2>&1 & policy=$!
+  # Without the Bluetooth part, that closes itself if there is no logind. In 0.4 the others are two programs.
+  if [[ $(wireplumber --version) == *0.4.* ]]; then
+    wireplumber -c main.conf > /dev/null 2>&1 & wp=($!)
+    wireplumber -c policy.conf > /dev/null 2>&1 & wp+=($!)
+  else
+    wireplumber > /dev/null 2>&1 & wp=($!)
+  fi
   sleep 1
   null_node one "Output one" Audio/Sink "FL FR"
   null_node two "Output two" Audio/Sink "FL FR"
   null_node mic "Microphone" Audio/Source/Virtual MONO
 }
-down() { kill "$wp" "$policy" "$pw"; wait "$wp" "$policy" "$pw" 2> /dev/null; }
+down() { kill "${wp[@]}" "$pw"; wait "${wp[@]}" "$pw" 2> /dev/null; }
 
 start "$root/tests/audio"
 check "starts without PipeWire" "false" "$(call get available)"
@@ -90,7 +95,8 @@ if cc -std=gnu11 "$root/tests/audio/card.c" "${flags[@]}" -o "$XDG_RUNTIME_DIR/c
   id=$(pw-cli ls Device | awk '/^\tid/{i=$2} /device.name = "card"/{print i}' | tr -d ,)
   null_node speakers "Speakers" Audio/Sink "FL FR" "device.id=$id card.profile.device=0"
   sink=$(pw-cli ls Node | awk '/^\tid/{i=$2} /node.name = "speakers"/{print i}' | tr -d ,)
-  sleep 0.5  # WirePlumber sets its initial volume
+  # WirePlumber sets its initial volume: 0.4 by itself, and 0.5 right after the first change it sees.
+  sleep 0.5; wpctl set-volume "$sink" 0.3; sleep 0.5
   wpctl set-volume "$sink" 0.6
   until_is "the volume of a card is on its output" "sink|Speakers|0.6|false|*" call node speakers
   wpctl set-mute "$sink" 1

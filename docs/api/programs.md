@@ -39,7 +39,43 @@ button { text = "Copy the date", on_click = function() clipboard.copy(time.forma
 | `text` | The copied text, up to 1 MB. Empty if it is an image. |
 | `copy(text)` | Stays available even after the menu that asked for it closes, as long as bloodshell is running. |
 | `read(f)` | Calls `f(text)` once, without watching for changes. |
+| `history` | What was copied, from newest to oldest: see below. |
+| `pick(id)` | Copies one from the history again, whole. |
+| `remove(id)`, `clear()` | Forgets one, or all of them. |
 | `on("error", f)` | |
+
+The history is kept while someone reads it, and `clipboard.keep("history")` keeps it always: a menu that is closed reads
+nothing.
+
+```lua
+clipboard.keep("history")
+window {
+  name = "history",
+  view = function()
+    local out = { gap = 4 }
+    for i, e in ipairs(clipboard.history) do
+      out[i] = button {
+        key = tostring(e.id), on_click = function() clipboard.pick(e.id) end,
+        e.image ~= "" and image { src = e.image, h = 60 } or text { e.text, max_w = 300 },
+      }
+    end
+    return col(out)
+  end,
+}
+```
+
+Each entry has:
+
+- `id`, a number, and `time`, when it was copied, in seconds since 1970;
+- `type`: `"text/plain"`, or the one of the image, which can be PNG, WebP, JPEG or GIF;
+- `text`: its first 500 bytes, to show and to search. Empty if it is an image;
+- `image`: the path of the image, for [`image`](widgets.md#image). Empty if it is a text;
+- `size`: how many bytes it has.
+
+It keeps 100 entries, with up to 8 MB of text and 64 MB of images; the oldest ones make room. A text of 1 MB or an image
+of 32 MB is not kept, and neither is what a password manager marks as secret. Copying the same thing twice leaves one entry.
+It survives a reload, but nothing is written to disk: the images are in `XDG_RUNTIME_DIR`, which is in memory, and all of it
+is forgotten when bloodshell closes.
 
 ## `notifications`
 

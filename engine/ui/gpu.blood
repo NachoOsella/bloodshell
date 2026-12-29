@@ -23,6 +23,7 @@ priv const SHADOW: f32 = 3.0
 priv const LINE: f32 = 4.0
 priv const ARC: f32 = 5.0
 priv const GRAPH: f32 = 6.0
+priv const ZOOM: f32 = 7.0
 
 /// Where a letter is in the shared texture, or in `image` if it has colors of its own.
 @derive(Copy)
@@ -235,6 +236,7 @@ pub fn Painter.draw(mut p: Painter, items: [bs.scene.Item], mut fonts: bs.text.C
             // rounded clip reuse the same texture.
             p.cut(if it.molds.len() == 1 { it.molds[0] } else { NO_MOLD })
             match it.what {
+                .Group => if it.molds.len() > 1 { p.apart(it, mut fonts, pictures, q) } else { p.group(it, mut fonts, pictures, q) },
                 .BoxShadow => if apart { p.apart(it, mut fonts, pictures, q) } else { p.shadow(it, q) },
                 _ => if apart || it.what is .Text && it.style is .Some(s) && s.size > BIG * 64 { p.apart(it, mut fonts, pictures, q) } else { p.plain(it, mut fonts, pictures, q) },
             }
@@ -371,6 +373,20 @@ priv fn Painter.shadow(mut p: Painter, it: bs.scene.Item, q: bs.paint.Rect) need
     p.push(q, it.rect, SHADOW, it.hole_radius, 0.0, [t.far.to_f32(), t.w.to_f32(), t.h.to_f32(), 0.0], Look { color: it.color, span: it.hole })
 }
 
+/// What has `scale`: drawn once as it is, the card only changes its size.
+priv fn Painter.group(mut p: Painter, it: bs.scene.Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, q: bs.paint.Rect) needs { bs.native.Wl, bs.native.Type } {
+    let key = bs.text.hash_u64(it.content, 13)
+    let id = p.find(key)
+    if id == 0 {
+        let layer = bs.scene.inside(it, mut fonts, pictures)
+        id = p.keep(key, layer.px, layer.w, layer.h)
+    }
+    if id == 0 { return }
+    p.uses(id)
+    let (step, ox, oy) = bs.effects.zoom_back(it.points[0], it.points[1], it.points[2], it.rect.x, it.rect.y)
+    p.push(q, it.rect, ZOOM, 0.0, 0.0, [step, ox, oy, 0.0], Look { color: 0, alpha: (it.color >> 24).to_f32() / 255.0 })
+}
+
 /// What the CPU draws. It is kept whole, not only what is being repainted, to use it again as it is.
 /// The cache key leaves out the clip and a single shader-applied mold: an animating wipe moves those
 /// every frame while the picture stays the same, and the quad `q` and shader cut the cached texture
@@ -378,6 +394,7 @@ priv fn Painter.shadow(mut p: Painter, it: bs.scene.Item, q: bs.paint.Rect) need
 priv fn Painter.apart(mut p: Painter, it: bs.scene.Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, q: bs.paint.Rect) needs { bs.native.Wl, bs.native.Type } {
     let all = it.area
     let key = bs.text.hash_u64(it.content, 7)
+    if it.what is .Group { key = bs.text.hash_u64(it.hash, 7) }
     if it.molds.len() > 1 {
         for m in it.molds {
             let r = m.rect

@@ -437,12 +437,14 @@ function icon(n)
   return text(n)
 end
 
--- meter { value = 0..1, color, track, h, radius, vertical }: a progress bar.
+-- meter { value = 0..1, color, track, h, radius, vertical, fill_animate, fill_ease }: a progress bar.
 function meter(n)
   if n.style then dress(n) end
   local value, vertical = unit(pick(n, "value", 0)), pick(n, "vertical")
-  local fill = { t = "row", bg = pick(n, "color", tone("accent", "#ffffff")), radius = n.radius, animate = n.animate }
-  if vertical then fill.w_frac, fill.h_frac = 1, value else fill.w_frac = value end
+  local fill = { t = "row", bg = pick(n, "color", tone("accent", "#ffffff")), radius = n.radius, animate = n.animate, ease = pick(n, "fill_ease") }
+  local ms = pick(n, "fill_animate")
+  -- `animate` moves a width; a height has `resize`.
+  if vertical then fill.w_frac, fill.h_frac, fill.resize = 1, value, ms else fill.w_frac, fill.animate = value, ms or n.animate end
   n.bg = pick(n, "track", n.bg or tone("line"))
   n.h = n.h or (not vertical and 6 or nil)
   n[#n + 1] = fill
@@ -469,7 +471,7 @@ function slider(n)
     if change then change(v) end
     if done then done(v) end
   end
-  table.insert(n, 1, { t = "row", bg = color, w_frac = value, h_frac = 1, radius = n.radius, animate = pick(n, "fill_animate"),
+  table.insert(n, 1, { t = "row", bg = color, w_frac = value, h_frac = 1, radius = n.radius, animate = pick(n, "fill_animate"), ease = pick(n, "fill_ease"),
     justify = "end", knob and { t = "row", w = knob, h = n.h, bg = pick(n, "knob_color", "#ffffff"), radius = n.radius } or nil })
   n.knob_color = nil
   return stack(n)
@@ -569,7 +571,8 @@ end
 
 -- list { items = {...}, row = 32, h = 300, render = f(item, i), gap = 4, selected = i }
 -- Virtualized: it builds only the rows that are visible, so each one measures `row` high; it can be a
--- function(item, i) if they are not all equal. `selected` is kept in view.
+-- function(item, i) if they are not all equal. `selected` is kept in view, and `mark = { bg, radius, ... }` is
+-- drawn behind it and slides to the next one.
 list = component(function(p)
   local m = remember(function() return { first = 0, moved = state { n = 0 } } end)
   local _ = m.moved.n
@@ -597,7 +600,15 @@ list = component(function(p)
   m.at, m.first = at, math.floor(from / step) * step
   local first = 1
   while first < n and top[first + 1] <= from do first = first + 1 end
-  out[1] = { t = "row", h = top[first] or 0 }
+  if p.mark and out.reveal then
+    -- It takes no room. Its place is inside the list, so scrolling carries it along with the rows.
+    local mark = { t = "row", key = "mark", animate = 160 }
+    for k, v in pairs(p.mark) do mark[k] = v end
+    mark.y, mark.h = (mark.y or 0) + out.reveal[1], out.reveal[2]
+    if type(tall) == "function" then mark.resize = mark.resize or mark.animate end
+    out[1] = { t = "col", key = "mark", h = 0, mark }
+  end
+  out[#out + 1] = { t = "row", h = top[first] or 0 }
   local last = first
   for i = first, n do
     if top[i] > from + p.h + step then break end
@@ -683,12 +694,27 @@ function image_size(path)
   return s[1], s[2]
 end
 
--- toast_stack { name, each, anchor, margin, width, gap, ms, items = f(monitor), render = f(item, close) }
+-- What `ease` takes: a spring says it by itself. The same as `bs.spring.lasts`.
+local function lasts(ms, e)
+  if type(e) ~= "table" or not (e.spring or e.stiffness) then return ms end
+  local mass = e.mass or 1
+  local w, z = e.spring, 1 - (e.bounce or 0)
+  if not w then
+    w = math.sqrt(e.stiffness / mass)
+    z = e.damping and e.damping / (2 * mass * w) or 1
+  end
+  z = math.max(z, 0.05)
+  return (z >= 1 and 9300 / (z - math.sqrt(z * z - 1)) or math.max(9300, 7300 / z)) / w
+end
+
+-- toast_stack { name, each, anchor, margin, width, gap, ms, ease, enter, exit, items = f(monitor), render = f(item, close) }
 -- A stack of toasts. `items` gives the list to show, each one with `id`. New ones come in from the
 -- side, the ones leaving slide out, and the rest rearrange. `visible` works as it does for `window`.
 function toast_stack(spec)
   local ms, slide = spec.ms or 200, spec.slide or 24
   local items, render, visible = spec.items, spec.render, spec.visible
+  local enter, exit, ease = spec.enter or { opacity = 0, x = slide }, spec.exit or { opacity = 0, x = slide + 8 }, spec.ease
+  local out_ms, out_ease = exit.ms or ms, exit.ease or ease or "in"
   -- An item that is no longer in the list stays drawn until it finishes leaving.
   local live = {}
   spec.anchor, spec.items, spec.render = spec.anchor or { "top", "right" }, nil, nil
@@ -709,7 +735,7 @@ function toast_stack(spec)
         if on then
           old.leaving = true
           out[#out + 1] = old
-          if not old.timer then old.timer = timer(ms, function() old.gone = true; s.tick.n = s.tick.n + 1 end) end
+          if not old.timer then old.timer = timer(lasts(out_ms, out_ease), function() old.gone = true; s.tick.n = s.tick.n + 1 end) end
         end
       end
     end
@@ -722,9 +748,11 @@ function toast_stack(spec)
   spec.view = function(m)
     local out = { gap = spec.gap or 6 }
     for _, e in ipairs(sync(m)) do
+      local to = e.leaving and exit or {}
       out[#out + 1] = {
-        t = "col", key = tostring(e.item.id), animate = ms, slide = ms, enter = { opacity = 0, x = slide },
-        opacity = e.leaving and 0 or 1, x = e.leaving and slide + 8 or 0, ease = e.leaving and "in" or "out",
+        t = "col", key = tostring(e.item.id), animate = e.leaving and out_ms or ms, slide = ms, enter = enter,
+        opacity = to.opacity or 1, x = to.x or 0, y = to.y, scale = to.scale, wipe = to.wipe, scale_from = spec.scale_from,
+        ease = e.leaving and out_ease or ease,
         card { key = e.item.id, item = e.item, monitor = m },
       }
     end
@@ -1324,10 +1352,24 @@ function shortcut(spec)
     local f = down and spec.on_press or not down and spec.on_release
     if f then f() end
   end
+  -- Each call is a process of its own, and in a quick tap the one that lets go can get here first. Then it waits a
+  -- little for its press: the other way around, a microphone that is open while the key is down would stay open.
+  local down, early = false, nil
   ipc.on("shortcut", spec.name, function(how)
-    if how ~= "up" then heard(true) end
+    if how == "up" and not down and spec.on_press then
+      if early then early:stop() end
+      early = timer(200, function()
+        early = nil
+        heard(false)
+      end)
+      return
+    end
     -- Without another call when it is let go, it was a tap.
-    if how == "up" or how == "tap" then heard(false) end
+    local up = how == "up" or how == "tap" or early ~= nil
+    if early then early:stop() end
+    early, down = nil, not up
+    if how ~= "up" then heard(true) end
+    if up then heard(false) end
   end)
   effect { op = "shortcut", name = spec.name, key = spec.key, both = spec.on_release and true or false, description = spec.description or spec.name, id = outside(heard) }
 end
@@ -1567,9 +1609,12 @@ function methods_of.media.position(p)
 end
 
 notifications = native("notifications", { "dismiss", "expire", "invoke", "reply", "support" }, { available = false, list = {} })
-bluetooth = native("bluetooth", { "set_enabled", "scan", "connect", "disconnect", "pair", "forget", "cancel_pair",
+-- Being the agent that asks for the PIN is a separate part: BlueZ waits for whoever says to be one.
+bluetooth = group("bluetooth", { agent = { request = false } }, { "answer", "refuse", "set_enabled", "scan", "connect", "disconnect", "pair", "forget", "cancel_pair",
   "set_trusted", "set_blocked", "rename", "set_discoverable", "set_pairable", "use" },
   { adapters = {}, available = false, enabled = false, discovering = false, discoverable = false, pairable = false, name = "", devices = {} })
+services["bluetooth.agent"].optional = "request"
+services["bluetooth.agent"].values.request = nil
 tray = native("tray", { "activate", "secondary", "context_menu", "scroll", "open_menu", "open_submenu", "menu_click", "close_menu" },
   { items = {}, menus = {} })
 
@@ -1582,7 +1627,8 @@ network = group("network", { traffic = { down = 0, up = 0, down_history = {}, up
   { "set_enabled", "scan", "connect", "disconnect", "forget" },
   { available = false, enabled = false, wifi_connected = false, wired_connected = false, ssid = "", strength = 0, interface = "",
     address = "", speed = 0, networks = {}, busy = false, scanning = false, state = "", connectivity = "unknown" })
-clipboard = native("clipboard", { "copy", "read" }, { text = "" })
+-- The history is a separate part: what is copied is kept only if someone shows it.
+clipboard = group("clipboard", { history = { history = {} } }, { "copy", "read", "pick", "remove", "clear" }, { text = "" })
 -- What text fields use.
 function __paste() clipboard.read(function(text) if text ~= "" then effect { op = "insert", text = text } end end) end
 function __copy(text) clipboard.copy(text) end

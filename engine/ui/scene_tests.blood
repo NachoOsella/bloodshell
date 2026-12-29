@@ -525,6 +525,66 @@ test "a moving wipe keeps the content hash of drawn apart items" {
     }
 }
 
+priv fn scaled(k: f32, dx: f32, round: u64) -> bs.tree.Tree {
+    let t = dressed(round)
+    // The box, the turned text and the canvas, with something that changes inside.
+    t.nodes[1].now_scale = k
+    t.nodes[1].now_dx = dx
+    t.nodes[1].scale_from = .TopRight
+    t.nodes[1].now_opacity = 0.7
+    let _ = t.add(1, bs.tree.NONE, bs.tree.Node { kind: .Text, text: "in", family: "monospace", now_scale: 1.5 })
+    t.nodes[2].now_scale = 2.0 - k
+    t.nodes[3].now_scale = k
+    t.nodes[3].scale_from = .Bottom
+    t
+}
+test "scaling in parts equals drawing everything, and the picture that is scaled stays the same" {
+    provide { bs.native.Type } {
+        for scale in [1.0f32, 1.25f32] {
+            let fonts = bs.text.Cache.new()
+            let pictures = bs.pictures.Pictures.new()
+            let size = bs.paint.Rect { w: (260.0 * scale).to_i32(), h: (60.0 * scale).to_i32() }
+            let live = bs.paint.Canvas.new(size.w, size.h)
+            let before: Vec<bs.scene.Item> = []
+            let last: u64 = 0
+            for round in 0..10 {
+                let k: [f32; 5] = [0.94, 0.97, 1.0, 1.06, 0.4]
+                let t = scaled(k[round % 5], round.to_f32() * 0.7, 2)
+                let look = bs.look.State.new()
+                for n in mut t.nodes {
+                    n.scale = n.now_scale
+                    n.dx = n.now_dx
+                    n.opacity = n.now_opacity
+                }
+                let _ = look.resolve(mut t, 0.0)
+                t.layout(mut fonts, bs.tree.Ctx { scale }, 260.0, 60.0)
+                let items = bs.scene.build(t, mut fonts, scale, size)
+                let whole = bs.paint.Canvas.new(size.w, size.h)
+                bs.scene.draw(items, mut fonts, pictures, mut whole, size)
+                for r in bs.scene.changes(before, items) { bs.scene.draw(items, mut fonts, pictures, mut live, r) }
+                assert live.px.view_of().eq(whole.px.view_of())
+                for it in items {
+                    if !(it.what is .Group) || k[round % 5] == 1.0 { continue }
+                    // The first one is the box.
+                    assert last == 0 || last == it.content
+                    last = it.content
+                    break
+                }
+                before = items
+            }
+            assert last != 0
+        }
+    }
+}
+test "at its own size, a layer comes out as it was" {
+    let from = bs.paint.Canvas.layer(bs.paint.Rect { x: 3, y: 2, w: 9, h: 7 })
+    for i in 0..from.px.len() { from.px[i] = 0xff000000 | (i.to_u32() * 40503 & 0xffffff) }
+    let to = bs.paint.Canvas.new(20, 20)
+    bs.effects.zoom(from, mut to, to.bounds(), 1.0, 4.0, 5.0, 255)
+    for y in 0i32..7 { for x in 0i32..9 { assert shown_px(to, x + 7, y + 7) == from.px[(y * 9 + x).to_u64()] } }
+    assert shown_px(to, 6, 7) == 0 && shown_px(to, 16, 7) == 0
+}
+
 test "the center of the bar does not overlap the sides" {
     provide { bs.native.Type } {
         let fonts = bs.text.Cache.new()

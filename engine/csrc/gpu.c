@@ -116,6 +116,9 @@ static const char *const FRAGMENT =
     "  float half_n = floor(n * 0.5);\n"
     "  return i <= half_n ? i : i >= len - half_n ? i - len + n : half_n;\n"
     "}\n"
+    "vec4 texel(ivec2 p) {\n"  // a pixel of the image, or nothing outside of it
+    "  return any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, textureSize(u_image, 0))) ? vec4(0.0) : texelFetch(u_image, p, 0).bgra;\n"
+    "}\n"
     "void main() {\n"
     "  vec2 at = vec2(gl_FragCoord.x, u_size.y - gl_FragCoord.y);\n"
     "  int kind = int(what.x);\n"
@@ -142,6 +145,11 @@ static const char *const FRAGMENT =
     "    float a = atan(d.x, -d.y) / 6.2831853;\n"
     "    a = (a < 0.0 ? a + 1.0 : a) * 100.0;\n"
     "    if (!(a >= from && a <= to || a - 100.0 >= from && a - 100.0 <= to || a + 100.0 <= to)) cover = 0.0;\n"
+    "  } else if (kind == 7) {\n"  // an image at another size, as in effects.zoom
+    "    vec2 p = at * more.x + more.yz;\n"
+    "    ivec2 i = ivec2(floor(p));\n"
+    "    vec2 f = floor((p - floor(p)) * 256.0 + 0.5) / 256.0;\n"
+    "    src = mix(mix(texel(i), texel(i + ivec2(1, 0)), f.x), mix(texel(i + ivec2(0, 1)), texel(i + ivec2(1, 1)), f.x), f.y);\n"
     "  } else {\n"  // graph: vertical coverage of the line or the fill below it, as in paint.curve
     "    float t = min((floor(at.x) - shape.x) / more.z - more.w, 1.0);\n"
     "    float mid = shape.y + what.z * 0.5 + max(shape.w - what.z, 0.0) * (1.0 - (more.x + more.y * t));\n"

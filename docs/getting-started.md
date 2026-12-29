@@ -62,6 +62,13 @@ bloodshell run
 It writes a bar with a menu, and an `AGENTS.md` that tells a coding agent [how to go on](agents.md) and check what it
 does. It touches nothing that was already there.
 
+There are others to start from, which need a folder without a config:
+
+```sh
+bloodshell new --template full     # a whole desktop, in several files
+bloodshell new --template          # which ones there are
+```
+
 ### In the editor
 
 With [lua-language-server](https://luals.github.io), which VS Code, Neovim, Zed, Helix and others use, the editor completes the
@@ -85,8 +92,9 @@ bloodshell run examples/full
 | [`full`](../examples/full/init.lua) | Bar with tray, menu, notifications, volume and brightness indicator, and launcher. |
 | [`sway`](../examples/sway/init.lua) | A taskbar at the bottom, for Sway and niri. |
 | [`widgets`](../examples/widgets/init.lua) | Rings, tabs, a calendar and the rest of the widgets, with a light and a dark theme. |
-| [`first`](../examples/first/init.lua) | What `bloodshell new` writes. |
+| [`first`](../examples/first/init.lua) | What `bloodshell new` writes. With `--template` it also writes `minimal`, `full` and `sway`. |
 | [`integrations`](../examples/integrations/init.lua) | The weather, containers and failed services: the web, a command and D-Bus. |
+| [`motion`](../examples/motion/init.lua) | What can move: springs, heights, cards that come and go, and a mark that slides. |
 | [`drawing`](../examples/drawing/init.lua) | What can be drawn: gradients, shadows, turned text, shapes and blur. |
 
 They are drawn in the [gallery](gallery.md). Stop it with `ctrl+c`. If another bar is already running, both show; if there is another notifications program, the

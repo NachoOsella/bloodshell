@@ -46,6 +46,43 @@ printf 'window { name = "w", view = function() return text { system.cpu .. " " .
 mkdir -p "$XDG_RUNTIME_DIR/parts" && mv "$XDG_RUNTIME_DIR/parts.lua" "$XDG_RUNTIME_DIR/parts/init.lua"
 check "one that is made of parts" "*\"12 60\"*" "$(alone shot --eval 'fake("system", { cpu = 12, uptime = 60 })' --tree "$XDG_RUNTIME_DIR/parts")"
 
+# --- what moves, at a given moment
+mkdir -p "$out/move"
+cat > "$out/move/init.lua" <<'LUA'
+local ui = state { open = true, wide = false, late = false }
+window { name = "w", width = 100, height = 20, visible = function() return ui.open end, view = function()
+  return stack { row { h = 20, w = ui.wide and 100 or 20, bg = "#ff0000", animate = 100, ease = "linear", exit = { opacity = 0 } } }
+end }
+window { name = "late", width = 10, height = 10, visible = function() return ui.late end, view = function() return row {} end }
+ipc.on("t", "wide", function() ui.wide = not ui.wide end)
+ipc.on("t", "close", function() ui.open = false; timer(50, function() ui.late = true end) end)
+LUA
+# strip ARGS...: the size of the picture, and how many red pixels its first row has.
+strip() {
+  alone shot --window w --background '#000000' "$@" "$out/move" "$out/move.png" > /dev/null
+  python3 - "$out/move.png" <<'PY'
+import struct, sys, zlib
+data, at, body = open(sys.argv[1], "rb").read(), 8, b""
+while at < len(data):
+    n, kind = struct.unpack(">I4s", data[at:at + 8])
+    if kind == b"IHDR": w, h, _, color = struct.unpack(">IIBB", data[at + 8:at + 18])
+    if kind == b"IDAT": body += data[at + 8:at + 8 + n]
+    at += 12 + n
+raw, k = zlib.decompress(body), 4 if color == 6 else 3
+line = bytearray(raw[1:1 + w * k])
+if raw[0] == 1:
+    for i in range(k, len(line)): line[i] = line[i] + line[i - k] & 255
+print("%dx%d" % (w, h), sum(line[i] > 200 for i in range(0, len(line), k)))
+PY
+}
+check "without a moment, where it ends up" "100x20 100" "$(strip --ipc 't wide')"
+check "halfway" "100x20 60" "$(strip --ipc 't wide' --at 50)"
+check "one picture beside the other" "316x20 180" "$(strip --ipc 't wide' --at 0,50,100)"
+check "a change halfway goes on from there" "100x20 60" "$(strip --ipc 't wide' --wait 50 --ipc 't wide' --at 0)"
+windows_at() { alone shot --json "$@" "$out/move" | json '" ".join(w["name"] for w in d["windows"])'; }
+check "a window that leaves is there until it is gone, and timers run" "w|w late|late" "$(windows_at --ipc 't close' --at 40)|$(windows_at --ipc 't close' --at 80)|$(windows_at --ipc 't close' --at 200)"
+check "a moment that is not one" 2 "$(alone shot --at 80,40 "$out/move" > /dev/null; echo $?)"
+
 # --- lock screen without locking
 mkdir -p "$out/lock_ok" "$out/lock_bad"
 cat > "$out/lock_ok/init.lua" <<'LUA'
@@ -140,10 +177,12 @@ check "a loop draws its steps and no more" yes "$( ((b - a >= 8 && b - a <= 11))
 check "the tree of what is on the screen" True "$("$bs" inspect --json | json 'any(w["name"].startswith("loop") and w["tree"]["w"] == 60 for w in d)')"
 woken() { awk '/^voluntary/ {print $2}' "/proc/$pid/status"; }
 asleep() { local a; a=$(woken); sleep 1; echo "$(($(woken) - a))"; }
+# The battery looks for the system bus again after 1, 2, 4... seconds if there is none: one of those can fall in the
+# second that is measured, but a loop that goes on wakes it up in all of them.
 call set hidden true; sleep 0.3
-check "one that is not seen wakes up nobody" 0 "$(asleep)"
+until_is "one that is not seen wakes up nobody" 0 asleep
 call set hidden false; swaymsg -q output HEADLESS-1 power off; sleep 0.3
-check "with the screen off, neither" 0 "$(asleep)"
+until_is "with the screen off, neither" 0 asleep
 swaymsg -q output HEADLESS-1 power on
 
 # --- with the graphics card
@@ -160,5 +199,14 @@ fi
 check "new writes a config that works" "ok*" "$(alone new "$out/first" > /dev/null; alone check "$out/first")"
 echo "-- mine" > "$out/first/init.lua"; alone new "$out/first" > /dev/null
 check "and does not touch what is there" "-- mine" "$(cat "$out/first/init.lua")"
+for name in minimal full sway; do
+  alone new --template "$name" "$out/$name" > /dev/null
+  check "the template $name is its example" "" "$(for f in "$root/examples/$name"/*.lua; do cmp "$f" "$out/$name/${f##*/}" 2>&1; done)"
+  check "and works" "ok*" "$(alone check "$out/$name")"
+done
+check "a template does not go next to a config" "*init.lua was already there*" "$(alone new --template full "$out/first" 2>&1)"
+check "nor leaves half of it" "" "$(find "$out/first" -name bar.lua)"
+check "one that does not exist says which ones do" "*'other'*full: *" "$(alone new --template other "$out/other" 2>&1)"
+check "and none, too" "which template?*minimal: *" "$(alone new --template 2>&1)"
 check "the documentation of a name" "*\`radius\`*" "$(alone docs radius)"
 finish

@@ -19,9 +19,23 @@ priv fn slice_of(all: str, index: u64) -> str {
     if at + len <= all.len() { all[at..at + len].clone() } else { "" }
 }
 
-/// Writes a first config and its guide, without touching what is already there.
+/// Writes a config to start from and its guide, without touching what is already there. The first template does nothing to
+/// a config that exists. Another one is a choice: next to a config, half of it would be of no use.
 @cold
-pub fn begin(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+pub fn begin(dir: str, template: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let usual = template == bs.pages.TEMPLATES[0].0
+    if !bs.pages.TEMPLATES.any({ t => t.0 == template }) {
+        std.sys.Stdio.eprintln(if template.len() > 0 { "there is no template '$template'. There are:" } else { "which template? There are:" })
+        for t in bs.pages.TEMPLATES { std.sys.Stdio.eprintln("  ${t.0}: ${t.1}") }
+        return 2
+    }
+    if !usual {
+        for f in bs.pages.FILES {
+            if f.0 != template || !(std.sys.Fs.exists("$dir/${f.1}") ?? false) { continue }
+            std.sys.Stdio.eprintln("$dir/${f.1} was already there: nothing was written. Give another folder, or move that config away")
+            return 1
+        }
+    }
     let all = unpack()
     let guide = ""
     for i in 0..bs.pages.NAMES.len() {
@@ -30,8 +44,12 @@ pub fn begin(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
             break
         }
     }
-    let first = slice_of(all, bs.pages.NAMES.len() + 1)
-    let files: [(str, str); 2] = [("init.lua", first), ("AGENTS.md", guide)]
+    let files: Vec<(str, str)> = []
+    for i in 0..bs.pages.FILES.len() {
+        let f = bs.pages.FILES[i]
+        if f.0 == template { files.push((f.1.clone(), slice_of(all, bs.pages.NAMES.len() + 1 + i))) }
+    }
+    files.push(("AGENTS.md", guide))
     let failed = false
     for f in files {
         let path = "$dir/${f.0}"

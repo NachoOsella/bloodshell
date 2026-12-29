@@ -39,6 +39,7 @@ SHOTS = {
         containers={"list": [{"name": "database", "image": "postgres:17", "on": True}, {"name": "cache", "image": "valkey:8", "on": False}]},
         units={"available": True, "failed": [{"name": "backup.service", "what": "Copy of the home folder"}]})],
     "widgets": ["--window", "sheet", "--scale", "2"],
+    "motion": ["--size", "560x260", "--scale", "2", "--click", "music", "--wait", "500", "--click", "Nine lamps", "--at", "0,50,100,250"],
     "drawing": ["--scale", "2", "--size", "820x560"],
     "full": ["--size", "960x340", "--scale", "2", *fake(**DESK), "--ipc", "menu toggle"],
     "minimal": ["--window", "bar", "--size", "960x200", "--scale", "2", *fake(**DESK)],

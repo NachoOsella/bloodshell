@@ -28,6 +28,6 @@ one() {
 export -f one
 rc=0
 # Slowest tests first so they overlap across workers instead of straggling at the end.
-printf '%s\n' open-close crash lock audio gpu dbus shot preview preview-hyprland preview-turned open kit system apps activation animated clipboard windows wm wm-hyprland wm-hyprland-classic popups placement app-window session session-alpha lua greeter brightness keyboard hardware layouts | xargs -P"${JOBS:-4}" -I{} bash -c 'one {}' || rc=1
+printf '%s\n' open-close crash lock audio gpu dbus shot preview preview-hyprland preview-turned open kit system apps activation animated clipboard windows wm wm-hyprland wm-hyprland-classic popups placement app-window session session-alpha lua greeter brightness keyboard touch hardware layouts motion | xargs -P"${JOBS:-4}" -I{} bash -c 'one {}' || rc=1
 if [[ $# -gt 0 ]]; then tests/config/run.sh "$1" || rc=1; fi
 exit $rc

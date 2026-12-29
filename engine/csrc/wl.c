@@ -34,7 +34,7 @@
 enum {
     EV_OUTPUT = 1,     // id, a=width, b=height (logical), c=whole scale, text=name
     EV_OUTPUT_GONE,    // id
-    EV_CONFIGURE,      // id=surface, a=width, b=height (logical), c=state of a normal window
+    EV_CONFIGURE,      // id=surface, a=width, b=height (logical), c=state of a normal window, d=y of a menu from its parent
     EV_CLOSED,         // id=surface
     EV_SCALE,          // id=surface, a=scale*120
     EV_FRAME,          // id=surface, a=milliseconds
@@ -102,7 +102,7 @@ typedef struct {
     struct hyprland_surface_v1 *fade;
     struct wp_alpha_modifier_surface_v1 *alpha;
     struct ext_session_lock_surface_v1 *lock;
-    int32_t pw, ph;
+    int32_t pw, ph, py;
 } Surface;
 typedef struct { struct wl_buffer *buf; uint32_t *px; size_t len; int32_t w, h; int busy; int fd; uint32_t stride; int slow; } Buffer;
 
@@ -114,6 +114,7 @@ static uint32_t dmabuf_name;
 static struct wl_seat *seat;
 static struct wl_pointer *pointer;
 static struct wl_keyboard *keyboard;
+static struct wl_touch *touch;
 static struct zwlr_layer_shell_v1 *layer_shell;
 static struct xdg_wm_base *wm_base;
 static struct zxdg_decoration_manager_v1 *border_mgr;
@@ -315,6 +316,45 @@ static void p_direction(void *d, struct wl_pointer *p, uint32_t axis, uint32_t d
 static const struct wl_pointer_listener pointer_listener = {
     p_enter, p_leave, p_motion, p_button, p_axis, p_frame, p_source, p_stop, p_discrete, p_value120, p_direction};
 
+// --- touch screen ---
+// Only the first finger: what it means belongs to Blood.
+static int32_t finger = -1;
+static uint32_t finger_on;
+static Slot *finger_event(int32_t what) {
+    Slot *e = push(EV_TOUCH, finger_on);
+    e->ev.a = what;
+    return e;
+}
+static void t_down(void *d, struct wl_touch *t, uint32_t serial, uint32_t time, struct wl_surface *s, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+    if (finger >= 0) return;
+    for (int i = 1; i < MAX_OUTPUTS; i++) if (s && outside[i].surf == s) { push(EV_GRAB_CLEARED, 0); return; }
+    finger = id;
+    finger_on = surface_id(s);
+    touched(serial, finger_on);
+    Slot *e = finger_event(0);
+    e->ev.x = wl_fixed_to_double(x); e->ev.y = wl_fixed_to_double(y);
+}
+static void t_up(void *d, struct wl_touch *t, uint32_t serial, uint32_t time, int32_t id) {
+    if (id != finger) return;
+    touched(serial, finger_on);
+    finger_event(2);
+    finger = -1;
+}
+static void t_motion(void *d, struct wl_touch *t, uint32_t time, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+    if (id != finger) return;
+    Slot *last = q_tail != q_head ? &queue[(q_tail - 1) % QUEUE] : NULL;
+    Slot *e = last && last->ev.kind == EV_TOUCH && last->ev.a == 1 ? last : finger_event(1);
+    e->ev.x = wl_fixed_to_double(x); e->ev.y = wl_fixed_to_double(y);
+}
+static void t_frame(void *d, struct wl_touch *t) {}
+static void t_cancel(void *d, struct wl_touch *t) {
+    if (finger >= 0) finger_event(3);
+    finger = -1;
+}
+static void t_shape(void *d, struct wl_touch *t, int32_t id, wl_fixed_t major, wl_fixed_t minor) {}
+static void t_orientation(void *d, struct wl_touch *t, int32_t id, wl_fixed_t angle) {}
+static const struct wl_touch_listener touch_listener = {t_down, t_up, t_motion, t_frame, t_cancel, t_shape, t_orientation};
+
 // --- keyboard ---
 static void k_keymap(void *d, struct wl_keyboard *k, uint32_t fmt, int32_t fd, uint32_t size) {
     char *map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
@@ -424,6 +464,14 @@ static void seat_caps(void *d, struct wl_seat *s, uint32_t caps) {
         pointer = wl_seat_get_pointer(s);
         wl_pointer_add_listener(pointer, &pointer_listener, NULL);
         if (cursor_mgr) cursor_dev = wp_cursor_shape_manager_v1_get_pointer(cursor_mgr, pointer);
+    }
+    if ((caps & WL_SEAT_CAPABILITY_TOUCH) && !touch) {
+        touch = wl_seat_get_touch(s);
+        wl_touch_add_listener(touch, &touch_listener, NULL);
+    } else if (!(caps & WL_SEAT_CAPABILITY_TOUCH) && touch) {
+        t_cancel(NULL, touch);
+        if (wl_touch_get_version(touch) >= 3) wl_touch_release(touch); else wl_touch_destroy(touch);
+        touch = NULL;
     }
 }
 static void seat_name(void *d, struct wl_seat *s, const char *n) {}
@@ -653,11 +701,11 @@ static void xdg_configure(void *d, struct xdg_surface *x, uint32_t serial) {
     xdg_surface_ack_configure(x, serial);
     Surface *s = &surfaces[(uintptr_t)d];
     Slot *e = push(EV_CONFIGURE, (uint32_t)(uintptr_t)d);
-    e->ev.a = s->pw; e->ev.b = s->ph; e->ev.c = s->state;
+    e->ev.a = s->pw; e->ev.b = s->ph; e->ev.c = s->state; e->ev.d = s->py;
 }
 static const struct xdg_surface_listener xdg_listener = {xdg_configure};
 static void popup_configure(void *d, struct xdg_popup *p, int32_t x, int32_t y, int32_t w, int32_t h) {
-    surfaces[(uintptr_t)d].pw = w; surfaces[(uintptr_t)d].ph = h;
+    surfaces[(uintptr_t)d].pw = w; surfaces[(uintptr_t)d].ph = h; surfaces[(uintptr_t)d].py = y;
 }
 static void popup_done(void *d, struct xdg_popup *p) { push(EV_CLOSED, (uint32_t)(uintptr_t)d); }
 static void popup_moved(void *d, struct xdg_popup *p, uint32_t token) {}

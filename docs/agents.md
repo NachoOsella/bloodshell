@@ -30,12 +30,16 @@ A shot shows what is visible when the config starts, with every service empty. T
 | `--eval 'fake("battery", { available = true, percent = 15 })'` | Runs Lua. `fake(service, values)` fills in a service, with the fields its page lists. |
 | `--lock` | Previews the lock screen full-screen over opaque black, without locking the real session. |
 | `--type 'password'` | Simulates typing that many masked dots into the lock password field. |
+| `--wait 40` | Lets those milliseconds go by before the next step. Without it, each step finds everything still. |
+| `--at 0,40,80` | How it is that many milliseconds after the last step, or after opening, one picture beside the other. Without it, everything is where it ends up. |
 | `--window menu` | Only that window, by its `name`. |
 | `--size 1280x800`, `--scale 2` | The size of the screen, and how many pixels for each logical one. A small detail is seen better with 2 or 3. |
 | `--background '#808080'` | What is behind: a color, an image or `transparent`. |
 | `--json` | The windows and their trees, with the problems, to be read by a program. |
 
 ```sh
+bloodshell shot --click clock --at 0,40,80,120 --window menu . opening.png
+bloodshell shot --click clock --wait 60 --click clock --at 0,40,80 --window menu . closed-halfway.png
 bloodshell shot --eval 'fake("battery", { available = true, percent = 15 })' --click clock --window menu --scale 2 . menu.png
 bloodshell shot --lock --type "secret" --eval 'fake("lock", { error = "Wrong password", attempts = 1, caps_lock = true })' . lock.png
 ```
@@ -77,7 +81,10 @@ ipc.on("menu", "toggle", function() ui.open = not ui.open end)
 - Colors go in `theme` and are used by name, with their opacity after a slash: `"accent/40"`. Sets of properties that
   repeat go in `styles`. What repeats with logic is a function that returns a node.
 - The items of a list need a `key`, and so does the node that a `popup` hangs from.
-- Animations are properties (`animate`, `enter`, `loop`), not timers: the engine moves them without running Lua.
+- Animations are properties (`animate`, `enter`, `loop`), not timers: the engine moves them without running Lua. A window
+  that opens and closes has `enter` and `exit`, each with its own `ms` and `ease`; what goes out of an open one, `leave`; a
+  height that changes, `resize`; one of a list after another, `stagger`. `ease = { spring = 32 }` is a spring. Look at
+  them halfway with `shot --at`. [The example](../examples/motion/init.lua) has them all.
 - Services turn on when a view reads them and off when nobody does. There is no polling to write.
 
 ## Mistakes that are easy to make

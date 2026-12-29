@@ -2,9 +2,12 @@
 namespace bs.app
 
 /// Linux button codes (input-event-codes.h).
-priv const LEFT: i32 = 0x110
-priv const RIGHT: i32 = 0x111
+pub const LEFT: i32 = 0x110
+pub const RIGHT: i32 = 0x111
 priv const MIDDLE: i32 = 0x112
+
+@derive(Copy)
+pub struct Spot { surface: u32 = 0, x: f32 = 0.0, y: f32 = 0.0 }
 
 pub struct Input {
     /// Surface under the pointer, or 0.
@@ -21,12 +24,23 @@ pub struct Input {
     delay: u64 = 600
     repeat: Option<(bs.native.Event, str)> = .None
     repeat_at: u64 = 0
+    /// What the finger on the screen is doing, where it started, and the node it scrolls. `touch.blood` has the rest.
+    finger: Finger = .Off
+    from: Spot = Spot {}
+    scrolled: u64 = 0
+    /// When a finger that is still becomes a right click, or 0.
+    hold_at: u64 = 0
+    /// Where the pointer was left: surface 0 is nowhere.
+    mouse: Spot = Spot {}
 }
 
 pub fn Input.new() -> Input { Input {} }
-pub fn Input.deadline(i: Input) -> Option<u64> { if i.repeat.is_some() { .Some(i.repeat_at) } else { .None } }
+pub fn Input.deadline(i: Input) -> Option<u64> {
+    let first = std.num.min(if i.repeat.is_some() { i.repeat_at } else { std.u64.MAX }, if i.hold_at > 0 { i.hold_at } else { std.u64.MAX })
+    if first == std.u64.MAX { .None } else { .Some(first) }
+}
 
-priv fn App.at_surface(a: App, surface: u32) -> Option<u64> {
+pub fn App.at_surface(a: App, surface: u32) -> Option<u64> {
     if surface == 0 { return .None }
     for i in 0..a.windows.len() { if a.windows[i].surface == surface && !a.windows[i].closing { return .Some(i) } }
     .None
@@ -54,8 +68,8 @@ pub fn App.pointer_move(mut a: App, x: f64, y: f64) needs { bs.native.Wl, std.sy
 /// Recomputes what is under the pointer. Also needed after a layout change.
 pub fn App.rehover(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let .Some(i) = a.at_surface(a.input.over) else { return }
-    // While dragging, the highlight stays where the drag started.
-    if a.input.drag != 0 { return }
+    // While dragging, the highlight stays where the drag started. A finger that scrolls lights nothing on its way.
+    if a.input.drag != 0 || a.input.finger is .Scroll { return }
     let path = a.windows[i].tree.under(a.input.x, a.input.y)
     let shape: i32 = 1
     for k in path {
@@ -73,14 +87,15 @@ pub fn App.rehover(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdi
     for k in path {
         let n = a.windows[i].tree.nodes[k]
         if n.on.move_ != 0 {
-            a.dispatch(n.on.move_, [.Num(((a.input.x - n.x) / std.num.max(n.rw, 1.0)).to_f64()), .Num(((a.input.y - n.y) / std.num.max(n.rh, 1.0)).to_f64())])
+            let at = a.windows[i].tree.within(k, a.input.x, a.input.y)
+            a.dispatch(n.on.move_, [.Num((at.0 / std.num.max(n.rw, 1.0)).to_f64()), .Num((at.1 / std.num.max(n.rh, 1.0)).to_f64())])
             return
         }
     }
 }
 
 /// Changes the highlighted nodes of a window and notifies the `on_hover` handlers that were entered or left.
-priv fn App.set_hover(mut a: App, i: u64, path: [u64]) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+pub fn App.set_hover(mut a: App, i: u64, path: [u64]) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let ids: Vec<u64> = []
     for k in path { ids.push(a.windows[i].tree.nodes[k].id) }
     if ids == a.windows[i].look.hover { return }
@@ -115,8 +130,7 @@ pub fn App.button(mut a: App, button: i32, down: bool) needs { bs.native.Wl, std
         let drags = button == LEFT && (n.on.drag != 0 || n.kind is .Input)
         if handler == 0 && !drags { continue }
         let id = n.id
-        let fx = a.input.x - n.x
-        let fy = a.input.y - n.y
+        let (fx, fy) = a.windows[i].tree.within(k, a.input.x, a.input.y)
         let args: Vec<lua.Value> = [.Num(fx.to_f64()), .Num(fy.to_f64()), .Num(n.rw.to_f64()), .Num(n.rh.to_f64())]
         if down {
             a.windows[i].look.pressed = id
@@ -141,7 +155,7 @@ pub fn App.button(mut a: App, button: i32, down: bool) needs { bs.native.Wl, std
     if !down { a.unpress(a.input.over) }
 }
 
-priv fn App.unpress(mut a: App, surface: u32) {
+pub fn App.unpress(mut a: App, surface: u32) {
     for w in mut a.windows {
         if w.surface == surface && w.look.pressed != 0 {
             w.look.pressed = 0
@@ -156,10 +170,12 @@ priv fn App.drag(mut a: App, stage: str) needs { bs.native.Wl, std.sys.Clock, st
         a.input.drag = 0
         return
     }
-    for n in a.windows[i].tree.nodes {
+    for k in 0..a.windows[i].tree.nodes.len() {
+        let n = a.windows[i].tree.nodes[k]
         if n.id != a.input.drag { continue }
-        let fx = std.num.clamp((a.input.x - n.x) / std.num.max(n.rw, 1.0), 0.0, 1.0)
-        let fy = std.num.clamp((a.input.y - n.y) / std.num.max(n.rh, 1.0), 0.0, 1.0)
+        let at = a.windows[i].tree.within(k, a.input.x, a.input.y)
+        let fx = std.num.clamp(at.0 / std.num.max(n.rw, 1.0), 0.0, 1.0)
+        let fy = std.num.clamp(at.1 / std.num.max(n.rh, 1.0), 0.0, 1.0)
         a.dispatch(n.on.drag, [.Num(fx.to_f64()), .Num(fy.to_f64()), bs.value.s(stage)])
         return
     }
@@ -174,19 +190,22 @@ pub fn App.wheel(mut a: App, dx: f64, dy: f64) needs { bs.native.Wl, std.sys.Clo
             a.dispatch(n.on.wheel, [.Num(dy), .Num(dx)])
             return
         }
-        if n.kind is .Scroll {
-            let room = std.num.max(n.content_h - (n.rh - n.pad_t - n.pad_b), 0.0)
-            let to = std.num.clamp(n.scroll_y + dy.to_f32() * 60.0, 0.0, room)
-            if to == n.scroll_y { continue }
-            let step = n.scroll_step
-            let crossed = (to / step).floor() != (n.scroll_y / step).floor()
-            let handler = n.on.scroll
-            a.windows[i].tree.nodes[k].scroll_y = to
-            a.windows[i].touch()
-            if crossed { a.dispatch(handler, [.Num(to.to_f64())]) }
-            return
-        }
+        if a.scroll_by(i, k, dy.to_f32() * 60.0) { return }
     }
+}
+
+/// Moves a `scroll` by those pixels. Returns `false` if it cannot go that way, or it is not one.
+pub fn App.scroll_by(mut a: App, i: u64, k: u64, by: f32) -> bool needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let n = a.windows[i].tree.nodes[k]
+    let to = std.num.clamp(n.scroll_y + by, 0.0, n.room())
+    if !(n.kind is .Scroll) || to == n.scroll_y { return false }
+    let step = n.scroll_step
+    let crossed = (to / step).floor() != (n.scroll_y / step).floor()
+    let handler = n.on.scroll
+    a.windows[i].tree.nodes[k].scroll_y = to
+    a.windows[i].touch()
+    if crossed { a.dispatch(handler, [.Num(to.to_f64())]) }
+    true
 }
 
 /// The window that receives the keys: the most recent keyboard menu, or the one that has focus.

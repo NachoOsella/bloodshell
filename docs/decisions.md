@@ -19,8 +19,7 @@ cannot be used in two places in the tree.
 Reading from shared memory to blend is slow, so drawing goes to memory of our own and is then copied to the buffer of
 the window. Each window used to have a whole canvas for that. Now there is one sheet of 128 KB for all of them, and what
 changed is drawn on it in bands. What a buffer is missing from previous frames is copied from the last buffer, which is
-always whole. The buffers that the compositor's card reads directly are filled the same way; the ones that the driver allocates
-are slow to read, so there what is missing is drawn again. A band never cuts what is made on a layer of its own (turned or blurred), because each piece would make it
+always whole. A band never cuts what is made on a layer of its own (turned or blurred), because each piece would make it
 again. A test compares drawing in bands with drawing whole.
 
 ## The background is written, not mixed
@@ -39,7 +38,7 @@ so narrow that doing them eight at a time was slower.
 
 Blood's runtime raises the size from which `malloc` asks the system for a block of its own to 32 MB. A screenshot takes
 9 MB, so it went to the heap, and when it was freed it stayed there under whatever came later. bloodshell lowers the
-limit to 1 MB after starting (`bs_large_apart`). After using the region tool, its own memory goes from 34 to about 10 MB,
+limit to 256 KB (`bs_large_apart`). After using the region tool, its own memory goes from 34 to about 10 MB,
 and opening menus costs the same.
 
 ## At rest it gives back what it is not using
@@ -151,7 +150,7 @@ Now `engine/svc/hypr.blood` waits ~1 ms for the in-flight query and publishes th
 title together in one commit (re-querying at most once if more events arrive during the query, and falling back to the
 prediction on socket error). `engine/svc/wm.blood` skips republishing unchanged state. Workspace reaction dropped from
 24.8 ms to **16.7 ms** (one 60 Hz frame), commits halved from 20 to **10.0 commits/s**, and combined CPU at 10 changes/s
-dropped to **2.31%** (beating Quickshell OpenGL `3.30%` and Vulkan `3.08%`).
+went down. The [benchmarks](benchmarks.md#quickshell-comparison) have the current figures.
 
 ## Fast config reload and deferred toast shrinking
 
@@ -217,75 +216,23 @@ Measured back-to-back on Intel Core Ultra 200V (Intel Arc, Hyprland, scale 1.25)
 | `bench/micro.py` `startup_check/check` / `large_tree/check` | 2.89 / 13.53 ms | 2.53 / 11.98 ms | -12.4% / -11.4% |
 | `bench/micro.py` `effects_heavy/check` / `large_tree/paint` | 4.69 / 33.96 ms | 4.14 / 32.22 ms | -11.8% / -5.1% |
 
-## Drawing with the graphics card is the default (earlier EGL/GLES3 history)
+## What came before Vulkan
 
-It was an option while the bar submitted OpenGL work for each small change. Since thin bars share
-[linear GPU buffers](#thin-bars-can-share-linear-gpu-buffers-with-the-compositor), the default bar took 32 to 48% less
-GPU time, counting the compositor, than drawing into shared memory. It used to
-cost 34 MB more PSS and 20 ms of startup, until the driver was [loaded only when needed](#the-graphics-driver-is-loaded-only-when-a-window-needs-it).
-A driver that draws in software is discarded unless `--gpu` asks for it. Without a card it is not even loaded: finding out that
-way took 35 ms of startup and 10 MB in the container. To review: other cards, where these figures can change.
+The card was drawn with OpenGL ES 3, which is now only the fallback. Loading Mesa and LLVM took the everyday bar from 20.6 to
+50.7 MB and startup from 50 to 83 ms. So for a while the driver was loaded only for large windows, and the CPU painted the rest
+into dma-bufs: 8.8 MB at rest, but 4.9% of a core instead of 3.6% while a menu fades. Vulkan takes less memory than that with
+every window on the card, so the choice by size went away.
 
-The original Intel Arc measurements showed
-idle memory going from 20.6 to 50.7 MB and startup from 50 to 83 ms. For large animated surfaces it saved
-12 to 20% of the CPU used by the shell and Hyprland together and increased GPU use.
+## A driver that draws in software is not used by itself
+
+It is discarded unless `--gpu` asks for it, and the bar goes on with the CPU. Without a card in `/dev/dri` no driver is loaded:
+finding out that way took 35 ms of startup and 10 MB in the container.
+
+## What is covered is not cleared first
 
 When the first draw is an opaque rectangle covering the damage, both painters can skip clearing it.
 If it covers the entire buffer, the compositor also gets the opaque region in surface coordinates.
 A rounded, clipped or translucent background still needs a clear wherever it leaves pixels uncovered.
-The EGL context, viewport and size uniform stay in place between draws on the same surface.
-
-## The graphics driver is loaded only when a window needs it
-
-At rest, Mesa and LLVM were 37 of the 57 MB of the everyday bar, which did not draw with them: they were there to allocate
-its buffers and in case a menu opened. Now:
-
-- **The buffers come from `/dev/udmabuf`**, which wraps ordinary memory as a dma-buf. No driver is needed in this process, and
-  the compositor's card reads them as before. If the device is missing or the import is refused, GBM allocates them.
-- **Menus, notifications and any window of up to 1,048,576 device pixels** are painted by the CPU into those buffers.
-- **OpenGL is for what the CPU would pay for all the time**: larger windows, the lock screen, and a window that repaints more than
-  4 million pixels per second for a while. Opening a menu stays below that limit.
-- **Two seconds after the last window closes** the driver is closed, if nothing uses it, together with
-  [the rest of what is not used at rest](#at-rest-it-gives-back-what-it-is-not-using). The driver's libraries stay mapped, about 3 MB: not all of them survive `dlclose`.
-
-Everyday bar in headless Sway at scale 1.25, on the Intel Arc machine:
-
-| | Before | After |
-| --- | ---: | ---: |
-| PSS at rest | 57.5 MB | 8.8 MB |
-| PSS after opening six menus | 57.8 MB | 9.4 MB |
-| Private memory at rest | 34.0 MB | 8.0 MB |
-| Startup | 63.9 ms | 48.8 ms |
-| Control center with a shortcut | 17.1 ms | 17.6 ms |
-| System menu with a shortcut | 17.2 ms | 17.3 ms |
-
-About 6.5 of those MB were font files that the kernel could already have taken back under pressure. The rest is memory that was
-really in use.
-
-**The cost is CPU while a menu fades in or out.** Opening and closing the control center twice a second without stopping, the bar goes from
-3.6% to 4.9% of a core, and the GPU, compositor included, from 1.05% to 0.67%. With a menu open and still there is no difference.
-[Mixing whole rows](#pixels-are-mixed-by-whole-rows) took a third of that extra CPU away. `--gpu` keeps the driver
-loaded and draws menus with it. To review: a card with its own memory, where the compositor reads these buffers over PCIe.
-
-## Thin bars can share linear GPU buffers with the compositor
-
-This describes `--gpu`. By default the same buffers now serve [more windows](#the-graphics-driver-is-loaded-only-when-a-window-needs-it).
-
-Even a small hover animation can submit a GPU job every refresh. For simple layer surfaces with a short edge
-of at most 128 device pixels, an aspect ratio of at least 4:1 and at most 524,288 pixels, the CPU painter can
-copy just the stale rectangles into a linear dma-buf. The compositor reads that buffer as a texture. The size
-limit bounds the three buffers to 6 MiB of pixels before stride padding. See the
-[benchmarks](benchmarks.md#quickshell-comparison) for the current GPU and CPU figures.
-
-Each buffer must be released by Wayland and its read fences must clear before the CPU writes to it.
-A failed allocation, import or synchronization triggers a full OpenGL repaint. A graph or canvas also moves
-the surface to OpenGL. It stays there until its buffers are replaced on resize, rescale or reopening.
-Popups, app windows and lock surfaces always use OpenGL with `--gpu`.
-
-To check buffer lifetime on a machine supporting the direct path, run
-`BENCH_GPU=1 bench/lib/session.sh 1.25 tests/open-close.sh 60 bar-monitor`.
-The separate `monitor` test also opens GL popups. Its descriptor count varied between samples on both
-the old and new builds on Intel Arc, so it cannot isolate changes in the bar's own buffers.
 
 ## A slow sensor does not hold up the drawing
 
@@ -392,12 +339,6 @@ have, lets it ask for the blur with the exact shape of each box, without rules i
 Hover colors, pressed state and transitions are resolved in Blood on the already converted tree. Moving the pointer or
 advancing a frame does not run the config.
 
-## Reference Quickshell in the container
-
-Arch hosts are blocked where it is developed, so it is compared against Quickshell 0.3.2 from Nixpkgs, the same version.
-It is not the Arch package and drawing is done in software: those numbers are only indicative. The ones that matter are
-measured with `bench/run` on the machine with the Intel Arc.
-
 ## `pkg/lua` is copied into `vendor/lua`
 
 The 0.0.23 package does not record which line each instruction is on, and without that a config error cannot say where
@@ -418,7 +359,7 @@ On reload, a clean Lua VM is created. Passing the old state over would mean gues
 with the new code. What the services publish is kept, and the windows that still exist reuse their surface, so they do
 not flicker. What has to survive is asked for by name: `keep` across a reload, and `persist` also on disk.
 
-## Sound is read with libpipewire and changed with `wpctl`
+## Sound is read and changed with libpipewire
 
 With two virtual outputs and a virtual microphone, 200 volume changes in a row:
 
@@ -462,6 +403,12 @@ the text. They take little memory (0.2 to 0.3 MB each), but with the protocol it
 dependency fewer. What was copied stays available when the menu closes, because bloodshell serves it; in exchange, if
 bloodshell closes, the last thing copied from it is lost. `wlr-` is used and not `ext-data-control` because Hyprland,
 niri and Sway 1.9 have it; the new one is missing in the last.
+
+The history is the same: `cliphist` needs `wl-paste --watch`, a process for each copy and a database on disk, where
+passwords stay too. Here an image goes to a file in `XDG_RUNTIME_DIR` and not to our memory, because `image` already draws
+files and scales them down; decoded, one of a 4K screen would take 33 MB. The config receives only the beginning of each
+text, since the whole list travels with each change. It is a part of the service, `clipboard.history`, so who only copies and
+pastes keeps nothing.
 
 ## The outside click on a menu is caught on a transparent surface
 
@@ -605,3 +552,54 @@ service, or `pam_dir` to read a service file with `pam_start_confdir` without in
 directory and service file must be owned by the user or root and not writable by group or others; symlinks are
 followed and the target is checked. If something needed to check the password is missing, it does not lock, and it
 warns: being locked out is worse.
+
+## A spring is a formula, not steps
+
+`ease = { spring = 32 }` is solved at each moment from where it was let go and at what speed, so it gives the same with
+60 frames per second as with 144, and a frame that is lost does not change where it goes. What is sent somewhere else halfway
+keeps its speed. Hyprland's critically damped springs were being imitated with a bezier, that starts from rest each time.
+
+It ends when it has covered all but a thousandth of the way, and then the window sleeps as with any other curve. A spring
+may go past the end, and what has a range (an opacity, a width, a color) is kept in it where it is used, not in the spring.
+
+## What slides goes where the layout says, once
+
+A node with `slide` used to compare its place with the one of the previous frame, so a list that scrolled, or a parent
+that slid too, moved it twice. Now it knows the place inside its closest parent that slides or scrolls, and when a
+width is on its way it is laid out one more time with everything at its final size. That second layout is only made if something in the
+window has `slide` or `resize`, and only when its content changes.
+
+## What leaves an open window is drawn by a ghost
+
+`leave` keeps the nodes that are no longer in the view, outside the layout and below their siblings, until they
+arrive. It has to be asked for: with `exit` alone everything would start to fade in configs that only thought of the window
+closing. Windows without `leave` do not look for anything when they change.
+
+## A window that folds changes size once
+
+Every change of size is a new buffer, a trip to the compositor and, for a menu, a new place. With `resize` the surface
+goes to its last size before growing, or after shrinking, and what moves is drawn inside, stuck to the side that does not
+move. Opening and folding 100 pixels asks for two sizes and not one per frame; `tests/motion` counts them. A stack of
+toasts waits the same way: it used to shrink at once and cut the ones on their way to their new place.
+
+## What is scaled is drawn once
+
+Scaling the letters on every frame would mean new glyphs at every size, and text that trembles. The node is drawn on a layer of its
+own at its size, and only that picture is stretched; the layer is kept while its content does not change. With the
+graphics card, a card of 400 by 520 with 48 texts takes 0.34 ms of processor per frame while it is scaled, and 0.54
+while it is only moved. Drawing on the CPU it takes 7.5 ms at a scale of 1.25: it fits in a frame, but it is not for something that never stops.
+
+## What all of this costs to who does not use it
+
+Before and after, with configs that have none of it:
+
+| | Before | After |
+|---|---|---|
+| `check` of an empty config (20 runs) | 2.65 ms | 2.69 ms |
+| `check` of a large tree | 12.41 ms | 12.40 ms |
+| Private memory written at rest, `bench/config` | 2,188 KB | 2,212 KB |
+| Of that, Lua | 400 KB | 404 KB |
+| CPU of a frame of a bar with 25 elements | 0.332 ms | 0.330 ms |
+| Program | 4,676 KB | 4,735 KB |
+
+The first two and the last but one are less than what changes from run to run.

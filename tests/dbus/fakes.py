@@ -171,6 +171,29 @@ class Player(Obj):
 BZ = "org.bluez"
 
 
+class AgentManager(dbus.service.Object):
+    """Keeps the agent, and asks it in the background as BlueZ does: what it answers goes to `answers`."""
+    agent, answers = None, []
+
+    @dbus.service.method(BZ + ".AgentManager1", in_signature="os", sender_keyword="who")
+    def RegisterAgent(self, path, can, who):
+        AgentManager.agent = (who, path)
+        calls.append(("RegisterAgent", str(can)))
+
+    @dbus.service.method(BZ + ".AgentManager1", in_signature="o")
+    def RequestDefaultAgent(self, path):
+        calls.append("RequestDefaultAgent")
+
+    @dbus.service.method(BZ + ".AgentManager1", in_signature="o")
+    def UnregisterAgent(self, path):
+        AgentManager.agent = None
+        calls.append("UnregisterAgent")
+
+    def ask(self, method, *args):
+        face = dbus.Interface(system.get_object(*self.agent, introspect=False), BZ + ".Agent1")
+        getattr(face, method)(*args, reply_handler=lambda *a: self.answers.append([method, *map(str, a)]), error_handler=lambda e: self.answers.append([method, e.get_dbus_name()]))
+
+
 class Adapter(Obj):
     @dbus.service.method(BZ + ".Adapter1")
     def StartDiscovery(self):
@@ -223,7 +246,9 @@ def plug(name, alias, address="00:1B", gadgets=(("77_77", "Mouse"),)):
 
 
 def start_bluez():
-    global bluez, adapter
+    global bluez, adapter, pairer
+    AgentManager.agent = None
+    pairer = AgentManager(system, "/org/bluez")
     bluez = Manager(system)
     adapter = plug("hci0", "laptop", "00:1A", (("AA_BB", "Auris"), ("11_22", "")))
     system.request_name(BZ)

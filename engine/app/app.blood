@@ -230,10 +230,10 @@ priv fn App.effect(mut a: App, e: lua.Value) needs { bs.native.Wl, bs.native.Sys
             a.awake = bs.convert.field_true(e, "on")
             a.keep_awake()
         },
-        "animate" => a.tweens.push(Tween {
-            id, start: std.sys.Clock.now(), ms: std.num.max(bs.convert.field_num(e, "ms", 0.0), 1.0).to_f64(),
-            ease: if bs.convert.field(e, "ease") is .Some(v) { bs.convert.ease(v) } else { .Out },
-        }),
+        "animate" => {
+            let (ms, ease) = bs.convert.tween(e)
+            a.tweens.push(Tween { id, start: std.sys.Clock.now(), ms, ease })
+        },
         "animate_stop" => a.tweens.retain { t => t.id != id },
         "timer_stop" => a.timers.retain { t => t.id != id },
         "lock" => a.lock_start(),
@@ -449,6 +449,7 @@ priv fn output_text(id: u32, which: i32) -> str needs { bs.native.Wl } {
 }
 
 priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Type, bs.native.Wl, bs.native.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Poll } {
+    if a.pointer_aside(ev) { return }
     match ev.kind {
         bs.native.EV_OUTPUT => {
             let more: [i32; 5] = [0, 0, 0, 0, 0]
@@ -470,7 +471,9 @@ priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Type, bs.na
         bs.native.EV_CONFIGURE => {
             for w in mut a.windows {
                 // Zero leaves it up to the window.
-                if w.surface == ev.id { w.configure(if ev.a > 0 { ev.a } else { w.ask_w }, if ev.b > 0 { ev.b } else { w.ask_h }) }
+                if w.surface != ev.id { continue }
+                if w.popup { w.hung(ev.d, ev.b) }
+                w.configure(if ev.a > 0 { ev.a } else { w.ask_w }, if ev.b > 0 { ev.b } else { w.ask_h })
             }
             a.app_configured(ev)
         },
@@ -485,6 +488,7 @@ priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Type, bs.na
         bs.native.EV_POINTER_MOVE => a.pointer_move(ev.x, ev.y),
         bs.native.EV_BUTTON => a.button(ev.a, ev.b != 0),
         bs.native.EV_SCROLL => a.wheel(ev.x, ev.y),
+        bs.native.EV_TOUCH => a.touch(ev),
         bs.native.EV_KEY => if a.lock.on { a.lock_key(ev) } else { a.key(ev, event_text()) },
         bs.native.EV_LOCK => a.lock_answer(ev.a != 0),
         bs.native.EV_MODS => a.lock_mods(ev.a != 0),
@@ -527,7 +531,7 @@ priv fn App.draw(mut a: App) needs { bs.native.Wl, bs.native.Type, std.sys.Clock
         }
         expired.append_copy(w.look.expired)
         w.look.expired.clear()
-        if w.closing && (!w.dirty && !w.waiting || now > w.leave_by) { a.gone.push(w.id.clone()) }
+        if w.closing && (!w.busy() && !w.waiting || now > w.leave_by) { a.gone.push(w.id.clone()) }
     }
     if a.gone.len() > 0 { a.rest_soon() }
     a.sweep()
@@ -617,7 +621,7 @@ priv fn App.run_tweens(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.
     let steps: Vec<(u32, f64, bool)> = []
     for t in a.tweens {
         let k = (now - std.num.min(t.start, now)).to_f64() / 1.0e6 / t.ms
-        steps.push((t.id, bs.look.ease(t.ease, k), k >= 1.0))
+        steps.push((t.id, bs.look.ease(t.ease, k, t.ms), k >= 1.0))
     }
     a.tweens.retain { t => (now - std.num.min(t.start, now)).to_f64() / 1.0e6 / t.ms < 1.0 }
     for s in steps { a.dispatch(s.0, [.Num(s.1), .Bool(s.2)]) }
@@ -770,6 +774,7 @@ pub fn run(dir: str, drawing: Drawing) -> u8 needs { bs.native.Wl, bs.native.Typ
         a.hub.tick(mut a.poll, mut a.news)
         a.run_tweens()
         a.repeat_key()
+        a.hold()
         a.flush()
         a.draw()
         // What is under the pointer may have moved.
@@ -792,6 +797,7 @@ pub fn run(dir: str, drawing: Drawing) -> u8 needs { bs.native.Wl, bs.native.Typ
         for w in a.poll.wait(nap)? { a.wake(w) }
     }
     let _ = a.leave()
+    a.hub.leave()
     if a.quit { return 0 }
     log("the connection to the compositor was closed")
     1

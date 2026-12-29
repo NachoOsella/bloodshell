@@ -33,7 +33,7 @@ void bs_session_global(struct wl_registry *r, uint32_t name, const char *iface, 
 void bs_windows_global(struct wl_registry *r, uint32_t name, const char *iface, uint32_t version);
 void bs_spaces_global(struct wl_registry *r, uint32_t name, const char *iface, uint32_t version);
 enum {
-    EV_CLIPBOARD = 17,  // a=1 if the copied data has text
+    EV_CLIPBOARD = 17,  // a=what was copied: bits 1 text, 2 image, 4 secret
     EV_CLIPBOARD_SEND,  // a=descriptor to write the copied data to here
     EV_CLIPBOARD_LOST,  // another program copied something
     EV_CAPTURE,         // id=request, a=1 if it was saved
@@ -44,5 +44,6 @@ enum {
     EV_LIVE,            // id=picture, a=width and b=height of the original; 0 if it cannot go on
     EV_SPACES,          // some workspace changed
     EV_MODS,            // a=1 if Caps Lock is on
+    EV_TOUCH,           // id=surface, a=0 a finger went down, 1 moved, 2 up, 3 the compositor took it; x, y
 };
 #endif
