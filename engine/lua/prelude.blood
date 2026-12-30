@@ -1286,6 +1286,7 @@ set { stage = "ready", prompt = "", secret = false }
 else
 drop()
 now.error = m.error_type == "auth_error" and "Wrong user or password" or m.description or "greetd did not answer"
+print("greetd: " .. kind .. " failed: " .. (m.description or now.error))
 end
 end
 local function connect()
@@ -1297,6 +1298,7 @@ end
 link = socket { path = env.GREETD_SOCK, framed = true, on_line = heard, on_close = function()
 link, asked = nil, {}
 set { stage = "idle", prompt = "", secret = false, busy = false, error = "greetd closed the connection" }
+print("greetd: closed the connection")
 end }
 return true
 end
@@ -1316,12 +1318,24 @@ set { info = "", error = "" }
 ask("answer", json.encode { type = "post_auth_message_response", response = text })
 end
 function greetd.cancel() if link and (now.stage ~= "idle" or now.busy) then drop() end end
+
+
+
+local function quoted(word)
+word = tostring(word)
+if word:find("^[%w_%%+,./:@-]+$") then return word end
+return "'" .. word:gsub("'", "'\\''") .. "'"
+end
 function greetd.launch(cmd, vars)
 if now.stage ~= "ready" or now.busy then return end
-local list = {}
-for k, v in pairs(vars or {}) do list[#list + 1] = k .. "=" .. v end
 if type(cmd) == "string" then cmd = { "/bin/sh", "-c", cmd } end
-ask("start_session", ('{"type":"start_session","cmd":%s,"env":%s}'):format(json.encode(cmd), #list > 0 and json.encode(list) or "[]"))
+local words, list = {}, {}
+for i, word in ipairs(cmd) do words[i] = quoted(word) end
+if #words == 0 then error("greetd.launch needs the command of the session", 2) end
+for k, v in pairs(vars or {}) do list[#list + 1] = k .. "=" .. v end
+
+print("greetd: starting the session of " .. now.user .. ": " .. table.concat(words, " "))
+ask("start_session", ('{"type":"start_session","cmd":%s,"env":%s}'):format(json.encode(words), #list > 0 and json.encode(list) or "[]"))
 end
 end
 
