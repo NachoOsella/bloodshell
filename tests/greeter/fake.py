@@ -1,7 +1,10 @@
-"""The other side of greetd: a user "ana" with the password "pässword" and a second question. Writes down each request."""
+"""The other side of greetd: a user "ana" with the password "pässword" and a second question. Writes down each request,
+and starts the session like greetd does (session/worker.rs): the command joined with spaces, for a shell."""
 import json
+import os
 import socket
 import struct
+import subprocess
 import sys
 import time
 
@@ -30,6 +33,8 @@ while True:
             step = None
             say(type="success")
         elif kind == "start_session":
+            if step == "ready":
+                subprocess.run(["/bin/sh", "-c", "exec " + " ".join(m["cmd"])], env=os.environ | dict(v.split("=", 1) for v in m["env"]))
             say(**({"type": "success"} if step == "ready" else {"type": "error", "error_type": "error", "description": "no session"}))
         elif kind == "create_session" and step is None:
             user, step = m["username"], "info"
