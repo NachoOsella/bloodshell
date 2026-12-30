@@ -48,6 +48,9 @@ It has been tested with greetd's own `fakegreet`, and not yet on a real login.
 
 After a mistake it goes back to `idle`, with the reason in `error`.
 
+greetd joins `cmd` with spaces and gives it to a shell. `launch` quotes each argument, so they arrive whole: do not quote
+them again, and use a text, not a list, for what needs a shell.
+
 ## Setting it up
 
 It needs a compositor of its own, which has to close when bloodshell does. For example, with Sway, in
@@ -62,7 +65,22 @@ user = "greeter"
 And in `/etc/greetd/sway`:
 
 ```
-exec "bloodshell run /etc/greetd/bloodshell; swaymsg exit"
+exec "systemd-cat -t bloodshell-greeter bloodshell run /etc/greetd/bloodshell; swaymsg exit"
+```
+
+In Hyprland with its config in Lua, what closes it is `hyprctl dispatch 'hl.dsp.exit()'`: `hyprctl dispatch exit` is
+an error there. If the compositor does not close, greetd waits 5 seconds and ends it.
+
+## If the login screen comes back
+
+The session started and ended at once. With `systemd-cat`, `journalctl -b -t bloodshell-greeter` has the command that was
+sent to greetd, and what greetd refused. It never has the answers. For what the session itself says, start it with
+`systemd-cat` too, and look with `journalctl -b -t login-session`:
+
+```lua
+local function start()
+  greetd.launch({ "systemd-cat", "-t", "login-session", "uwsm", "start", "hyprland.desktop" }, { XDG_SESSION_TYPE = "wayland" })
+end
 ```
 
 Unlike with the [screen lock](lock.md), here the password does go through Lua, so use only a config you trust. Keep a
