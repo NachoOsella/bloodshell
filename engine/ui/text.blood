@@ -183,9 +183,9 @@ priv fn joins(cp: u32) -> bool {
     cp == 0x200d || cp == 0xfe0e || cp == 0xfe0f || cp == 0x20e3 || cp >= 0x1f3fb && cp <= 0x1f3ff || cp >= 0xe0020 && cp <= 0xe007f
 }
 
-/// Bytes a clock, a counter or a percentage is made of.
+/// Bytes a clock, a counter, a percentage or a memory size is made of (`G` from GiB).
 priv fn is_fast_num_byte(b: u8) -> bool {
-    (b >= 48 && b <= 57) || b == 58 || b == 32 || b == 46 || b == 37 || b == 47 || b == 45 || b == 43 || b == 44
+    (b >= 48 && b <= 57) || b == 58 || b == 32 || b == 46 || b == 37 || b == 47 || b == 45 || b == 43 || b == 44 || b == 71
 }
 priv fn all_fast_num(text: str) -> bool {
     for i in 0..text.len() {
