@@ -17,6 +17,8 @@
           environment.systemPackages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];
           systemd.packages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];
           services.upower.enable = lib.mkDefault true;
+          # Mesa and the Vulkan/EGL drivers live in /run/opengl-driver only when graphics are enabled.
+          hardware.graphics.enable = lib.mkDefault true;
         };
       };
     };

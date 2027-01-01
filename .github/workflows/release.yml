@@ -45,6 +45,21 @@ jobs:
           fi
       - run: packaging/ubuntu.sh
       - run: packaging/bundle.sh
+      - name: The tarball starts on glibc 2.34
+        run: |
+          dir=$(mktemp -d)
+          tar -xzf build/dist/bloodshell-*-linux-*.tar.gz -C "$dir"
+          bin=$(find "$dir" -type f -name bloodshell -print -quit)
+          info=$(readelf --version-info "$bin")
+          if readelf -d "$bin" | grep -Fq '(RELR)' || printf '%s\n' "$info" | grep -q 'GLIBC_ABI_'; then
+            echo "::error::$bin needs GLIBC_ABI_DT_RELR or DT_RELR packed relocations; glibc > 2.34"
+            exit 1
+          fi
+          newest=$(printf '%s\n' "$info" | grep -o 'GLIBC_[0-9][0-9.]*' | sort -uV | tail -n1 || true)
+          if [[ -z $newest || $(printf '%s\n' GLIBC_2.34 "$newest" | sort -V | tail -n1) != GLIBC_2.34 ]]; then
+            echo "::error::$bin needs ${newest:-no glibc version}, which is newer than glibc 2.34"
+            exit 1
+          fi
       - name: The package installs, and draws
         run: |
           sudo apt-get install -y ./build/dist/*.deb

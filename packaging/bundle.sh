@@ -15,10 +15,16 @@ mkdir -p "$out/$name"
 python3 tools/embed.py
 target=()
 if [[ $arch != "$(uname -m)" ]]; then target=(--target "$arch-unknown-linux-gnu"); fi
-(cd engine && BLOOD_CPU=generic blood build --release --lto full "${target[@]}" -o "$out/$name/bloodshell")
-newest=$(objdump -T "$out/$name/bloodshell" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n1)
-if [[ $(printf '%s\n' GLIBC_2.34 "$newest" | sort -V | tail -n1) != GLIBC_2.34 ]]; then
-  echo "it needs $newest, and it has to start with 2.34: see engine/csrc/plain.h" >&2
+(cd engine && BLOOD_CPU=generic BLOOD_NO_RELR=1 blood build --release --lto full "${target[@]}" -o "$out/$name/bloodshell")
+bin=$out/$name/bloodshell
+info=$(readelf --version-info "$bin")
+if readelf -d "$bin" | grep -Fq '(RELR)' || printf '%s\n' "$info" | grep -q 'GLIBC_ABI_'; then
+  echo "it has DT_RELR or GLIBC_ABI_* (such as GLIBC_ABI_DT_RELR), and it has to start with 2.34: build with BLOOD_NO_RELR=1" >&2
+  exit 1
+fi
+newest=$(printf '%s\n' "$info" | grep -o 'GLIBC_[0-9][0-9.]*' | sort -uV | tail -n1 || true)
+if [[ -z $newest || $(printf '%s\n' GLIBC_2.34 "$newest" | sort -V | tail -n1) != GLIBC_2.34 ]]; then
+  echo "it needs ${newest:-no glibc}, and it has to start with 2.34: see engine/csrc/plain.h" >&2
   exit 1
 fi
 cp README.md LICENSE packaging/bloodshell.service "$out/$name/"
@@ -43,8 +49,8 @@ Maintainer: bloodshell <https://github.com/NachoOsella/bloodshell>
 Section: x11
 Priority: optional
 Homepage: https://github.com/NachoOsella/bloodshell
-Depends: libc6 (>= 2.34), libwayland-client0, libxkbcommon0, libfontconfig1, libfreetype6, libharfbuzz0b
-Recommends: libpipewire-0.3-0t64 | libpipewire-0.3-0, libwayland-egl1, libegl1, libgles2, libgbm1, curl
+Depends: libc6 (>= 2.34), libwayland-client0 (>= 1.20), libxkbcommon0, libfontconfig1, libfreetype6, libharfbuzz0b
+Recommends: libpipewire-0.3-0t64 | libpipewire-0.3-0, libwayland-egl1, libegl1, libgles2, libgbm1, libpam0g, libvulkan1, curl
 Suggests: upower, power-profiles-daemon, bluez, network-manager | iwd, polkitd
 Description: bars, menus, notifications and overlays for Wayland, written in Lua
  For Hyprland, Sway, niri and any compositor with wlr-layer-shell. The config

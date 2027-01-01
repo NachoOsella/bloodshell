@@ -19,6 +19,7 @@ priv const CURL: Pack = Pack { arch: "curl", debian: "curl", fedora: "curl", sus
 priv const FONTS: Pack = Pack { arch: "noto-fonts", debian: "fonts-noto-core", fedora: "google-noto-sans-fonts", suse: "google-noto-sans-fonts", nix: "fonts.packages = [ pkgs.noto-fonts ];" }
 priv const ICONS: Pack = Pack { arch: "papirus-icon-theme", debian: "papirus-icon-theme", fedora: "papirus-icon-theme", suse: "papirus-icon-theme", nix: "environment.systemPackages = [ pkgs.papirus-icon-theme ];" }
 
+@derive(Copy)
 priv struct Report { family: Family, missing: u32, broken: bool }
 
 @cold
@@ -124,13 +125,23 @@ priv fn Report.compositor(mut r: Report) needs { bs.native.Wl, std.sys.Stdio, st
     if !all.contains("\nhyprland_global_shortcuts_manager_v1\n") { say("ok       shortcuts: `bloodshell binds` writes them for this compositor") }
     let card = bs.gpu.Painter.new()
     let told = card.open()
-    if card.on && !card.is_software() { r.good("graphics", told) } else { r.bad("graphics", "it will draw with the processor: $told", "") }
+    // `gpu_open` returns before Vulkan finishes creating the device; a small texture forces it to settle.
+    let live = if card.on {
+        let px: Vec<u32> = [0xffffffffu32]
+        let id = bs.native.Wl.gpu_image(px, 1, 1)
+        if id != 0 { bs.native.Wl.gpu_image_free(id) }
+        id != 0
+    } else { false }
+    if live && !card.is_software() { r.good("graphics", told) } else {
+        let why = if card.on && !live { "the device did not start ($told)" } else { told }
+        r.bad("graphics", "it will draw with the processor: $why", "")
+    }
     card.close()
     bs.native.Wl.close()
 }
 
 @cold
-priv fn Report.lights(mut r: Report) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, bs.native.Sys } {
+priv fn Report.lights(mut r: Report) needs { std.sys.Stdio, std.sys.Fs, bs.native.Sys } {
     let panels = (std.sys.Fs.list("/sys/class/backlight") ?? []).len()
     if panels > 0 { r.good("brightness", "of the screen") }
     let cables: u32 = 0
@@ -205,22 +216,23 @@ priv fn keys(kind: str, key: str) -> (str, str) {
     }
     (mods.trim(), parts[parts.len() - 1].trim())
 }
+priv struct Bind { kind: str, name: str, key: str, about: str, both: bool }
 /// In niri nothing is run when a key is let go, so both come together.
 @cold
-priv fn bind(kind: str, name: str, key: str, about: str, both: bool) -> str {
-    let (mods, last) = keys(kind, key)
-    let call = "bloodshell ipc call shortcut $name"
-    let tap = if both { " \"tap\"" } else { "" }
-    match kind {
-        "sway" => "# $about\nbindsym --no-repeat $mods$last exec $call${if both { "\nbindsym --release $mods$last exec $call up" } else { "" }}",
-        "niri" => "    // $about\n    $mods$last repeat=false { spawn \"bloodshell\" \"ipc\" \"call\" \"shortcut\" \"$name\"$tap; }",
-        _ => "# $about\nbind = $mods, $last, global, bloodshell:$name",
+priv fn bind(b: Bind) -> str {
+    let (mods, last) = keys(b.kind, b.key)
+    let call = "bloodshell ipc call shortcut ${b.name}"
+    let tap = if b.both { " \"tap\"" } else { "" }
+    match b.kind {
+        "sway" => "# ${b.about}\nbindsym --no-repeat $mods$last exec $call${if b.both { "\nbindsym --release $mods$last exec $call up" } else { "" }}",
+        "niri" => "    // ${b.about}\n    $mods$last repeat=false { spawn \"bloodshell\" \"ipc\" \"call\" \"shortcut\" \"${b.name}\"$tap; }",
+        _ => "# ${b.about}\nbind = $mods, $last, global, bloodshell:${b.name}",
     }
 }
 test "a key is said in the words of each compositor" {
-    assert bind("sway", "menu", "Super+Shift+space", "Menu", true) == "# Menu\nbindsym --no-repeat Mod4+Shift+space exec bloodshell ipc call shortcut menu\nbindsym --release Mod4+Shift+space exec bloodshell ipc call shortcut menu up"
-    assert bind("niri", "menu", "Super+R", "Menu", false) == "    // Menu\n    Super+R repeat=false { spawn \"bloodshell\" \"ipc\" \"call\" \"shortcut\" \"menu\"; }"
-    assert bind("hyprland", "menu", "Ctrl+Alt+R", "Menu", false) == "# Menu\nbind = CTRL ALT, R, global, bloodshell:menu" && bind("hyprland", "m", "Print", "M", false) == "# M\nbind = , Print, global, bloodshell:m"
+    assert bind(Bind { kind: "sway", name: "menu", key: "Super+Shift+space", about: "Menu", both: true }) == "# Menu\nbindsym --no-repeat Mod4+Shift+space exec bloodshell ipc call shortcut menu\nbindsym --release Mod4+Shift+space exec bloodshell ipc call shortcut menu up"
+    assert bind(Bind { kind: "niri", name: "menu", key: "Super+R", about: "Menu", both: false }) == "    // Menu\n    Super+R repeat=false { spawn \"bloodshell\" \"ipc\" \"call\" \"shortcut\" \"menu\"; }"
+    assert bind(Bind { kind: "hyprland", name: "menu", key: "Ctrl+Alt+R", about: "Menu", both: false }) == "# Menu\nbind = CTRL ALT, R, global, bloodshell:menu" && bind(Bind { kind: "hyprland", name: "m", key: "Print", about: "M", both: false }) == "# M\nbind = , Print, global, bloodshell:m"
 }
 
 /// The keys of the config, for the compositors where a program cannot ask for them.
@@ -245,7 +257,7 @@ pub fn binds(dir: str, given: str) -> u8 needs { std.sys.Clock, std.sys.Env, std
     let out: Vec<str> = []
     for e in effects {
         let key = bs.convert.field_text(e, "key")
-        if bs.convert.field_text(e, "op") == "shortcut" && key.len() > 0 { out.push(bind(kind, bs.convert.field_text(e, "name"), key, bs.convert.field_text(e, "description"), bs.convert.field_true(e, "both"))) }
+        if bs.convert.field_text(e, "op") == "shortcut" && key.len() > 0 { out.push(bind(Bind { kind: kind.clone(), name: bs.convert.field_text(e, "name"), key: key, about: bs.convert.field_text(e, "description"), both: bs.convert.field_true(e, "both") })) }
     }
     if out.len() == 0 {
         std.sys.Stdio.eprintln("no shortcut of the config says its key: shortcut { name = \"launcher\", key = \"Super+space\", ... }")
