@@ -69,6 +69,8 @@ pub fn App.stats(mut a: App) -> str needs { bs.native.Wl, std.sys.Clock, std.sys
     out.push("\nmemory: PSS ${smaps(smaps_text, "Pss:")} KB, private ${smaps(smaps_text, "Private_Dirty:")} KB, glyphs and lines ${a.fonts.bytes() / 1024} KB, images ${a.pictures.bytes() / 1024} KB, Lua ${a.rt.bytes() / 1024} KB\n")
     out.push("drawing: ${if a.painter.on { "GPU, ${a.painter.name}, images ${a.painter.bytes / 1024} KB" } else if a.painter.wanted { "GPU, driver not loaded" } else { "CPU" }}\n")
     out.push("services:${if on.len() == 0 { " none" } else { on }}\nprocesses: ${a.procs.count()}\n")
+    let tenths = (a.rest_state.rest_us + 50) / 100
+    out.push("reclaim: light ${a.rest_state.light_runs}, deep ${a.rest_state.deep_runs}, ${tenths / 10}.${tenths % 10} ms, font_wakes ${a.rest_state.font_wakes}, font_wake_events ${a.rest_state.font_wake_events}\n")
     out
 }
 

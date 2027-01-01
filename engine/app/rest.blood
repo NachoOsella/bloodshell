@@ -4,39 +4,97 @@ namespace bs.app
 /// Two seconds: whoever closes a menu may open another one.
 priv const REST_WAIT: u64 = 2_000_000_000
 
+/// After a large event the deep pass waits this long, and never repeats within a minute.
+priv const DEEP_WAIT: u64 = 5_000_000_000
+priv const DEEP_COOLDOWN: u64 = 60_000_000_000
+
+/// A quiet keyboard is given back after a minute.
+priv const KBD_WAIT: u64 = 60_000_000_000
+
 /// Reclaim scheduler and diagnostic counters owned by `rest.blood`.
-@derive(Copy)
 pub struct RestState {
-    pub rest_at: Option<u64> = .None
+    pub light_at: Option<u64> = .None
+    pub deep_at: Option<u64> = .None
+    pub kbd_at: Option<u64> = .None
+    pub last_deep: u64 = 0
+    pub first_deep_done: bool = false
+    pub light_runs: u32 = 0
+    pub deep_runs: u32 = 0
+    pub rest_us: u64 = 0
     pub font_wakes: u32 = 0
+    pub font_wake_events: u32 = 0
 }
 
 pub fn RestState.new() -> RestState { RestState {} }
 
 /// Something large ended: a menu, or loading the config.
-pub fn App.rest_soon(mut a: App) needs { std.sys.Clock } { a.rest_state.rest_at = .Some(std.sys.Clock.now() + REST_WAIT) }
+pub fn App.rest_soon(mut a: App) needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    a.rest_state.light_at = .Some(now + REST_WAIT)
+    let deep = if !a.rest_state.first_deep_done { now + REST_WAIT } else { std.num.max(now + DEEP_WAIT, a.rest_state.last_deep + DEEP_COOLDOWN) }
+    // An earlier deep rest already pending stays where it is.
+    if a.rest_state.deep_at is .None || (a.rest_state.deep_at ?? std.u64.MAX) > deep { a.rest_state.deep_at = .Some(deep) }
+}
 
 /// Called when keyboard focus leaves all windows.
-pub fn App.keyboard_soon(mut a: App) needs { std.sys.Clock } { a.rest_soon() }
+pub fn App.keyboard_soon(mut a: App) needs { std.sys.Clock } { a.rest_state.kbd_at = .Some(std.sys.Clock.now() + KBD_WAIT) }
 
-/// Called after drawing to observe native font opens/reopens.
-pub fn App.note_fonts(mut a: App) needs { bs.native.Type, std.sys.Clock } {
+/// Called after drawing to observe native font opens/reopens. Counting only: a font open never schedules a rest.
+pub fn App.note_fonts(mut a: App) needs { bs.native.Type } {
     let wakes = a.fonts.wakes()
     if wakes != a.rest_state.font_wakes {
         a.rest_state.font_wakes = wakes
-        if a.rest_state.rest_at is .None { a.rest_soon() }
+        a.rest_state.font_wake_events += 1
     }
 }
 
 /// Earliest pending reclaim deadline, if any.
-pub fn App.rest_deadline(a: App) -> Option<u64> { a.rest_state.rest_at }
+pub fn App.rest_deadline(a: App) -> Option<u64> {
+    let first = std.num.min(std.num.min(a.rest_state.light_at ?? std.u64.MAX, a.rest_state.deep_at ?? std.u64.MAX), a.rest_state.kbd_at ?? std.u64.MAX)
+    if first == std.u64.MAX { .None } else { .Some(first) }
+}
 
-/// Gives back to the system what is free, once, some time after the last large thing. The graphics driver too, if
-/// nothing draws with it.
+/// Whether the keymap is in use or asked for right now.
+priv fn keyboard_needed(a: App) -> bool {
+    a.lock.on || a.input.keys != 0 || a.grabbed.len() != 0 || a.windows.any({ w => !w.closing && bs.convert.field_true(w.spec, "keyboard") })
+}
+
+/// Light rest runs two seconds after a large event. Deep rest runs once per large event, rate limited to one a
+/// minute, and is deferred while something moves. The keyboard rest has its own sixty-second clock.
 pub fn App.rest(mut a: App) needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.Clock } {
-    let .Some(at) = a.rest_state.rest_at else { return }
-    if std.sys.Clock.now() < at { return }
-    a.rest_state.rest_at = .None
+    if a.rest_state.light_at is .None && a.rest_state.deep_at is .None && a.rest_state.kbd_at is .None { return }
+    let now = std.sys.Clock.now()
+    if a.rest_state.kbd_at is .Some(_) && keyboard_needed(a) { a.rest_state.kbd_at = .None }
+    if a.rest_state.light_at is .Some(at) && now >= at {
+        a.rest_state.light_at = .None
+        let started = std.sys.Clock.now()
+        a.light_rest()
+        let ended = std.sys.Clock.now()
+        a.rest_state.light_runs += 1
+        a.rest_state.rest_us += elapsed_us(started, ended)
+    }
+    if a.rest_state.deep_at is .Some(at) && now >= at {
+        if a.windows.any({ w => w.busy() }) {
+            a.rest_state.deep_at = .Some(std.sys.Clock.now() + REST_WAIT)
+        } else {
+            a.rest_state.deep_at = .None
+            let started = std.sys.Clock.now()
+            a.deep_rest()
+            let ended = std.sys.Clock.now()
+            a.rest_state.deep_runs += 1
+            a.rest_state.rest_us += elapsed_us(started, ended)
+            a.rest_state.last_deep = ended
+            a.rest_state.first_deep_done = true
+        }
+    }
+    if a.rest_state.kbd_at is .Some(at) && now >= at {
+        a.rest_state.kbd_at = .None
+        if !keyboard_needed(a) { bs.native.Wl.keyboard_rest() }
+    }
+}
+
+/// Gives back what fits in one pass: window buffers, unused images, Lua risks and service slack. Fonts stay open.
+priv fn App.light_rest(mut a: App) needs { bs.native.Wl } {
     for w in mut a.windows { w.slim() }
     let used: Vec<u64> = []
     let cpu_used: Vec<u64> = []
@@ -50,14 +108,18 @@ pub fn App.rest(mut a: App) needs { bs.native.Wl, bs.native.Type, bs.native.Sys,
     if a.painter.on && cpu_used.len() == 0 { a.pictures.drop_pixels(262_144) }
     a.fonts.rest()
     a.sheet = bs.paint.Canvas { w: 0, h: 0, px: [] }
-    bs.native.Type.fonts_rest()
-    if !a.lock.on && a.input.keys == 0 && a.grabbed.len() == 0 && !a.windows.any({ w => !w.closing && bs.convert.field_true(w.spec, "keyboard") }) {
-        bs.native.Wl.keyboard_rest()
-    }
     a.hub.rest()
     a.ipc.rest()
     a.sockets.rest()
+    let _ = std.mem.trim_heap()
+}
+
+/// The expensive pass: closes native fonts, releases clean file pages and the used part of the stack.
+priv fn App.deep_rest(mut a: App) needs { bs.native.Type, bs.native.Sys } {
+    bs.native.Type.fonts_rest()
     bs.native.Sys.forget_clean()
     bs.native.Sys.stack_rest()
     let _ = std.mem.trim_heap()
 }
+
+priv fn elapsed_us(from: u64, to: u64) -> u64 { if to > from { (to - from) / 1_000 } else { 0 } }
