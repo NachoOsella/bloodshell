@@ -533,25 +533,10 @@ pub fn Pictures.get(p: Pictures, k: u64) -> Option<u64> {
 }
 pub fn Pictures.at(p: Pictures, i: u64) -> view Picture { p.ready[i] }
 
-/// Serials of images removed outside `keep`, such as frames of an animation.
-pub fn Pictures.drain_discarded(mut p: Pictures) -> Vec<u64> {
-    let out: Vec<u64> = []
-    for s in p.discarded { out.push(s) }
-    p.discarded.clear()
-    out
-}
-
 /// Lets the CPU copy of large pictures go. Their key and serial stay, so a GPU image still matches.
 pub fn Pictures.drop_pixels(mut p: Pictures, min_bytes: u64) {
     for q in mut p.ready {
         if q.film == 0 && q.px.len() * 4 > min_bytes { q.px = [] }
-    }
-}
-
-/// Lets the CPU copy of one large picture go. `ensure` decodes it again if it is needed.
-pub fn Pictures.evict_cpu_px(mut p: Pictures, key: u64) {
-    for q in mut p.ready {
-        if q.key == key && q.film == 0 && q.px.len() * 4 > 524_288 { q.px = [] }
     }
 }
 

@@ -78,10 +78,10 @@ pub struct App {
     gone: Vec<str>
     /// Where the windows are drawn, piece by piece.
     sheet: bs.paint.Canvas
-    /// When to give back the memory that something large left free.
-    rest_at: Option<u64>
-    /// Last seen native font wake count, so any reopened font closes again after rest.
-    font_wakes: u64
+    /// Reclaim scheduler and diagnostic counters (`rest.blood`).
+    rest_state: RestState
+    /// Card fallback state (`card.blood`).
+    card_state: CardState
 }
 
 priv const ERROR_WINDOW: str = "!error"
@@ -89,8 +89,6 @@ priv const ERROR_WINDOW: str = "!error"
 priv const RELOAD_WAIT: u64 = 60_000_000
 /// A save is one write or one rename: after this long without another, the config is usually whole.
 priv const RELOAD_TRY: u64 = 10_000_000
-/// Two seconds: whoever closes a menu may open another one.
-priv const REST_WAIT: u64 = 2_000_000_000
 
 pub fn log(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("bloodshell: $line") }
 
@@ -495,7 +493,7 @@ priv fn App.event(mut a: App, ev: bs.native.Event) needs { bs.native.Type, bs.na
         bs.native.EV_KEY_FOCUS => {
             a.input.keys = if ev.b != 0 { ev.id } else { 0 }
             a.input.repeat = .None
-            if ev.b == 0 { a.rest_soon() }
+            if ev.b == 0 { a.keyboard_soon() }
         },
         bs.native.EV_REPEAT_INFO => {
             a.input.rate = std.num.max(ev.a, 0).to_u64()
@@ -540,52 +538,13 @@ priv fn App.draw(mut a: App) needs { bs.native.Wl, bs.native.Type, std.sys.Clock
         for w in a.windows { w.uses(mut used) }
         for serial in a.pictures.keep(used) { a.painter.drop_picture(serial) }
     }
-    if a.fonts.wakes != a.font_wakes {
-        a.font_wakes = a.fonts.wakes
-        a.rest_soon()
-    }
+    a.note_fonts()
     a.fonts.trim()
     if a.painter.on { a.painter.trim() }
     if a.painter.broken { a.leave_card() }
     for id in expired {
         a.dispatch(id, [])
         a.again = true
-    }
-}
-
-/// The graphics card stopped answering: everything is drawn again on the CPU.
-priv fn App.leave_card(mut a: App) needs { bs.native.Wl, std.sys.Stdio } {
-    log("the graphics card stopped working: drawing on the CPU")
-    for w in mut a.windows {
-        w.release()
-        w.touch()
-        w.waiting = false
-    }
-    a.painter.close()
-    a.painter.wanted = false
-    a.again = true
-}
-
-/// What draws: the graphics card by default (Vulkan 1.1, falling back to OpenGL ES 3), `--gpu` to also accept a
-/// software driver, or `--cpu` to never load a graphics driver.
-@derive(Copy)
-pub enum Drawing { Gpu, GpuForce, Cpu }
-
-/// Loading a driver only to find out that it works in software takes time and memory: without a card it is not tried.
-priv fn has_card() -> bool needs { std.sys.Fs } { (std.sys.Fs.list("/dev/dri") ?? []).any({ e => e.name.starts_with("renderD") }) }
-
-/// Without a usable card the bar works the same, on the CPU. `--gpu` accepts a driver that draws in software.
-priv fn bs.gpu.Painter.load(mut p: bs.gpu.Painter) needs { bs.native.Wl, std.sys.Stdio } {
-    let text = p.open()
-    if !p.on {
-        log("cannot draw with the graphics card, drawing on the CPU: $text")
-        p.wanted = false
-    } else if p.is_software() {
-        if p.force_sw { log("there is no hardware driver for the graphics card ($text): with --cpu it is faster") } else {
-            log("there is no hardware driver for the graphics card ($text): drawing on the CPU")
-            p.close()
-            p.wanted = false
-        }
     }
 }
 
@@ -627,44 +586,10 @@ priv fn App.run_tweens(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.
     for s in steps { a.dispatch(s.0, [.Num(s.1), .Bool(s.2)]) }
 }
 
-/// Something large ended: a menu, or loading the config.
-pub fn App.rest_soon(mut a: App) needs { std.sys.Clock } { a.rest_at = .Some(std.sys.Clock.now() + REST_WAIT) }
-
-/// Gives back to the system what is free, once, some time after the last large thing. The graphics driver too, if
-/// nothing draws with it.
-priv fn App.rest(mut a: App) needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.Clock } {
-    let .Some(at) = a.rest_at else { return }
-    if std.sys.Clock.now() < at { return }
-    a.rest_at = .None
-    for w in mut a.windows { w.slim() }
-    a.painter.rest()
-    a.rt.trim()
-    let used: Vec<u64> = []
-    let cpu_used: Vec<u64> = []
-    for w in a.windows {
-        w.uses(mut used)
-        if !w.on_card() { w.uses(mut cpu_used) }
-    }
-    for serial in a.pictures.rest(used) { a.painter.drop_picture(serial) }
-    if a.painter.on && cpu_used.len() == 0 { a.pictures.drop_pixels(262_144) }
-    a.fonts.rest()
-    a.sheet = bs.paint.Canvas { w: 0, h: 0, px: [] }
-    bs.native.Type.fonts_rest()
-    if !a.lock.on && a.input.keys == 0 && a.grabbed.len() == 0 && !a.windows.any({ w => !w.closing && bs.convert.field_true(w.spec, "keyboard") }) {
-        bs.native.Wl.keyboard_rest()
-    }
-    a.hub.rest()
-    a.ipc.rest()
-    a.sockets.rest()
-    bs.native.Sys.forget_clean()
-    bs.native.Sys.stack_rest()
-    let _ = std.mem.trim_heap()
-}
-
 /// How long it can sleep. With no timers or reload pending, until something happens.
 priv fn App.sleep(a: App) -> Option<u64> needs { std.sys.Clock } {
     let first = std.num.min(std.num.min(a.reload_at ?? std.u64.MAX, a.try_at ?? std.u64.MAX), a.input.deadline() ?? std.u64.MAX)
-    first = std.num.min(first, std.num.min(a.hub.deadline() ?? std.u64.MAX, a.rest_at ?? std.u64.MAX))
+    first = std.num.min(first, std.num.min(a.hub.deadline() ?? std.u64.MAX, a.rest_deadline() ?? std.u64.MAX))
     for t in a.timers { first = std.num.min(first, t.due) }
     // One that is covered is not told about its last frame: until then there is nothing to wake up for.
     for w in a.windows { if w.resume_at > 0.0 && !w.waiting { first = std.num.min(first, (w.resume_at * 1.0e6).to_u64() + 1000) } }
@@ -726,20 +651,9 @@ pub fn run(dir: str, drawing: Drawing) -> u8 needs { bs.native.Wl, bs.native.Typ
     let a = App {
         rt: started, config, poll, ipc, fonts: bs.text.Cache.new(), windows: [], outputs: [],
         pictures: bs.pictures.Pictures.new(), hub: bs.hub.Hub.new(), procs: bs.procs.Procs.new(), files: bs.files.Files.new(), news: bs.value.News.new(),
-        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, painter: bs.gpu.Painter.new(), grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], held: [], sockets: bs.sockets.Sockets.new(), insist: false, awake: false, framed: false, outputs_changed: false, reload_at: .None, try_at: .None, last_error: "", quit: false, lost: false, gone: [], sheet: bs.paint.Canvas { w: 0, h: 0, px: [] }, rest_at: .None, font_wakes: 0,
+        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, painter: bs.gpu.Painter.new(), grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], held: [], sockets: bs.sockets.Sockets.new(), insist: false, awake: false, framed: false, outputs_changed: false, reload_at: .None, try_at: .None, last_error: "", quit: false, lost: false, gone: [], sheet: bs.paint.Canvas { w: 0, h: 0, px: [] }, rest_state: RestState.new(), card_state: CardState.new(),
     }
-    match drawing {
-        .Gpu => if has_card() {
-            a.painter.wanted = true
-            a.painter.load()
-        },
-        .GpuForce => {
-            a.painter.wanted = true
-            a.painter.force_sw = true
-            a.painter.load()
-        },
-        .Cpu => {},
-    }
+    a.open_card(drawing)
     if broken.len() > 0 { a.report(broken) }
     a.watch_config()
     bs.native.Sys.large_apart()

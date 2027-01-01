@@ -66,8 +66,6 @@ pub struct Window {
     carded: bool = false
     /// It shows an animated image.
     playing: bool = false
-    /// The CPU draws into linear buffers that the card reads, instead of submitting a GPU job for each patch.
-    pub direct: bool = false
     /// It cannot be drawn until the driver is loaded.
     pub stuck: bool = false
     past: Vec<Vec<bs.paint.Rect>> = []
@@ -262,7 +260,7 @@ priv fn Window.free_buffer(mut w: Window, cw: i32, ch: i32) -> Option<u64> needs
         if bs.native.Wl.buf_busy(w.buffers[i].id) == 0 { return .Some(i) }
     }
     if w.buffers.len() >= MAX_BUFFERS { return .None }
-    let id = if w.direct { bs.native.Wl.buf_direct(cw, ch) } else { bs.native.Wl.buf_new(cw, ch) }
+    let id = bs.native.Wl.buf_new(cw, ch)
     if id == 0 { return .None }
     w.buffers.push(Buffer { id, stale: [bs.paint.Rect { w: cw, h: ch }] })
     .Some(w.buffers.len() - 1)
@@ -556,19 +554,8 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     }
     if gl {
         w.send_card(mut fonts, pictures, mut painter, damage, whole)
-    } else if !w.send_shared(mut fonts, pictures, mut sheet, damage, slot) {
-        // The card is still reading that buffer.
-        w.drop_buffers()
-        if painter.on { w.send_card(mut fonts, pictures, mut painter, [whole], whole) } else {
-            w.direct = true
-            let sent = if w.free_buffer(cw, ch) is .Some(i) { w.send_shared(mut fonts, pictures, mut sheet, [whole], i) } else { false }
-            if !sent {
-                w.drop_buffers()
-                w.stuck = true
-                w.dirty = true
-                return
-            }
-        }
+    } else {
+        w.send_shared(mut fonts, pictures, mut sheet, damage, slot)
     }
     w.waiting = true
     w.stats.frames += 1
@@ -580,14 +567,12 @@ priv fn Window.drop_buffers(mut w: Window) needs { bs.native.Wl } {
     for b in w.buffers { bs.native.Wl.buf_free(b.id) }
     w.buffers = []
     w.last = .None
-    w.direct = false
 }
 
 /// Draws on the CPU and hands over a shared buffer.
-priv fn Window.send_shared(mut w: Window, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, mut sheet: bs.paint.Canvas, damage: [bs.paint.Rect], slot: u64) -> bool needs { bs.native.Wl, bs.native.Type } {
+priv fn Window.send_shared(mut w: Window, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, mut sheet: bs.paint.Canvas, damage: [bs.paint.Rect], slot: u64) needs { bs.native.Wl, bs.native.Type } {
     let id = w.buffers[slot].id
     // What this buffer is missing is copied from the last one or, if that one cannot be read, drawn again.
-    if w.direct && bs.native.Wl.buf_sync(id, 0) < 0 { return false }
     let todo: Vec<bs.paint.Rect> = damage.to_vec()
     if w.last is .Some(k) && k != slot {
         for r in w.buffers[slot].stale { if bs.native.Wl.buf_copy(id, w.buffers[k].id, r.x, r.y, r.w, r.h) < 0 { bs.scene.add(mut todo, r) } }
@@ -604,7 +589,6 @@ priv fn Window.send_shared(mut w: Window, mut fonts: bs.text.Cache, pictures: bs
             y = band.bottom()
         }
     }
-    if w.direct && bs.native.Wl.buf_sync(id, 1) < 0 { return false }
     for r in damage {
         w.stats.pixels += r.area().to_u64()
         for i in 0..w.buffers.len() { if i != slot { bs.scene.add(mut w.buffers[i].stale, r) } }
@@ -614,7 +598,6 @@ priv fn Window.send_shared(mut w: Window, mut fonts: bs.text.Cache, pictures: bs
     w.last = .Some(slot)
     bs.native.Wl.surf_frame(w.surface)
     bs.native.Wl.surf_commit(w.surface, id)
-    true
 }
 
 /// How many frames back a buffer of the driver may come from. An older one is drawn whole.

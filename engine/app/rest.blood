@@ -1,0 +1,63 @@
+/// Idle resource reclaim scheduling and execution.
+namespace bs.app
+
+/// Two seconds: whoever closes a menu may open another one.
+priv const REST_WAIT: u64 = 2_000_000_000
+
+/// Reclaim scheduler and diagnostic counters owned by `rest.blood`.
+@derive(Copy)
+pub struct RestState {
+    pub rest_at: Option<u64> = .None
+    pub font_wakes: u32 = 0
+}
+
+pub fn RestState.new() -> RestState { RestState {} }
+
+/// Something large ended: a menu, or loading the config.
+pub fn App.rest_soon(mut a: App) needs { std.sys.Clock } { a.rest_state.rest_at = .Some(std.sys.Clock.now() + REST_WAIT) }
+
+/// Called when keyboard focus leaves all windows.
+pub fn App.keyboard_soon(mut a: App) needs { std.sys.Clock } { a.rest_soon() }
+
+/// Called after drawing to observe native font opens/reopens.
+pub fn App.note_fonts(mut a: App) needs { bs.native.Type, std.sys.Clock } {
+    let wakes = a.fonts.wakes()
+    if wakes != a.rest_state.font_wakes {
+        a.rest_state.font_wakes = wakes
+        if a.rest_state.rest_at is .None { a.rest_soon() }
+    }
+}
+
+/// Earliest pending reclaim deadline, if any.
+pub fn App.rest_deadline(a: App) -> Option<u64> { a.rest_state.rest_at }
+
+/// Gives back to the system what is free, once, some time after the last large thing. The graphics driver too, if
+/// nothing draws with it.
+pub fn App.rest(mut a: App) needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.Clock } {
+    let .Some(at) = a.rest_state.rest_at else { return }
+    if std.sys.Clock.now() < at { return }
+    a.rest_state.rest_at = .None
+    for w in mut a.windows { w.slim() }
+    let used: Vec<u64> = []
+    let cpu_used: Vec<u64> = []
+    for w in a.windows {
+        w.uses(mut used)
+        if !w.on_card() { w.uses(mut cpu_used) }
+    }
+    a.painter.rest(used)
+    a.rt.trim()
+    for serial in a.pictures.rest(used) { a.painter.drop_picture(serial) }
+    if a.painter.on && cpu_used.len() == 0 { a.pictures.drop_pixels(262_144) }
+    a.fonts.rest()
+    a.sheet = bs.paint.Canvas { w: 0, h: 0, px: [] }
+    bs.native.Type.fonts_rest()
+    if !a.lock.on && a.input.keys == 0 && a.grabbed.len() == 0 && !a.windows.any({ w => !w.closing && bs.convert.field_true(w.spec, "keyboard") }) {
+        bs.native.Wl.keyboard_rest()
+    }
+    a.hub.rest()
+    a.ipc.rest()
+    a.sockets.rest()
+    bs.native.Sys.forget_clean()
+    bs.native.Sys.stack_rest()
+    let _ = std.mem.trim_heap()
+}

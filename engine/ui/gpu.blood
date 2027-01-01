@@ -76,7 +76,7 @@ pub fn Painter.close(mut p: Painter) needs { bs.native.Wl } {
 }
 
 /// Reclaims temporary GPU buffers, stale textures and clean mapped driver pages while keeping the driver ready.
-pub fn Painter.rest(mut p: Painter) needs { bs.native.Wl } {
+pub fn Painter.rest(mut p: Painter, _used: [u64]) needs { bs.native.Wl } {
     p.boxes = []
     if p.on && p.bytes > REST_BYTES {
         let old: Vec<u64> = []

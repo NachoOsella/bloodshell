@@ -1,0 +1,63 @@
+/// Graphics card backend selection, loading and fallback.
+namespace bs.app
+
+/// What draws: the graphics card by default (Vulkan 1.1, falling back to OpenGL ES 3), `--gpu` to also accept a
+/// software driver, or `--cpu` to never load a graphics driver.
+@derive(Copy)
+pub enum Drawing { Gpu, GpuForce, Cpu }
+
+/// Card fallback state owned by `card.blood`.
+@derive(Copy)
+pub struct CardState {
+    pub tried_gl: bool = false
+    pub drew_frame: bool = false
+}
+
+pub fn CardState.new() -> CardState { CardState {} }
+
+/// Loading a driver only to find out that it works in software takes time and memory: without a card it is not tried.
+pub fn has_card() -> bool needs { std.sys.Fs } { (std.sys.Fs.list("/dev/dri") ?? []).any({ e => e.name.starts_with("renderD") }) }
+
+/// Without a usable card the bar works the same, on the CPU. `--gpu` accepts a driver that draws in software.
+pub fn bs.gpu.Painter.load(mut p: bs.gpu.Painter) needs { bs.native.Wl, std.sys.Stdio } {
+    let text = p.open()
+    if !p.on {
+        log("cannot draw with the graphics card, drawing on the CPU: $text")
+        p.wanted = false
+    } else if p.is_software() {
+        if p.force_sw { log("there is no hardware driver for the graphics card ($text): with --cpu it is faster") } else {
+            log("there is no hardware driver for the graphics card ($text): drawing on the CPU")
+            p.close()
+            p.wanted = false
+        }
+    }
+}
+
+/// Initializes the GPU painter according to the chosen `Drawing` mode.
+pub fn App.open_card(mut a: App, drawing: Drawing) needs { bs.native.Wl, std.sys.Fs, std.sys.Stdio } {
+    match drawing {
+        .Gpu => if has_card() {
+            a.painter.wanted = true
+            a.painter.load()
+        },
+        .GpuForce => {
+            a.painter.wanted = true
+            a.painter.force_sw = true
+            a.painter.load()
+        },
+        .Cpu => {},
+    }
+}
+
+/// The graphics card stopped answering: everything is drawn again on the CPU.
+pub fn App.leave_card(mut a: App) needs { bs.native.Wl, std.sys.Stdio } {
+    log("the graphics card stopped working: drawing on the CPU")
+    for w in mut a.windows {
+        w.release()
+        w.touch()
+        w.waiting = false
+    }
+    a.painter.close()
+    a.painter.wanted = false
+    a.again = true
+}

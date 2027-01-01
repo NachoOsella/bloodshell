@@ -20,7 +20,6 @@
 
 int32_t vk_gpu_open(uint8_t *out, size_t n);
 void vk_gpu_close(void);
-const char *vk_gpu_node(void);
 void vk_gpu_drop(uint32_t id);
 int32_t vk_gpu_begin(uint32_t id, int32_t w, int32_t h);
 void vk_gpu_clear(int32_t x, int32_t y, int32_t w, int32_t h);
@@ -266,7 +265,6 @@ static void forget(void) {
 
 static void gl_gpu_close(void) {
     if (!display) return;
-    bs_direct_close();
     for (int i = 0; i < MAX_TARGETS; i++) if (targets[i].win) {
         p_eglDestroySurface(display, targets[i].surf);
         p_wl_egl_window_destroy(targets[i].win);
@@ -337,21 +335,8 @@ static int32_t gl_gpu_open(uint8_t *out, size_t n) {
     return say(out, n, name ? name : "unknown");
 }
 
-// Allocate buffers on the same render node the GPU backend selected, including on multi-GPU systems.
-const char *bs_gpu_node(void) {
-    if (use_vk) return vk_gpu_node();
-    if (!display) return NULL;
-    PFNEGLQUERYDISPLAYATTRIBEXTPROC query = (PFNEGLQUERYDISPLAYATTRIBEXTPROC)p_eglGetProcAddress("eglQueryDisplayAttribEXT");
-    PFNEGLQUERYDEVICESTRINGEXTPROC string = (PFNEGLQUERYDEVICESTRINGEXTPROC)p_eglGetProcAddress("eglQueryDeviceStringEXT");
-    EGLAttrib dev;
-    if (!query || !string || !query(display, EGL_DEVICE_EXT, &dev)) return NULL;
-    const char *ext = string((EGLDeviceEXT)dev, EGL_EXTENSIONS);
-    return ext && strstr(ext, "EGL_EXT_device_drm_render_node") ? string((EGLDeviceEXT)dev, EGL_DRM_RENDER_NODE_FILE_EXT) : NULL;
-}
-
 void bs_gpu_close(void) {
     if (use_vk) {
-        bs_direct_close();
         vk_gpu_close();
         use_vk = 0;
         forget();
@@ -375,6 +360,14 @@ int32_t bs_gpu_open(uint8_t *out, size_t n) {
     return gl_gpu_open(out, n);
 }
 
+int32_t bs_gpu_open_gl(uint8_t *out, size_t n) {
+    if (use_vk) {
+        vk_gpu_close();
+        use_vk = 0;
+    }
+    return gl_gpu_open(out, n);
+}
+
 void bs_gpu_drop(uint32_t id) {
     if (use_vk) { vk_gpu_drop(id); return; }
     if (!display || id >= MAX_TARGETS || !targets[id].win) return;
@@ -386,6 +379,8 @@ void bs_gpu_drop(uint32_t id) {
     p_wl_egl_window_destroy(targets[id].win);
     targets[id] = (Target){0};
 }
+
+void bs_gpu_resize(uint32_t id) { bs_gpu_drop(id); }
 
 // Gets ready to draw on a surface. Returns how many frames ago what its next buffer has was drawn, 0 if it has
 // nothing worth keeping, or -1 if it cannot draw.
@@ -469,6 +464,10 @@ uint32_t bs_gpu_image(const uint32_t *px, size_t n, int32_t w, int32_t h) {
     if (w <= 0 || h <= 0 || n < (size_t)w * (size_t)h) return 0;
     p_glActiveTexture(GL_TEXTURE1);
     return bound = texture(GL_RGBA8, GL_RGBA, w, h, px);
+}
+int32_t bs_gpu_image_update(uint32_t image, const uint32_t *px, size_t n, int32_t w, int32_t h) {
+    (void)image; (void)px; (void)n; (void)w; (void)h;
+    return -1;
 }
 void bs_gpu_image_free(uint32_t image) {
     if (use_vk) { vk_gpu_image_free(image); return; }

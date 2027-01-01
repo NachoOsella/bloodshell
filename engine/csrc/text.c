@@ -97,6 +97,9 @@ typedef struct { FT_Face face; hb_font_t *hb; int32_t size; int embolden; float 
 static Font fonts[MAX_FONTS];
 static FT_Library ft;
 static hb_buffer_t *buf;
+static uint32_t font_wakes;
+
+uint32_t bs_font_wakes(void) { return font_wakes; }
 
 // Opens the file again if `bs_fonts_rest` closed it. A slot of the list is taken if it has a path.
 static int awake(Font *f) {
@@ -104,6 +107,7 @@ static int awake(Font *f) {
     if (!f->path || FT_New_Face(ft, f->path, f->index, &f->face)) { f->face = NULL; return 0; }
     f->size = -1;
     f->shrink = 0;
+    font_wakes += 1;
     return 1;
 }
 // Closes the files. What was already drawn stays in Blood's caches, so a bar at rest needs none of them, and the next
@@ -142,6 +146,7 @@ static int32_t open_pattern(FcPattern *m, int want_weight) {
         f->index = index;
         f->embolden = embolden;
         f->size = -1;
+        font_wakes += 1;
         return i;
     }
     return -1;
