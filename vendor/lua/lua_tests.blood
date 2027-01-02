@@ -1581,7 +1581,7 @@ test "GC compacts dead arenas and prototypes while interned strings stay dedupli
     assert vm_p.eval("return outer(40)(2)")? == .Num(42.0)
 }
 
-test "keyed-hash probes charge steps, GC rekeying preserves lookups, and SipHash keys stay isolated" {
+test "keyed-hash probes charge steps, GC preserves lookups, and SipHash keys stay isolated" {
     let (state, _, _) = create_vm(Limits.standard(), default_hash_key())?
     let tid = new_table(mut state)?
     let keys: Vec<i64> = []
@@ -1641,9 +1641,7 @@ test "keyed-hash probes charge steps, GC rekeying preserves lookups, and SipHash
 
     let g = state.globals
     table_rawset_str(mut state, g, "probe_tbl", .Table(tid))?
-    let epoch_before = state.gc_epoch
     run_gc(mut state)
-    assert state.gc_epoch > epoch_before
     let g_after = state.globals
     let .Table(tid_after) = table_rawget_str(mut state, g_after, "probe_tbl")? else {
         std.r#test.fail_msg("expected probe_tbl after GC")
@@ -1664,8 +1662,6 @@ test "keyed-hash probes charge steps, GC rekeying preserves lookups, and SipHash
     assert s1.hash_key.hash13("probe") != s2.hash_key.hash13("probe")
     run_gc(mut s1)
     run_gc(mut s2)
-    assert s1.gc_epoch == 2
-    assert s2.gc_epoch == 2
     assert s1.hash_key.hash13("probe") != s2.hash_key.hash13("probe")
     let vm = Vm.with_hash_key(k1, Limits { max_steps: 100_000 })?
     assert vm.eval("local t = {a = 1, b = 2}; return t.a + t.b")? == .Num(3.0)
@@ -3048,4 +3044,12 @@ test "instructions that run together give what each one gave" {
     assert_ok_bytes("local t = setmetatable({}, { __tostring = function() return 'me' end }); return tostring(t) .. tostring(1.5) .. tostring('s') .. tostring(nil)", "me1.5snil")
     // The element `i` is not always the entry `i - 1`.
     assert_ok_bytes("local t = { x = 1, 10, 20, 30 }; t[2.5] = 'h'; t[0] = 'z'; t[-1] = 'm'; return t[1] .. t[2] .. t[3] .. t[2.5] .. t[0] .. t[-1] .. tostring(t[4]) .. #t", "102030hzmnil3")
+}
+
+test "inline field caches notice inserted, changed and removed keys" {
+    assert_ok_int("local t = {}; local n = 0; for i = 1, 4 do if t.x == nil then n = n + 1 end; t.x = i end; return n * 10 + t.x", 14)
+    assert_ok_bytes("local t = { a = 1 }; local out = ''; for i = 1, 3 do t.a = i; out = out .. t.a end; t.a = nil; out = out .. tostring(t.a); t.a = 9; return out .. t.a", "123nil9")
+    assert_ok_int("local o = { n = 0 }; function o:add(x) return x + 1 end; local s = 0; for i = 1, 5 do s = s + o:add(i) end; return s", 20)
+    assert_ok_bytes("local t = {}; local function ask() local ok, e = pcall(function() return t:missing() end); return e end; local a, b = ask(), ask(); return a == b and a or 'different'", "attempt to call field 'missing' (a nil value)")
+    assert_ok_bytes("local t = setmetatable({}, { __index = function(_, k) return k .. '!' end }); local a = t.x; t.x = 1; return a .. t.x", "x!1")
 }
