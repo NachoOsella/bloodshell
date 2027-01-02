@@ -244,6 +244,7 @@ priv const MAX_LEN_PROBE: u64 = 1 << 52
 /// Up to this many entries a table has no buckets: looking at them one by one costs the same as hashing the key.
 priv const SMALL_TABLE: u64 = 8
 priv const EMPTY_SLOT: u32 = 0xffff_ffffu32
+priv const TOMBSTONE: u32 = 0xffff_fffeu32
 priv const GC_SHRINK_CAP: u64 = 4096
 priv const STEP_BYTES_STRIDE: u64 = 64
 
@@ -717,6 +718,8 @@ priv struct Table {
     pub buckets: Vec<u32>
     pub metatable: Option<u32>
     pub live_count: u64
+    /// Grows when a key is added or removed, so a cached missing field knows it is still absent.
+    pub version: u32
     /// Cached Lua 5.1 border hint (`0` means unset); always verified before returning.
     priv len_hint: u64
 }
@@ -1149,6 +1152,7 @@ priv fn rehash_strings(mut vm: VmState, cap: u64, mode: MeterMode) -> bool {
         buckets[slot] = i.to_u32()
     }
     vm.str_buckets = move buckets
+    vm.str_tombstones = 0
     true
 }
 
@@ -1172,13 +1176,15 @@ priv fn probe_string(
         if id == EMPTY_SLOT {
             return (.None, .Some(slot))
         }
-        let idx: u64 = id.to_u64()
-        if vm.strings[idx].len() == bs.len() {
-            if cmp_steps > 0 {
-                budget_charge_steps(mut vm.budget, cmp_steps)?
-            }
-            if std.bytes.eq(vm.strings[idx], bs) {
-                return (.Some(id), .None)
+        if id != TOMBSTONE {
+            let idx: u64 = id.to_u64()
+            if vm.strings[idx].len() == bs.len() {
+                if cmp_steps > 0 {
+                    budget_charge_steps(mut vm.budget, cmp_steps)?
+                }
+                if std.bytes.eq(vm.strings[idx], bs) {
+                    return (.Some(id), .None)
+                }
             }
         }
         slot = (slot + 1) & mask
@@ -1467,12 +1473,15 @@ priv fn new_table_for(mut vm: VmState, count: u64) -> u32 fails { LuaErr } {
     let cap: u64 = if indexed { min_buckets(count) } else { 0 }
     budget_charge_mem(mut vm.budget, 64 + cap * BUCKET_BYTES)?
     let id: u32 = vm.tables.len().to_u32()
+    let serial: u32 = vm.next_table_serial
+    vm.next_table_serial = serial.wrapping_add(1)
     make_room(mut vm.tables, 1)
     vm.tables.push(Table {
         entries: Vec.with_capacity(count),
         buckets: if indexed { alloc_empty_buckets(cap) } else { [] },
         metatable: .None,
         live_count: 0,
+        version: if serial == 0 { 1 } else { serial },
         len_hint: 0,
     })
     id
@@ -1639,13 +1648,19 @@ priv fn Table.get_name_slot(
     }
 }
 
-/// `rawset_key` for a name.
-priv fn Table.set_name(mut tbl: Table, mix: KeyMix, name: u32, val: Val, mut b: Budget) fails { LuaErr } {
+/// `rawset_key` for a name, returning the entry slot when the key is there.
+priv fn Table.set_name(mut tbl: Table, mix: KeyMix, name: u32, val: Val, mut b: Budget) -> Option<u64> fails { LuaErr } {
     let (bucket, found) = tbl.find_name(mix, name, mut b)?
     match found {
-        .Some(slot) if !(val is .Nil) && !(tbl.entries[slot].val is .Nil) => tbl.entries[slot].val = val,
-        .Some(slot) => tbl.revalue(slot, .Str(name), val),
-        .None => if !(val is .Nil) { tbl.insert(mix, bucket, .Str(name), val, mut b)? },
+        .Some(slot) => {
+            if !(val is .Nil) && !(tbl.entries[slot].val is .Nil) {
+                tbl.entries[slot].val = val
+            } else {
+                tbl.revalue(slot, .Str(name), val)
+            }
+            if !(val is .Nil) { .Some(slot) } else { .None }
+        }
+        .None => if !(val is .Nil) { .Some(tbl.insert(mix, bucket, .Str(name), val, mut b)?) } else { .None },
     }
 }
 
@@ -1657,6 +1672,7 @@ priv fn Table.set_new(mut tbl: Table, mix: KeyMix, key: Key, val: Val, mut b: Bu
     budget_charge_mem(mut b, 48)?
     tbl.entries.push(TableEntry { key, val })
     tbl.live_count += 1
+    tbl.version = tbl.version.wrapping_add(1)
 }
 
 priv fn Table.find_slot(tbl: Table, mix: KeyMix, key: Key, mut b: Budget) -> Option<u64> fails { LuaErr } {
@@ -1745,7 +1761,7 @@ priv fn Table.rawset_key(
     let (bucket, found) = tbl.probe(mix, key, mut b)?
     match found {
         .Some(slot) => tbl.revalue(slot, key, val),
-        .None => if !(val is .Nil) { tbl.insert(mix, bucket, key, val, mut b)? },
+        .None => if !(val is .Nil) { let _ = tbl.insert(mix, bucket, key, val, mut b)? },
     }
 }
 
@@ -1756,16 +1772,18 @@ priv fn Table.revalue(mut tbl: Table, slot: u64, key: Key, val: Val) {
     if val is .Nil {
         if was_alive {
             tbl.live_count -= 1
+            tbl.version = tbl.version.wrapping_add(1)
             tbl.note_len_delete(key)
         }
     } else if !was_alive {
         tbl.live_count += 1
+        tbl.version = tbl.version.wrapping_add(1)
         tbl.note_len_insert(key)
     }
 }
 
-/// Adds a key that `probe` did not find, in the bucket it gave.
-priv fn Table.insert(mut tbl: Table, mix: KeyMix, at: u64, key: Key, val: Val, mut b: Budget) fails { LuaErr } {
+/// Adds a key that `probe` did not find, in the bucket it gave. Returns its entry index.
+priv fn Table.insert(mut tbl: Table, mix: KeyMix, at: u64, key: Key, val: Val, mut b: Budget) -> u64 fails { LuaErr } {
     let bucket: u64 = at
     let cur_n: u64 = tbl.entries.len()
     let live: u64 = tbl.live_count
@@ -1810,7 +1828,9 @@ priv fn Table.insert(mut tbl: Table, mix: KeyMix, at: u64, key: Key, val: Val, m
     tbl.entries.push(TableEntry { key, val })
     if tbl.buckets.len() > 0 { tbl.buckets[bucket] = idx }
     tbl.live_count += 1
+    tbl.version = tbl.version.wrapping_add(1)
     tbl.note_len_insert(key)
+    idx.to_u64()
 }
 
 priv fn table_rawget(mut vm: VmState, tid: u32, key: Val) -> Val fails { LuaErr } {
@@ -1877,7 +1897,15 @@ priv fn table_rawset_str(mut vm: VmState, tid: u32, s: str, val: Val) fails { Lu
 }
 
 priv fn table_rawset_name(mut vm: VmState, tid: u32, name: u32, val: Val) fails { LuaErr } {
+    let _ = vm.tables[tid.to_u64()].set_name(vm.key_mix, name, val, mut vm.budget)?
+}
+
+priv fn table_rawset_name_slot(mut vm: VmState, tid: u32, name: u32, val: Val) -> Option<u64> fails { LuaErr } {
     vm.tables[tid.to_u64()].set_name(vm.key_mix, name, val, mut vm.budget)?
+}
+
+priv fn table_revalue_name(mut vm: VmState, tid: u32, slot: u64, name: u32, val: Val) {
+    vm.tables[tid.to_u64()].revalue(slot, .Str(name), val)
 }
 
 /// The same when the table cannot have the name yet.

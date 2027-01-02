@@ -1,27 +1,28 @@
 /// Local copy of a service's objects: their interfaces and properties, kept up to date with the signals.
 namespace bs.dbus
 
-priv struct Face { path: str, iface: str, props: Vec<(str, Val)> }
-pub struct Store { priv faces: Vec<Face> }
+/// Properties per interface, and interfaces per path.
+pub struct Store { priv faces: Map<str, Map<str, Vec<(str, Val)>>> }
 
-pub fn Store.new() -> Store { Store { faces: [] } }
+pub fn Store.new() -> Store { Store { faces: Map.new() } }
 pub fn Store.clear(mut t: Store) { t.faces.clear() }
 
 /// Adds or changes properties (`a{sv}`). `whole` forgets the ones that did not come.
 pub fn Store.merge(mut t: Store, path: str, iface: str, props: Val, whole: bool) {
-    let at = t.faces.find_index { f => f.path == path && f.iface == iface }
-    let i = if at is .Some(k) { k } else {
-        t.faces.push(Face { path: path.clone(), iface: iface.clone(), props: [] })
-        t.faces.len() - 1
-    }
-    if whole { t.faces[i].props.clear() }
-    if props.items_view() is .Some(xs) {
-        for e in xs {
-            if e is .Entry(kv) && kv.len() == 2 {
-                let name = kv[0].str()
-                let value = kv[1].open().to_owned()
-                t.faces[i].props.retain { q => q.0 != name }
-                t.faces[i].props.push((name.clone(), value))
+    let pi = t.faces.ensure_str(path, Map.new())
+    t.faces.with_value_mut(pi) { mut by_iface =>
+        let fi = by_iface.ensure_str(iface, [])
+        by_iface.with_value_mut(fi) { mut kept =>
+            if whole { kept.clear() }
+            if props.items_view() is .Some(xs) {
+                for e in xs {
+                    if e is .Entry(kv) && kv.len() == 2 {
+                        let name = kv[0].str()
+                        let value = kv[1].open().to_owned()
+                        kept.retain { q => q.0 != name }
+                        kept.push((name.clone(), value))
+                    }
+                }
             }
         }
     }
@@ -45,14 +46,18 @@ pub fn Store.added(mut t: Store, path: str, faces: Val) {
     }
 }
 pub fn Store.removed(mut t: Store, path: str, ifaces: Val) {
+    let .Some(pi) = t.faces.index_of_str_opt(path) else { return }
     if ifaces.items_view() is .Some(xs) {
-        for f in xs {
-            let gone = f.str()
-            t.faces.retain { x => x.path != path || x.iface != gone }
+        t.faces.with_value_mut(pi) { mut by_iface =>
+            for f in xs {
+                let _ = by_iface.remove(f.str())
+            }
         }
     }
+    let empty = if t.faces.get_view_str(path) is .Some(by_iface) { by_iface.is_empty() } else { false }
+    if empty { let _ = t.faces.remove(path) }
 }
-pub fn Store.drop(mut t: Store, path: str) { t.faces.retain { x => x.path != path } }
+pub fn Store.drop(mut t: Store, path: str) { let _ = t.faces.remove(path) }
 
 /// Applies InterfacesAdded, InterfacesRemoved or PropertiesChanged. `None` if it was none of those; if not,
 /// the interface that changed. The properties that the service only invalidated are removed.
@@ -85,33 +90,54 @@ pub fn Store.signal(mut t: Store, m: Msg) -> Option<str> {
     }
 }
 pub fn Store.forget(mut t: Store, path: str, iface: str, name: str) {
-    for f in mut t.faces { if f.path == path && f.iface == iface { f.props.retain { p => p.0 != name } } }
+    let .Some(pi) = t.faces.index_of_str_opt(path) else { return }
+    t.faces.with_value_mut(pi) { mut by_iface =>
+        if by_iface.index_of_str_opt(iface) is .Some(fi) {
+            by_iface.with_value_mut(fi) { mut props => props.retain { p => p.0 != name } }
+        }
+    }
 }
 
 /// The objects that have an interface, sorted by path.
 pub fn Store.paths(t: Store, iface: str) -> Vec<str> {
     let out: Vec<str> = []
-    for f in t.faces { if f.iface == iface { out.push(f.path.clone()) } }
+    for path in t.faces.keys_view() {
+        if t.faces.get_view_str(path) is .Some(by_iface) && by_iface.contains_str(iface) { out.push(path.clone()) }
+    }
     out.sort_by { a, b => a.cmp(b) }
     out
 }
 pub fn Store.has(t: Store, path: str, iface: str) -> bool {
-    for f in t.faces { if f.path == path && f.iface == iface { return true } }
-    false
+    if t.faces.get_view_str(path) is .Some(by_iface) { by_iface.contains_str(iface) } else { false }
 }
-/// A property, or an empty text if it is not there.
-pub fn Store.get(t: Store, path: str, iface: str, name: str) -> Val {
-    for f in t.faces {
-        if f.path != path || f.iface != iface { continue }
-        for p in f.props { if p.0 == name { return p.1.clone() } }
-    }
-    s("")
+/// A property, borrowed from the copy.
+pub fn Store.get_view(t: Store, path: str, iface: str, name: str) -> Option<view Val> {
+    let .Some(by_iface) = t.faces.get_view_str(path) else { return .None }
+    let .Some(props) = by_iface.get_view_str(iface) else { return .None }
+    for p in props { if p.0 == name { return .Some(p.1) } }
+    .None
+}
+/// A property's text, or empty if it is not there.
+pub fn Store.text(t: Store, path: str, iface: str, name: str) -> str {
+    if t.get_view(path, iface, name) is .Some(v) { v.str() } else { "" }
+}
+pub fn Store.num(t: Store, path: str, iface: str, name: str) -> f64 {
+    if t.get_view(path, iface, name) is .Some(v) { v.num() } else { 0.0 }
+}
+pub fn Store.id(t: Store, path: str, iface: str, name: str) -> u32 {
+    if t.get_view(path, iface, name) is .Some(v) { v.id() } else { 0 }
+}
+pub fn Store.yes(t: Store, path: str, iface: str, name: str) -> bool {
+    if t.get_view(path, iface, name) is .Some(v) { v.yes() } else { false }
+}
+pub fn Store.bytes(t: Store, path: str, iface: str, name: str) -> [u8] {
+    if t.get_view(path, iface, name) is .Some(v) { v.bytes() } else { [] }
+}
+pub fn Store.items_view(t: Store, path: str, iface: str, name: str) -> Option<[Val]> {
+    if t.get_view(path, iface, name) is .Some(v) { v.items_view() } else { .None }
 }
 pub fn Store.knows(t: Store, path: str, iface: str, name: str) -> bool {
-    for f in t.faces {
-        if f.path == path && f.iface == iface { return f.props.any { p => p.0 == name } }
-    }
-    false
+    if t.get_view(path, iface, name) is .Some(_) { true } else { false }
 }
 
 test "the local copy follows the signals and tolerates wrong types" {
@@ -119,10 +145,15 @@ test "the local copy follows the signals and tolerates wrong types" {
     t.merge("/a", "x", dict([("n", u(1)), ("t", s("hello"))]), true)
     let m = Msg { kind: SIGNAL, path: "/a", iface: PROPS, member: "PropertiesChanged", body: [s("x"), dict([("n", u(2))]), strings(["t"])] }
     assert t.signal(m) is .Some(_)
-    assert t.get("/a", "x", "n").num() == 2.0 && !t.knows("/a", "x", "t")
+    assert t.num("/a", "x", "n") == 2.0 && !t.knows("/a", "x", "t")
     // A service that sends anything does not break anything.
     let odd = Msg { kind: SIGNAL, path: "/a", iface: PROPS, member: "PropertiesChanged", body: [u(3)] }
     let _ = t.signal(odd)
     t.load(strings(["no", "real", "objects"]))
-    assert t.paths("x").len() == 0 && t.get("/a", "x", "n").num() == 0.0
+    assert t.paths("x").len() == 0 && t.num("/a", "x", "n") == 0.0
+    t.merge("/b", "y", dict([("v", strings(["a", "b"]))]), true)
+    t.merge("/a", "x", dict([("t", s("again"))]), true)
+    assert t.text("/a", "x", "t") == "again" && t.paths("y") == ["/b"] && t.get_view("/b", "y", "v") is .Some(_)
+    let gone = Msg { kind: SIGNAL, path: "/", iface: "org.freedesktop.DBus.ObjectManager", member: "InterfacesRemoved", body: [o("/b"), strings(["y"])] }
+    assert t.signal(gone) is .Some(_) && !t.has("/b", "y") && t.paths("y").len() == 0
 }

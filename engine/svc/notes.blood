@@ -64,7 +64,7 @@ pub fn Notes.lost(mut x: Notes) { x.owned = false }
 
 /// The bus reports when the name becomes ours or stops being ours.
 pub fn Notes.signal(mut x: Notes, m: bs.dbus.Msg, mut news: bs.value.News) {
-    if m.sender != bs.dbus.SELF || m.arg(0).str() != NAME { return }
+    if m.sender != bs.dbus.SELF || m.text(0) != NAME { return }
     if m.member == "NameAcquired" { x.owned = true } else if m.member == "NameLost" { x.owned = false } else { return }
     x.publish(mut news)
 }
@@ -92,7 +92,7 @@ pub fn Notes.method(mut x: Notes, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs
             x.trim(mut b, mut l, mut news)
         },
         "CloseNotification" => {
-            x.close(mut b, mut l, m.arg(0).id(), CLOSED, mut news)
+            x.close(mut b, mut l, m.id(0), CLOSED, mut news)
             b.reply(mut l, m, [])
         },
         "GetCapabilities" => {
@@ -108,7 +108,7 @@ pub fn Notes.method(mut x: Notes, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs
 }
 
 priv fn Notes.add(mut x: Notes, m: bs.dbus.Msg, mut news: bs.value.News) -> u32 needs { std.sys.Clock } {
-    let replaces = m.arg(1).id()
+    let replaces = m.id(1)
     let known = x.list.find_index { n => n.id == replaces }
     let id = replaces
     if id == 0 {
@@ -117,10 +117,11 @@ priv fn Notes.add(mut x: Notes, m: bs.dbus.Msg, mut news: bs.value.News) -> u32 
         x.next = x.next.wrapping_add(1)
     }
     let actions: Vec<(str, str)> = []
-    let list = m.arg(5).items()
     let can_reply = false
-    for k in 0..std.num.min(list.len() / 2, 16) {
-        if list[k * 2].str() == REPLY { can_reply = true } else { actions.push((list[k * 2].str(), short(list[k * 2 + 1]))) }
+    if m.arg_view(5) is .Some(v) && v.items_view() is .Some(list) {
+        for k in 0..std.num.min(list.len() / 2, 16) {
+            if list[k * 2].str() == REPLY { can_reply = true } else { actions.push((list[k * 2].str(), short(list[k * 2 + 1]))) }
+        }
     }
     let rest: Vec<(str, lua.Value)> = []
     let desktop_entry = ""
@@ -172,8 +173,8 @@ priv fn Notes.add(mut x: Notes, m: bs.dbus.Msg, mut news: bs.value.News) -> u32 
     if image.len() == 0 && image_path.len() > 0 { image = image_path }
     if image.len() == 0 && image_path_alt.len() > 0 { image = image_path_alt }
     let n = Note {
-        id, app: short(m.arg(0)), icon: short(m.arg(2)), desktop_entry, summary: short(m.arg(3)), body: short(m.arg(4)),
-        image, urgency, actions, timeout: m.arg(7).int(), time: std.time.wall_ns().to_f64() / 1.0e9,
+        id, app: if m.arg_view(0) is .Some(v) { short(v) } else { "" }, icon: if m.arg_view(2) is .Some(v) { short(v) } else { "" }, desktop_entry, summary: if m.arg_view(3) is .Some(v) { short(v) } else { "" }, body: if m.arg_view(4) is .Some(v) { short(v) } else { "" },
+        image, urgency, actions, timeout: if m.arg_view(7) is .Some(v) { v.int() } else { 0 }, time: std.time.wall_ns().to_f64() / 1.0e9,
         resident, transient, category,
         can_reply, placeholder, action_icons, hints: bs.value.obj(rest),
     }

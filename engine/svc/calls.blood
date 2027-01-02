@@ -173,11 +173,11 @@ pub fn Calls.lost(mut c: Calls, system: bool, mut news: bs.value.News) {
 
 pub fn Calls.reply(mut c: Calls, system: bool, a: bs.dbus.Ask, m: bs.dbus.Msg, mut news: bs.value.News) {
     match a.what {
-        "owner" => if m.kind != bs.dbus.ERROR { c.owned(system, a.arg, m.arg(0).str(), mut news) },
+        "owner" => if m.kind != bs.dbus.ERROR { c.owned(system, a.arg, m.text(0), mut news) },
         "name" => {
             let handler = std.num.parse_u64(a.arg) ?? 0
             // 1 is that it is ours, and 4 that it already was.
-            let got = m.kind != bs.dbus.ERROR && (m.arg(0).id() == 1 || m.arg(0).id() == 4)
+            let got = m.kind != bs.dbus.ERROR && (m.id(0) == 1 || m.id(0) == 4)
             news.call(handler.to_u32(), [bs.value.s("name"), .Bool(got)])
         },
         _ => {
@@ -185,7 +185,7 @@ pub fn Calls.reply(mut c: Calls, system: bool, a: bs.dbus.Ask, m: bs.dbus.Msg, m
             let .Some(i) = c.asked.find_index({ x => x.handler == handler }) else { return }
             let _ = c.asked.swap_remove(i) catch { std.NotFound {} => return }
             if m.kind == bs.dbus.ERROR {
-                let why = m.arg(0).str()
+                let why = m.text(0)
                 news.call(handler, [.Nil, bs.value.s(if why.len() > 0 { why } else { m.error.clone() }), bs.value.s(m.error)])
             } else { news.call(handler, [bs.dbus.to_lua_all(m.body)]) }
         },
@@ -207,6 +207,13 @@ pub fn Calls.signal(mut c: Calls, system: bool, m: bs.dbus.Msg, mut news: bs.val
         if e.dest.len() > 0 && e.dest != m.sender && !c.names.any({ n => n.system == system && n.name == e.dest && n.owner == m.sender }) { continue }
         news.call(e.handler, [bs.value.s("signal"), bs.value.s(m.member), bs.dbus.to_lua_all(m.body), bs.value.s(m.path), bs.value.s(m.iface)])
     }
+}
+
+/// When a request the config has not answered expires.
+pub fn Calls.deadline(c: Calls) -> Option<u64> {
+    let first = std.u64.MAX
+    for o in c.open { if o.due < first { first = o.due } }
+    if first == std.u64.MAX { .None } else { .Some(first) }
 }
 
 /// Drops the requests whose caller has already given up.

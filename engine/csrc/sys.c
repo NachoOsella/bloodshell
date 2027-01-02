@@ -34,6 +34,8 @@
 
 // Medium-large buffers go to mmap and return to the OS as soon as they are freed instead of splitting the heap.
 #define LARGE (256 << 10)
+// The heap itself is trimmed at rest: trimming on every free brings back the page faults for blocks that are reused.
+#define TRIM (32 << 20)
 
 extern char **environ;
 
@@ -328,48 +330,188 @@ int32_t bs_user_name(uint32_t uid, uint8_t *out, size_t cap) {
 void bs_process_setup(void) {
     signal(SIGPIPE, SIG_IGN);
 #ifdef __GLIBC__
-    // Keep background threads from creating permanent 64 MB non-main arenas, and let large blocks go to mmap.
+    // Keep background threads from creating permanent 64 MB non-main arenas. Blocks over LARGE go to mmap and return
+    // at once; the heap trims on a rest pass.
     mallopt(M_ARENA_MAX, 1);
     mallopt(M_MMAP_THRESHOLD, LARGE);
-    mallopt(M_TRIM_THRESHOLD, LARGE);
+    mallopt(M_TRIM_THRESHOLD, TRIM);
 #endif
+}
+
+// smaps parsing is most of a rest pass, so it avoids sscanf and libc line reading.
+typedef struct {
+    unsigned long from, to, inode, own, rss;
+    char mode[5];
+} SmapsMapping;
+
+static const char *skip_blank(const char *p, const char *end) {
+    while (p < end && (*p == ' ' || *p == '\t')) p++;
+    return p;
+}
+
+static const char *skip_token(const char *p, const char *end) {
+    p = skip_blank(p, end);
+    const char *start = p;
+    while (p < end && *p != ' ' && *p != '\t') p++;
+    return p == start ? NULL : p;
+}
+
+static const char *parse_hex(const char *p, const char *end, unsigned long *out) {
+    unsigned long v = 0;
+    const char *start = p;
+    while (p < end) {
+        unsigned char c = (unsigned char)*p;
+        unsigned digit;
+        if (c >= '0' && c <= '9') digit = (unsigned)(c - '0');
+        else if (c >= 'a' && c <= 'f') digit = (unsigned)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') digit = (unsigned)(c - 'A' + 10);
+        else break;
+        v = (v << 4) | digit;
+        p++;
+    }
+    if (p == start) return NULL;
+    *out = v;
+    return p;
+}
+
+static const char *parse_dec(const char *p, const char *end, unsigned long *out) {
+    unsigned long v = 0;
+    const char *start = p;
+    while (p < end && *p >= '0' && *p <= '9') {
+        v = v * 10 + (unsigned long)(*p - '0');
+        p++;
+    }
+    if (p == start) return NULL;
+    *out = v;
+    return p;
+}
+
+// address perms offset dev inode pathname. The pathname is only needed for [heap], which the caller checks.
+static int mapping_header(const char *line, const char *end, unsigned long *from, unsigned long *to, char mode[5], unsigned long *inode) {
+    const char *p = parse_hex(line, end, from);
+    if (!p || p >= end || *p != '-') return 0;
+    p = parse_hex(p + 1, end, to);
+    if (!p) return 0;
+    p = skip_blank(p, end);
+    int k = 0;
+    while (p < end && *p != ' ' && *p != '\t') {
+        if (k == 4) return 0;
+        mode[k++] = *p++;
+    }
+    if (k == 0) return 0;
+    p = skip_token(p, end);
+    if (!p) return 0;
+    p = skip_token(p, end);
+    if (!p) return 0;
+    p = skip_blank(p, end);
+    return parse_dec(p, end, inode) != NULL;
+}
+
+static int mapping_field(const char *line, const char *end, const char *name, unsigned long *out) {
+    size_t n = strlen(name);
+    if ((size_t)(end - line) < n || memcmp(line, name, n) != 0) return 0;
+    const char *p = skip_blank(line + n, end);
+    return parse_dec(p, end, out) != NULL;
+}
+
+static int flags_nh(const char *p, const char *end) {
+    while (p < end) {
+        p = skip_blank(p, end);
+        const char *start = p;
+        while (p < end && *p != ' ' && *p != '\t') p++;
+        if (p - start == 2 && start[0] == 'n' && start[1] == 'h') return 1;
+    }
+    return 0;
+}
+
+static void smaps_line(SmapsMapping *m, const char *line) {
+    const char *end = line + strlen(line);
+    unsigned long from, to, inode, kb;
+    char mode[5] = "";
+    if (mapping_header(line, end, &from, &to, mode, &inode)) {
+        m->from = from;
+        m->to = to;
+        m->inode = inode;
+        m->own = 0;
+        m->rss = 0;
+        memcpy(m->mode, mode, sizeof m->mode);
+        if (strstr(line, "[heap]")) {
+#ifdef MADV_NOHUGEPAGE
+            madvise((void *)m->from, m->to - m->from, MADV_NOHUGEPAGE);
+#endif
+        }
+        return;
+    }
+    if (mapping_field(line, end, "Private_Dirty:", &kb) || mapping_field(line, end, "Anonymous:", &kb) || mapping_field(line, end, "Swap:", &kb)) {
+        m->own += kb;
+        return;
+    }
+    if (mapping_field(line, end, "Rss:", &kb)) {
+        m->rss = kb;
+        return;
+    }
+    if (end - line >= 8 && memcmp(line, "VmFlags:", 8) == 0 && m->inode && !m->own && m->mode[0] == 'r' && m->mode[1] == '-' && m->mode[3] == 'p' && m->rss > 0) {
+        int has_nh = flags_nh(line + 8, end);
+#ifdef MADV_NOHUGEPAGE
+        if (!has_nh) madvise((void *)m->from, m->to - m->from, MADV_NOHUGEPAGE);
+#else
+        (void)has_nh;
+#endif
+        madvise((void *)m->from, m->to - m->from, MADV_DONTNEED);
+    }
 }
 
 // Releases clean file-backed pages and stops the heap and file mappings from growing 2 MB transparent huge pages.
 void bs_forget_clean(void) {
-    FILE *f = fopen("/proc/self/smaps", "re");
-    if (!f) return;
-    char line[512], mode[5] = "";
-    unsigned long from = 0, to = 0, inode = 0, kb, own = 0;
-    while (fgets(line, sizeof line, f)) {
-        unsigned long a, b, i;
-        char m[5];
-        if (bs_sscanf(line, "%lx-%lx %4s %*s %*s %lu", &a, &b, m, &i) == 4) {
-            from = a; to = b; inode = i; own = 0;
-            memcpy(mode, m, sizeof mode);
-            if (strstr(line, "[heap]")) {
-#ifdef MADV_NOHUGEPAGE
-                madvise((void *)from, to - from, MADV_NOHUGEPAGE);
-#endif
+    int fd = open("/proc/self/smaps", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    char buf[65536], line[512];
+    SmapsMapping m = {0};
+    size_t len = 0, have = 0;
+    for (;;) {
+        ssize_t n = read(fd, buf + have, sizeof buf - have);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        have += (size_t)n;
+        size_t at = 0;
+        while (at < have) {
+            const char *nl = memchr(buf + at, '\n', have - at);
+            size_t chunk = nl ? (size_t)(nl - (buf + at)) : have - at;
+            if (len < sizeof line - 1) {
+                size_t take = sizeof line - 1 - len;
+                if (take > chunk) take = chunk;
+                memcpy(line + len, buf + at, take);
+                len += take;
             }
-        } else if (bs_sscanf(line, "Private_Dirty: %lu", &kb) == 1 || bs_sscanf(line, "Anonymous: %lu", &kb) == 1 || bs_sscanf(line, "Swap: %lu", &kb) == 1) {
-            own += kb;
-        } else if (!strncmp(line, "VmFlags:", 8) && inode && !own && mode[0] == 'r' && mode[1] == '-' && mode[3] == 'p') {
-#ifdef MADV_NOHUGEPAGE
-            madvise((void *)from, to - from, MADV_NOHUGEPAGE);
-#endif
-            madvise((void *)from, to - from, MADV_DONTNEED);
+            at += chunk;
+            if (!nl) break;
+            line[len] = 0;
+            smaps_line(&m, line);
+            len = 0;
+            at++;
         }
+        size_t rest = have - at;
+        if (rest) memmove(buf, buf + at, rest);
+        have = rest;
     }
-    fclose(f);
+    if (len > 0) {
+        line[len] = 0;
+        smaps_line(&m, line);
+    }
+    close(fd);
 }
 
 // Loading the config goes deep into the stack once, and those pages stay taken: this lets go of the ones below what is
-// in use now, leaving some room. It stops where the stack ends.
+// in use now, leaving some room. One madvise covers the range; if it crosses the end of the stack, step back page by
+// page until one is not mapped.
 void bs_stack_rest(void) {
     uintptr_t page = (uintptr_t)sysconf(_SC_PAGESIZE), here = (uintptr_t)__builtin_frame_address(0);
     uintptr_t end = (here - 16384) & ~(page - 1);
-    for (uintptr_t at = end - page; end - at <= 1 << 20 && madvise((void *)at, page, MADV_DONTNEED) == 0; at -= page) {}
+    uintptr_t span = 1 << 20;
+    if (page > span) return;
+    uintptr_t low = end > span ? end - span : 0;
+    if (low < end && madvise((void *)low, end - low, MADV_DONTNEED) == 0) return;
+    for (uintptr_t at = end - page; end - at <= span && madvise((void *)at, page, MADV_DONTNEED) == 0; at -= page) {}
 }
 
 // Pictures and canvases go back to the system as soon as they are freed. Blood raises this limit to 32 MB with its
@@ -377,6 +519,6 @@ void bs_stack_rest(void) {
 void bs_large_apart(void) {
 #ifdef __GLIBC__
     mallopt(M_MMAP_THRESHOLD, LARGE);
-    mallopt(M_TRIM_THRESHOLD, LARGE);
+    mallopt(M_TRIM_THRESHOLD, TRIM);
 #endif
 }

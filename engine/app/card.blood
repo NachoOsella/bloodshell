@@ -1,0 +1,72 @@
+/// Graphics card backend selection, loading and fallback.
+namespace bs.app
+
+/// What draws: the graphics card by default (Vulkan 1.1, falling back to OpenGL ES 3), `--gpu` to also accept a
+/// software driver, or `--cpu` to never load a graphics driver.
+@derive(Copy)
+pub enum Drawing { Gpu, GpuForce, Cpu }
+
+/// Card fallback state owned by `card.blood`.
+@derive(Copy)
+pub struct CardState {
+    pub tried_gl: bool = false
+    pub drew_frame: bool = false
+}
+
+pub fn CardState.new() -> CardState { CardState {} }
+
+/// Loading a driver only to find out that it works in software takes time and memory: without a card it is not tried.
+pub fn has_card() -> bool needs { std.sys.Fs } { (std.sys.Fs.list("/dev/dri") ?? []).any({ e => e.name.starts_with("renderD") }) }
+
+/// Without a usable card the bar works the same, on the CPU. `--gpu` accepts a driver that draws in software.
+pub fn bs.gpu.Painter.load(mut p: bs.gpu.Painter) needs { bs.native.Wl, std.sys.Stdio } {
+    let text = p.open()
+    if !p.on {
+        log("cannot draw with the graphics card, drawing on the CPU: $text")
+        p.wanted = false
+    } else if p.is_software() {
+        if p.force_sw { log("there is no hardware driver for the graphics card ($text): with --cpu it is faster") } else {
+            log("there is no hardware driver for the graphics card ($text): drawing on the CPU")
+            p.close()
+            p.wanted = false
+        }
+    }
+}
+
+/// The graphics card stopped answering: before the CPU, OpenGL ES is tried once. Everything is drawn again.
+pub fn App.leave_card(mut a: App) needs { bs.native.Wl, std.sys.Stdio } {
+    a.card_state.drew_frame = a.card_state.drew_frame || a.painter.drew
+    if !a.card_state.drew_frame && !a.card_state.tried_gl && a.painter.name.starts_with("Vulkan") && a.painter.wanted {
+        a.card_state.tried_gl = true
+        for w in mut a.windows {
+            w.release()
+            w.touch()
+            w.waiting = false
+        }
+        a.painter.close()
+        let text = a.painter.open_gl()
+        if a.painter.on && (a.painter.force_sw || !a.painter.is_software()) {
+            log("the Vulkan driver failed; drawing with OpenGL ES ($text)")
+            a.painter.broken = false
+            a.again = true
+            return
+        }
+        if a.painter.on {
+            if !a.painter.force_sw { log("there is no hardware driver for OpenGL ES ($text): drawing on the CPU") }
+            a.painter.close()
+        } else { log("the graphics card stopped working: drawing on the CPU ($text)") }
+        a.painter.wanted = false
+        a.painter.broken = false
+        a.again = true
+        return
+    }
+    log("the graphics card stopped working: drawing on the CPU")
+    for w in mut a.windows {
+        w.release()
+        w.touch()
+        w.waiting = false
+    }
+    a.painter.close()
+    a.painter.wanted = false
+    a.again = true
+}

@@ -20,7 +20,8 @@ priv fn shrink(move i: Img) -> Img {
 /// `(iiibiiay)` of the notifications: width, height, bytes per row, alpha, bits, channels and data.
 pub fn from_hint(v: bs.dbus.Val) -> Option<Img> {
     if v.open().sig() != "(iiibiiay)" { return .None }
-    let f = v.items()
+    let .Some(f) = v.items_view() else { return .None }
+    if f.len() < 7 { return .None }
     let w = f[0].id().to_u64()
     let h = f[1].id().to_u64()
     let stride = f[2].id().to_u64()
@@ -41,9 +42,9 @@ pub fn from_hint(v: bs.dbus.Val) -> Option<Img> {
     .Some(shrink(Img { w: w.to_u32(), h: h.to_u32(), rgba: out }))
 }
 
-/// From a list `a(iiay)` of icons in ARGB, the smallest one with at least 32 on a side, or else the largest.
-pub fn from_icons(v: bs.dbus.Val) -> Option<Img> {
-    let list = v.items()
+/// The chosen icon of a list `a(iiay)`: the smallest one with at least 32 on a side, or else the largest.
+priv fn pick(v: bs.dbus.Val) -> Option<(u32, u32, [u8])> {
+    let .Some(list) = v.items_view() else { return .None }
     let best: Option<u64> = .None
     let side: u32 = 0
     let at: u64 = 0
@@ -51,7 +52,8 @@ pub fn from_icons(v: bs.dbus.Val) -> Option<Img> {
         let i = at
         at += 1
         if one.sig() != "(iiay)" { continue }
-        let f = one.items()
+        let .Some(f) = one.items_view() else { continue }
+        if f.len() < 3 { continue }
         let w = f[0].id()
         let h = f[1].id()
         let data = f[2].bytes()
@@ -62,10 +64,14 @@ pub fn from_icons(v: bs.dbus.Val) -> Option<Img> {
         best = .Some(i)
     }
     let .Some(i) = best else { return .None }
-    let f = list[i].items()
-    let w = f[0].id()
-    let h = f[1].id()
-    let data = f[2].bytes()
+    let .Some(f) = list[i].items_view() else { return .None }
+    if f.len() < 3 { return .None }
+    .Some((f[0].id(), f[1].id(), f[2].bytes()))
+}
+
+/// From a list `a(iiay)` of icons in ARGB, the smallest one with at least 32 on a side, or else the largest.
+pub fn from_icons(v: bs.dbus.Val) -> Option<Img> {
+    let .Some((w, h, data)) = pick(v) else { return .None }
     let out: Vec<u8> = Vec.with_capacity(data.len())
     for k in 0..w.to_u64() * h.to_u64() {
         out.push(data[k * 4 + 1])
@@ -74,6 +80,13 @@ pub fn from_icons(v: bs.dbus.Val) -> Option<Img> {
         out.push(data[k * 4])
     }
     .Some(shrink(Img { w, h, rgba: out }))
+}
+
+/// A hash of the chosen icon's bytes, or 0 if there is none.
+pub fn icons_hash(v: bs.dbus.Val) -> u64 {
+    let .Some((w, h, data)) = pick(v) else { return 0 }
+    let hsh = bs.text.hash(1, data)
+    bs.text.hash_u64(bs.text.hash_u64(hsh, w.to_u64()), h.to_u64()) | 1
 }
 
 test "an image with lying sizes is discarded" {

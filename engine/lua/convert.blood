@@ -218,6 +218,21 @@ priv fn kind(name: str) -> Option<bs.tree.Kind> {
     }
 }
 
+priv fn kind_bytes(name: [u8]) -> Option<bs.tree.Kind> {
+    if std.bytes.eq(name, b"row") { .Some(.Row) }
+    else if std.bytes.eq(name, b"col") { .Some(.Col) }
+    else if std.bytes.eq(name, b"stack") { .Some(.Stack) }
+    else if std.bytes.eq(name, b"grid") { .Some(.Grid) }
+    else if std.bytes.eq(name, b"bar") { .Some(.Bar) }
+    else if std.bytes.eq(name, b"scroll") { .Some(.Scroll) }
+    else if std.bytes.eq(name, b"text") { .Some(.Text) }
+    else if std.bytes.eq(name, b"image") { .Some(.Image) }
+    else if std.bytes.eq(name, b"graph") { .Some(.Graph) }
+    else if std.bytes.eq(name, b"canvas") { .Some(.Canvas) }
+    else if std.bytes.eq(name, b"input") { .Some(.Input) }
+    else { .None }
+}
+
 /// Builds the tree of a window, replacing each component with what it last returned and moving from `old`
 /// the nodes of components that did not run again. `size` is how many nodes the last one had; `spec` is
 /// the window's, to say where a problem is.
@@ -229,8 +244,8 @@ pub fn tree(mut ctx: Ctx, root: lua.Value, mut old: bs.tree.Tree, size: u64 = 0,
     if old.base != t.base { old.spans.clear() }
     // Apart, the components can be read while the rest of `ctx` is written.
     let parts = std.mem.replace(mut ctx.parts, Map.new())
-    let hint: u64 = 0
-    let _ = add(mut ctx, mut t, mut old, parts, mut hint, bs.tree.NONE, bs.tree.NONE, root, "", 0)
+    let lookup = Spans { hint: 0, map: Map.new(), indexed: false }
+    let _ = add(mut ctx, mut t, mut old, parts, mut lookup, bs.tree.NONE, bs.tree.NONE, root, "", 0)
     ctx.parts = parts
     if ctx.problems.len() > before {
         let name = field_text(spec, "name")
@@ -239,32 +254,116 @@ pub fn tree(mut ctx: Ctx, root: lua.Value, mut old: bs.tree.Tree, size: u64 = 0,
     t
 }
 
+priv struct Spans {
+    pub hint: u64
+    pub map: Map<u32, u64>
+    pub indexed: bool
+}
+
 /// Adds a value as a child of `parent` and returns the last child added. A loose list adds
 /// each element; `false` and `nil` are skipped.
-priv fn add(mut ctx: Ctx, mut t: bs.tree.Tree, mut old: bs.tree.Tree, parts: Map<u32, Part>, mut hint: u64, parent: u32, last: u32, v: lua.Value, outer_key: str, depth: u32) -> u32 {
+priv fn add(mut ctx: Ctx, mut t: bs.tree.Tree, mut old: bs.tree.Tree, parts: Map<u32, Part>, mut lookup: Spans, parent: u32, last: u32, v: lua.Value, outer_key: str, depth: u32) -> u32 {
     if depth > 200 { return last }
     match v {
         .Table(entries) => {
-            let name = field_text(v, "t")
-            if name.len() == 0 { return children(mut ctx, mut t, mut old, parts, mut hint, parent, last, entries, depth) }
-            if name == "part" {
-                let id = field_num(v, "id", 0.0).to_u32()
+            let t_at: Option<u64> = .None
+            let numeric_sorted = true
+            let numeric_count: u64 = 0
+            let numeric_ready = false
+            if entries.len() > 0 && entries[0].key is .Str(k0) && std.bytes.eq(k0, "t") { t_at = .Some(0) }
+            // The prelude sets `t` after the constructor's fields, so it is usually the last entry.
+            if t_at is .None && entries.len() > 0 {
+                let last_entry = entries[entries.len() - 1]
+                if last_entry.key is .Str(k0) && std.bytes.eq(k0, "t") { t_at = .Some(entries.len() - 1) }
+            }
+            if t_at is .None {
+                let prev: f64 = 0.0
+                let at: u64 = 0
+                while at < entries.len() {
+                    let e = entries[at]
+                    if e.key is .Str(k) && std.bytes.eq(k, "t") {
+                        t_at = .Some(at)
+                        break
+                    }
+                    if e.key is .Num(nk) {
+                        if numeric_count > 0 && prev > nk { numeric_sorted = false }
+                        prev = nk
+                        numeric_count += 1
+                    }
+                    at += 1
+                }
+                numeric_ready = t_at is .None
+            }
+            let name = ""
+            let is_part = false
+            let loose = false
+            let kind_of: Option<bs.tree.Kind> = .None
+            if t_at is .Some(at) {
+                let tv = entries[at].value
+                if tv is .Str(tb) {
+                    if tb.len() == 0 {
+                        loose = true
+                    } else if std.bytes.eq(tb, b"part") {
+                        is_part = true
+                    } else if kind_bytes(tb) is .Some(k) {
+                        kind_of = .Some(k)
+                    } else {
+                        name = text(tv)
+                    }
+                } else {
+                    name = text(tv)
+                    if name.len() == 0 { loose = true }
+                }
+            } else {
+                loose = true
+            }
+            if loose {
+                if !numeric_ready {
+                    numeric_sorted = true
+                    numeric_count = 0
+                    let prev: f64 = 0.0
+                    for e in entries {
+                        if e.key is .Num(nk) {
+                            if numeric_count > 0 && prev > nk { numeric_sorted = false }
+                            prev = nk
+                            numeric_count += 1
+                        }
+                    }
+                }
+                return children(mut ctx, mut t, mut old, parts, mut lookup, parent, last, entries, numeric_sorted, numeric_count, depth)
+            }
+            if is_part {
+                let id_v: f32 = 0.0
+                let own = ""
+                let have_id = false
+                let have_key = false
+                for e in entries {
+                    if e.key is .Str(k) {
+                        if !have_id && std.bytes.eq(k, "id") {
+                            if e.value is .Num(x) { id_v = x.to_f32() }
+                            have_id = true
+                        } else if !have_key && std.bytes.eq(k, "key") {
+                            own = text(e.value)
+                            have_key = true
+                        }
+                    }
+                }
+                let id = id_v.to_u32()
                 let .Some(part) = parts.get_view(id) else {
                     let here = t.nodes.len().to_u32()
                     t.spans.push(bs.tree.Span { part: id, run: 0, from: here, to: here })
                     return last
                 }
-                let own = field_text(v, "key")
                 let key = if own.len() > 0 { own } else { outer_key.clone() }
                 let (up, before) = t.spot(parent, last)
                 let span = bs.tree.Span { part: id, run: part.run, from: t.nodes.len().to_u32(), up, before, key: bs.text.hash(3, key) }
-                if same(parts, old, span, mut hint) is .Some(i) {
+                if same(parts, old, span, mut lookup) is .Some(i) {
                     return t.take(parent, last, mut old, i)
                 }
                 let mine = t.spans.len()
                 let probs = ctx.problems.len()
                 t.spans.push(span)
-                let at = add(mut ctx, mut t, mut old, parts, mut hint, parent, last, part.value, key, depth + 1)
+                let at = add(mut ctx, mut t, mut old, parts, mut lookup, parent, last, part.value, key, depth + 1)
                 span.to = t.nodes.len().to_u32()
                 span.inside = (t.spans.len() - mine - 1).to_u32()
                 span.fixed = ctx.problems.len() > probs
@@ -279,10 +378,16 @@ priv fn add(mut ctx: Ctx, mut t: bs.tree.Tree, mut old: bs.tree.Tree, parts: Map
                 t.spans[mine] = span
                 return at
             }
-            let .Some(k) = kind(name) else {
-                ctx.complain("unknown node '$name'${nearest(name, KINDS)}")
-                ctx.report(t, parent, "")
-                return last
+            let k: bs.tree.Kind = match kind_of {
+                .Some(k) => k,
+                .None => match kind(name) {
+                    .Some(k) => k,
+                    .None => {
+                        ctx.complain("unknown node '$name'${nearest(name, KINDS)}")
+                        ctx.report(t, parent, "")
+                        return last
+                    },
+                },
             }
             let n = bs.tree.Node { kind: k, size: ctx.size, fg: ctx.color }
             if k is .Text | .Input { n.family = ctx.family.clone() }
@@ -293,17 +398,33 @@ priv fn add(mut ctx: Ctx, mut t: bs.tree.Tree, mut old: bs.tree.Tree, parts: Map
                 n.grow = 1.0
                 n.cursor = 9
             }
+            numeric_sorted = true
+            numeric_count = 0
+            let prev_key: f64 = 0.0
+            let image_src = ""
+            let have_image = false
             for e in entries {
-                if e.key is .Str(name_bytes) { set(mut ctx, mut n, std.text.from_utf8_lossy(name_bytes), e.value) }
-                if k is .Text && e.key is .Num(_i) { n.text = text(e.value) }
+                if e.key is .Str(name_bytes) {
+                    set(mut ctx, mut n, std.text.from_utf8_lossy(name_bytes), e.value)
+                } else if e.key is .Num(nk) {
+                    if numeric_count > 0 && prev_key > nk { numeric_sorted = false }
+                    prev_key = nk
+                    numeric_count += 1
+                    if k is .Text {
+                        n.text = text(e.value)
+                    } else if k is .Image {
+                        image_src = text(e.value)
+                        have_image = true
+                    }
+                }
             }
             // `image { "path" }`.
-            if k is .Image && n.src.len() == 0 { for e in entries { if e.key is .Num(_i) { n.src = text(e.value) } } }
+            if k is .Image && n.src.len() == 0 && have_image { n.src = image_src }
             if n.key.len() == 0 && outer_key.len() > 0 { n.key = outer_key.clone() }
             if n.turn != 0.0 && k is .Text { n.shrink = 0.0 }
             let at = t.add(parent, last, move n)
             if ctx.fresh.len() > 0 { ctx.report(t, at, "") }
-            if !(k is .Text | .Image) { let _ = children(mut ctx, mut t, mut old, parts, mut hint, at, bs.tree.NONE, entries, depth) }
+            if !(k is .Text | .Image) { let _ = children(mut ctx, mut t, mut old, parts, mut lookup, at, bs.tree.NONE, entries, numeric_sorted, numeric_count, depth) }
             at
         },
         .Str(_) | .Num(_) => t.add(parent, last, bs.tree.Node { kind: .Text, family: ctx.family.clone(), size: ctx.size, fg: ctx.color, text: text(v), shrink: 1.0 }),
@@ -322,16 +443,22 @@ priv fn span_matches(parts: Map<u32, Part>, old: bs.tree.Tree, i: u64, s: bs.tre
 }
 
 /// Where `old` has the same component in the same place, if neither it nor the ones inside ran again.
-priv fn same(parts: Map<u32, Part>, old: bs.tree.Tree, s: bs.tree.Span, mut hint: u64) -> Option<u64> {
-    if hint < old.spans.len() && old.spans[hint].part == s.part {
-        let i = hint
-        hint = i + 1 + old.spans[i].inside.to_u64()
+priv fn same(parts: Map<u32, Part>, old: bs.tree.Tree, s: bs.tree.Span, mut lookup: Spans) -> Option<u64> {
+    if lookup.hint < old.spans.len() && old.spans[lookup.hint].part == s.part {
+        let i = lookup.hint
+        lookup.hint = i + 1 + old.spans[i].inside.to_u64()
         return if span_matches(parts, old, i, s) { .Some(i) } else { .None }
     }
-    for i in 0..old.spans.len() {
-        if old.spans[i].part != s.part { continue }
-        hint = i + 1 + old.spans[i].inside.to_u64()
-        return if span_matches(parts, old, i, s) { .Some(i) } else { .None }
+    if !lookup.indexed {
+        lookup.indexed = true
+        for i in 0..old.spans.len() {
+            let part = old.spans[i].part
+            if lookup.map.get_view(part) is .None { lookup.map.insert(part, i) }
+        }
+    }
+    if lookup.map.get_cloned(s.part) is .Some(idx) {
+        lookup.hint = idx + 1 + old.spans[idx].inside.to_u64()
+        return if span_matches(parts, old, idx, s) { .Some(idx) } else { .None }
     }
     .None
 }
@@ -387,28 +514,15 @@ priv const PROPERTIES: [str; 125] = [
 ]
 
 /// The numbered elements of a table, in order. Lua does not guarantee it if there were gaps.
-priv fn children(mut ctx: Ctx, mut t: bs.tree.Tree, mut old: bs.tree.Tree, parts: Map<u32, Part>, mut hint: u64, parent: u32, last: u32, entries: [lua.Entry], depth: u32) -> u32 {
+priv fn children(mut ctx: Ctx, mut t: bs.tree.Tree, mut old: bs.tree.Tree, parts: Map<u32, Part>, mut lookup: Spans, parent: u32, last: u32, entries: [lua.Entry], sorted: bool, count: u64, depth: u32) -> u32 {
     let prev = last
-    let sorted = true
-    let count: u64 = 0
-    let prev_key: f64 = 0.0
-    for i in 0..entries.len() {
-        if entries[i].key is .Num(n) {
-            if count > 0 && prev_key > n {
-                sorted = false
-                break
-            }
-            prev_key = n
-            count += 1
-        }
-    }
     if count == 0 { return prev }
     // The place of each part of a bar is its order, so one that comes out empty leaves a box.
     let bar = parent != bs.tree.NONE && t.nodes[parent.to_u64()].kind is .Bar
     if sorted {
         for i in 0..entries.len() {
             if !(entries[i].key is .Num(_)) { continue }
-            let next = add(mut ctx, mut t, mut old, parts, mut hint, parent, prev, entries[i].value, "", depth + 1)
+            let next = add(mut ctx, mut t, mut old, parts, mut lookup, parent, prev, entries[i].value, "", depth + 1)
             prev = if bar && next == prev { t.add(parent, prev, bs.tree.Node { kind: .Row }) } else { next }
         }
         return prev
@@ -419,7 +533,7 @@ priv fn children(mut ctx: Ctx, mut t: bs.tree.Tree, mut old: bs.tree.Tree, parts
     }
     order.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
     for o in order {
-        let next = add(mut ctx, mut t, mut old, parts, mut hint, parent, prev, entries[o.1].value, "", depth + 1)
+        let next = add(mut ctx, mut t, mut old, parts, mut lookup, parent, prev, entries[o.1].value, "", depth + 1)
         prev = if bar && next == prev { t.add(parent, prev, bs.tree.Node { kind: .Row }) } else { next }
     }
     prev

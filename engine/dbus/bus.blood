@@ -229,7 +229,7 @@ pub fn Bus.ready(mut b: Bus, mut l: bs.poll.Loop) -> Vec<Got> needs { bs.native.
         try {
             let .Some(total) = size(rest)? else { break }
             if rest.len() < total { break }
-            next = .Some(parse(rest[0..total])?)
+            next = .Some(parse_known(rest[0..total], total)?)
             used += total
         } catch { Bad { why } => broken = why.clone() }
         if move next is .Some(m) {
@@ -287,7 +287,7 @@ priv fn Bus.sort(mut b: Bus, move m: Msg, mut out: Vec<Got>) {
     let w = b.waits.swap_remove(i) catch { std.NotFound {} => return }
     if w.ask.who is .Bus && w.ask.what == "hello" {
         if m.kind == REPLY {
-            b.name = m.arg(0).str()
+            b.name = m.text(0)
             b.phase = .Up
             b.delay = FIRST_DELAY
             b.trouble = ""
@@ -338,7 +338,7 @@ pub fn Bus.follow(mut b: Bus, mut l: bs.poll.Loop, name: str, on: bool) needs { 
 /// If the message says that the owner of a name changed: the name and the new owner ("" if it left).
 pub fn owner_change(m: Msg) -> Option<(str, str)> {
     if m.member != "NameOwnerChanged" || m.sender != SELF { return .None }
-    .Some((m.arg(0).str(), m.arg(2).str()))
+    .Some((m.text(0), m.text(2)))
 }
 
 /// All the objects of a service with ObjectManager at the root.

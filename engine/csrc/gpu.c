@@ -10,7 +10,6 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <wayland-client.h>
 #include <wayland-egl.h>
 
@@ -20,14 +19,15 @@
 
 int32_t vk_gpu_open(uint8_t *out, size_t n);
 void vk_gpu_close(void);
-const char *vk_gpu_node(void);
 void vk_gpu_drop(uint32_t id);
+void vk_gpu_resize(uint32_t id);
 int32_t vk_gpu_begin(uint32_t id, int32_t w, int32_t h);
 void vk_gpu_clear(int32_t x, int32_t y, int32_t w, int32_t h);
 void vk_gpu_mold(int32_t x, int32_t y, int32_t w, int32_t h, float radius);
 void vk_gpu_draw(const float *boxes, size_t n, uint32_t image);
 int32_t vk_gpu_end(uint32_t id, const int32_t *rects, size_t n);
 uint32_t vk_gpu_image(const uint32_t *px, size_t n, int32_t w, int32_t h);
+int32_t vk_gpu_image_update(uint32_t image, const uint32_t *px, size_t n, int32_t w, int32_t h);
 void vk_gpu_image_free(uint32_t image);
 void vk_gpu_letter(const uint8_t *bits, size_t n, int32_t x, int32_t y, int32_t w, int32_t h);
 void vk_gpu_ramp(int32_t row, const uint32_t *px, size_t n);
@@ -47,7 +47,7 @@ static int use_vk;
     X(glGenTextures) X(glBindTexture) X(glActiveTexture) X(glTexParameteri) X(glTexImage2D) X(glTexSubImage2D) \
     X(glDeleteTextures) X(glPixelStorei) X(glEnable) X(glDisable) X(glBlendFunc) X(glClear) X(glClearColor) X(glScissor) \
     X(glViewport)
-#define SHARED_FUNCTIONS(X) X(wl_egl_window_create) X(wl_egl_window_destroy)
+#define SHARED_FUNCTIONS(X) X(wl_egl_window_create) X(wl_egl_window_resize) X(wl_egl_window_destroy)
 
 #define DECLARE(f) static __typeof__(f) *p_##f;
 EGL_FUNCTIONS(DECLARE)
@@ -57,7 +57,7 @@ static PFNEGLGETPLATFORMDISPLAYEXTPROC p_platform;
 static PFNEGLCREATEPLATFORMWINDOWSURFACEEXTPROC p_window;
 static PFNEGLSWAPBUFFERSWITHDAMAGEKHRPROC p_swap_damage;
 
-typedef struct { struct wl_egl_window *win; EGLSurface surf; int32_t w, h; } Target;
+typedef struct { struct wl_egl_window *win; EGLSurface surf; int32_t w, h, resize; } Target;
 #define MAX_TARGETS 64  // as many as surfaces in wl.c
 static Target targets[MAX_TARGETS];
 static Target *current;
@@ -116,8 +116,8 @@ static const char *const FRAGMENT =
     "  float half_n = floor(n * 0.5);\n"
     "  return i <= half_n ? i : i >= len - half_n ? i - len + n : half_n;\n"
     "}\n"
-    "vec4 texel(ivec2 p) {\n"  // a pixel of the image, or nothing outside of it
-    "  return any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, textureSize(u_image, 0))) ? vec4(0.0) : texelFetch(u_image, p, 0).bgra;\n"
+    "vec4 texel(ivec2 p, ivec2 size) {\n"  // a pixel of the image, or nothing outside of it
+    "  return any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, size)) ? vec4(0.0) : texelFetch(u_image, p, 0).bgra;\n"
     "}\n"
     "void main() {\n"
     "  vec2 at = vec2(gl_FragCoord.x, u_size.y - gl_FragCoord.y);\n"
@@ -146,10 +146,11 @@ static const char *const FRAGMENT =
     "    a = (a < 0.0 ? a + 1.0 : a) * 100.0;\n"
     "    if (!(a >= from && a <= to || a - 100.0 >= from && a - 100.0 <= to || a + 100.0 <= to)) cover = 0.0;\n"
     "  } else if (kind == 7) {\n"  // an image at another size, as in effects.zoom
+    "    ivec2 size = textureSize(u_image, 0);\n"
     "    vec2 p = at * more.x + more.yz;\n"
     "    ivec2 i = ivec2(floor(p));\n"
     "    vec2 f = floor((p - floor(p)) * 256.0 + 0.5) / 256.0;\n"
-    "    src = mix(mix(texel(i), texel(i + ivec2(1, 0)), f.x), mix(texel(i + ivec2(0, 1)), texel(i + ivec2(1, 1)), f.x), f.y);\n"
+    "    src = mix(mix(texel(i, size), texel(i + ivec2(1, 0), size), f.x), mix(texel(i + ivec2(0, 1), size), texel(i + ivec2(1, 1), size), f.x), f.y);\n"
     "  } else {\n"  // graph: vertical coverage of the line or the fill below it, as in paint.curve
     "    float t = min((floor(at.x) - shape.x) / more.z - more.w, 1.0);\n"
     "    float mid = shape.y + what.z * 0.5 + max(shape.w - what.z, 0.0) * (1.0 - (more.x + more.y * t));\n"
@@ -239,49 +240,29 @@ static int prepare(void) {
     return 0;
 }
 
-// A driver does not always survive dlclose, so its libraries stay. What was only read from them goes back to the
-// kernel, which brings it again if it is ever used. A mapping with a page of its own (relocations) is left alone.
-static void forget(void) {
-    FILE *f = fopen("/proc/self/smaps", "re");
-    if (!f) return;
-    char line[512], mode[5] = "";
-    unsigned long from = 0, to = 0, inode = 0, kb, own = 0;
-    while (fgets(line, sizeof line, f)) {
-        unsigned long a, b, i;
-        char m[5];
-        if (bs_sscanf(line, "%lx-%lx %4s %*s %*s %lu", &a, &b, m, &i) == 4) {
-            from = a; to = b; inode = i; own = 0;
-            memcpy(mode, m, sizeof mode);
-        } else if (bs_sscanf(line, "Private_Dirty: %lu", &kb) == 1 || bs_sscanf(line, "Anonymous: %lu", &kb) == 1 || bs_sscanf(line, "Swap: %lu", &kb) == 1) {
-            own += kb;
-        } else if (!strncmp(line, "VmFlags:", 8) && inode && !own && mode[0] == 'r' && mode[1] == '-' && mode[3] == 'p') {
-#ifdef MADV_NOHUGEPAGE
-            madvise((void *)from, to - from, MADV_NOHUGEPAGE);
-#endif
-            madvise((void *)from, to - from, MADV_DONTNEED);
-        }
-    }
-    fclose(f);
-}
-
 static void gl_gpu_close(void) {
-    if (!display) return;
-    bs_direct_close();
-    for (int i = 0; i < MAX_TARGETS; i++) if (targets[i].win) {
-        p_eglDestroySurface(display, targets[i].surf);
-        p_wl_egl_window_destroy(targets[i].win);
-        targets[i] = (Target){0};
+    p_swap_damage = NULL;
+    p_platform = NULL;
+    p_window = NULL;
+    if (display) {
+        for (int i = 0; i < MAX_TARGETS; i++) if (targets[i].win) {
+            p_eglDestroySurface(display, targets[i].surf);
+            p_wl_egl_window_destroy(targets[i].win);
+            targets[i] = (Target){0};
+        }
+        p_eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if (context) p_eglDestroyContext(display, context);
+        p_eglTerminate(display);
+        p_eglReleaseThread();
     }
-    p_eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-    if (context) p_eglDestroyContext(display, context);
-    p_eglTerminate(display);
-    p_eglReleaseThread();
     current = NULL;
     context = NULL;
     display = NULL;
     program = 0;
     bound = 0;
-    forget();
+    has_age = 0;
+    current_h = 0;
+    bs_forget_clean();
 }
 
 static int fail(uint8_t *out, size_t n, const char *why) {
@@ -337,24 +318,11 @@ static int32_t gl_gpu_open(uint8_t *out, size_t n) {
     return say(out, n, name ? name : "unknown");
 }
 
-// Allocate buffers on the same render node the GPU backend selected, including on multi-GPU systems.
-const char *bs_gpu_node(void) {
-    if (use_vk) return vk_gpu_node();
-    if (!display) return NULL;
-    PFNEGLQUERYDISPLAYATTRIBEXTPROC query = (PFNEGLQUERYDISPLAYATTRIBEXTPROC)p_eglGetProcAddress("eglQueryDisplayAttribEXT");
-    PFNEGLQUERYDEVICESTRINGEXTPROC string = (PFNEGLQUERYDEVICESTRINGEXTPROC)p_eglGetProcAddress("eglQueryDeviceStringEXT");
-    EGLAttrib dev;
-    if (!query || !string || !query(display, EGL_DEVICE_EXT, &dev)) return NULL;
-    const char *ext = string((EGLDeviceEXT)dev, EGL_EXTENSIONS);
-    return ext && strstr(ext, "EGL_EXT_device_drm_render_node") ? string((EGLDeviceEXT)dev, EGL_DRM_RENDER_NODE_FILE_EXT) : NULL;
-}
-
 void bs_gpu_close(void) {
     if (use_vk) {
-        bs_direct_close();
         vk_gpu_close();
         use_vk = 0;
-        forget();
+        bs_forget_clean();
         return;
     }
     gl_gpu_close();
@@ -362,7 +330,6 @@ void bs_gpu_close(void) {
 
 void bs_gpu_rest(void) {
     if (use_vk) vk_gpu_rest();
-    forget();
 }
 
 int32_t bs_gpu_open(uint8_t *out, size_t n) {
@@ -372,6 +339,14 @@ int32_t bs_gpu_open(uint8_t *out, size_t n) {
         return r;
     }
     use_vk = 0;
+    return gl_gpu_open(out, n);
+}
+
+int32_t bs_gpu_open_gl(uint8_t *out, size_t n) {
+    if (use_vk) {
+        vk_gpu_close();
+        use_vk = 0;
+    } else if (display) gl_gpu_close();
     return gl_gpu_open(out, n);
 }
 
@@ -387,13 +362,19 @@ void bs_gpu_drop(uint32_t id) {
     targets[id] = (Target){0};
 }
 
+void bs_gpu_resize(uint32_t id) {
+    if (use_vk) { vk_gpu_resize(id); return; }
+    if (!display || id >= MAX_TARGETS || !targets[id].win) return;
+    targets[id].resize = 1;
+}
+
 // Gets ready to draw on a surface. Returns how many frames ago what its next buffer has was drawn, 0 if it has
 // nothing worth keeping, or -1 if it cannot draw.
 int32_t bs_gpu_begin(uint32_t id, int32_t w, int32_t h) {
     if (use_vk) return vk_gpu_begin(id, w, h);
     if (!display || id >= MAX_TARGETS) return -1;
     Target *t = &targets[id];
-    if (t->win && (t->w != w || t->h != h)) bs_gpu_drop(id);
+    int resized = 0;
     if (!t->win) {
         struct wl_surface *s = bs_shared_surface(id);
         if (!s || !(t->win = p_wl_egl_window_create(s, w, h))) return -1;
@@ -401,9 +382,16 @@ int32_t bs_gpu_begin(uint32_t id, int32_t w, int32_t h) {
         if (!t->surf) { p_wl_egl_window_destroy(t->win); t->win = NULL; return -1; }
         t->w = w;
         t->h = h;
+        resized = 1;
+    } else if (t->resize || t->w != w || t->h != h) {
+        p_wl_egl_window_resize(t->win, w, h, 0, 0);
+        t->w = w;
+        t->h = h;
+        t->resize = 0;
+        resized = 1;
     }
     // The bar often draws hundreds of frames without switching surfaces. Its context,
-    // viewport and size stay valid until a switch or a resize (which drops the target).
+    // viewport and size stay valid until a switch or a resize.
     if (current != t) {
         if (!p_eglMakeCurrent(display, t->surf, t->surf, context)) return -1;
         // The compositor's own notice sets the pace.
@@ -413,7 +401,12 @@ int32_t bs_gpu_begin(uint32_t id, int32_t w, int32_t h) {
         p_glViewport(0, 0, w, h);
         p_glUniform2f(u_size, (float)w, (float)h);
         current = t;
+    } else if (resized) {
+        current_h = h;
+        p_glViewport(0, 0, w, h);
+        p_glUniform2f(u_size, (float)w, (float)h);
     }
+    if (resized) return 0;
     EGLint age = 0;
     if (has_age && !p_eglQuerySurface(display, t->surf, EGL_BUFFER_AGE_EXT, &age)) age = 0;
     return age;
@@ -453,13 +446,17 @@ int32_t bs_gpu_end(uint32_t id, const int32_t *rects, size_t n) {
     Target *t = &targets[id];
     EGLint flipped[64];
     EGLint count = 0;
-    for (size_t i = 0; i + 3 < n && count < 16; i += 4, count++) {
-        flipped[count * 4] = rects[i];
-        flipped[count * 4 + 1] = t->h - rects[i + 1] - rects[i + 3];
-        flipped[count * 4 + 2] = rects[i + 2];
-        flipped[count * 4 + 3] = rects[i + 3];
+    size_t rects_n = n / 4;
+    int too_many = rects_n > 16;
+    if (!too_many) {
+        for (size_t i = 0; i + 3 < n; i += 4, count++) {
+            flipped[count * 4] = rects[i];
+            flipped[count * 4 + 1] = t->h - rects[i + 1] - rects[i + 3];
+            flipped[count * 4 + 2] = rects[i + 2];
+            flipped[count * 4 + 3] = rects[i + 3];
+        }
     }
-    EGLBoolean ok = p_swap_damage && count > 0 ? p_swap_damage(display, t->surf, flipped, count) : p_eglSwapBuffers(display, t->surf);
+    EGLBoolean ok = p_swap_damage && count > 0 && !too_many ? p_swap_damage(display, t->surf, flipped, count) : p_eglSwapBuffers(display, t->surf);
     return ok && p_glGetError() == GL_NO_ERROR ? 0 : -1;
 }
 
@@ -469,6 +466,15 @@ uint32_t bs_gpu_image(const uint32_t *px, size_t n, int32_t w, int32_t h) {
     if (w <= 0 || h <= 0 || n < (size_t)w * (size_t)h) return 0;
     p_glActiveTexture(GL_TEXTURE1);
     return bound = texture(GL_RGBA8, GL_RGBA, w, h, px);
+}
+int32_t bs_gpu_image_update(uint32_t image, const uint32_t *px, size_t n, int32_t w, int32_t h) {
+    if (use_vk) return vk_gpu_image_update(image, px, n, w, h);
+    if (!display || image == 0 || w <= 0 || h <= 0 || n < (size_t)w * (size_t)h) return -1;
+    p_glActiveTexture(GL_TEXTURE1);
+    p_glBindTexture(GL_TEXTURE_2D, image);
+    bound = image;
+    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    return p_glGetError() == GL_NO_ERROR ? 0 : -1;
 }
 void bs_gpu_image_free(uint32_t image) {
     if (use_vk) { vk_gpu_image_free(image); return; }

@@ -95,15 +95,15 @@ priv fn Polkit.lost_session(mut x: Polkit, mut news: bs.value.News) {
 
 pub fn Polkit.reply(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a: bs.dbus.Ask, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     let failed = m.kind == bs.dbus.ERROR
-    let why = m.arg(0).str()
+    let why = m.text(0)
     match a.what {
         "register" => {
             x.asking = false
             if !failed { x.owner = m.sender.clone() } else { news.emit("polkit", "error", [bs.value.s(if why.len() > 0 { why } else { m.error.clone() })]) }
         },
-        "user" => if failed { x.lost_session(mut news) } else { b.get_all(mut l, LOGIN, m.arg(0).str(), "org.freedesktop.login1.User", ask("display")) },
+        "user" => if failed { x.lost_session(mut news) } else { b.get_all(mut l, LOGIN, m.text(0), "org.freedesktop.login1.User", ask("display")) },
         "display" => {
-            let display = m.arg(0).at("Display").items()
+            let display = if m.arg_view(0) is .Some(v) && v.field_items_view("Display") is .Some(xs) { xs } else { [] }
             if !failed && display.len() == 2 { x.session = display[0].str() }
             if x.session.len() > 0 { x.register(mut b, mut l) } else { x.lost_session(mut news) }
         },
@@ -146,8 +146,8 @@ pub fn Polkit.method(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: 
     }
     match m.member {
         "BeginAuthentication" => {
-            let user = pick(m.arg(5))
-            let cookie = m.arg(4).str()
+            let user = if m.arg_view(5) is .Some(v) { pick(v) } else { "" }
+            let cookie = m.text(4)
             // The helper reads the cookie as one line.
             if user.len() == 0 || cookie.len() == 0 || cookie.contains("\n") {
                 b.refuse(mut l, m, FAILED, "No user to authenticate as")
@@ -158,7 +158,7 @@ pub fn Polkit.method(mut x: Polkit, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: 
             if x.queue.len() == 1 { x.begin(mut b, mut l, mut news) }
         },
         "CancelAuthentication" => {
-            let cookie = m.arg(0).str()
+            let cookie = m.text(0)
             b.reply(mut l, m, [])
             if x.queue.find_index({ r => r.cookie == cookie }) is .Some(i) { x.finish(mut b, mut l, i, CANCELLED, "Authentication was cancelled", mut news) }
         },

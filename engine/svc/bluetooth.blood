@@ -26,7 +26,7 @@ pub fn Bluetooth.up(mut x: Bluetooth, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) n
 }
 pub fn Bluetooth.down(mut x: Bluetooth, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
     let a = x.adapter()
-    if a.len() > 0 && x.store.get(a, ADAPTER, "Discovering").yes() { b.tell(mut l, at(a, ADAPTER, "StopDiscovery"), []) }
+    if a.len() > 0 && x.store.yes(a, ADAPTER, "Discovering") { b.tell(mut l, at(a, ADAPTER, "StopDiscovery"), []) }
     b.follow(mut l, NAME, false)
     x.reset()
 }
@@ -34,13 +34,13 @@ pub fn Bluetooth.down(mut x: Bluetooth, mut b: bs.dbus.Bus, mut l: bs.poll.Loop)
 pub fn Bluetooth.reply(mut x: Bluetooth, a: bs.dbus.Ask, m: bs.dbus.Msg, mut news: bs.value.News) {
     if a.what == "objects" {
         if m.kind == bs.dbus.ERROR { return }
-        x.store.load(m.arg(0))
+        if m.arg_view(0) is .Some(v) { x.store.load(v) }
         return x.publish(mut news)
     }
     x.pairing.retain { p => p != a.arg }
     x.busy.retain { p => p != a.arg }
     if m.kind == bs.dbus.ERROR {
-        let why = m.arg(0).str()
+        let why = m.text(0)
         news.emit("bluetooth", "error", [bs.value.s(if why.len() > 0 { why } else { m.error.clone() }), bs.value.s(a.arg)])
     }
     x.publish(mut news)
@@ -108,31 +108,31 @@ pub fn Bluetooth.publish(x: Bluetooth, mut news: bs.value.News) {
     let a = x.adapter()
     let list: Vec<lua.Value> = []
     for p in x.store.paths(DEVICE) {
-        if x.store.get(p, DEVICE, "Adapter").str() != a { continue }
-        let address = x.store.get(p, DEVICE, "Address").str()
-        let name = x.store.get(p, DEVICE, "Alias").str()
+        if x.store.text(p, DEVICE, "Adapter") != a { continue }
+        let address = x.store.text(p, DEVICE, "Address")
+        let name = x.store.text(p, DEVICE, "Alias")
         // BlueZ invents an alias with the address when the device did not say its name.
         if name == address.replace(":", "-") { name = "" }
-        if name.len() == 0 { name = x.store.get(p, DEVICE, "Name").str() }
-        let bonded = x.store.get(p, DEVICE, "Bonded").yes()
+        if name.len() == 0 { name = x.store.text(p, DEVICE, "Name") }
+        let bonded = x.store.yes(p, DEVICE, "Bonded")
         list.push(bs.value.obj([
-            ("id", bs.value.s(p)), ("name", bs.value.s(name)), ("address", bs.value.s(address)), ("icon", bs.value.s(x.store.get(p, DEVICE, "Icon").str())),
-            ("paired", .Bool(bonded || x.store.get(p, DEVICE, "Paired").yes())), ("connected", .Bool(x.store.get(p, DEVICE, "Connected").yes())),
-            ("trusted", .Bool(x.store.get(p, DEVICE, "Trusted").yes())), ("blocked", .Bool(x.store.get(p, DEVICE, "Blocked").yes())), ("pairing", .Bool(x.pairing.contains(p))), ("busy", .Bool(x.busy.contains(p))),
-            ("battery", if x.store.knows(p, BATTERY, "Percentage") { .Num(x.store.get(p, BATTERY, "Percentage").num()) } else { .Nil }),
+            ("id", bs.value.s(p)), ("name", bs.value.s(name)), ("address", bs.value.s(address)), ("icon", bs.value.s(x.store.text(p, DEVICE, "Icon"))),
+            ("paired", .Bool(bonded || x.store.yes(p, DEVICE, "Paired"))), ("connected", .Bool(x.store.yes(p, DEVICE, "Connected"))),
+            ("trusted", .Bool(x.store.yes(p, DEVICE, "Trusted"))), ("blocked", .Bool(x.store.yes(p, DEVICE, "Blocked"))), ("pairing", .Bool(x.pairing.contains(p))), ("busy", .Bool(x.busy.contains(p))),
+            ("battery", if x.store.knows(p, BATTERY, "Percentage") { .Num(x.store.num(p, BATTERY, "Percentage")) } else { .Nil }),
         ]))
     }
     let adapters: Vec<lua.Value> = []
     for p in x.store.paths(ADAPTER) {
         adapters.push(bs.value.obj([
-            ("id", bs.value.s(p)), ("name", bs.value.s(x.store.get(p, ADAPTER, "Alias").str())), ("address", bs.value.s(x.store.get(p, ADAPTER, "Address").str())),
-            ("enabled", .Bool(x.store.get(p, ADAPTER, "Powered").yes())), ("used", .Bool(p == a)),
+            ("id", bs.value.s(p)), ("name", bs.value.s(x.store.text(p, ADAPTER, "Alias"))), ("address", bs.value.s(x.store.text(p, ADAPTER, "Address"))),
+            ("enabled", .Bool(x.store.yes(p, ADAPTER, "Powered"))), ("used", .Bool(p == a)),
         ]))
     }
     news.set("bluetooth", [
         ("adapters", bs.value.list(adapters)),
-        ("available", .Bool(a.len() > 0)), ("enabled", .Bool(x.store.get(a, ADAPTER, "Powered").yes())), ("discovering", .Bool(x.store.get(a, ADAPTER, "Discovering").yes())),
-        ("discoverable", .Bool(x.store.get(a, ADAPTER, "Discoverable").yes())), ("pairable", .Bool(x.store.get(a, ADAPTER, "Pairable").yes())),
-        ("name", bs.value.s(x.store.get(a, ADAPTER, "Alias").str())), ("devices", bs.value.list(list)),
+        ("available", .Bool(a.len() > 0)), ("enabled", .Bool(x.store.yes(a, ADAPTER, "Powered"))), ("discovering", .Bool(x.store.yes(a, ADAPTER, "Discovering"))),
+        ("discoverable", .Bool(x.store.yes(a, ADAPTER, "Discoverable"))), ("pairable", .Bool(x.store.yes(a, ADAPTER, "Pairable"))),
+        ("name", bs.value.s(x.store.text(a, ADAPTER, "Alias"))), ("devices", bs.value.list(list)),
     ])
 }

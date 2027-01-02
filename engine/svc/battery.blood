@@ -40,9 +40,9 @@ pub fn Battery.down(mut x: Battery, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) nee
 pub fn Battery.reply(mut x: Battery, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a: bs.dbus.Ask, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     if m.kind == bs.dbus.ERROR { return }
     match a.what {
-        "root" => x.store.merge(ROOT, NAME, m.arg(0), true),
-        "device" => x.store.merge(a.arg, DEVICE, m.arg(0), true),
-        "list" => for p in m.arg(0).items() { x.device(mut b, mut l, p.str()) },
+        "root" => if m.arg_view(0) is .Some(v) { x.store.merge(ROOT, NAME, v, true) },
+        "device" => if m.arg_view(0) is .Some(v) { x.store.merge(a.arg, DEVICE, v, true) },
+        "list" => if m.arg_view(0) is .Some(v) && v.items_view() is .Some(xs) { for p in xs { x.device(mut b, mut l, p.str()) } },
         _ => {},
     }
     x.publish(mut news)
@@ -56,38 +56,38 @@ pub fn Battery.signal(mut x: Battery, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m
         return x.publish(mut news)
     }
     if !m.path.starts_with(ROOT) { return }
-    if m.member == "DeviceAdded" { x.device(mut b, mut l, m.arg(0).str()) } else if m.member == "DeviceRemoved" { x.store.drop(m.arg(0).str()) } else if x.store.signal(m) is .None { return }
+    if m.member == "DeviceAdded" { x.device(mut b, mut l, m.text(0)) } else if m.member == "DeviceRemoved" { x.store.drop(m.text(0)) } else if x.store.signal(m) is .None { return }
     x.publish(mut news)
 }
 
 priv fn Battery.state(x: Battery, path: str) -> lua.Value { bs.value.s(STATES[std.num.clamp(x.num(path, "State"), 0.0, 6.0).to_u64()]) }
-priv fn Battery.num(x: Battery, path: str, name: str) -> f64 { x.store.get(path, DEVICE, name).num() }
+priv fn Battery.num(x: Battery, path: str, name: str) -> f64 { x.store.num(path, DEVICE, name) }
 
 pub fn Battery.publish(x: Battery, mut news: bs.value.News) {
-    let here = x.store.get(DISPLAY, DEVICE, "IsPresent").yes()
+    let here = x.store.yes(DISPLAY, DEVICE, "IsPresent")
     let state = STATES[std.num.clamp(x.num(DISPLAY, "State"), 0.0, 6.0).to_u64()].clone()
-    let on_battery = x.store.get(ROOT, NAME, "OnBattery").yes()
+    let on_battery = x.store.yes(ROOT, NAME, "OnBattery")
     let health: f64 = -1.0
     let devices: Vec<lua.Value> = []
     let batteries: Vec<lua.Value> = []
     for p in x.store.paths(DEVICE) {
         if p == DISPLAY { continue }
         let kind = x.num(p, "Type")
-        if kind == 2.0 && x.store.get(p, DEVICE, "PowerSupply").yes() {
+        if kind == 2.0 && x.store.yes(p, DEVICE, "PowerSupply") {
             let c = x.num(p, "Capacity")
             if health < 0.0 && c > 0.0 { health = c.round() }
-            if !x.store.get(p, DEVICE, "IsPresent").yes() { continue }
+            if !x.store.yes(p, DEVICE, "IsPresent") { continue }
             batteries.push(bs.value.obj([
-                ("name", bs.value.s(x.store.get(p, DEVICE, "NativePath").str())), ("model", bs.value.s(x.store.get(p, DEVICE, "Model").str())),
+                ("name", bs.value.s(x.store.text(p, DEVICE, "NativePath"))), ("model", bs.value.s(x.store.text(p, DEVICE, "Model"))),
                 ("percent", .Num(x.num(p, "Percentage").round())), ("state", x.state(p)), ("health", .Num(if c > 0.0 { c.round() } else { -1.0 })),
                 ("rate", .Num(x.num(p, "EnergyRate"))), ("energy", .Num(x.num(p, "Energy"))), ("capacity", .Num(x.num(p, "EnergyFull"))),
                 ("to_full", .Num(x.num(p, "TimeToFull"))), ("to_empty", .Num(x.num(p, "TimeToEmpty"))),
             ]))
             continue
         }
-        if kind == 1.0 || !x.store.get(p, DEVICE, "IsPresent").yes() || x.num(p, "Percentage") <= 0.0 { continue }
+        if kind == 1.0 || !x.store.yes(p, DEVICE, "IsPresent") || x.num(p, "Percentage") <= 0.0 { continue }
         devices.push(bs.value.obj([
-            ("name", bs.value.s(x.store.get(p, DEVICE, "Model").str())), ("percent", .Num(x.num(p, "Percentage").round())),
+            ("name", bs.value.s(x.store.text(p, DEVICE, "Model"))), ("percent", .Num(x.num(p, "Percentage").round())),
             ("kind", bs.value.s(KINDS[if kind > 0.0 && kind < 29.0 { kind.to_u64() } else { 0 }])), ("state", x.state(p)),
         ]))
     }

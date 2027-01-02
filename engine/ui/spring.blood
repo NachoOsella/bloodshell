@@ -6,35 +6,35 @@ namespace bs.spring
 /// `w` is how hard it pulls, the root of the stiffness over the mass. With `z` at 1 it arrives without going past the
 /// end; below, it bounces.
 pub fn at(w: f32, z: f32, ms: f64) -> (f64, f64) {
-    let w = w.to_f64()
-    let z = z.to_f64()
+    let pull = w.to_f64()
+    let damp = z.to_f64()
     let t = std.num.max(ms, 0.0) / 1000.0
-    if (z - 1.0).abs() < 0.0001 {
-        let e = std.f64.exp(-w * t)
-        return (e * (1.0 + w * t), e * t)
+    if (damp - 1.0).abs() < 0.0001 {
+        let e = std.f64.exp(-pull * t)
+        return (e * (1.0 + pull * t), e * t)
     }
-    if z < 1.0 {
-        let d = w * (1.0 - z * z).sqrt()
-        let e = std.f64.exp(-z * w * t)
+    if damp < 1.0 {
+        let d = pull * (1.0 - damp * damp).sqrt()
+        let e = std.f64.exp(-damp * pull * t)
         let (sin, cos) = ((d * t).sin(), (d * t).cos())
-        return (e * (cos + z * w / d * sin), e * sin / d)
+        return (e * (cos + damp * pull / d * sin), e * sin / d)
     }
-    let q = (z * z - 1.0).sqrt()
-    let slow = -w * (z - q)
-    let fast = -w * (z + q)
+    let q = (damp * damp - 1.0).sqrt()
+    let slow = -pull * (damp - q)
+    let fast = -pull * (damp + q)
     let (a, b) = (std.f64.exp(slow * t), std.f64.exp(fast * t))
     ((slow * b - fast * a) / (slow - fast), (a - b) / (slow - fast))
 }
 /// How fast those two change, per second.
 pub fn rate(w: f32, z: f32, now: (f64, f64)) -> (f64, f64) {
-    let w = w.to_f64()
-    (-w * w * now.1, now.0 - 2.0 * z.to_f64() * w * now.1)
+    let pull = w.to_f64()
+    (-pull * pull * now.1, now.0 - 2.0 * z.to_f64() * pull * now.1)
 }
 /// The milliseconds in which it covers all but a thousandth of the way.
 pub fn lasts(w: f32, z: f32) -> f64 {
-    let w = w.to_f64()
-    let z = z.to_f64()
-    if z >= 1.0 { 9300.0 / (w * (z - (z * z - 1.0).sqrt())) } else { std.num.max(9300.0, 7300.0 / z) / w }
+    let pull = w.to_f64()
+    let damp = z.to_f64()
+    if damp >= 1.0 { 9300.0 / (pull * (damp - (damp * damp - 1.0).sqrt())) } else { std.num.max(9300.0, 7300.0 / damp) / pull }
 }
 
 test "a spring starts where it was let go, keeps the speed it had and ends still" {

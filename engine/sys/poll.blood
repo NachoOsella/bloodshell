@@ -68,14 +68,20 @@ pub fn Loop.forget(mut l: Loop, fd: i32) needs { std.sys.Poll } {
     std.sys.Poll.deregister(mut l.poll, fd) ?? ()
 }
 
-/// Sleeps until something happens or `timeout` in nanoseconds passes.
-pub fn Loop.wait(mut l: Loop, timeout: Option<u64>) -> Vec<Wake> needs { std.sys.Poll } fails { std.sys.IoError } {
+/// Sleeps until something happens or `timeout` in nanoseconds passes, reusing the room in `out`.
+pub fn Loop.wait_into(mut l: Loop, timeout: Option<u64>, mut out: Vec<Wake>) needs { std.sys.Poll } fails { std.sys.IoError } {
+    out.clear()
     let _ = std.sys.Poll.wait(mut l.poll, mut l.ready, timeout)?
-    let out: Vec<Wake> = []
     for e in l.ready {
         let raw = e.token.raw
         out.push(Wake { owner: OWNERS[raw >> 56], id: (raw & 0xffff_ffff).to_u32(), fd: ((raw >> 32) & 0xff_ffff).to_i32() })
     }
+}
+
+/// Sleeps until something happens or `timeout` in nanoseconds passes.
+pub fn Loop.wait(mut l: Loop, timeout: Option<u64>) -> Vec<Wake> needs { std.sys.Poll } fails { std.sys.IoError } {
+    let out: Vec<Wake> = []
+    l.wait_into(timeout, mut out)?
     out
 }
 
@@ -94,7 +100,7 @@ pub fn Stream.new(fd: i32) -> Stream { Stream { fd } }
 
 /// Reads everything there is. Returns `false` if the other side closed or failed.
 pub fn Stream.fill(mut s: Stream) -> bool needs { bs.native.Sys } {
-    let buf: [u8; 4096] = [0u8; 4096]
+    let buf: [u8; 65_536] = [0u8; 65_536]
     for _i in 0..256 {
         let got: [i32; 9] = [0i32; 9]
         let n = if s.takes_fds { bs.native.Sys.read_fds(s.fd, mut buf, mut got) } else { bs.native.Sys.read(s.fd, mut buf) }

@@ -34,6 +34,15 @@ jobs:
       # The tests of polkit and lock put fake helpers inside their own mount namespace.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: bench/lib/build.sh && tests/all.sh
+      - name: Microbenchmarks
+        run: |
+          python3 bench/suite.py --tier micro --rounds 10 --warmup 2 --out build/bench-micro
+          cat build/bench-micro/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bench-micro
+          path: build/bench-micro/
+          if-no-files-found: error
       - if: always()
         run: PATH="$HOME/.blood/bin:$PATH" blood cache prune --max-gb 1 || true
 

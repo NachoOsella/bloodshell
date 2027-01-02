@@ -4,7 +4,6 @@
 #define _GNU_SOURCE
 #endif
 #include <errno.h>
-#include <poll.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,7 +64,12 @@ static uint32_t q_head, q_tail;
 static Slot current;
 
 static Slot *push(uint32_t kind, uint32_t id) {
-    if (q_tail - q_head == QUEUE) q_head++;  // it does not fill up: Blood empties the queue on every turn
+    if (q_tail - q_head == QUEUE) {
+        // It does not fill up: Blood empties the queue on every turn. If it does, do not lose the descriptor.
+        Slot *old = &queue[q_tail % QUEUE];
+        if (old->ev.kind == EV_CLIPBOARD_SEND && old->ev.a >= 0) close(old->ev.a);
+        q_head++;
+    }
     Slot *s = &queue[q_tail++ % QUEUE];
     memset(s, 0, sizeof *s);
     s->ev.kind = kind;
@@ -94,6 +98,7 @@ typedef struct {
     struct zxdg_toplevel_decoration_v1 *border;
     struct zwp_keyboard_shortcuts_inhibitor_v1 *shortcuts;
     int32_t state;  // of a normal window: 1 focused, 2 maximized, 4 full screen
+    int32_t out;    // output id it is on, for integer scaling without fractional-scale
     struct wp_viewport *viewport;
     struct wp_fractional_scale_v1 *frac;
     struct wl_callback *frame;
@@ -104,13 +109,12 @@ typedef struct {
     struct ext_session_lock_surface_v1 *lock;
     int32_t pw, ph, py;
 } Surface;
-typedef struct { struct wl_buffer *buf; uint32_t *px; size_t len; int32_t w, h; int busy; int fd; uint32_t stride; int slow; } Buffer;
+typedef struct { struct wl_buffer *buf; uint32_t *px; size_t len; int32_t w, h; int busy; } Buffer;
 
 static struct wl_display *dpy;
 static struct wl_registry *registry;
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
-static uint32_t dmabuf_name;
 static struct wl_seat *seat;
 static struct wl_pointer *pointer;
 static struct wl_keyboard *keyboard;
@@ -179,7 +183,15 @@ static void out_done(void *d, struct wl_output *wo) {
     s->ev.a = o->lw ? o->lw : o->w / o->scale; s->ev.b = o->lh ? o->lh : o->h / o->scale; s->ev.c = o->scale;
     memcpy(s->text, o->label, sizeof s->text);
 }
-static void out_scale(void *d, struct wl_output *o, int32_t f) { ((Output *)d)->scale = f; }
+static void out_scale(void *d, struct wl_output *o, int32_t f) {
+    Output *out = d;
+    out->scale = f;
+    if (viewporter && !frac_mgr) {
+        uint32_t at = (uint32_t)(out - outputs);
+        for (uint32_t i = 1; i < MAX_SURFACES; i++)
+            if (surfaces[i].surf && surfaces[i].out == (int32_t)at) push(EV_SCALE, i)->ev.a = f * 120;
+    }
+}
 static void out_name(void *d, struct wl_output *o, const char *n) { strncpy(((Output *)d)->label, n, 63); }
 static void out_desc(void *d, struct wl_output *o, const char *n) { strncpy(((Output *)d)->desc, n, sizeof(((Output *)d)->desc) - 1); }
 static const struct wl_output_listener output_listener = {out_geometry, out_mode, out_done, out_scale, out_name, out_desc};
@@ -489,7 +501,6 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
 #define IS(x) (strcmp(iface, x##_interface.name) == 0)
 #define BIND(x, max) wl_registry_bind(r, name, &x##_interface, least(v, max))
     if (IS(wl_compositor)) compositor = BIND(wl_compositor, 5);
-    else if (v >= 3 && !strcmp(iface, "zwp_linux_dmabuf_v1")) dmabuf_name = name;
     else if (IS(wl_shm)) shm = BIND(wl_shm, 1);
     else if (IS(zwlr_layer_shell_v1)) layer_shell = BIND(zwlr_layer_shell_v1, 4);
     else if (IS(xdg_wm_base)) { wm_base = BIND(xdg_wm_base, 3); xdg_wm_base_add_listener(wm_base, &wm_listener, NULL); }
@@ -526,7 +537,6 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     }
 }
 static void reg_remove(void *d, struct wl_registry *r, uint32_t name) {
-    if (name == dmabuf_name) dmabuf_name = 0;
     for (uint32_t i = 1; i < MAX_OUTPUTS; i++) if (outputs[i].out && outputs[i].name == name) {
         push(EV_OUTPUT_GONE, i);
         if (outputs[i].logical) zxdg_output_v1_destroy(outputs[i].logical);
@@ -551,9 +561,8 @@ int32_t bs_wl_pump(void) {
     while (wl_display_prepare_read(dpy) != 0)
         if (wl_display_dispatch_pending(dpy) < 0) return -1;
     if (wl_display_flush(dpy) < 0 && errno != EAGAIN) { wl_display_cancel_read(dpy); return -1; }
-    struct pollfd p = {.fd = wl_display_get_fd(dpy), .events = POLLIN};
-    if (poll(&p, 1, 0) > 0) { if (wl_display_read_events(dpy) < 0) return -1; }
-    else wl_display_cancel_read(dpy);
+    // libwayland reads with MSG_DONTWAIT: with nothing to read it just leaves the queue empty.
+    if (wl_display_read_events(dpy) < 0) return -1;
     return wl_display_dispatch_pending(dpy) < 0 ? -1 : 0;
 }
 
@@ -563,7 +572,8 @@ int32_t bs_wl_flush(void) {
     if (wl_display_dispatch_pending(dpy) < 0 || (wl_display_flush(dpy) < 0 && errno != EAGAIN)) return -1;
     return q_head != q_tail;
 }
-int32_t bs_wl_roundtrip(void) { return wl_display_roundtrip(dpy) < 0 ? -1 : 0; }
+static int want_release;
+void bs_wl_want_release(int32_t on) { want_release = on != 0; }
 // The names of all that the compositor offers, one per line. For `bloodshell doctor`: nobody else needs to know.
 typedef struct { uint8_t *out; size_t cap, at; } Names;
 static void name_global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t version) {
@@ -626,23 +636,47 @@ int32_t bs_wl_text(uint8_t *out, size_t cap) {
 char *bs_shared_text(void) { return current.text; }
 // Bits: 1 Hyprland focus grab, 2 fractional scale, 4 idle-inhibit, 8 session lock. Without
 // a viewporter there is no lock: a surface of another size cuts the connection and leaves everything locked.
-int32_t bs_wl_features(void) { return (grab_mgr ? 1 : 0) | (frac_mgr && viewporter ? 2 : 0) | (inhibit_mgr ? 4 : 0) | (lock_mgr && frac_mgr && viewporter ? 8 : 0); }
+int32_t bs_wl_features(void) { return (grab_mgr ? 1 : 0) | (frac_mgr && viewporter ? 2 : 0) | (inhibit_mgr ? 4 : 0) | (lock_mgr && viewporter ? 8 : 0); }
 
 // --- surfaces ---
 static void frac_scale(void *d, struct wp_fractional_scale_v1 *f, uint32_t s) {
     push(EV_SCALE, (uint32_t)(uintptr_t)d)->ev.a = (int32_t)s;
 }
 static const struct wp_fractional_scale_v1_listener frac_listener = {frac_scale};
+static int32_t output_of(struct wl_output *o) {
+    for (int i = 1; i < MAX_OUTPUTS; i++) if (outputs[i].out == o) return i;
+    return 0;
+}
+static void surf_enter(void *d, struct wl_surface *s, struct wl_output *o) {
+    uint32_t id = (uint32_t)(uintptr_t)d;
+    int32_t out = output_of(o);
+    if (!surfaces[id].surf || !out) return;
+    surfaces[id].out = out;
+    if (viewporter && !frac_mgr) push(EV_SCALE, id)->ev.a = outputs[out].scale * 120;
+}
+static void surf_leave(void *d, struct wl_surface *s, struct wl_output *o) {
+    uint32_t id = (uint32_t)(uintptr_t)d;
+    int32_t out = output_of(o);
+    if (surfaces[id].surf && surfaces[id].out == out) surfaces[id].out = 0;
+}
+static const struct wl_surface_listener surface_listener = {.enter = surf_enter, .leave = surf_leave};
+static void integer_scale(uint32_t id) {
+    Surface *s = &surfaces[id];
+    if (viewporter && !frac_mgr && s->out > 0 && s->out < MAX_OUTPUTS) push(EV_SCALE, id)->ev.a = outputs[s->out].scale * 120;
+}
 
 static uint32_t surface_new(void) {
     for (uint32_t i = 1; i < MAX_SURFACES; i++) if (!surfaces[i].surf) {
         Surface *s = &surfaces[i];
         memset(s, 0, sizeof *s);
         s->surf = wl_compositor_create_surface(compositor);
-        if (frac_mgr && viewporter) {
+        wl_surface_add_listener(s->surf, &surface_listener, (void *)(uintptr_t)i);
+        if (viewporter) {
             s->viewport = wp_viewporter_get_viewport(viewporter, s->surf);
-            s->frac = wp_fractional_scale_manager_v1_get_fractional_scale(frac_mgr, s->surf);
-            wp_fractional_scale_v1_add_listener(s->frac, &frac_listener, (void *)(uintptr_t)i);
+            if (frac_mgr) {
+                s->frac = wp_fractional_scale_manager_v1_get_fractional_scale(frac_mgr, s->surf);
+                wp_fractional_scale_v1_add_listener(s->frac, &frac_listener, (void *)(uintptr_t)i);
+            }
         }
         return i;
     }
@@ -685,9 +719,11 @@ uint32_t bs_surf_layer(const LayerSpec *o, const uint8_t *ns, size_t ns_len) {
     if (!id) return 0;
     Surface *s = &surfaces[id];
     struct wl_output *out = o->output > 0 && o->output < MAX_OUTPUTS ? outputs[o->output].out : NULL;
+    if (out) s->out = o->output;
     s->layer = zwlr_layer_shell_v1_get_layer_surface(layer_shell, s->surf, out, (uint32_t)o->layer, name);
     zwlr_layer_surface_v1_add_listener(s->layer, &layer_listener, (void *)(uintptr_t)id);
     layer_state(s, o);
+    integer_scale(id);
     return id;
 }
 void bs_surf_layer_apply(uint32_t id, const LayerSpec *o) {
@@ -730,6 +766,7 @@ uint32_t bs_surf_popup(uint32_t parent, const PopupSpec *p) {
     uint32_t id = surface_new();
     if (!id) return 0;
     Surface *s = &surfaces[id];
+    s->out = up->out;
     s->xdg = xdg_wm_base_get_xdg_surface(wm_base, s->surf);
     xdg_surface_add_listener(s->xdg, &xdg_listener, (void *)(uintptr_t)id);
     struct xdg_positioner *q = positioner(p);
@@ -739,6 +776,7 @@ uint32_t bs_surf_popup(uint32_t parent, const PopupSpec *p) {
     if (up->layer) zwlr_layer_surface_v1_get_popup(up->layer, s->popup);
     if (p->grab && seat && input_serial) xdg_popup_grab(s->popup, seat, input_serial);
     wl_surface_commit(s->surf);
+    integer_scale(id);
     return id;
 }
 // 0 if the compositor cannot move an open popup (Sway 1.9): it has to be closed and another opened.
@@ -833,8 +871,10 @@ uint32_t bs_surf_lock(int32_t output) {
     if (!lock || output <= 0 || output >= MAX_OUTPUTS || !outputs[output].out) return 0;
     uint32_t id = surface_new();
     if (!id) return 0;
+    surfaces[id].out = output;
     surfaces[id].lock = ext_session_lock_v1_get_lock_surface(lock, surfaces[id].surf, outputs[output].out);
     ext_session_lock_surface_v1_add_listener(surfaces[id].lock, &lock_surface_listener, (void *)(uintptr_t)id);
+    integer_scale(id);
     return id;
 }
 
@@ -949,8 +989,9 @@ void bs_surf_inhibit(uint32_t id, int32_t on) {
 
 // --- buffers ---
 static void buf_release(void *d, struct wl_buffer *b) {
-    buffers[(uintptr_t)d].busy = 0;
-    push(EV_RELEASE, (uint32_t)(uintptr_t)d);
+    uint32_t id = (uint32_t)(uintptr_t)d;
+    buffers[id].busy = 0;
+    if (want_release) push(EV_RELEASE, id);
 }
 static const struct wl_buffer_listener buffer_listener = {buf_release};
 uint32_t bs_buf_new(int32_t w, int32_t h) {
@@ -972,34 +1013,18 @@ uint32_t bs_buf_new(int32_t w, int32_t h) {
     }
     return 0;
 }
-uint32_t bs_buf_direct(int32_t w, int32_t h) {
-    for (uint32_t i = 1; i < MAX_BUFFERS; i++) if (!buffers[i].buf) {
-        Direct map;
-        struct wl_buffer *buf = bs_direct_new(registry, dmabuf_name, w, h, &map);
-        if (!buf) return 0;
-        buffers[i] = (Buffer){.buf = buf, .px = map.px, .len = map.len, .w = w, .h = h, .fd = map.fd, .stride = map.stride, .slow = map.slow};
-        wl_buffer_add_listener(buf, &buffer_listener, (void *)(uintptr_t)i);
-        return i;
-    }
-    return 0;
-}
-int32_t bs_buf_sync(uint32_t id, int32_t end) {
-    return buffers[id].stride ? bs_direct_sync(buffers[id].fd, end) : -1;
-}
 int32_t bs_buf_busy(uint32_t id) { return buffers[id].busy; }
 void bs_buf_free(uint32_t id) {
     Buffer *b = &buffers[id];
     if (!b->buf) return;
     wl_buffer_destroy(b->buf);
     munmap(b->px, b->len);
-    if (b->stride) close(b->fd);
     memset(b, 0, sizeof *b);
 }
 static int fits(const Buffer *b, int32_t x, int32_t y, int32_t w, int32_t h) {
     return b->buf && x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= b->w && y + h <= b->h;
 }
-// A dma-buf can have wider rows than the picture.
-#define ROW_OF(b, y) ((uint32_t *)((uint8_t *)(b)->px + (size_t)(y) * ((b)->stride ? (b)->stride : (size_t)(b)->w * 4)))
+#define ROW_OF(b, y) ((b)->px + (size_t)(y) * (size_t)(b)->w)
 // Copies what was drawn, which is only that rectangle, into its place in the shared buffer.
 int32_t bs_buf_upload(uint32_t id, const uint32_t *src, size_t n, int32_t x, int32_t y, int32_t w, int32_t h) {
     Buffer *b = &buffers[id];
@@ -1008,10 +1033,9 @@ int32_t bs_buf_upload(uint32_t id, const uint32_t *src, size_t n, int32_t x, int
     return 0;
 }
 // Copies a rectangle from another buffer of the same window. The compositor only reads it, so it can still be using it.
-// Reading what the graphics driver allocated is very slow: -1, and whoever asks draws it again.
 int32_t bs_buf_copy(uint32_t id, uint32_t from, int32_t x, int32_t y, int32_t w, int32_t h) {
     Buffer *b = &buffers[id], *o = &buffers[from];
-    if (!fits(b, x, y, w, h) || !o->buf || o->slow || o->w != b->w || o->h != b->h) return -1;
+    if (!fits(b, x, y, w, h) || !o->buf || o->w != b->w || o->h != b->h) return -1;
     for (int32_t r = y; r < y + h; r++) {
         memcpy(ROW_OF(b, r) + x, ROW_OF(o, r) + x, (size_t)w * 4);
     }
