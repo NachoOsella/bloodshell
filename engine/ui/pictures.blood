@@ -19,11 +19,15 @@ pub struct Picture {
     priv film: u64 = 0
     /// Made from something small, such as an icon.
     priv light: bool = false
+    /// Changes whenever the pixels are replaced while the serial stays.
+    pub stamp: u64 = 0
 }
 priv struct Raw { name: str, w: u32, h: u32, rgba: Vec<u8> }
 
 pub struct Pictures {
     priv ready: Vec<Picture>
+    /// Key to its place in `ready`.
+    priv index: Map<u64, u64>
     /// Original sizes by source; (0, 0) if it could not be read.
     priv sizes: Map<str, (u32, u32)>
     /// Images that arrived over D-Bus as loose pixels, with names "mem:...".
@@ -40,12 +44,60 @@ pub struct Pictures {
     pub made: u64
 }
 
-pub fn Pictures.new() -> Pictures { Pictures { ready: [], sizes: Map.new(), raw: [], broken: [], live: [], films: [], still: [], discarded: [], made: 0 } }
+pub fn Pictures.new() -> Pictures { Pictures { ready: [], index: Map.new(), sizes: Map.new(), raw: [], broken: [], live: [], films: [], still: [], discarded: [], made: 0 } }
 
 pub fn Pictures.add(mut p: Pictures, move pic: Picture) {
     p.made += 1
     pic.serial = p.made
+    let key = pic.key
+    let at = p.ready.len()
     p.ready.push(move pic)
+    p.index.insert(key, at)
+}
+
+priv fn reindex(mut p: Pictures) {
+    p.index.clear()
+    for i in 0..p.ready.len() { p.index.insert(p.ready[i].key, i) }
+}
+
+/// Replaces the pixels of a picture in place, keeping its serial so the card updates rather than allocates.
+priv fn rekey_at(mut p: Pictures, at: u64, move fresh: Picture) -> bool {
+    if at >= p.ready.len() { return false }
+    let old = p.ready[at]
+    if old.w != fresh.w || old.h != fresh.h { return false }
+    let old_key = old.key
+    let serial = old.serial
+    let used = old.used
+    let light = old.light
+    let stamp = old.stamp + 1
+    let film = fresh.film
+    let key = fresh.key
+    p.ready[at] = Picture { key, w: fresh.w, h: fresh.h, px: fresh.px, serial, used, film, light, stamp }
+    let _ = p.index.remove(old_key)
+    p.index.insert(key, at)
+    p.made += 1
+    true
+}
+
+/// Turns the only frame of what turned out not to be an animation into the still image under its key.
+priv fn promote_single(mut p: Pictures, old_key: u64, new_key: u64) -> bool {
+    let .Some(at) = p.get(old_key) else { return false }
+    let old_serial = p.ready[at].serial
+    let pic = p.ready.swap_remove(at) catch { std.NotFound {} => return false }
+    let gone: Vec<u64> = []
+    for q in p.ready { if q.key == new_key { gone.push(q.serial) } }
+    for s in gone { p.discarded.push(s) }
+    if gone.len() > 0 { p.ready.retain { q => q.key != new_key } }
+    reindex(mut p)
+    let w = pic.w
+    let h = pic.h
+    let px = pic.px
+    let used = pic.used
+    let light = pic.light
+    let stamp = pic.stamp
+    p.add(Picture { key: new_key, w, h, px, serial: 0, used, film: 0, light, stamp })
+    p.discarded.push(old_serial)
+    true
 }
 
 pub fn key(src: str, w: i32, h: i32, cover: bool, radius: i32) -> u64 {
@@ -191,7 +243,7 @@ pub fn Pictures.ensure(mut p: Pictures, src: str, w: i32, h: i32, cover: bool, r
     let k = key(src, w, h, cover, radius)
     if tint != 0 { k = bs.text.hash_u64(k, tint.to_u64()) }
     if blur > 0 { k = bs.text.hash_u64(k, blur.to_u64() | (1u64 << 32)) }
-    for q in p.ready { if q.key == k && q.px.len() > 0 { return k } }
+    if p.get(k) is .Some(i) { if p.ready[i].px.len() > 0 { return k } }
     if p.broken.contains(k) { return 0 }
     let made: Option<Picture> = try p.make(k, src, w, h, cover, radius, blur)
     if move made is .Some(pic) {
@@ -199,10 +251,13 @@ pub fn Pictures.ensure(mut p: Pictures, src: str, w: i32, h: i32, cover: bool, r
             let ink = bs.paint.premul(tint)
             for v in mut pic.px { v = bs.paint.scale(ink, v >> 24) }
         }
-        let gone: Vec<u64> = []
-        for q in p.ready { if q.key == k { gone.push(q.serial) } }
-        for s in gone { p.discarded.push(s) }
-        p.ready.retain { q => q.key != k }
+        if p.get(k).is_some() {
+            let gone: Vec<u64> = []
+            for q in p.ready { if q.key == k { gone.push(q.serial) } }
+            for s in gone { p.discarded.push(s) }
+            p.ready.retain { q => q.key != k }
+            reindex(mut p)
+        }
         p.add(pic)
         return k
     }
@@ -217,11 +272,22 @@ pub fn Pictures.live(p: Pictures, base: u64) -> u64 {
 }
 /// Returns whether the original size changed and the serial of the copy replaced, if any.
 pub fn Pictures.put_live(mut p: Pictures, src: str, base: u64, img: image.Image, w: i32, h: i32, radius: i32, full: (u32, u32)) -> (bool, u64) {
+    let grown = p.sizes.get_cloned(src) != .Some(full)
+    if p.live.find_index({ l => l.0 == base }) is .Some(at) {
+        let old = p.live[at].1
+        if p.get(old) is .Some(i) {
+            let now = bs.text.hash_u64(old, 1)
+            if rekey_at(mut p, i, pack(now, img, w, h, radius)) {
+                p.live[at].1 = now
+                p.sizes.insert(src.clone(), full)
+                return (grown, 0)
+            }
+        }
+    }
     let (old, discarded) = p.drop_live(base)
     let now = bs.text.hash_u64(if old == 0 { base } else { old }, 1)
     p.add(pack(now, img, w, h, radius))
     p.live.push((base, now))
-    let grown = p.sizes.get_cloned(src) != .Some(full)
     p.sizes.insert(src.clone(), full)
     (grown, discarded)
 }
@@ -231,6 +297,7 @@ pub fn Pictures.drop_live(mut p: Pictures, base: u64) -> (u64, u64) {
     let (_, old) = p.live.swap_remove(at) catch { std.NotFound {} => return (0, 0) }
     let .Some(i) = p.get(old) else { return (old, 0) }
     let pic = p.ready.swap_remove(i) catch { std.NotFound {} => return (old, 0) }
+    reindex(mut p)
     (old, pic.serial)
 }
 
@@ -528,12 +595,14 @@ priv fn pack(key: u64, img: view image.Image, w: i32, h: i32, radius: i32) -> Pi
 }
 
 pub fn Pictures.get(p: Pictures, k: u64) -> Option<u64> {
-    for i in 0..p.ready.len() { if p.ready[i].key == k { return .Some(i) } }
+    if p.index.get_cloned(k) is .Some(i) {
+        if i < p.ready.len() && p.ready[i].key == k { return .Some(i) }
+    }
     .None
 }
 pub fn Pictures.at(p: Pictures, i: u64) -> view Picture { p.ready[i] }
 
-/// Lets the CPU copy of large pictures go. Their key and serial stay, so a GPU image still matches.
+/// Lets the CPU copy of large pictures go. Their key and serial stay; the textures used on screen are kept by `Painter.rest`.
 pub fn Pictures.drop_pixels(mut p: Pictures, min_bytes: u64) {
     for q in mut p.ready {
         if q.film == 0 && q.px.len() * 4 > min_bytes { q.px = [] }
@@ -543,15 +612,18 @@ pub fn Pictures.drop_pixels(mut p: Pictures, min_bytes: u64) {
 /// Releases what no window shows and returns the serials of the textures that can go too.
 pub fn Pictures.keep(mut p: Pictures, used: Vec<u64>) -> Vec<u64> {
     let discarded: Vec<u64> = []
+    let kept = Set.new<u64>()
+    for i in 0..used.len() { kept.insert(used[i]) }
     if p.films.len() > 0 { p.keep_films(used) }
     let spare: u64 = 0
     for q in mut p.ready {
-        q.used = q.film != 0 || used.contains(q.key)
+        q.used = q.film != 0 || kept.contains(q.key)
         if !q.used { spare += q.px.len() * 4 }
     }
     if spare > SPARE_BYTES {
         for q in p.ready { if !q.used { discarded.push(q.serial) } }
         p.ready.retain { q => q.used }
+        reindex(mut p)
     }
     for s in p.discarded { discarded.push(s) }
     p.discarded.clear()
@@ -561,8 +633,10 @@ pub fn Pictures.keep(mut p: Pictures, used: Vec<u64>) -> Vec<u64> {
 /// The same at rest, when the icons that no window shows go too. A photo stays: decoding it again takes several frames.
 pub fn Pictures.rest(mut p: Pictures, used: Vec<u64>) -> Vec<u64> {
     let discarded = p.keep(used)
+    let before = p.ready.len()
     for q in p.ready { if !q.used && q.light { discarded.push(q.serial) } }
     p.ready.retain { q => q.used || !q.light }
+    if p.ready.len() != before { reindex(mut p) }
     if p.sizes.len() > 256 { p.sizes.clear() }
     if p.broken.len() > 64 { p.broken.clear() }
     discarded
@@ -572,6 +646,7 @@ test "at rest the icons that are not shown go, and the photos stay" {
     for i in 1u64..5 { p.add(Picture { key: i, w: 1, h: 1, px: [0u32], light: i < 3 }) }
     assert p.rest([1u64, 3]) == [2u64]
     assert p.get(1).is_some() && p.get(2) is .None && p.get(3).is_some() && p.get(4).is_some()
+    assert p.get(4) == .Some(2)
 }
 
 pub fn Pictures.bytes(p: Pictures) -> u64 {

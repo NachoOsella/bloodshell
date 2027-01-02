@@ -31,7 +31,9 @@
 #define HOST_SLICE (64u * 1024u)
 #define HOST_RING (HOST_SLICE * FRAMES * 2u) // 256 KB: [vbuf0, vbuf1, sbuf0, sbuf1]. Also a multiple of any bufferImageGranularity.
 #define SLAB_SIZE (2u * 1024u * 1024u)       // 2 MB: matches huge-page BO granularity on Xe/RADV
-#define SLAB_MAX_RANGES 128
+#define SLAB_RANGES 16
+#define TRASH_MAX 128
+#define WAIT_NS 2000000000ULL
 #define MAX_BARRIERS 16
 #define IMAGE_USAGE (VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
 
@@ -125,8 +127,8 @@ typedef struct {
     uint32_t mem_type;
     uint32_t live;
     int pinned;
-    uint32_t nfree;
-    FreeRange free_list[SLAB_MAX_RANGES];
+    uint32_t nfree, cap;
+    FreeRange *free_list;
 } ImgSlab;
 
 typedef struct {
@@ -141,6 +143,8 @@ typedef struct {
     ImgMem mem;
     int alive;
     int initialized;
+    int32_t w, h;
+    uint64_t last_used;
 } Tex;
 
 typedef struct {
@@ -153,7 +157,7 @@ typedef struct {
 typedef struct {
     VkSurfaceKHR surface;
     VkSwapchainKHR swapchain;
-    int32_t w, h;
+    int32_t w, h, want_w, want_h;
     int32_t format;
     uint32_t img_count;
     VkImage imgs[MAX_SWAP];
@@ -165,6 +169,15 @@ typedef struct {
     uint32_t cur_img;
     int recreate;
 } VkTarget;
+
+typedef struct {
+    VkSwapchainKHR swapchain;
+    uint32_t img_count;
+    VkFramebuffer fbs[MAX_SWAP];
+    VkImageView views[MAX_SWAP];
+    VkSemaphore render_sem[MAX_SWAP];
+    uint64_t retire_seq;
+} ScTrash;
 
 // A mapped buffer of its own, for a frame that does not fit in its slice of the ring.
 typedef struct {
@@ -266,6 +279,8 @@ static Tex *images;
 static size_t images_len, images_cap;
 static Trash *trash;
 static size_t trash_len, trash_cap;
+static ScTrash *sc_trash;
+static size_t sc_trash_len, sc_trash_cap;
 
 // Per-frame recorded state (CPU-side, tiny).
 static Op *ops;
@@ -280,6 +295,7 @@ static int has_draw_op;
 static int32_t frame_min_x, frame_min_y, frame_max_x, frame_max_y;
 static int32_t atlas_x = -1, atlas_y = -1; // the last letter: they go in rows, until the atlas is full and starts again
 static uint64_t atlas_again;     // the frame where it started again, until the card is done with it, or 0
+static uint64_t last_done;       // completed submission sequence, refreshed once per frame
 static uint64_t ramps_used;
 
 static int say(uint8_t *out, size_t n, const char *text) {
@@ -341,8 +357,14 @@ static int slab_carve(ImgSlab *s, VkDeviceSize size, VkDeviceSize align, VkDevic
         if (start + size > end) continue;
         VkDeviceSize lead = start - s->free_list[i].off;
         VkDeviceSize tail = end - (start + size);
-        if (lead && tail && s->nfree >= SLAB_MAX_RANGES) continue;
         if (lead && tail) {
+            if (s->nfree == s->cap) {
+                uint32_t nc = s->cap ? s->cap * 2 : SLAB_RANGES;
+                FreeRange *nf = realloc(s->free_list, nc * sizeof *nf);
+                if (!nf) continue;
+                s->free_list = nf;
+                s->cap = nc;
+            }
             memmove(&s->free_list[i + 2], &s->free_list[i + 1], (s->nfree - i - 1) * sizeof(FreeRange));
             s->free_list[i] = (FreeRange){s->free_list[i].off, lead};
             s->free_list[i + 1] = (FreeRange){start + size, tail};
@@ -367,19 +389,21 @@ static int32_t slab_new(uint32_t mem_type, int pinned) {
     VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = SLAB_SIZE, .memoryTypeIndex = mem_type};
     VkDeviceMemory mem = 0;
     if (p_vkAllocateMemory(device, &mai, NULL, &mem) != VK_SUCCESS) return -1;
+    FreeRange *free_list = malloc(SLAB_RANGES * sizeof *free_list);
+    if (!free_list) { p_vkFreeMemory(device, mem, NULL); return -1; }
     size_t idx = 0;
     while (idx < slabs_len && slabs[idx].mem) idx++;
     if (idx == slabs_len) {
         if (slabs_len == slabs_cap) {
             size_t nc = slabs_cap ? slabs_cap * 2 : 2;
             ImgSlab *ns = realloc(slabs, nc * sizeof *ns);
-            if (!ns) { p_vkFreeMemory(device, mem, NULL); return -1; }
+            if (!ns) { free(free_list); p_vkFreeMemory(device, mem, NULL); return -1; }
             slabs = ns; slabs_cap = nc;
         }
         slabs_len++;
     }
-    slabs[idx] = (ImgSlab){.mem = mem, .mem_type = mem_type, .pinned = pinned, .nfree = 1};
-    slabs[idx].free_list[0] = (FreeRange){0, SLAB_SIZE};
+    free_list[0] = (FreeRange){0, SLAB_SIZE};
+    slabs[idx] = (ImgSlab){.mem = mem, .mem_type = mem_type, .pinned = pinned, .nfree = 1, .cap = SLAB_RANGES, .free_list = free_list};
     return (int32_t)idx;
 }
 
@@ -424,12 +448,14 @@ static void img_mem_free(ImgMem m) {
     ImgSlab *s = &slabs[m.slab];
     if (s->live > 0) s->live--;
     if (s->live == 0 && !s->pinned) {
+        free(s->free_list);
         p_vkFreeMemory(device, s->mem, NULL);
         *s = (ImgSlab){0};
         return;
     }
     uint32_t at = 0;
     while (at < s->nfree && s->free_list[at].off < m.off) at++;
+    // Coalesce with whatever is adjacent before making room for a new range.
     if (at > 0 && s->free_list[at - 1].off + s->free_list[at - 1].len == m.off) {
         s->free_list[at - 1].len += m.size;
         if (at < s->nfree && s->free_list[at - 1].off + s->free_list[at - 1].len == s->free_list[at].off) {
@@ -437,14 +463,23 @@ static void img_mem_free(ImgMem m) {
             memmove(&s->free_list[at], &s->free_list[at + 1], (s->nfree - at - 1) * sizeof(FreeRange));
             s->nfree--;
         }
-    } else if (at < s->nfree && m.off + m.size == s->free_list[at].off) {
+        return;
+    }
+    if (at < s->nfree && m.off + m.size == s->free_list[at].off) {
         s->free_list[at].off = m.off;
         s->free_list[at].len += m.size;
-    } else if (s->nfree < SLAB_MAX_RANGES) {
-        memmove(&s->free_list[at + 1], &s->free_list[at], (s->nfree - at) * sizeof(FreeRange));
-        s->free_list[at] = (FreeRange){m.off, m.size};
-        s->nfree++;
+        return;
     }
+    if (s->nfree == s->cap) {
+        uint32_t nc = s->cap ? s->cap * 2 : SLAB_RANGES;
+        FreeRange *nf = realloc(s->free_list, nc * sizeof *nf);
+        if (!nf) return;
+        s->free_list = nf;
+        s->cap = nc;
+    }
+    memmove(&s->free_list[at + 1], &s->free_list[at], (s->nfree - at) * sizeof(FreeRange));
+    s->free_list[at] = (FreeRange){m.off, m.size};
+    s->nfree++;
 }
 
 static int create_image(int32_t w, int32_t h, int32_t format, VkImage *img) {
@@ -546,9 +581,31 @@ static uint64_t completed_seq(void) {
     return done;
 }
 
-static void sweep_trash(int force) {
-    if (!trash_len) return;
-    uint64_t done = force ? UINT64_MAX : completed_seq();
+static void free_swapchain_views(VkFramebuffer *fbs, VkImageView *views, VkSemaphore *sems, uint32_t count) {
+    for (uint32_t i = 0; i < count; i++) {
+        if (fbs[i]) p_vkDestroyFramebuffer(device, fbs[i], NULL);
+        if (views[i]) p_vkDestroyImageView(device, views[i], NULL);
+        if (sems[i]) p_vkDestroySemaphore(device, sems[i], NULL);
+    }
+}
+
+static void destroy_swapchain_views(VkTarget *t) {
+    free_swapchain_views(t->fbs, t->views, t->render_sem, t->img_count);
+    memset(t->imgs, 0, sizeof t->imgs);
+    memset(t->views, 0, sizeof t->views);
+    memset(t->fbs, 0, sizeof t->fbs);
+    memset(t->img_frame, 0, sizeof t->img_frame);
+    memset(t->render_sem, 0, sizeof t->render_sem);
+    t->img_count = 0;
+}
+
+static void destroy_sc_trash(ScTrash *e) {
+    free_swapchain_views(e->fbs, e->views, e->render_sem, e->img_count);
+    if (e->swapchain) p_vkDestroySwapchainKHR(device, e->swapchain, NULL);
+    memset(e, 0, sizeof *e);
+}
+
+static void sweep_trash_done(uint64_t done) {
     size_t w = 0;
     for (size_t i = 0; i < trash_len; i++) {
         if (trash[i].retire_seq <= done) {
@@ -560,20 +617,60 @@ static void sweep_trash(int force) {
         }
     }
     trash_len = w;
+    w = 0;
+    for (size_t i = 0; i < sc_trash_len; i++) {
+        if (sc_trash[i].retire_seq <= done) destroy_sc_trash(&sc_trash[i]);
+        else sc_trash[w++] = sc_trash[i];
+    }
+    sc_trash_len = w;
 }
 
-static void destroy_swapchain_views(VkTarget *t) {
-    for (uint32_t i = 0; i < t->img_count; i++) {
-        if (t->fbs[i]) p_vkDestroyFramebuffer(device, t->fbs[i], NULL);
-        if (t->views[i]) p_vkDestroyImageView(device, t->views[i], NULL);
-        if (t->render_sem[i]) p_vkDestroySemaphore(device, t->render_sem[i], NULL);
+static void sweep_trash(int force) {
+    if (!trash_len && !sc_trash_len) return;
+    uint64_t done = force ? UINT64_MAX : completed_seq();
+    if (!force && done > last_done) last_done = done;
+    sweep_trash_done(done);
+}
+
+// Moves the current swapchain and views out of `t`, to be destroyed once frames that used it finish.
+static void retire_swapchain(VkTarget *t) {
+    if (!t->swapchain && !t->img_count) return;
+    uint64_t seq = submit_seq;
+    if (sc_trash_len == sc_trash_cap) {
+        size_t nc = sc_trash_cap ? sc_trash_cap * 2 : 4;
+        ScTrash *ns = realloc(sc_trash, nc * sizeof *ns);
+        if (!ns) {
+            // Out of host memory: wait for the queue and destroy the old swapchain now.
+            p_vkQueueWaitIdle(queue);
+            free_swapchain_views(t->fbs, t->views, t->render_sem, t->img_count);
+            if (t->swapchain) p_vkDestroySwapchainKHR(device, t->swapchain, NULL);
+            memset(t->imgs, 0, sizeof t->imgs);
+            memset(t->views, 0, sizeof t->views);
+            memset(t->fbs, 0, sizeof t->fbs);
+            memset(t->img_frame, 0, sizeof t->img_frame);
+            memset(t->render_sem, 0, sizeof t->render_sem);
+            t->img_count = 0;
+            t->swapchain = 0;
+            return;
+        }
+        sc_trash = ns;
+        sc_trash_cap = nc;
     }
+    ScTrash *e = &sc_trash[sc_trash_len++];
+    memset(e, 0, sizeof *e);
+    e->swapchain = t->swapchain;
+    e->img_count = t->img_count;
+    e->retire_seq = seq;
+    memcpy(e->fbs, t->fbs, sizeof t->fbs);
+    memcpy(e->views, t->views, sizeof t->views);
+    memcpy(e->render_sem, t->render_sem, sizeof t->render_sem);
     memset(t->imgs, 0, sizeof t->imgs);
     memset(t->views, 0, sizeof t->views);
     memset(t->fbs, 0, sizeof t->fbs);
     memset(t->img_frame, 0, sizeof t->img_frame);
     memset(t->render_sem, 0, sizeof t->render_sem);
     t->img_count = 0;
+    t->swapchain = 0;
 }
 
 static void destroy_swapchain(VkTarget *t) {
@@ -589,6 +686,10 @@ static void destroy_swapchain(VkTarget *t) {
 
 static int ensure_pipeline(int32_t format) {
     if (pipeline && pipe_format == format) return 0;
+    if (pipeline || clear_pipeline || render_pass) {
+        p_vkQueueWaitIdle(queue);
+        sweep_trash(1);
+    }
     if (pipeline) { p_vkDestroyPipeline(device, pipeline, NULL); pipeline = 0; }
     if (clear_pipeline) { p_vkDestroyPipeline(device, clear_pipeline, NULL); clear_pipeline = 0; }
     if (render_pass) { p_vkDestroyRenderPass(device, render_pass, NULL); render_pass = 0; }
@@ -710,20 +811,14 @@ static int ensure_pipeline(int32_t format) {
 }
 
 static int create_swapchain(VkTarget *t, int32_t w, int32_t h) {
-    // Keep the old swapchain until the new one exists, so the compositor keeps its buffers.
     VkSwapchainKHR old_sc = t->swapchain;
-    t->swapchain = 0;
-    if (old_sc) {
-        p_vkQueueWaitIdle(queue);
-        destroy_swapchain_views(t);
-    }
     VkSurfaceCapabilitiesKHR caps;
-    if (p_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(phys, t->surface, &caps) != VK_SUCCESS) goto fail;
+    if (p_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(phys, t->surface, &caps) != VK_SUCCESS) goto fail_keep;
 
     // Each of these asks the compositor again: only once, for as many as fit.
     VkSurfaceFormatKHR fmts[64];
     uint32_t fmt_n = 64;
-    if (p_vkGetPhysicalDeviceSurfaceFormatsKHR(phys, t->surface, &fmt_n, fmts) < 0 || !fmt_n) goto fail;
+    if (p_vkGetPhysicalDeviceSurfaceFormatsKHR(phys, t->surface, &fmt_n, fmts) < 0 || !fmt_n) goto fail_keep;
     int32_t fmt = fmts[0].format, cs = fmts[0].colorSpace;
     for (uint32_t i = 0; i < fmt_n; i++) {
         if (fmts[i].format == VK_FORMAT_B8G8R8A8_UNORM && fmts[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
@@ -733,7 +828,6 @@ static int create_swapchain(VkTarget *t, int32_t w, int32_t h) {
             fmt = fmts[i].format; cs = fmts[i].colorSpace;
         }
     }
-    if (ensure_pipeline(fmt) < 0) goto fail;
 
     int32_t pms[16];
     uint32_t pm_n = 16;
@@ -771,41 +865,67 @@ static int create_swapchain(VkTarget *t, int32_t w, int32_t h) {
         .compositeAlpha = alpha, .presentMode = mode, .clipped = VK_FALSE,
         .oldSwapchain = old_sc,
     };
-    if (p_vkCreateSwapchainKHR(device, &sci, NULL, &made) != VK_SUCCESS) goto fail;
-    t->swapchain = made;
+    if (p_vkCreateSwapchainKHR(device, &sci, NULL, &made) != VK_SUCCESS) goto fail_keep;
+
+    // From here on the old swapchain is retired by the successful create.
+    VkTarget fresh = {0};
+    fresh.surface = t->surface;
+    fresh.swapchain = made;
+    fresh.w = (int32_t)ew;
+    fresh.h = (int32_t)eh;
+    fresh.want_w = w;
+    fresh.want_h = h;
+    fresh.format = fmt;
 
     uint32_t n = 0;
     p_vkGetSwapchainImagesKHR(device, made, &n, NULL);
+    if (!n) goto fail_new;
     if (n > MAX_SWAP) n = MAX_SWAP;
-    if (p_vkGetSwapchainImagesKHR(device, made, &n, t->imgs) != VK_SUCCESS) goto fail;
-    t->img_count = n;
-    t->w = w;
-    t->h = h;
-    t->format = fmt;
+    if (p_vkGetSwapchainImagesKHR(device, made, &n, fresh.imgs) != VK_SUCCESS) goto fail_new;
+    fresh.img_count = n;
+    if (ensure_pipeline(fmt) < 0) goto fail_new;
     VkSemaphoreCreateInfo sem_ci = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     for (uint32_t i = 0; i < n; i++) {
         VkImageViewCreateInfo vci = {
             .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-            .image = t->imgs[i], .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = fmt,
+            .image = fresh.imgs[i], .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = fmt,
             .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
         };
         VkFramebufferCreateInfo fbci = {
             .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
-            .renderPass = render_pass, .attachmentCount = 1, .pAttachments = &t->views[i],
-            .width = (uint32_t)w, .height = (uint32_t)h, .layers = 1,
+            .renderPass = render_pass, .attachmentCount = 1, .pAttachments = &fresh.views[i],
+            .width = ew, .height = eh, .layers = 1,
         };
-        if (p_vkCreateImageView(device, &vci, NULL, &t->views[i]) != VK_SUCCESS ||
-            p_vkCreateFramebuffer(device, &fbci, NULL, &t->fbs[i]) != VK_SUCCESS ||
-            p_vkCreateSemaphore(device, &sem_ci, NULL, &t->render_sem[i]) != VK_SUCCESS) goto fail;
-        t->img_frame[i] = 0;
+        if (p_vkCreateImageView(device, &vci, NULL, &fresh.views[i]) != VK_SUCCESS ||
+            p_vkCreateFramebuffer(device, &fbci, NULL, &fresh.fbs[i]) != VK_SUCCESS ||
+            p_vkCreateSemaphore(device, &sem_ci, NULL, &fresh.render_sem[i]) != VK_SUCCESS) goto fail_new;
     }
-    if (old_sc) p_vkDestroySwapchainKHR(device, old_sc, NULL);
+
+    if (old_sc) retire_swapchain(t);
+    t->swapchain = fresh.swapchain;
+    t->img_count = fresh.img_count;
+    memcpy(t->imgs, fresh.imgs, sizeof t->imgs);
+    memcpy(t->views, fresh.views, sizeof t->views);
+    memcpy(t->fbs, fresh.fbs, sizeof t->fbs);
+    memcpy(t->img_frame, fresh.img_frame, sizeof t->img_frame);
+    memcpy(t->render_sem, fresh.render_sem, sizeof t->render_sem);
+    t->w = fresh.w;
+    t->h = fresh.h;
+    t->want_w = fresh.want_w;
+    t->want_h = fresh.want_h;
+    t->format = fmt;
+    t->recreate = 0;
     return 0;
-fail:
-    destroy_swapchain_views(t);
-    if (t->swapchain) p_vkDestroySwapchainKHR(device, t->swapchain, NULL);
-    if (old_sc) p_vkDestroySwapchainKHR(device, old_sc, NULL);
+
+fail_new:
+    free_swapchain_views(fresh.fbs, fresh.views, fresh.render_sem, fresh.img_count);
+    if (made) p_vkDestroySwapchainKHR(device, made, NULL);
+    if (old_sc) retire_swapchain(t);
     t->swapchain = 0;
+    t->img_count = 0;
+    t->recreate = 0;
+    return -1;
+fail_keep:
     t->recreate = 0;
     return -1;
 }
@@ -841,12 +961,13 @@ void vk_gpu_close(void) {
     settle();
     if (device) {
         p_vkDeviceWaitIdle(device);
+        sweep_trash(1);
         for (int i = 0; i < MAX_TARGETS; i++) {
             destroy_swapchain(&targets[i]);
             if (targets[i].surface) p_vkDestroySurfaceKHR(instance, targets[i].surface, NULL);
             targets[i] = (VkTarget){0};
         }
-        sweep_trash(1);
+        free(sc_trash); sc_trash = NULL; sc_trash_len = sc_trash_cap = 0;
         for (size_t i = 0; i < images_len; i++) {
             if (!images[i].alive) continue;
             if (images[i].view) p_vkDestroyImageView(device, images[i].view, NULL);
@@ -879,6 +1000,7 @@ void vk_gpu_close(void) {
         if (ramps_view) p_vkDestroyImageView(device, ramps_view, NULL);
         if (ramps_img) p_vkDestroyImage(device, ramps_img, NULL);
         for (size_t i = 0; i < slabs_len; i++) {
+            free(slabs[i].free_list);
             if (slabs[i].mem) p_vkFreeMemory(device, slabs[i].mem, NULL);
         }
         free(slabs); slabs = NULL; slabs_len = slabs_cap = 0;
@@ -894,7 +1016,7 @@ void vk_gpu_close(void) {
     atlas_view = ramps_view = 0;
     atlas_mem = ramps_mem = (ImgMem){0};
     atlas_init = ramps_init = 0;
-    atlas_x = atlas_y = -1; atlas_again = 0; ramps_used = 0;
+    atlas_x = atlas_y = -1; atlas_again = 0; last_done = 0; ramps_used = 0;
     has_incremental = host_copy = 0; drm_node[0] = '\0';
     frame_cursor = 0; submit_seq = 0; cur_slot = -1; cur_target = -1;
     vertices = staging = (Room){0}; claimed = 0;
@@ -1180,11 +1302,21 @@ void vk_gpu_drop(uint32_t id) {
     VkTarget *t = &targets[id];
     destroy_swapchain(t);
     if (t->surface) {
+        // Retired swapchains of this surface must go before the surface itself.
+        p_vkQueueWaitIdle(queue);
+        sweep_trash(1);
         p_vkDestroySurfaceKHR(instance, t->surface, NULL);
         t->surface = 0;
     }
-    t->w = t->h = 0;
+    t->w = t->h = t->want_w = t->want_h = 0;
     t->frame_seq = 0;
+}
+
+// A resize keeps the surface and old swapchain until the next frame builds the new one.
+void vk_gpu_resize(uint32_t id) {
+    if (!ready() || id >= MAX_TARGETS) return;
+    if (!targets[id].surface) return;
+    targets[id].recreate = 1;
 }
 
 static void push_op(Op op) {
@@ -1202,7 +1334,7 @@ static FrameSlot *claim(void) {
     uint32_t slot = frame_cursor % FRAMES;
     FrameSlot *f = &frames[slot];
     if (claimed) return f;
-    if (p_vkWaitForFences(device, 1, &f->fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return NULL;
+    if (p_vkWaitForFences(device, 1, &f->fence, VK_TRUE, WAIT_NS) != VK_SUCCESS) return NULL;
     free_big(&f->staging);
     VkDeviceSize v = (VkDeviceSize)slot * HOST_SLICE, s = (VkDeviceSize)(FRAMES + slot) * HOST_SLICE;
     // What a large frame needed for its boxes, the next ones probably need too: `vk_gpu_rest` frees it.
@@ -1268,18 +1400,19 @@ int32_t vk_gpu_begin(uint32_t id, int32_t w, int32_t h) {
             return -1;
         }
     }
-    if (!t->swapchain || t->w != w || t->h != h || t->recreate) {
+    if (!t->swapchain || t->want_w != w || t->want_h != h || t->recreate) {
         if (create_swapchain(t, w, h) < 0) return -1;
     }
 
     FrameSlot *f = claim();
     if (!f) return -1;
-    sweep_trash(0);
+    last_done = completed_seq();
+    sweep_trash_done(last_done);
 
-    VkResult ar = p_vkAcquireNextImageKHR(device, t->swapchain, UINT64_MAX, f->acquire_sem, 0, &t->cur_img);
+    VkResult ar = p_vkAcquireNextImageKHR(device, t->swapchain, WAIT_NS, f->acquire_sem, 0, &t->cur_img);
     if (ar == VK_ERROR_OUT_OF_DATE_KHR) {
         if (create_swapchain(t, w, h) < 0) return -1;
-        ar = p_vkAcquireNextImageKHR(device, t->swapchain, UINT64_MAX, f->acquire_sem, 0, &t->cur_img);
+        ar = p_vkAcquireNextImageKHR(device, t->swapchain, WAIT_NS, f->acquire_sem, 0, &t->cur_img);
     }
     if (ar == VK_SUBOPTIMAL_KHR) t->recreate = 1;
     else if (ar != VK_SUCCESS) return -1;
@@ -1555,7 +1688,11 @@ int32_t vk_gpu_end(uint32_t id, const int32_t *rects, size_t n) {
             last_push = pc;
         }
         uint32_t img_id = op->draw.image;
-        VkImageView view = img_id > 0 && img_id <= images_len && images[img_id - 1].alive ? images[img_id - 1].view : 0;
+        VkImageView view = 0;
+        if (img_id > 0 && img_id <= images_len && images[img_id - 1].alive) {
+            view = images[img_id - 1].view;
+            images[img_id - 1].last_used = submit_seq + 1;
+        }
         // A draw without an image never reads it: the one that was there stays.
         if (view && view != bound_img) {
             push_images(cmd, 2, view);
@@ -1636,11 +1773,13 @@ uint32_t vk_gpu_image(const uint32_t *px, size_t n, int32_t w, int32_t h) {
             if (!ni) return 0;
             images = ni; images_cap = nc;
         }
-        idx = images_len++;
+        idx = images_len;
     }
-    Tex tex = {.alive = 1};
-    if (create_image(w, h, VK_FORMAT_B8G8R8A8_UNORM, &tex.image) < 0 || place_image(VK_FORMAT_B8G8R8A8_UNORM, &tex.image, &tex.view, &tex.mem) < 0) return 0;
+    Tex tex = {.alive = 1, .w = w, .h = h};
+    if (create_image(w, h, VK_FORMAT_B8G8R8A8_UNORM, &tex.image) < 0) return 0;
+    if (place_image(VK_FORMAT_B8G8R8A8_UNORM, &tex.image, &tex.view, &tex.mem) < 0) return 0;
     images[idx] = tex;
+    if (idx == images_len) images_len++;
     uint32_t id = (uint32_t)(idx + 1);
     if (host_copy ? host_write(tex.image, &images[idx].initialized, 0, 0, w, h, px) < 0
                   : queue_upload(UP_IMAGE, id, 0, 0, w, h, px, (size_t)w * (size_t)h * 4, 0, 0) < 0) {
@@ -1648,6 +1787,17 @@ uint32_t vk_gpu_image(const uint32_t *px, size_t n, int32_t w, int32_t h) {
         return 0;
     }
     return id;
+}
+
+// Same-size pixels go straight into the existing texture when no frame on its way can be reading it.
+int32_t vk_gpu_image_update(uint32_t image, const uint32_t *px, size_t n, int32_t w, int32_t h) {
+    if (!ready() || image == 0 || image > images_len || w <= 0 || h <= 0 || n < (size_t)w * (size_t)h) return -1;
+    Tex *t = &images[image - 1];
+    if (!t->alive || !t->initialized || t->w != w || t->h != h) return -1;
+    if (t->last_used > completed_seq()) return -1;
+    if (host_copy) return host_write(t->image, &t->initialized, 0, 0, w, h, px) < 0 ? -1 : 0;
+    if (cur_slot < 0) return -1;
+    return queue_upload(UP_IMAGE, image, 0, 0, w, h, px, (size_t)w * (size_t)h * 4, 0, 0) < 0 ? -1 : 0;
 }
 
 void vk_gpu_image_free(uint32_t image) {
@@ -1659,18 +1809,28 @@ void vk_gpu_image_free(uint32_t image) {
     if (trash_len == trash_cap) {
         size_t nc = trash_cap ? trash_cap * 2 : 16;
         Trash *nt = realloc(trash, nc * sizeof *nt);
-        if (!nt) return;
+        if (!nt) {
+            VkImage img = t->image;
+            VkImageView view = t->view;
+            ImgMem mem = t->mem;
+            *t = (Tex){0};
+            p_vkQueueWaitIdle(queue);
+            if (view) p_vkDestroyImageView(device, view, NULL);
+            if (img) p_vkDestroyImage(device, img, NULL);
+            img_mem_free(mem);
+            return;
+        }
         trash = nt; trash_cap = nc;
     }
     trash[trash_len++] = (Trash){t->image, t->view, t->mem, cur_slot >= 0 ? submit_seq + 1 : submit_seq};
     *t = (Tex){0};
-    sweep_trash(0);
+    if (trash_len >= TRASH_MAX) sweep_trash(0);
 }
 
 void vk_gpu_letter(const uint8_t *bits, size_t n, int32_t x, int32_t y, int32_t w, int32_t h) {
     if (!ready() || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > ATLAS || y + h > ATLAS || n < (size_t)w * (size_t)h || !claim()) return;
     if (y < atlas_y || (y == atlas_y && x <= atlas_x)) atlas_again = submit_seq + 1;
-    else if (atlas_again && completed_seq() >= atlas_again) atlas_again = 0;
+    else if (atlas_again && last_done >= atlas_again) atlas_again = 0;
     atlas_x = x;
     atlas_y = y;
     if (host_copy && !atlas_again && host_write(atlas_img, &atlas_init, x, y, w, h, bits) == 0) return;
@@ -1690,7 +1850,8 @@ void vk_gpu_ramp(int32_t row, const uint32_t *px, size_t n) {
 // Reclaims finished trash and the buffers of large frames when idle.
 void vk_gpu_rest(void) {
     if (!ready()) return;
-    sweep_trash(0);
+    last_done = completed_seq();
+    sweep_trash_done(last_done);
     // Uploads that wait for the next frame are in its slot.
     if (cur_slot < 0 && !uploads_len) claimed = 0;
     for (int i = 0; i < FRAMES; i++) {

@@ -49,8 +49,33 @@ pub fn App.open_card(mut a: App, drawing: Drawing) needs { bs.native.Wl, std.sys
     }
 }
 
-/// The graphics card stopped answering: everything is drawn again on the CPU.
+/// The graphics card stopped answering: before the CPU, OpenGL ES is tried once. Everything is drawn again.
 pub fn App.leave_card(mut a: App) needs { bs.native.Wl, std.sys.Stdio } {
+    a.card_state.drew_frame = a.card_state.drew_frame || a.painter.drew
+    if !a.card_state.drew_frame && !a.card_state.tried_gl && a.painter.name.starts_with("Vulkan") && a.painter.wanted {
+        a.card_state.tried_gl = true
+        for w in mut a.windows {
+            w.release()
+            w.touch()
+            w.waiting = false
+        }
+        a.painter.close()
+        let text = a.painter.open_gl()
+        if a.painter.on && (a.painter.force_sw || !a.painter.is_software()) {
+            log("the Vulkan driver failed; drawing with OpenGL ES ($text)")
+            a.painter.broken = false
+            a.again = true
+            return
+        }
+        if a.painter.on {
+            if !a.painter.force_sw { log("there is no hardware driver for OpenGL ES ($text): drawing on the CPU") }
+            a.painter.close()
+        } else { log("the graphics card stopped working: drawing on the CPU ($text)") }
+        a.painter.wanted = false
+        a.painter.broken = false
+        a.again = true
+        return
+    }
     log("the graphics card stopped working: drawing on the CPU")
     for w in mut a.windows {
         w.release()

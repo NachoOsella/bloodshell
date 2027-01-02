@@ -202,13 +202,21 @@ typedef struct {
     uint32_t specVersion;
 } VkExtensionProperties;
 
+typedef struct { uint64_t _words[63]; } VkPhysicalDeviceLimits; // 504 bytes, 8-byte aligned
+typedef struct { VkBool32 _b[5]; } VkPhysicalDeviceSparseProperties; // 20 bytes
+
 typedef struct {
     uint32_t apiVersion, driverVersion, vendorID, deviceID;
     int32_t deviceType;
     char deviceName[256];
     uint8_t pipelineCacheUUID[16];
-    uint8_t limits_and_sparse[544]; // VkPhysicalDeviceLimits (504) + VkPhysicalDeviceSparseProperties (20) + padding
+    VkPhysicalDeviceLimits limits;
+    VkPhysicalDeviceSparseProperties sparseProperties;
 } VkPhysicalDeviceProperties;
+
+_Static_assert(sizeof(VkPhysicalDeviceProperties) == 824, "VkPhysicalDeviceProperties size");
+_Static_assert(offsetof(VkPhysicalDeviceProperties, limits) == 296, "VkPhysicalDeviceProperties limits offset");
+_Static_assert(offsetof(VkPhysicalDeviceProperties, sparseProperties) == 800, "VkPhysicalDeviceProperties sparseProperties offset");
 
 typedef struct {
     int32_t sType; void *pNext;
