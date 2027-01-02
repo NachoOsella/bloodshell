@@ -1,6 +1,6 @@
 # For Arch, from the published binary: `bloodshell-bin` in the AUR. After a release, `updpkgsums` writes the sums.
 pkgname=bloodshell-bin
-pkgver=0.2.1
+pkgver=0.2.2
 pkgrel=1
 pkgdesc='Bars, menus, notifications and overlays for Wayland, written in Lua'
 arch=(x86_64 aarch64)

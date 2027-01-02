@@ -1,5 +1,5 @@
 # For Fedora and openSUSE, from the published binary: packaging/bundle.sh makes the .rpm.
-%{!?version_: %global version_ 0.2.1}
+%{!?version_: %global version_ 0.2.2}
 %global debug_package %{nil}
 %global __strip /bin/true
 %global __brp_strip /bin/true
