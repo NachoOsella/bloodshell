@@ -2,10 +2,14 @@
 /// stays is its frames at the size they are shown; a long one is decoded as it plays, and only one frame stays.
 namespace bs.pictures
 
-/// Up to where the frames of an animation are stored.
+/// Up to where the frames of one animation are stored.
 priv const FILM_BYTES: u64 = 4 << 20
+/// Up to where the frames of all animations are stored together.
+priv const TOTAL_FILM_BYTES: u64 = 8 << 20
 /// More than these at once are leftovers of images that are no longer shown.
 priv const MAX_FILMS: u64 = 12
+/// More than these non-animations are remembered as stills.
+priv const MAX_STILL: u64 = 256
 
 pub struct Film {
     /// The key a still image of this size would have.
@@ -52,6 +56,7 @@ pub fn Pictures.play(mut p: Pictures, src: str, w: i32, h: i32, cover: bool, rad
     }
     f.seen = now
     if !p.step(mut f, now) {
+        if p.still.len() >= MAX_STILL { p.still.clear() }
         p.still.push(base)
         return (p.ensure(src, w, h, cover, radius), 0.0)
     }
@@ -80,7 +85,8 @@ priv fn Pictures.step(mut p: Pictures, mut f: Film, now: f64) -> bool {
     if next is .None {
         // The end, or a file that is cut short.
         if f.at < 2 {
-            p.drop_frames(f.key)
+            // One frame is not an animation: keep it as the still under the still key instead of decoding it again.
+            promote_single(mut p, f.now, f.key)
             return false
         }
         if f.left is .None { f.left = .Some(match f.loops() { .None => 0, .Some(n) => if n == 0 { u32.MAX } else { n } }) }
@@ -110,21 +116,36 @@ priv fn Pictures.step(mut p: Pictures, mut f: Film, now: f64) -> bool {
     let small: Option<image.Image> = if native { .None } else { try image.resample(full, w.to_u32(), h.to_u32(), .Bilinear) }
     if !native && small is .None { return false }
     let made = bs.text.hash_u64(f.key, f.at + 1)
+    let old_frame: Option<u64> = .None
+    if !f.stored && f.now != 0 {
+        if p.get(f.now) is .Some(i) {
+            if p.ready[i].film == f.key && p.ready[i].w == f.w && p.ready[i].h == f.h { old_frame = .Some(i) }
+        }
+    }
     let pic = match small {
         .Some(s) => pack(made, s, f.w, f.h, f.radius),
         .None => pack(made, full, f.w, f.h, f.radius),
     }
     f.at += 1
     if f.stored {
-        f.delays.push(ms)
-        if f.delays.len() * f.w.to_u64() * f.h.to_u64() * 4 > FILM_BYTES {
+        let bytes = (f.delays.len() + 1) * f.w.to_u64() * f.h.to_u64() * 4
+        let total = bytes
+        for g in p.films {
+            let frames = if g.stored { std.num.max(g.delays.len(), 1u64) } else if g.now != 0 { 1u64 } else { 0u64 }
+            total += frames * g.w.to_u64() * g.h.to_u64() * 4
+        }
+        if bytes > FILM_BYTES || total > TOTAL_FILM_BYTES {
             f.stored = false
             f.delays = []
-        }
+        } else { f.delays.push(ms) }
     }
-    if !f.stored { p.drop_frames(f.key) }
     pic.film = f.key
-    p.add(pic)
+    if old_frame is .Some(i) {
+        if !rekey_at(mut p, i, pic) { return false }
+    } else {
+        if !f.stored { p.drop_frames(f.key) }
+        p.add(pic)
+    }
     f.now = made
     f.wait(now, ms)
     true
@@ -167,6 +188,7 @@ priv fn Pictures.drop_frames(mut p: Pictures, film: u64) {
     if gone.len() == 0 { return }
     for s in gone { p.discarded.push(s) }
     p.ready.retain { q => q.film != film }
+    reindex(mut p)
 }
 
 /// Removes every stored frame of a film except `keep`.
@@ -176,6 +198,7 @@ priv fn Pictures.drop_frames_but(mut p: Pictures, film: u64, keep: u64) {
     if gone.len() == 0 { return }
     for s in gone { p.discarded.push(s) }
     p.ready.retain { q => q.film != film || q.key == keep }
+    reindex(mut p)
 }
 
 priv fn Pictures.drop_film(mut p: Pictures, i: u64) {
@@ -186,8 +209,10 @@ priv fn Pictures.drop_film(mut p: Pictures, i: u64) {
 
 /// Lets go of the animations that no window shows.
 pub fn Pictures.keep_films(mut p: Pictures, used: Vec<u64>) {
+    let kept = Set.new<u64>()
+    for i in 0..used.len() { kept.insert(used[i]) }
     let i: u64 = 0
-    while i < p.films.len() { if used.contains(p.films[i].now) { i += 1 } else { p.drop_film(i) } }
+    while i < p.films.len() { if kept.contains(p.films[i].now) { i += 1 } else { p.drop_film(i) } }
 }
 
 pub fn Film.bytes(f: Film) -> u64 { f.data.len() + (if f.reader is .Some(r) { r.frame().pixels.len() } else { 0 }) }
@@ -261,7 +286,9 @@ test "an animation stops when it says, and stays on its last frame" {
 test "one frame is not an animation, and a file cut short plays what it has" {
     let p = Pictures.new()
     let one = film(sample([1], 50, 0), 2, 1)
-    assert p.step(mut one, 0.0) && !p.step(mut one, 50.0) && p.ready.len() == 0
+    assert p.step(mut one, 0.0) && !p.step(mut one, 50.0)
+    // The frame it decoded is kept as the still: it is not decoded again.
+    assert p.ready.len() == 1 && p.get(77).is_some() && p.ready[0].film == 0
     let whole = sample([1, 2, 3], 50, 0)
     let cut = film(whole.view_of()[0..whole.len() - 8].to_vec(), 2, 1)
     for want in [0xffff0000u32, 0xff00ff00, 0xffff0000] {

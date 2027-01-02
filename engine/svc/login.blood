@@ -110,20 +110,20 @@ pub fn Login.reply(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a: bs.
     if x.open > 0 { x.open -= 1 }
     if m.kind == bs.dbus.ERROR {
         if fd >= 0 { bs.native.Sys.close(fd) }
-        return x.failed(a, m.arg(0).str(), mut news)
+        return x.failed(a, m.text(0), mut news)
     }
     match a.what {
         "light" => x.lit = .Some(true),
         "path" => {
-            x.path = m.arg(0).str()
+            x.path = m.text(0)
             x.refresh(mut b, mut l)
         },
         "props" => {
-            x.props = m.arg(0)
+            if m.arg_view(0) is .Some(v) { x.props = v.to_owned() }
             x.publish(mut news)
         },
         "can" => {
-            let v = m.arg(0).str()
+            let v = m.text(0)
             // `challenge` asks for a password first.
             x.can.push((a.arg.clone(), v == "yes" || v == "challenge"))
             if x.can.len() == CAN.len() && x.path.len() > 0 { x.publish(mut news) }
@@ -157,7 +157,7 @@ pub fn Login.signal(mut x: Login, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs
         return x.publish(mut news)
     }
     if m.path == ROOT && m.iface == MANAGER {
-        let on = m.arg(0).yes()
+        let on = m.yes(0)
         if m.member == "PrepareForShutdown" { news.emit("session", "shutdown", [.Bool(on)]) }
         if m.member != "PrepareForSleep" { return }
         news.emit("session", "sleep", [.Bool(on)])
@@ -217,8 +217,8 @@ pub fn Login.publish(x: Login, mut news: bs.value.News) {
     let can: Vec<(str, lua.Value)> = []
     for c in x.can { can.push((c.0.clone(), .Bool(c.1))) }
     news.set("session", [
-        ("available", .Bool(x.path.len() > 0)), ("id", bs.value.s(x.props.at("Id").str())), ("kind", bs.value.s(x.props.at("Type").str())),
-        ("active", .Bool(x.props.at("Active").yes())), ("locked", .Bool(x.props.at("LockedHint").yes())), ("idle", .Bool(x.props.at("IdleHint").yes())),
+        ("available", .Bool(x.path.len() > 0)), ("id", bs.value.s(x.props.field_str("Id"))), ("kind", bs.value.s(x.props.field_str("Type"))),
+        ("active", .Bool(x.props.field_yes("Active"))), ("locked", .Bool(x.props.field_yes("LockedHint"))), ("idle", .Bool(x.props.field_yes("IdleHint"))),
         ("can", bs.value.obj(can)),
     ])
 }

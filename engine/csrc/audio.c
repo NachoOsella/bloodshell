@@ -6,6 +6,7 @@
 #endif
 #include <dlfcn.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,7 +77,11 @@ static struct {
     struct pw_context *ear_context;
     struct pw_core *ear_core;
     Ear *ears;
-    struct spa_source *ear_clock;
+    struct spa_source *ear_clock, *ear_event;
+    /// Set by the sound callback when a non-zero peak arrives, and read in the loop.
+    atomic_int ear_loud;
+    atomic_int ear_disarmed;
+    int ear_silent;
     int rounds, dirty, broken;
 } A;
 
@@ -263,6 +268,7 @@ static const struct pw_core_events core_events = {PW_VERSION_CORE_EVENTS, .done 
 static void ear_process(void *data) {
     Ear *e = data;
     struct pw_buffer *b;
+    int loud = 0;
     while ((b = p_pw_stream_dequeue_buffer(e->stream))) {
         struct spa_data *d = &b->buffer->datas[0];
         const float *at = d->data ? SPA_PTROFF(d->data, d->chunk->offset, const float) : NULL;
@@ -271,9 +277,14 @@ static void ear_process(void *data) {
         for (size_t i = 0; i < n; i++) {
             float v = fabsf(at[i]), *peak = &e->peak[i % (size_t)e->channels];
             if (v > *peak) *peak = v;
+            if (v > 0.0f) loud = 1;
         }
         if (n) e->fresh = 1, e->idle = 0;
         p_pw_stream_queue_buffer(e->stream, b);
+    }
+    if (loud) {
+        atomic_store(&A.ear_loud, 1);
+        if (atomic_load(&A.ear_disarmed) && A.loop && A.ear_event) pw_loop_signal_event(A.loop, A.ear_event);
     }
 }
 static void ear_format(void *data, uint32_t id, const struct spa_pod *param) {
@@ -283,10 +294,35 @@ static void ear_format(void *data, uint32_t id, const struct spa_pod *param) {
 }
 static const struct pw_stream_events ear_events = {PW_VERSION_STREAM_EVENTS, .param_changed = ear_format, .process = ear_process};
 
+static void ear_arm(void) {
+    if (!A.ear_clock || !atomic_load(&A.ear_disarmed)) return;
+    struct timespec every = {0, 150000000};
+    pw_loop_update_timer(A.loop, A.ear_clock, &every, &every, false);
+    atomic_store(&A.ear_disarmed, 0);
+    A.ear_silent = 0;
+}
+static void ear_disarm(void) {
+    if (!A.ear_clock || atomic_load(&A.ear_disarmed)) return;
+    pw_loop_update_timer(A.loop, A.ear_clock, NULL, NULL, false);
+    atomic_store(&A.ear_disarmed, 1);
+}
+static void ear_wake(void *data, uint64_t count) {
+    (void)data; (void)count;
+    if (atomic_load(&A.ear_loud)) ear_arm();
+}
 // Something paused stops sending samples, without saying that it is silent: after a while without any, it is.
+// Once every listener has been silent for two rounds, the timer sleeps until sound arrives again.
 static void ear_tick(void *data, uint64_t times) {
     (void)data; (void)times;
+    int heard = atomic_exchange(&A.ear_loud, 0) != 0;
     for (Ear *e = A.ears; e; e = e->next) if (e->idle < 2 && ++e->idle == 2) e->fresh = 1;
+    if (heard) A.ear_silent = 0;
+    else if (A.ear_silent < 2) A.ear_silent++;
+    if (A.ear_silent >= 2 && A.ears) {
+        ear_disarm();
+        // Sound that arrived while disarming wakes the clock again.
+        if (atomic_exchange(&A.ear_loud, 0)) ear_arm();
+    }
 }
 
 void bs_audio_deafen(uint32_t node) {
@@ -301,7 +337,12 @@ void bs_audio_deafen(uint32_t node) {
     }
     if (A.ears) return;
     if (A.ear_clock) pw_loop_destroy_source(A.loop, A.ear_clock);
+    if (A.ear_event) pw_loop_destroy_source(A.loop, A.ear_event);
     A.ear_clock = NULL;
+    A.ear_event = NULL;
+    atomic_store(&A.ear_disarmed, 0);
+    atomic_store(&A.ear_loud, 0);
+    A.ear_silent = 0;
     if (A.ear_core) p_pw_core_disconnect(A.ear_core);
     if (A.ear_context) p_pw_context_destroy(A.ear_context);
     A.ear_core = NULL;
@@ -322,7 +363,10 @@ int32_t bs_audio_listen(uint32_t node) {
         struct timespec every = {0, 150000000};
         if (!(A.ear_clock = pw_loop_add_timer(A.loop, ear_tick, NULL))) goto fail;
         pw_loop_update_timer(A.loop, A.ear_clock, &every, &every, false);
+        if (!(A.ear_event = pw_loop_add_event(A.loop, ear_wake, NULL))) goto fail;
     }
+    A.ear_silent = 0;
+    if (atomic_load(&A.ear_disarmed)) ear_arm();
     Ear *e = calloc(1, sizeof *e);
     if (!e) goto fail;
     e->node = node;

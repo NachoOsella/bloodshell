@@ -245,6 +245,7 @@ priv fn Stage.settle(mut s: Stage) needs { std.sys.Clock, std.sys.Fs, bs.native.
         if quiet { break }
     }
     s.place()
+    s.rt.tidy(false)
     for p in std.mem.replace(mut s.rt.ctx.problems, []) { s.problems.push(p.clone()) }
 }
 
@@ -342,7 +343,7 @@ priv fn Stage.put(mut s: Stage, i: u64, at: bs.paint.Rect) needs { std.sys.Fs, b
         s.windows[i].touch()
     }
     s.windows[i].fit(std.num.max(at.w, 1), std.num.max(at.h, 1))
-    let _ = s.windows[i].compose(mut s.fonts, mut s.pictures, s.now)
+    if s.live { s.windows[i].show(mut s.fonts, mut s.pictures, s.now) } else { s.windows[i].shape(mut s.fonts, s.now) }
 }
 
 /// Where the compositor puts a window that sticks to some edges.
@@ -563,13 +564,17 @@ pub fn Stage.picture(mut s: Stage, o: Options) -> Option<image.Image> needs { st
     }
     for i in s.order() {
         if o.window.len() > 0 && name_of(s.windows[i]) != o.window { continue }
-        let items = s.windows[i].compose(mut s.fonts, mut s.pictures, s.now)
-        let w = s.windows[i]
-        let at = bs.scene.to_device(s.places[i].x.to_f32(), s.places[i].y.to_f32(), w.w.to_f32(), w.h.to_f32(), k)
+        let at = bs.scene.to_device(s.places[i].x.to_f32(), s.places[i].y.to_f32(), s.windows[i].w.to_f32(), s.windows[i].h.to_f32(), k)
         let own = bs.paint.Canvas.new(std.num.max(at.w, 1), std.num.max(at.h, 1))
         let whole = own.bounds()
-        bs.scene.draw(items, mut s.fonts, s.pictures, mut own, whole)
-        bs.paint.image(mut cv, screen, at.x - frame.x, at.y - frame.y, own.w, own.h, own.px, (std.num.clamp(w.opacity, 0.0, 1.0) * 255.0 + 0.5).to_u32())
+        if s.live {
+            bs.scene.draw(s.windows[i].shown(), mut s.fonts, s.pictures, mut own, whole)
+        } else {
+            let items = s.windows[i].compose(mut s.fonts, mut s.pictures, s.now)
+            bs.scene.draw(items, mut s.fonts, s.pictures, mut own, whole)
+        }
+        let alpha = (std.num.clamp(s.windows[i].opacity, 0.0, 1.0) * 255.0 + 0.5).to_u32()
+        bs.paint.image(mut cv, screen, at.x - frame.x, at.y - frame.y, own.w, own.h, own.px, alpha)
     }
     .Some(loose(cv))
 }

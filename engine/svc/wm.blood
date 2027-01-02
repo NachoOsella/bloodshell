@@ -346,5 +346,5 @@ test "what Hyprland repeats is published once" {
     assert news.values.len() == 1
     fields[0] = ("active_workspace", .Num(3.0))
     w.hypr_changed(fields, mut news)
-    assert news.values.len() == 2
+    assert news.values.len() == 1 && news.values[0].1.len() == 4
 }

@@ -49,19 +49,21 @@ pub fn Runtime.set_env(mut r: Runtime, vars: Vec<(str, str)>, dir: str) fails { 
 pub fn Runtime.set_kept(mut r: Runtime, v: lua.Value) fails { lua.Error } { r.vm.set_global("__kept", v)? }
 
 pub fn Runtime.load(mut r: Runtime, modules: [Module], main: str) needs { std.sys.Clock, std.sys.Fs } fails { lua.Error } {
+    // One lexical pass over the config finds every extra it names.
+    let u: Uses = uses_all(modules, main)
     // The kit is made of the ones above.
-    let kit = uses(modules, main, bs.lua.KIT_NAMES) || uses(modules, main, bs.lua.TIP_NAMES)
-    let palette = uses(modules, main, bs.lua.PALETTE_NAMES)
-    let theme = kit || palette || uses(modules, main, bs.lua.THEME_NAMES)
-    if theme || uses(modules, main, bs.lua.COLORS_NAMES) { r.eval(bs.lua.COLORS, "colors")? }
-    if kit || uses(modules, main, bs.lua.WIDGETS_NAMES) { r.eval(bs.lua.WIDGETS, "widgets")? }
+    let kit = u.kit || u.tip
+    let palette = u.palette
+    let theme = kit || palette || u.theme
+    if theme || u.colors { r.eval(bs.lua.COLORS, "colors")? }
+    if kit || u.widgets { r.eval(bs.lua.WIDGETS, "widgets")? }
     if theme { r.eval(bs.lua.THEME, "theme")? }
     if palette { r.eval(bs.lua.PALETTE, "palette")? }
     if kit { r.eval(bs.lua.KIT, "kit")? }
-    if uses(modules, main, bs.lua.TIP_NAMES) { r.eval(bs.lua.TIP, "tooltip")? }
-    if uses(modules, main, bs.lua.BUS_NAMES) { r.eval(bs.lua.BUS, "dbus")? }
-    if uses(modules, main, bs.lua.KEYS_NAMES) { r.eval(bs.lua.KEYS, "keys")? }
-    if uses(modules, main, bs.lua.WEB_NAMES) { r.eval(bs.lua.WEB, "http")? }
+    if u.tip { r.eval(bs.lua.TIP, "tooltip")? }
+    if u.bus { r.eval(bs.lua.BUS, "dbus")? }
+    if u.keys { r.eval(bs.lua.KEYS, "keys")? }
+    if u.web { r.eval(bs.lua.WEB, "http")? }
     provide { bs.host.Natives } {
         for m in modules {
             // On the same line as the code, so the line numbers in errors match.
@@ -78,7 +80,105 @@ pub fn Runtime.eval(mut r: Runtime, code: str, name: str) needs { std.sys.Clock,
     provide { bs.host.Natives } { let _ = r.vm.eval_named(code, name)? }
 }
 
-priv fn uses(modules: [Module], main: str, names: [str]) -> bool { names.any({ n => has_word(main, n) || modules.any({ m => has_word(m.source, n) }) }) }
+@derive(Copy)
+priv struct Uses {
+    pub colors: bool = false,
+    pub widgets: bool = false,
+    pub theme: bool = false,
+    pub palette: bool = false,
+    pub kit: bool = false,
+    pub tip: bool = false,
+    pub bus: bool = false,
+    pub keys: bool = false,
+    pub web: bool = false,
+}
+
+priv fn uses_all(modules: [Module], main: str) -> Uses {
+    let out = Uses {}
+    scan_uses(main, mut out)
+    for m in modules { scan_uses(m.source, mut out) }
+    out
+}
+
+@inline
+priv fn starts_with(code: str, at: u64, lit: [u8]) -> bool {
+    for j in 0..lit.len() {
+        if code.byte(at + j) != lit[j] { return false }
+    }
+    true
+}
+
+/// One pass over the source: skips comments and strings, and marks the extras its identifiers name.
+priv fn scan_uses(code: str, mut out: Uses) {
+    let n = code.len()
+    let i: u64 = 0
+    while i < n {
+        let c = code.byte(i)
+        if c == '-' && i + 1 < n && code.byte(i + 1) == '-' {
+            if long_end(code, i + 2) is .Some(stop) { i = stop } else {
+                i += 2
+                while i < n && code.byte(i) != '\n' { i += 1 }
+            }
+            continue
+        }
+        if c == '"' || c == '\'' {
+            i += 1
+            while i < n {
+                let d = code.byte(i)
+                i += 1
+                if d == '\\' && i < n { i += 1 } else if d == c { break }
+            }
+            continue
+        }
+        if c == '[' {
+            if long_end(code, i) is .Some(stop) { i = stop; continue }
+        }
+        if in_name(c) {
+            let start = i
+            i += 1
+            while i < n && in_name(code.byte(i)) { i += 1 }
+            if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' {
+                let len = i - start
+                match len {
+                    3 => if starts_with(code, start, b"mix") { out.colors = true },
+                    4 => {
+                        if starts_with(code, start, b"ring") || starts_with(code, start, b"bars") || starts_with(code, start, b"tabs") { out.widgets = true }
+                        else if starts_with(code, start, b"card") || starts_with(code, start, b"chip") || starts_with(code, start, b"menu") || starts_with(code, start, b"tile") { out.kit = true }
+                        else if starts_with(code, start, b"dbus") { out.bus = true }
+                        else if starts_with(code, start, b"niri") { out.keys = true }
+                        else if starts_with(code, start, b"http") { out.web = true }
+                    },
+                    5 => {
+                        if starts_with(code, start, b"theme") { out.colors = true }
+                        else if starts_with(code, start, b"badge") { out.widgets = true }
+                        else if starts_with(code, start, b"field") { out.kit = true }
+                    },
+                    6 => {
+                        if starts_with(code, start, b"darken") { out.colors = true }
+                        else if starts_with(code, start, b"corner") { out.widgets = true }
+                        else if starts_with(code, start, b"action") || starts_with(code, start, b"dialog") { out.kit = true }
+                    },
+                    7 => {
+                        if starts_with(code, start, b"lighten") { out.colors = true }
+                        else if starts_with(code, start, b"divider") || starts_with(code, start, b"spinner") { out.widgets = true }
+                        else if starts_with(code, start, b"palette") { out.palette = true }
+                        else if starts_with(code, start, b"choices") || starts_with(code, start, b"setting") { out.kit = true }
+                        else if starts_with(code, start, b"tooltip") { out.tip = true }
+                    },
+                    8 => {
+                        if starts_with(code, start, b"calendar") { out.widgets = true }
+                        else if starts_with(code, start, b"contrast") { out.theme = true }
+                        else if starts_with(code, start, b"textarea") { out.kit = true }
+                        else if starts_with(code, start, b"keyboard") && i < n && code.byte(i) == '.' { out.keys = true }
+                    },
+                    _ => (),
+                }
+            }
+            continue
+        }
+        i += 1
+    }
+}
 
 /// The end of a long bracket (`[[`, `[=[`, ...) that starts at `at`, if it is one.
 priv fn long_end(code: str, at: u64) -> Option<u64> {
@@ -146,6 +246,44 @@ priv fn has_word(code: str, word: str) -> bool {
     false
 }
 priv fn in_name(c: u8) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' }
+priv fn show_id(turn: Turn, name: str) -> str {
+    for e in turn.effects {
+        if bs.convert.field_text(e, "op") == "show" && bs.convert.field_text(e, "name") == name {
+            return bs.convert.field_text(e, "window")
+        }
+    }
+    ""
+}
+
+test "window ids keep their names across a reload" {
+    provide { std.sys.Host } {
+        let one = [bs.app.Output { id: 1, name: "A", w: 100, h: 100, scale: 1 }]
+        let rt1 = bs.runtime.Runtime.new("monospace")?
+        let _ = rt1.load([], "window { name = 'a', view = function() return row {} end }\nwindow { name = 'b', view = function() return row {} end }")?
+        let _ = rt1.call("__monitors", [bs.app.monitors(one)])?
+        let first = rt1.flush()?
+        assert show_id(first, "a") == "1@A" && show_id(first, "b") == "2@A"
+        let left = rt1.call("__leave", [])?
+        let .Some(kept) = bs.convert.field(left, "kept") else { assert false; return }
+        let rt2 = bs.runtime.Runtime.new("monospace")?
+        rt2.set_kept(kept.to_owned())?
+        let _ = rt2.load([], "window { name = 'c', view = function() return row {} end }\nwindow { name = 'b', view = function() return row {} end }\nwindow { name = 'a', view = function() return row {} end }")?
+        let _ = rt2.call("__monitors", [bs.app.monitors(one)])?
+        let second = rt2.flush()?
+        assert show_id(second, "a") == "1@A" && show_id(second, "b") == "2@A" && show_id(second, "c") == "3@A"
+    }
+}
+
+test "the extras scanner sees names in code and not in comments or strings" {
+    let found = Uses {}
+    scan_uses("local x = \'ring\'; -- tooltip\n--[[ palette ]] foo({'dbus'})\nreturn badge { value = 1 }, keyboard.layout, niri", mut found)
+    assert found.widgets && found.keys
+    assert !found.tip && !found.palette && !found.bus
+    let plain = Uses {}
+    scan_uses("-- ring\nlocal s = 'theme'\nlocal t = [=[ contrast ]=]\n", mut plain)
+    assert !plain.widgets && !plain.colors && !plain.theme
+}
+
 test "a name counts only if it is whole" {
     assert has_word("return ring { value = 1 }", "ring") && has_word("ring", "ring")
     assert has_word("text { keyboard.layout }", "keyboard.") && !has_word("keyboard = 'none'", "keyboard.") && !has_word("my_keyboard.x", "keyboard.")
@@ -170,7 +308,8 @@ pub fn Runtime.printed(mut r: Runtime) -> Vec<str> { r.vm.take_output() }
 /// `busy` puts it off, up to eight times that.
 pub fn Runtime.tidy(mut r: Runtime, busy: bool) {
     let slack: u64 = if busy { 8 } else { 1 }
-    if r.calls >= 256 * slack || r.vm.memory() > r.live + (r.live / 2 + 262_144) * slack { r.collect() }
+    // Most turns allocate nothing; collect when memory grew, and keep a high call ceiling as a backstop.
+    if r.vm.memory() > r.live + (r.live / 2 + 262_144) * slack || r.calls >= 4096 * slack { r.collect() }
 }
 pub fn Runtime.collect(mut r: Runtime) {
     r.calls = 0

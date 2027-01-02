@@ -3,8 +3,8 @@
 -- __dispatch(number). This is also where it notes which data each window and component read, so
 -- only the affected parts run again.
 
-local setmetatable, rawget, rawset, type, pairs, ipairs, tostring, pcall, error =
-  setmetatable, rawget, rawset, type, pairs, ipairs, tostring, pcall, error
+local setmetatable, getmetatable, rawget, rawset, type, pairs, ipairs, tostring, pcall, error =
+  setmetatable, getmetatable, rawget, rawset, type, pairs, ipairs, tostring, pcall, error
 
 -- Requests to Blood: they are collected during a call and handed over at the end with __flush.
 local effects = {}
@@ -24,38 +24,60 @@ local function new_owner(run)
   return { run = run, cells = {}, ids = {}, used = 0, parts = {}, runs = 0 }
 end
 
-local function mark(o)
+local function mark(o, cell)
   if not dirty[o] and not o.dead then
     dirty[o], o.done = true, false
     dirty_count = dirty_count + 1
+    o.wake = cell or true
+  elseif o.wake ~= cell then
+    o.wake = true
   end
 end
 
+local function release_cell(o, cell)
+  cell.subs[o] = nil
+  cell.count = cell.count - 1
+  local name = cell.service
+  if name and cell.count == 0 then readers[name], moved[name] = readers[name] - 1, true end
+end
+
 local function read(cell)
-  if owner and not cell.subs[owner] then
-    cell.subs[owner] = true
-    cell.count = cell.count + 1
-    local name = cell.service
-    if name and cell.count == 1 then readers[name], moved[name] = (readers[name] or 0) + 1, true end
-    owner.cells[cell] = true
+  local o = owner
+  if o then
+    local run = o.runs
+    if cell.subs[o] ~= run then
+      if cell.subs[o] == nil then
+        cell.count = cell.count + 1
+        local name = cell.service
+        if name and cell.count == 1 then readers[name], moved[name] = (readers[name] or 0) + 1, true end
+        o.cells[cell] = true
+      end
+      cell.subs[o] = run
+    end
   end
 end
 
 local function forget(o)
   local cells = o.cells
   for cell in pairs(cells) do
-    if cell.subs[o] then
-      cell.subs[o] = nil
-      cell.count = cell.count - 1
-      local name = cell.service
-      if name and cell.count == 0 then readers[name], moved[name] = readers[name] - 1, true end
-    end
+    if cell.subs[o] ~= nil then release_cell(o, cell) end
     cells[cell] = nil
   end
 end
 
+-- After a successful run, drop what it did not read this time.
+local function keep_cells(o)
+  local cells, run = o.cells, o.runs
+  for cell in pairs(cells) do
+    if cell.subs[o] ~= run then
+      if cell.subs[o] ~= nil then release_cell(o, cell) end
+      cells[cell] = nil
+    end
+  end
+end
+
 local function changed(cell)
-  for o in pairs(cell.subs) do mark(o) end
+  for o in pairs(cell.subs) do mark(o, cell) end
 end
 
 local dead_parts = {}
@@ -106,16 +128,15 @@ local function release(...)
 end
 
 local function execute(o, ...)
-  forget(o)
   o.used = 0
   o.runs = o.runs + 1
   o.order, o.at = 0, 0
+  o.was, o.wake = o.wake, nil
   local before = owner
   owner = o
-  local ok, out = pcall(o.run, ...)
+  local out = o.run(...)
   owner = before
-  -- On an error the previous output stays on screen, so its components have to stay alive.
-  if not ok then error(out, 0) end
+  keep_cells(o)
   for view, group in pairs(o.parts) do
     for slot, p in pairs(group) do
       if p.seen ~= o.runs then kill(p); group[slot] = nil end
@@ -126,14 +147,34 @@ local function execute(o, ...)
 end
 
 -- An error in a view does not stop the others. What it read before failing is noted, so
--- it tries again when that changes.
-local stuck
+-- it tries again when that changes. On an error the previous output stays on screen, so its
+-- components and subscriptions have to stay alive.
+local stuck, flush_clock, timed_head, timed_count
+local function clear_timed()
+  local o = timed_head
+  while o do
+    local next_o = o.timed
+    o.timed, o.timed_n = nil, nil
+    o = next_o
+  end
+  timed_head, timed_count = nil, 0
+end
 local function attempt(o, where, ...)
-  local start = __clock()
+  local before = owner
   stuck = o
+  if timed_count == 0 then flush_clock = __clock() end
   local ok, out = pcall(execute, o, ...)
-  stuck, o.done = nil, true
-  o.ms = (o.ms or 0) + __clock() - start
+  owner = before
+  stuck, o.done, o.was = nil, true, nil
+  local n = o.timed_n
+  if not n then
+    o.timed_n = 1
+    o.timed = timed_head
+    timed_head = o
+  else
+    o.timed_n = n + 1
+  end
+  timed_count = timed_count + 1
   if ok then return out, true end
   effect { op = "error", message = tostring(out), window = where }
   return nil, false
@@ -192,9 +233,15 @@ local function store(service)
     return c
   end
   local function set(k, v)
+    local c = cells[k]
+    -- Nobody reads it now: keep the raw value for future subscribers, without a deep comparison.
+    if not c or c.count == 0 then
+      values[k] = v
+      return
+    end
     if not same(values[k], v) then
       values[k] = v
-      if cells[k] then changed(cells[k]) end
+      changed(c)
     end
   end
   return values, cells, cell, set
@@ -205,11 +252,13 @@ local function make_state(init, hook)
   local values, _, cell, set = store(nil)
   for k, v in pairs(init or {}) do values[k] = v end
   return setmetatable({}, {
+    __cell = cell,
     __index = function(_, k) if owner then read(cell(k)) end; return values[k] end,
     __newindex = function(_, k, v) set(k, v); if hook then hook() end end,
   }), values
 end
 function state(init) return make_state(init) end
+local function state_cell(s, k) return getmetatable(s).__cell(k) end
 
 -- keep("name", { page = 1 }): a state that survives reading the config again, but not closing the program.
 local keeps = {}
@@ -515,7 +564,11 @@ local changed_parts, round = {}, 0
 
 local function run_part(p)
   p.round = round
-  p.tree = execute(p, p.props) or {}
+  local before = owner
+  local ok, out = pcall(execute, p, p.props)
+  owner = before
+  if not ok then error(out, 0) end
+  p.tree = out or {}
   changed_parts[p.id] = p
 end
 
@@ -574,15 +627,24 @@ end
 -- function(item, i) if they are not all equal. `selected` is kept in view, and `mark = { bg, radius, ... }` is
 -- drawn behind it and slides to the next one.
 list = component(function(p)
-  local m = remember(function() return { first = 0, moved = state { n = 0 } } end)
+  local m = remember(function()
+    local moved = state { n = 0 }
+    return { first = 0, moved = moved, scroll = state_cell(moved, "n") }
+  end)
   local _ = m.moved.n
   local n, gap, tall = #p.items, p.gap or 0, p.row
   -- top[i] is where row i starts; top[n + 1], the end counting one extra gap.
-  local top, least = { 0 }, nil
-  for i = 1, n do
-    local h = type(tall) == "function" and tall(p.items[i], i) or tall
-    top[i + 1] = top[i] + h + gap
-    if not least or h < least then least = h end
+  local top, least
+  if owner and owner.was == m.scroll and m.top and m.items == p.items and m.row == tall and m.gap == gap and m.n == n then
+    top, least = m.top, m.least
+  else
+    top, least = { 0 }, nil
+    for i = 1, n do
+      local h = type(tall) == "function" and tall(p.items[i], i) or tall
+      top[i + 1] = top[i] + h + gap
+      if not least or h < least then least = h end
+    end
+    m.top, m.least, m.items, m.row, m.gap, m.n = top, least, p.items, tall, gap, n
   end
   local step = (least or 1) + gap
   local out = {
@@ -625,6 +687,18 @@ end)
 
 local declared, screens = {}, {}
 local shown = {}
+-- Window ids stay the same when the config is read again with the windows in another order. The first
+-- load numbers them as declared; later loads reuse the number each name (or duplicate) was given.
+local window_ids, window_id_of = nil, {}
+local window_id_next, names_seen = 1, {}
+local function window_ids_ready()
+  if window_ids then return end
+  window_ids = keep("__window_ids", {})
+  for _, id in pairs(__kept and __kept["__window_ids"] or {}) do
+    local n = tonumber(id)
+    if n and n >= window_id_next then window_id_next = n + 1 end
+  end
+end
 -- monitors.list: the ones plugged in, for the views that show all of them.
 local plugged = state { list = {} }
 monitors = setmetatable({}, {
@@ -633,8 +707,29 @@ monitors = setmetatable({}, {
 })
 
 local function declare(kind, spec)
+  window_ids_ready()
   spec.kind = kind
   spec.index = #declared + 1
+  if kind == "lock" then
+    window_id_of[spec] = "!lock"
+  else
+    local name = type(spec.name) == "string" and spec.name or ""
+    local key
+    if name ~= "" then
+      local seen = (names_seen[name] or 0) + 1
+      names_seen[name] = seen
+      key = "n:" .. seen .. ":" .. name
+    else
+      key = "i:" .. spec.index
+    end
+    local id = window_ids[key]
+    if id == nil then
+      id = tostring(window_id_next)
+      window_id_next = window_id_next + 1
+      window_ids[key] = id
+    end
+    window_id_of[spec] = id
+  end
   declared[#declared + 1] = spec
   return spec
 end
@@ -667,13 +762,14 @@ function app_window(spec)
   local view = spec.view
   spec.view = function() return view(self) end
   declare("app", spec)
-  app_states[self], app_states[spec.index .. "@"] = spec, now
-  if type(spec.title) == "function" then watch(spec.title, function(t) effect { op = "app", window = spec.index .. "@", what = "title", value = t } end) end
+  local id = window_id_of[spec] .. "@"
+  app_states[self], app_states[id] = spec, now
+  if type(spec.title) == "function" then watch(spec.title, function(t) effect { op = "app", window = id, what = "title", value = t } end) end
   return self
 end
-local function ask_app(self, what, value) effect { op = "app", window = app_states[self].index .. "@", what = what, value = value } end
-function app_methods:show() app_states[app_states[self].index .. "@"].open = true end
-function app_methods:hide() app_states[app_states[self].index .. "@"].open = false end
+local function ask_app(self, what, value) effect { op = "app", window = window_id_of[app_states[self]] .. "@", what = what, value = value } end
+function app_methods:show() app_states[window_id_of[app_states[self]] .. "@"].open = true end
+function app_methods:hide() app_states[window_id_of[app_states[self]] .. "@"].open = false end
 function app_methods:set_maximized(on) ask_app(self, "maximized", on and true or false) end
 function app_methods:set_fullscreen(on) ask_app(self, "fullscreen", on and true or false) end
 function app_methods:minimize() ask_app(self, "minimize") end
@@ -682,14 +778,24 @@ function app_methods:move() ask_app(self, "move") end
 function app_methods:resize(edge) ask_app(self, "resize", edge) end
 function __app(id, values) for k, v in pairs(values) do app_states[id][k] = v end end
 
--- Width and height of an image file, or 0, 0 if it cannot be read.
-local sizes = {}
+-- Width and height of an image file, or 0, 0 if it cannot be read. Bounded, oldest forgotten first.
+local sizes, size_keys, size_next = {}, {}, 1
+local SIZE_LIMIT = 256
 function image_size(path)
   local s = sizes[path]
   if not s then
     local w, h = __image_size(path)
     s = { w, h }
-    if w > 0 then sizes[path] = s end
+    if w > 0 then
+      if #size_keys < SIZE_LIMIT then
+        size_keys[#size_keys + 1] = path
+      else
+        sizes[size_keys[size_next]] = nil
+        size_keys[size_next] = path
+        size_next = size_next % SIZE_LIMIT + 1
+      end
+      sizes[path] = s
+    end
   end
   return s[1], s[2]
 end
@@ -767,11 +873,12 @@ local PLAIN = { string = true, number = true, boolean = true }
 local function sync_windows()
   local want = {}
   for _, spec in ipairs(declared) do
+    local wid = window_id_of[spec]
     -- A normal window belongs to no monitor.
-    if spec.kind == "app" then want[spec.index .. "@"] = { spec = spec, monitor = { name = "" } } end
+    if spec.kind == "app" then want[wid .. "@"] = { spec = spec, monitor = { name = "" } } end
     for i, m in ipairs(spec.kind == "app" and {} or screens) do
       if spec.each == "monitor" or spec.monitor == m.name or not spec.monitor and i == 1 then
-        want[(spec.kind == "lock" and "!lock" or spec.index) .. "@" .. m.name] = { spec = spec, monitor = m }
+        want[wid .. "@" .. m.name] = { spec = spec, monitor = m }
       end
     end
   end
@@ -861,6 +968,7 @@ function __flush()
   -- A service tick or a pointer callback often leaves nothing for Blood.
   if dirty_count == 0 and #effects == 0 and #dead_parts == 0 and not base and not __theme
       and not next(moved) and not next(changed_parts) and not next(trees) then return end
+  timed_head, timed_count = nil, 0
   local rounds = 0
   -- Starting one of the services written in Lua can change what somebody reads.
   while dirty_count > 0 or settle() do
@@ -903,7 +1011,7 @@ function __flush()
       end
     end
     -- A dirty component stays dirty for the view that still has to run it.
-    for p in pairs(batch) do if p.up then mark(p) end end
+    for p in pairs(batch) do if p.up then mark(p, p.wake) end end
     for o in pairs(batch) do
       if o.window and o.window.view == o and not o.dead and o.window.open then
         local s = o.window
@@ -949,12 +1057,24 @@ function __flush()
       out.effects[#out.effects + 1] = { op = "service", name = name, on = used }
     end
   end
+  if timed_count > 0 then
+    local each = (__clock() - flush_clock) / timed_count
+    local o = timed_head
+    while o do
+      o.ms = (o.ms or 0) + each * o.timed_n
+      local next_o = o.timed
+      o.timed, o.timed_n = nil, nil
+      o = next_o
+    end
+  end
+  timed_head, timed_count = nil, 0
   return out
 end
 
 -- Reached here when Blood cut a turn short. `stuck` is the view that did not finish.
 function __recover(message)
   owner = nil
+  clear_timed()
   local left = pending
   if not stuck then error(message, 0) end
   for o in pairs(left) do if not o.done and o ~= stuck then mark(o) end end
@@ -1194,13 +1314,17 @@ end
 
 -- socket { path, on_open = f(self), on_line = f(line, self), on_close = f(self) }
 local Socket, next_socket, sockets = {}, 1, {}
-function Socket:write(bytes) effect { op = "socket_write", id = sockets[self].id, bytes = bytes } end
+function Socket:write(bytes)
+  local me = sockets[self]
+  if me and me.handler then effect { op = "socket_write", id = me.id, bytes = bytes } end
+end
 function Socket:close()
   local me = sockets[self]
-  if not me.handler then return end
+  if not me or not me.handler then return end
   effect { op = "socket_close", id = me.id }
   release(me.handler)
   me.handler, me.now.connected = nil, false
+  sockets[self] = nil
 end
 local function connection(id, spec)
   local me = { id = id, now = state { connected = false } }
@@ -1215,6 +1339,7 @@ local function connection(id, spec)
     else
       me.now.connected = false
       release(me.handler)
+      sockets[self] = nil
       if spec.on_close then spec.on_close(self) end
       effect { op = "socket_close", id = id }
       me.id, me.handler = 0, nil

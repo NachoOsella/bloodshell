@@ -603,3 +603,47 @@ Before and after, with configs that have none of it:
 | Program | 4,676 KB | 4,735 KB |
 
 The first two and the last but one are less than what changes from run to run.
+
+## Two-tier idle reclaim, bounded caches and renderer/VM hotpaths
+
+Profiling `v0.1.5` through `v0.2.1` showed that `v0.1.6` regressed periodic idle CPU by 3–6× (`periodic_5s` jumped from
+`0.059%` to `0.370%` and a real desktop bar with 2 s ticks from `0.255%` to `0.425%`). Every text cache miss re-armed
+`App.rest()`, which closed all native fonts (`FcFini()`) and parsed `/proc/self/smaps` twice (`gpu.c:forget()` and
+`sys.c:bs_forget_clean()`), taking 10–18 ms and forcing ~20 MB of clean pages to refault on the next tick.
+
+- **Two-tier reclaim (`engine/app/rest.blood`, `engine/csrc/sys.c`, `engine/csrc/gpu.c`):** native font wakes are now
+  counted only (`bs_font_wakes()`), never scheduling a rest. Large events (window open/close, reload, lock) schedule a
+  cheap light pass at 2 s (buffers, unused images, Lua trim, heap trim — fonts stay open) and a deep pass
+  (`fonts_rest`, `bs_forget_clean`, `bs_stack_rest`) at 2 s with a 5 s cooldown. `gpu.c:forget()` was removed so
+  `/proc/self/smaps` is scanned at most once, with a 64 KB hand parser that skips `Rss: 0` and already-`nh` mappings;
+  `M_TRIM_THRESHOLD` is raised to 32 MiB since `malloc_trim(0)` runs explicitly at rest.
+- **Text, GPU and picture caches (`engine/ui/text.blood`, `engine/ui/gpu.blood`, `engine/ui/pictures.blood`, `engine/csrc/gpu_vk.c`, `engine/csrc/gpu.c`):**
+  text line and glyph caches use generational eviction instead of clear-all wipes, `rows`/`fit`/`wrap` avoid quadratic
+  suffix caching, color emoji textures move into `Painter.images` with `sub = 0` deduplication, `Painter.rest(used)`
+  protects visible large textures from eviction, async Vulkan device failure falls back to OpenGL ES before CPU,
+  `vk_gpu_resize` keeps `VkSurfaceKHR` and passes `oldSwapchain`, and GL resizes via `wl_egl_window_resize`.
+- **Event loop, services and D-Bus (`engine/app/*.blood`, `engine/dbus/*.blood`, `engine/svc/*.blood`, `engine/csrc/audio.c`):**
+  detached windows clear `resume_at` (fixing a 100% CPU spin on hidden popups with `loop`), periodic timers align to a
+  100 ms grid with 4 ms coalescing, slow static ticks (>1 s) skip `wl_surface_frame`, `System` timerfds drain and rearm
+  cleanly, `audio.c` disarms its 150 ms timer in silence, `Store` indexes paths/interfaces without deep-cloning, and
+  `System`/`Network`/`Clock` publish only changed fields.
+- **UI, shadows, Lua VM and `check` (`engine/ui/*.blood`, `engine/lua/*`, `vendor/lua/*`):** `scene.Item` caches shaped
+  line IDs, `Look.State` keeps only active tracks, CPU box shadows use a bounded 4 MiB tile cache, `check` skips
+  decoding images it never draws, `prelude.lua` batches owner timing and namespaces stable window IDs across reload, and
+  `vendor/lua` avoids full string rehashes on small deaths and adds negative/inline field caches.
+- **Packaging (`packaging/*`, `flake.nix`):** release builds set `BLOOD_NO_RELR=1` so published binaries keep the
+  promised glibc 2.34 floor, and Nix/Arch/deb/rpm metadata includes `vulkan-loader`, PAM and `wayland >= 1.20`.
+
+Measured on Intel Core Ultra 9 288V (Intel Arc, Arch Linux, Hyprland, scale 1.25):
+
+| Measure | `v0.2.1` | After | Delta |
+| --- | ---: | ---: | ---: |
+| `periodic_5s` (Vulkan, 20 s) CPU / p95 / `syscr/s` | 0.302% / 1.13% / 77.4 | **0.054% / 0.17% / 0.20** | **-82.2% / -85.0% / -99.7%** |
+| `periodic_12s` (Vulkan, 30 s) CPU / p95 | 0.107% / 0.771% | **0.019% / 0.098%** | **-82.3% / -87.3%** |
+| Real desktop (`tanjun`, Vulkan 15 s / 60 s) CPU | 0.629% / 0.433% | **0.233% / 0.202%** | **-63.0% / -53.2%** |
+| Real desktop (`tanjun`, OpenGL ES / `--cpu`) CPU | 0.433% / 0.333% | **0.172% / 0.131%** | **-60.3% / -60.7%** |
+| `effects_live` (`--cpu`, 60 fps) CPU / jitter / `minflt/s` | 40.9% / 3.57 ms / 41.7k | **21.3% / 1.15 ms / 10.5k** | **-47.9% / -67.8% / -74.8%** |
+| `bench/run` 10 changes/s (Vulkan) bar / combined CPU | 2.18% / 3.38% | **1.75% / 2.91%** | **-19.7% / -13.9%** |
+| `bench/run` config reload (Vulkan) | 37.6 ms | **30.5 ms** | **-18.9%** |
+| `bloodshell check` on wallpaper desktop CPU / MaxRSS | 66.3 ms / 62.1 MB | **15.4 ms / 28.1 MB** | **-76.8% / -54.7%** |
+| `bench/mem.py` Vulkan `after` PSS / RSS | 7.98 / 8.82 MiB | **7.93 / 8.47 MiB** | **-0.6% / -4.0%** |

@@ -1,14 +1,15 @@
 # For Arch, from the published binary: `bloodshell-bin` in the AUR. After a release, `updpkgsums` writes the sums.
 pkgname=bloodshell-bin
-pkgver=0.1.0
+pkgver=0.2.2
 pkgrel=1
 pkgdesc='Bars, menus, notifications and overlays for Wayland, written in Lua'
 arch=(x86_64 aarch64)
 url='https://github.com/NachoOsella/bloodshell'
 license=(MIT)
-depends=(glibc wayland libxkbcommon fontconfig freetype2 harfbuzz)
+depends=(glibc 'wayland>=1.20' libxkbcommon fontconfig freetype2 harfbuzz pam)
 optdepends=(
   'libpipewire: sound'
+  'vulkan-icd-loader: Vulkan loader for the graphics card'
   'libglvnd: draw with the graphics card'
   'mesa: share buffers with the graphics card'
   'curl: http in a config'

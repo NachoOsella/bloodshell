@@ -1,5 +1,5 @@
 # For Fedora and openSUSE, from the published binary: packaging/bundle.sh makes the .rpm.
-%{!?version_: %global version_ 0.1.0}
+%{!?version_: %global version_ 0.2.2}
 %global debug_package %{nil}
 %global __strip /bin/true
 %global __brp_strip /bin/true
@@ -16,7 +16,11 @@ ExclusiveArch:  x86_64 aarch64
 Requires:       libfontconfig.so.1()(64bit)
 Requires:       libfreetype.so.6()(64bit)
 Requires:       libharfbuzz.so.0()(64bit)
+# wl_proxy_marshal_flags needs libwayland-client >= 1.20.
+Requires:       (libwayland-client >= 1.20 or libwayland-client0 >= 1.20)
 Recommends:     libpipewire-0.3.so.0()(64bit)
+Recommends:     libpam.so.0()(64bit)
+Recommends:     libvulkan.so.1()(64bit)
 Recommends:     libEGL.so.1()(64bit)
 Recommends:     libGLESv2.so.2()(64bit)
 Recommends:     libwayland-egl.so.1()(64bit)

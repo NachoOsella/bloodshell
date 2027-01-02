@@ -90,6 +90,35 @@ pub fn Val.items_view(v: Val) -> Option<[Val]> {
         _ => .None,
     }
 }
+/// A field of a dictionary, borrowed from it.
+pub fn Val.field_view(v: Val, name: str) -> Option<view Val> {
+    if v.items_view() is .Some(xs) {
+        for e in xs {
+            if e is .Entry(kv) && kv.len() == 2 {
+                if kv[0].open() is .Text { text, .. } {
+                    if text == name { return .Some(kv[1].open()) }
+                }
+            }
+        }
+    }
+    .None
+}
+/// A field's text, or empty if it is not there.
+pub fn Val.field_str(v: Val, name: str) -> str {
+    if v.field_view(name) is .Some(x) { x.str() } else { "" }
+}
+pub fn Val.field_num(v: Val, name: str) -> f64 {
+    if v.field_view(name) is .Some(x) { x.num() } else { 0.0 }
+}
+pub fn Val.field_yes(v: Val, name: str) -> bool {
+    if v.field_view(name) is .Some(x) { x.yes() } else { false }
+}
+pub fn Val.field_bytes(v: Val, name: str) -> [u8] {
+    if v.field_view(name) is .Some(x) { x.bytes() } else { [] }
+}
+pub fn Val.field_items_view(v: Val, name: str) -> Option<[Val]> {
+    if v.field_view(name) is .Some(x) { x.items_view() } else { .None }
+}
 pub fn Val.items(v: Val) -> Vec<Val> {
     if v.items_view() is .Some(xs) { xs.to_vec() } else { [] }
 }
@@ -109,16 +138,7 @@ pub fn Val.fields(v: Val) -> Vec<(str, Val)> {
     out
 }
 pub fn Val.field(v: Val, name: str) -> Option<Val> {
-    if v.items_view() is .Some(xs) {
-        for e in xs {
-            if e is .Entry(kv) && kv.len() == 2 {
-                if kv[0].open() is .Text { text, .. } {
-                    if text == name { return .Some(kv[1].open().to_owned()) }
-                }
-            }
-        }
-    }
-    .None
+    if v.field_view(name) is .Some(x) { .Some(x.to_owned()) } else { .None }
 }
 /// Like `field`, but a missing field is an empty text.
 pub fn Val.at(v: Val, name: str) -> Val { v.field(name) ?? s("") }

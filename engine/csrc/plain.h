@@ -9,4 +9,5 @@ int bs_sscanf(const char *text, const char *format, ...) __asm__("sscanf") __att
 #define bs_strtol strtol
 #define bs_sscanf sscanf
 #endif
+void bs_forget_clean(void);
 #endif

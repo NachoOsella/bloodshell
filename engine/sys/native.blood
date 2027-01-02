@@ -103,7 +103,7 @@ pub extern service Wl {
     fn connect() -> i32 = "bs_wl_connect";
     fn pump() -> i32 = "bs_wl_pump";
     fn flush() -> i32 = "bs_wl_flush";
-    fn roundtrip() -> i32 = "bs_wl_roundtrip";
+    fn want_release(on: i32) = "bs_wl_want_release";
     fn close() = "bs_wl_close";
     fn next(mut ev: Event) -> i32 = "bs_wl_next";
     fn event_text(mut out: [u8]) -> i32 = "bs_wl_text";
@@ -123,15 +123,18 @@ pub extern service Wl {
     fn surf_frame(id: u32) = "bs_surf_frame";
     /// Drawing with the graphics card (`csrc/gpu.c`, `csrc/gpu_vk.c`). It writes the name of the card, or why it cannot be used.
     fn gpu_open(mut out: [u8]) -> i32 = "bs_gpu_open";
+    fn gpu_open_gl(mut out: [u8]) -> i32 = "bs_gpu_open_gl";
     fn gpu_close() = "bs_gpu_close";
     fn gpu_rest() = "bs_gpu_rest";
     fn gpu_drop(id: u32) = "bs_gpu_drop";
+    fn gpu_resize(id: u32) = "bs_gpu_resize";
     fn gpu_begin(id: u32, w: i32, h: i32) -> i32 = "bs_gpu_begin";
     fn gpu_clear(x: i32, y: i32, w: i32, h: i32) = "bs_gpu_clear";
     fn gpu_mold(x: i32, y: i32, w: i32, h: i32, radius: f32) = "bs_gpu_mold";
     fn gpu_draw(boxes: [f32], image: u32) = "bs_gpu_draw";
     fn gpu_end(id: u32, rects: [i32]) -> i32 = "bs_gpu_end";
     fn gpu_image(px: [u32], w: i32, h: i32) -> u32 = "bs_gpu_image";
+    fn gpu_image_update(image: u32, px: [u32], w: i32, h: i32) -> i32 = "bs_gpu_image_update";
     fn gpu_image_free(image: u32) = "bs_gpu_image_free";
     fn gpu_letter(bits: [u8], x: i32, y: i32, w: i32, h: i32) = "bs_gpu_letter";
     fn gpu_ramp(row: i32, px: [u32]) = "bs_gpu_ramp";
@@ -154,10 +157,6 @@ pub extern service Wl {
     fn live_read(id: u32, mut out: [u8]) = "bs_live_read";
     fn live_close(id: u32) = "bs_live_close";
     fn buf_new(w: i32, h: i32) -> u32 = "bs_buf_new";
-    /// Whether those buffers come from the graphics driver.
-    fn direct_driver() -> i32 = "bs_direct_driver";
-    fn buf_direct(w: i32, h: i32) -> u32 = "bs_buf_direct";
-    fn buf_sync(id: u32, end: i32) -> i32 = "bs_buf_sync";
     fn buf_busy(id: u32) -> i32 = "bs_buf_busy";
     fn buf_free(id: u32) = "bs_buf_free";
     fn buf_upload(id: u32, src: [u32], x: i32, y: i32, w: i32, h: i32) -> i32 = "bs_buf_upload";
@@ -184,6 +183,7 @@ pub extern service Type {
     fn font_open(family: [u8], weight: i32, italic: i32, cp: u32) -> i32 = "bs_font_open";
     fn font_metrics(font: i32, size: i32, mut m: Metrics) -> i32 = "bs_font_metrics";
     fn fonts_rest() = "bs_fonts_rest";
+    fn font_wakes() -> u32 = "bs_font_wakes";
     fn font_has(font: i32, cp: u32) -> i32 = "bs_font_has";
     fn shape(font: i32, size: i32, text: [u8], tnum: i32, mut out: [i32]) -> i32 = "bs_shape";
     fn glyph(font: i32, size: i32, gid: u32, sub: i32, mut g: GlyphBox) -> i32 = "bs_glyph";

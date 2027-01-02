@@ -31,6 +31,9 @@ priv struct Entry {
     time: f64
 }
 
+/// A copy made here whose selection event is already handled locally.
+priv struct SelfCopy { kind: i32, hash: u64, size: u64, entry: u64, data: Vec<u8> }
+
 pub struct Clipboard {
     /// Whether anyone reads `clipboard.text`.
     priv on: bool
@@ -49,10 +52,12 @@ pub struct Clipboard {
     /// What is being read: one of `TYPES`, or 0 for a text; and whether it goes to the history.
     priv reading: i32 = 0
     priv noted: bool = false
+    /// Copies made here wait for the compositor's selection event to settle locally.
+    priv self_copies: Vec<SelfCopy> = []
 }
 pub fn Clipboard.new() -> Clipboard { Clipboard { on: false, text: "", input: bs.poll.Stream.new(-1), mine: [], readers: [], asks: [] } }
 
-pub fn Clipboard.start(mut c: Clipboard, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+pub fn Clipboard.start(mut c: Clipboard, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
     let was = c.on
     c.on = true
     if was { return c.publish(mut news) }
@@ -62,7 +67,7 @@ pub fn Clipboard.start(mut c: Clipboard, mut l: bs.poll.Loop, mut news: bs.value
 }
 
 /// Starts or stops keeping what is copied. What a crash left in the folder goes away.
-pub fn Clipboard.remember(mut c: Clipboard, mut l: bs.poll.Loop, on: bool, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs, std.sys.Env } {
+pub fn Clipboard.remember(mut c: Clipboard, mut l: bs.poll.Loop, on: bool, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let was = c.keeps
     c.keeps = on
     if on && was { return c.publish_history(mut news) }
@@ -83,11 +88,13 @@ pub fn Clipboard.remember(mut c: Clipboard, mut l: bs.poll.Loop, on: bool, mut n
 pub fn Clipboard.forget(mut c: Clipboard) needs { std.sys.Fs } {
     if c.folder.len() > 0 { std.sys.Fs.remove_tree(c.folder) ?? () }
     c.entries = []
+    c.self_copies.clear()
 }
 
 pub fn Clipboard.stop(mut c: Clipboard, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
     c.on = false
     c.text = ""
+    c.self_copies.clear()
     c.rest(mut l)
 }
 
@@ -112,12 +119,29 @@ priv fn shut(mut l: bs.poll.Loop, mut s: bs.poll.Stream) needs { bs.native.Sys, 
 }
 
 /// Someone copied something: `has` says what there is.
-pub fn Clipboard.changed(mut c: Clipboard, mut l: bs.poll.Loop, has: i32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } { c.look(mut l, has, true, mut news) }
+pub fn Clipboard.changed(mut c: Clipboard, mut l: bs.poll.Loop, has: i32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs, std.sys.Clock } { c.look(mut l, has, true, mut news) }
 
 /// Only a change goes to the history: reading again what is there would bring back what was removed from it.
-priv fn Clipboard.look(mut c: Clipboard, mut l: bs.poll.Loop, has: i32, new: bool, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
-    if !c.on && !c.keeps && c.asks.len() == 0 { return }
+priv fn Clipboard.look(mut c: Clipboard, mut l: bs.poll.Loop, has: i32, new: bool, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
+    if !c.on && !c.keeps && c.asks.len() == 0 {
+        c.self_copies.clear()
+        return
+    }
     shut(mut l, mut c.input)
+    if new && c.self_copies.len() > 0 {
+        let kind = c.self_copies[0].kind
+        let matches = if kind == 0 { has & HAS_TEXT != 0 } else { has & HAS_IMAGE != 0 }
+        if matches {
+            if move c.self_copies.try_remove(0) is .Some(sc) {
+                c.noted = false
+                c.reading = 0
+                c.self_arrived(move sc, mut l, mut news)
+                return
+            }
+        } else {
+            c.self_copies.clear()
+        }
+    }
     c.noted = new && c.keeps && has & IS_SECRET == 0
     c.reading = 0
     if has & HAS_TEXT == 0 {
@@ -132,6 +156,29 @@ priv fn Clipboard.look(mut c: Clipboard, mut l: bs.poll.Loop, has: i32, new: boo
     l.watch(fd, .Clipboard, 0)
 }
 
+/// Our own selection came back: use what we already have instead of reading and hashing it again.
+priv fn Clipboard.self_arrived(mut c: Clipboard, move sc: SelfCopy, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
+    let text = if sc.kind == 0 { std.text.from_utf8_lossy(sc.data) } else { "" }
+    if c.keeps {
+        if sc.entry != 0 {
+            let time = std.time.wall_ns().to_f64() / 1.0e9
+            if c.entries.find_index({ e => e.id == sc.entry }) is .Some(i) {
+                if move c.entries.try_remove(i) is .Some(e) {
+                    e.time = time
+                    c.entries.push(e)
+                }
+            }
+            c.publish_history(mut news)
+        } else if sc.hash != 0 {
+            // A copy whose hash is already known: find or add it without hashing the payload again.
+            c.note_known(sc.kind, sc.hash, sc.size, sc.data.view_of(), mut news)
+        } else if sc.data.len() > 0 {
+            c.note_kind(sc.kind, move sc.data, mut news)
+        }
+    }
+    c.arrived(text, mut l, mut news)
+}
+
 priv fn Clipboard.arrived(mut c: Clipboard, move text: str, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
     for id in c.asks { news.call(id, [bs.value.s(text)]) }
     c.asks.clear()
@@ -141,10 +188,21 @@ priv fn Clipboard.arrived(mut c: Clipboard, move text: str, mut l: bs.poll.Loop,
 }
 
 /// Puts in the history what was just read. What was already there counts as new.
-priv fn Clipboard.note(mut c: Clipboard, data: [u8], mut news: bs.value.News) needs { std.sys.Fs, std.sys.Clock } {
-    let kind = c.reading
+priv fn Clipboard.note(mut c: Clipboard, move data: Vec<u8>, mut news: bs.value.News) needs { std.sys.Fs, std.sys.Clock } {
+    c.note_kind(c.reading, move data, mut news)
+}
+priv fn Clipboard.note_kind(mut c: Clipboard, kind: i32, move data: Vec<u8>, mut news: bs.value.News) needs { std.sys.Fs, std.sys.Clock } {
     let hash = bs.text.hash(kind.to_u64(), data)
-    let size = data.len()
+    c.note_store(kind, hash, data.len(), move data, mut news)
+}
+
+/// Adds or moves an entry when its kind, size and hash are already known.
+priv fn Clipboard.note_known(mut c: Clipboard, kind: i32, hash: u64, size: u64, data: [u8], mut news: bs.value.News) needs { std.sys.Fs, std.sys.Clock } {
+    c.note_store(kind, hash, size, data.to_vec(), mut news)
+}
+
+/// Adds or moves an entry. For an image `data` is moved into the file, without another copy.
+priv fn Clipboard.note_store(mut c: Clipboard, kind: i32, hash: u64, size: u64, move data: Vec<u8>, mut news: bs.value.News) needs { std.sys.Fs, std.sys.Clock } {
     let time = std.time.wall_ns().to_f64() / 1.0e9
     if c.entries.find_index({ e => e.kind == kind && e.size == size && e.hash == hash }) is .Some(i) {
         if move c.entries.try_remove(i) is .Some(e) {
@@ -166,7 +224,7 @@ priv fn Clipboard.note(mut c: Clipboard, data: [u8], mut news: bs.value.News) ne
             if made.is_none() { return news.emit("clipboard", "error", [bs.value.s("could not create ${c.folder}")]) }
         }
         e.path = "${c.folder}/${c.next}.${ENDINGS[(kind - 1).to_u64()]}"
-        let written: Option<()> = try std.sys.Fs.write(e.path, data.to_vec())
+        let written: Option<()> = try std.sys.Fs.write(e.path, data)
         if written.is_none() {
             std.sys.Fs.remove(e.path) ?? ()
             return news.emit("clipboard", "error", [bs.value.s("could not write ${e.path}")])
@@ -207,10 +265,13 @@ pub fn Clipboard.history(mut c: Clipboard, method: str, id: u64, mut news: bs.va
     if method == "remove" { c.drop(id) }
     if method != "pick" { return c.publish_history(mut news) }
     let .Some(i) = c.entries.find_index({ e => e.id == id }) else { return }
-    let e = c.entries[i]
-    let data = if e.kind == 0 { std.bytes.of_str(e.text) } else { std.sys.Fs.read(e.path) ?? [] }
+    let kind = c.entries[i].kind
+    let path = c.entries[i].path.clone()
+    let data = if kind == 0 { std.bytes.of_str(c.entries[i].text) } else { std.sys.Fs.read(path) ?? [] }
+    let sc_data = if kind == 0 { data.clone() } else { [] }
+    let known = SelfCopy { kind, hash: c.entries[i].hash, size: c.entries[i].size, entry: id, data: sc_data }
     // It becomes the newest when the compositor says that it is what is copied now.
-    if data.len() > 0 { c.own(data, e.kind, mut news) } else { news.emit("clipboard", "error", [bs.value.s("could not read ${e.path}")]) }
+    if data.len() > 0 { c.own(move data, kind, .Some(move known), mut news) } else { news.emit("clipboard", "error", [bs.value.s("could not read $path")]) }
 }
 
 /// From the newest to the oldest.
@@ -228,7 +289,7 @@ pub fn Clipboard.publish_history(c: Clipboard, mut news: bs.value.News) {
 }
 
 /// Calls a Lua function once with what is copied.
-pub fn Clipboard.read(mut c: Clipboard, mut l: bs.poll.Loop, handler: u32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+pub fn Clipboard.read(mut c: Clipboard, mut l: bs.poll.Loop, handler: u32, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
     c.asks.push(handler)
     let state = bs.native.Sys.clipboard_open()
     if state < 0 { return c.arrived("", mut l, mut news) }
@@ -236,10 +297,17 @@ pub fn Clipboard.read(mut c: Clipboard, mut l: bs.poll.Loop, handler: u32, mut n
     if state > 0 && c.input.fd < 0 { c.look(mut l, bs.native.Sys.clipboard_has(), false, mut news) }
 }
 
-pub fn Clipboard.offer(mut c: Clipboard, text: str, mut news: bs.value.News) needs { bs.native.Sys } { c.own(std.bytes.of_str(text), 0, mut news) }
-priv fn Clipboard.own(mut c: Clipboard, move data: Vec<u8>, kind: i32, mut news: bs.value.News) needs { bs.native.Sys } {
+pub fn Clipboard.offer(mut c: Clipboard, text: str, mut news: bs.value.News) needs { bs.native.Sys } { c.own(std.bytes.of_str(text), 0, .None, mut news) }
+priv fn Clipboard.own(mut c: Clipboard, move data: Vec<u8>, kind: i32, move known: Option<SelfCopy>, mut news: bs.value.News) needs { bs.native.Sys } {
     if bs.native.Sys.clipboard_own(kind) < 0 { return news.emit("clipboard", "error", [bs.value.s("the compositor does not let us use the clipboard")]) }
     c.mine = data
+    if c.on || c.keeps || c.asks.len() > 0 {
+        if move known is .Some(sc) {
+            c.self_copies.push(move sc)
+        } else {
+            c.self_copies.push(SelfCopy { kind, hash: 0, size: 0, entry: 0, data: c.mine.clone() })
+        }
+    }
 }
 
 /// A program is pasting what is copied here: it has to be written to `fd`.
@@ -258,6 +326,7 @@ pub fn Clipboard.send(mut c: Clipboard, mut l: bs.poll.Loop, fd: i32) needs { bs
 /// Another program copied something.
 pub fn Clipboard.lost(mut c: Clipboard, mut l: bs.poll.Loop) needs { bs.native.Sys, std.sys.Poll } {
     c.mine = []
+    c.self_copies.clear()
     c.rest(mut l)
 }
 
@@ -273,10 +342,12 @@ pub fn Clipboard.ready(mut c: Clipboard, mut l: bs.poll.Loop, w: bs.poll.Wake, m
     if more && c.input.input.len() < limit { return }
     let data = std.mem.replace(mut c.input.input, [])
     shut(mut l, mut c.input)
-    // One that was cut would be pasted cut.
-    if c.noted && data.len() > 0 && data.len() < limit { c.note(data, mut news) }
-    c.noted = false
     let text = if c.reading == 0 { std.text.from_utf8_lossy(data.view_of()[0..std.num.min(data.len(), LIMIT)]) } else { "" }
+    // One that was cut would be pasted cut.
+    if c.noted && data.len() > 0 && data.len() < limit {
+        c.note(move data, mut news)
+    }
+    c.noted = false
     c.reading = 0
     c.arrived(text, mut l, mut news)
 }

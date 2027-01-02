@@ -127,7 +127,7 @@ pub fn App.lock_mods(mut a: App, caps: bool) {
 @cold
 priv fn App.lock_missing(a: App) -> str needs { bs.native.Wl, bs.native.Sys, std.sys.Fs } {
     if a.outputs.len() == 0 { return "there is no monitor" }
-    if bs.native.Wl.features() & 8 == 0 { return "the compositor is missing ext-session-lock-v1 or fractional scaling" }
+    if bs.native.Wl.features() & 8 == 0 { return "the compositor is missing ext-session-lock-v1 or viewporter" }
     let service = a.lock.pam.clone()
     let dir = a.lock.pam_dir.clone()
     let rc = bs.native.Sys.auth_check(std.bytes.of_str(service), std.bytes.of_str(dir))
@@ -170,6 +170,14 @@ pub fn App.lock_start(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.F
     a.lock.passed = false
     // A key that was left pressed does not belong to the password.
     a.input.repeat = .None
+    // Windows behind the lock stay paused until it lifts.
+    for w in mut a.windows {
+        if w.is_lock() { continue }
+        w.waiting = false
+        w.blocked = false
+    }
+    a.grab_dirty = true
+    a.live_dirty = true
     a.lock_typed(bs.native.Sys.secret_erase(1))
     bs.native.Wl.keyboard_enable()
     bs.native.Wl.lock()
@@ -191,6 +199,8 @@ pub fn App.lock_windows(mut a: App) needs { bs.native.Wl } {
         w.typed = .Some(a.lock.typed)
         w.plain = true
         w.set_root(a.lock.view())
+        a.grab_dirty = true
+        a.live_dirty = true
         a.windows.push(w)
     }
 }
@@ -203,6 +213,8 @@ pub fn App.lock_unplug(mut a: App, output: u32) needs { bs.native.Wl } {
         let old = w.surface
         w.detach()
         bs.native.Wl.surf_free(old)
+        a.grab_dirty = true
+        a.live_dirty = true
     }
 }
 
@@ -341,6 +353,13 @@ priv fn App.lock_open(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.P
 
 @cold
 priv fn App.lock_end(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Poll } {
+    // The desktop stayed paused behind the lock: redraw it before it is uncovered.
+    for w in mut a.windows {
+        if w.is_lock() { continue }
+        w.dirty = true
+        w.waiting = false
+        w.blocked = false
+    }
     bs.native.Wl.lock_end()
     let _ = bs.native.Sys.secret_erase(1)
     a.lock.talk.close(mut a.poll)
@@ -348,6 +367,8 @@ priv fn App.lock_end(mut a: App) needs { bs.native.Wl, bs.native.Sys, std.sys.Po
     let pam = a.lock.pam.clone()
     let pam_dir = a.lock.pam_dir.clone()
     a.lock = Lock { error, pam, pam_dir, talk: std.mem.replace(mut a.lock.talk, bs.talk.Talk.by_exit(.Lock)), ..Lock.new() }
+    a.grab_dirty = true
+    a.live_dirty = true
     a.input.repeat = .None
     for w in a.windows { if w.typed.is_some() { a.gone.push(w.id.clone()) } }
     a.sweep()

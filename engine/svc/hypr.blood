@@ -315,7 +315,7 @@ priv fn Hypr.guess(mut h: Hypr, mut news: bs.value.News) {
 priv fn Hypr.release(mut h: Hypr, mut news: bs.value.News) {
     h.again = false
     let late = std.mem.replace(mut h.late, bs.value.News.new())
-    for v in move late.values { news.values.push(move v) }
+    for v in move late.values { news.set(v.0, move v.1) }
     for e in move late.events { news.events.push(move e) }
 }
 

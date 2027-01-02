@@ -28,7 +28,7 @@ pub fn Power.down(mut x: Power, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs {
 
 pub fn Power.reply(mut x: Power, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a: bs.dbus.Ask, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
     if a.what == "set" {
-        if m.kind == bs.dbus.ERROR { news.emit("power", "error", [bs.value.s(m.arg(0).str())]) }
+        if m.kind == bs.dbus.ERROR { news.emit("power", "error", [bs.value.s(m.text(0))]) }
         return
     }
     if m.kind == bs.dbus.ERROR {
@@ -36,7 +36,7 @@ pub fn Power.reply(mut x: Power, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a: bs.
         return
     }
     x.name = a.arg.clone()
-    x.props = m.arg(0)
+    if m.arg_view(0) is .Some(v) { x.props = v.to_owned() }
     x.publish(mut news)
 }
 
@@ -60,13 +60,17 @@ pub fn Power.choose(mut x: Power, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, profi
 
 pub fn Power.publish(x: Power, mut news: bs.value.News) {
     let names: Vec<lua.Value> = []
-    for p in x.props.at("Profiles").items() { names.push(bs.value.s(p.at("Profile").str())) }
+    if x.props.field_items_view("Profiles") is .Some(ps) {
+        for p in ps { names.push(bs.value.s(p.field_str("Profile"))) }
+    }
     let holds: Vec<lua.Value> = []
-    for h in x.props.at("ActiveProfileHolds").items() {
-        holds.push(bs.value.obj([("app", bs.value.s(h.at("ApplicationId").str())), ("profile", bs.value.s(h.at("Profile").str())), ("reason", bs.value.s(h.at("Reason").str()))]))
+    if x.props.field_items_view("ActiveProfileHolds") is .Some(hs) {
+        for h in hs {
+            holds.push(bs.value.obj([("app", bs.value.s(h.field_str("ApplicationId"))), ("profile", bs.value.s(h.field_str("Profile"))), ("reason", bs.value.s(h.field_str("Reason")))]))
+        }
     }
     news.set("power", [
-        ("degraded", bs.value.s(x.props.at("PerformanceDegraded").str())), ("holds", bs.value.list(holds)),
-        ("available", .Bool(x.name.len() > 0)), ("profile", bs.value.s(x.props.at("ActiveProfile").str())), ("profiles", bs.value.list(names)),
+        ("degraded", bs.value.s(x.props.field_str("PerformanceDegraded"))), ("holds", bs.value.list(holds)),
+        ("available", .Bool(x.name.len() > 0)), ("profile", bs.value.s(x.props.field_str("ActiveProfile"))), ("profiles", bs.value.list(names)),
     ])
 }

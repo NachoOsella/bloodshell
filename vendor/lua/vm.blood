@@ -18,10 +18,9 @@ priv struct VmState {
     pub lines: Vec<Stretch>
     pub strings: Vec<Vec<u8>>
     pub str_buckets: Vec<u32>
-    pub root_hash_key: std.crypto.SipKey
+    pub str_tombstones: u64
     pub hash_key: std.crypto.SipKey
     pub key_mix: KeyMix
-    pub gc_epoch: u64
     pub stack: Vec<Val>
     pub frames: Vec<CallFrame>
     pub tables: Vec<Table>
@@ -37,6 +36,8 @@ priv struct VmState {
     pub budget: Budget
     pub max_depth: u64
     pub max_tables: u64
+    /// Gives each new table a version value of its own, so a cached miss never matches a reused id.
+    pub next_table_serial: u32
     pub rng: std.rand.Rng
     pub error_val: Option<Val>
     /// The last field read that was nil, for the error of calling it. `nil_slot` is its stack slot plus one, 0 for none.
@@ -46,6 +47,8 @@ priv struct VmState {
     pub next_at: u64
     /// Direct-mapped inline cache of table entry indices for field lookups.
     pub field_hint: Vec<u16>
+    /// Direct-mapped inline cache of fields that were not there, checked by table version.
+    pub field_miss: Vec<FieldMiss>
     pub output: Vec<str>
     pub output_bytes: u64
     pub last_chunk_hash: u64
@@ -57,6 +60,13 @@ priv struct VmState {
     pub loading: u32
     /// Where the error in flight started, as "file:line: ".
     pub err_at: Option<str>
+}
+
+@derive(Copy)
+priv struct FieldMiss {
+    pub tid: u32
+    pub name: u32
+    pub version: u32
 }
 
 @derive(Copy, Eq)
@@ -255,6 +265,35 @@ priv fn get_table(mut vm: VmState, obj_in: Val, key: Val) -> Val needs { Host } 
             return call_meta(mut vm, mm, 2, obj, key, .Nil)?
         }
         obj = mm
+    }
+    fail runtime_err("loop in gettable")
+}
+
+/// `get_table` after a table's raw lookup already missed: its `__index`, if any, without looking raw again.
+priv fn VmState.get_table_raw_missed(mut vm: VmState, obj_in: Val, key: Val) -> Val needs { Host } fails { LuaErr } {
+    let obj: Val = obj_in
+    let first = true
+    for _ in 0..MAX_META_CHAIN {
+        if obj is .Table(tid) {
+            if !first {
+                let raw: Val = table_rawget(mut vm, tid, key)?
+                if !(raw is .Nil) {
+                    return raw
+                }
+            }
+        }
+        let mm: Val = vm.get_mm(obj, NAME_INDEX)?
+        if mm is .Nil {
+            if obj is .Table(_) {
+                return .Nil
+            }
+            fail runtime_err("attempt to index a ${value_type_name(obj)} value")
+        }
+        if mm is .Closure(_) || mm is .Native(_) {
+            return call_meta(mut vm, mm, 2, obj, key, .Nil)?
+        }
+        obj = mm
+        first = false
     }
     fail runtime_err("loop in gettable")
 }
@@ -1028,16 +1067,26 @@ priv fn pcall_sync(
 
 /// Read a cached entry index if it still names the wanted live key.
 @inline
-priv fn field_hint_get(vm: VmState, slot: u64, tid: u32, name: u32) -> Option<Val> {
+priv fn field_hint_idx(vm: VmState, slot: u64, tid: u32, name: u32) -> Option<u64> {
     let h: u64 = vm.field_hint[slot].to_u64()
-    if h >= vm.tables[tid.to_u64()].entries.len() {
+    let tbl = vm.tables[tid.to_u64()]
+    if h >= tbl.entries.len() {
         return .None
     }
-    let e: TableEntry = vm.tables[tid.to_u64()].entries[h]
+    let e: TableEntry = tbl.entries[h]
     if e.key is .Str(sid) && sid == name && !(e.val is .Nil) {
-        return .Some(e.val)
+        return .Some(h)
     }
     .None
+}
+
+@inline
+priv fn field_hint_get(vm: VmState, slot: u64, tid: u32, name: u32) -> Option<Val> {
+    if field_hint_idx(vm, slot, tid, name) is .Some(idx) {
+        .Some(vm.tables[tid.to_u64()].entries[idx].val)
+    } else {
+        .None
+    }
 }
 
 @inline
@@ -1047,6 +1096,17 @@ priv fn field_hint_set(mut vm: VmState, slot: u64, idx: Option<u64>) {
             vm.field_hint[slot] = at.to_u16()
         }
     }
+}
+
+@inline
+priv fn field_miss_get(vm: VmState, slot: u64, tid: u32, name: u32) -> bool {
+    let miss: FieldMiss = vm.field_miss[slot]
+    miss.tid == tid && miss.name == name && miss.version == vm.tables[tid.to_u64()].version
+}
+
+@inline
+priv fn field_miss_set(mut vm: VmState, slot: u64, tid: u32, name: u32) {
+    vm.field_miss[slot] = FieldMiss { tid, name, version: vm.tables[tid.to_u64()].version }
 }
 
 priv fn VmState.record_nil_field(mut vm: VmState, val: Val, key: Val) {
@@ -1125,12 +1185,23 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                             vm.push_val(hit)?
                             continue
                         }
-                        let (found, at) = table_rawget_name_slot(mut vm, vm.globals, sid)?
-                        if !(found is .Nil) {
-                            field_hint_set(mut vm, fh, at)
-                            vm.push_val(found)?
+                        if !field_miss_get(vm, fh, vm.globals, sid) {
+                            let (found, at) = table_rawget_name_slot(mut vm, vm.globals, sid)?
+                            if !(found is .Nil) {
+                                field_hint_set(mut vm, fh, at)
+                                vm.push_val(found)?
+                                continue
+                            }
+                            field_miss_set(mut vm, fh, vm.globals, sid)
+                        }
+                        if vm.tables[vm.globals.to_u64()].metatable.is_none() {
+                            vm.push_val(.Nil)?
                             continue
                         }
+                        vm.frames[fi].pc = pc
+                        let v: Val = vm.get_table_raw_missed(.Table(vm.globals), key)?
+                        vm.push_val(v)?
+                        continue
                     }
                     vm.frames[fi].pc = pc
                     let v: Val = get_table(mut vm, .Table(vm.globals), key)?
@@ -1149,6 +1220,10 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                         let found: Val = table_rawget(mut vm, tid, key)?
                         if !(found is .Nil) {
                             vm.push_val(found)?
+                            continue
+                        }
+                        if vm.tables[tid.to_u64()].metatable.is_none() {
+                            vm.push_val(.Nil)?
                             continue
                         }
                     }
@@ -1177,13 +1252,28 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                             vm.clear_nil_hint_from(top)
                             continue
                         }
-                        let (found, at) = table_rawget_name_slot(mut vm, tid, name)?
-                        if !(found is .Nil) {
-                            field_hint_set(mut vm, fh, at)
-                            vm.stack[top] = found
-                            vm.clear_nil_hint_from(top)
+                        if !field_miss_get(vm, fh, tid, name) {
+                            let (found, at) = table_rawget_name_slot(mut vm, tid, name)?
+                            if !(found is .Nil) {
+                                field_hint_set(mut vm, fh, at)
+                                vm.stack[top] = found
+                                vm.clear_nil_hint_from(top)
+                                continue
+                            }
+                            field_miss_set(mut vm, fh, tid, name)
+                        }
+                        if vm.tables[tid.to_u64()].metatable.is_none() {
+                            let _ = vm.pop_val()?
+                            vm.record_nil_field(.Nil, key)
+                            vm.push_val(.Nil)?
                             continue
                         }
+                        vm.frames[fi].pc = pc
+                        let obj: Val = vm.pop_val()?
+                        let v: Val = vm.get_table_raw_missed(obj, key)?
+                        vm.record_nil_field(v, key)
+                        vm.push_val(v)?
+                        continue
                     }
                     vm.frames[fi].pc = pc
                     let obj: Val = vm.pop_val()?
@@ -1192,10 +1282,41 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                     vm.push_val(v)?
                 },
                 .SelfCall(ci) => {
-                    vm.frames[fi].pc = pc
                     let obj: Val = vm.pop_val()?
                     let key: Val = vm.consts[consts + ci.to_u64()]
-                    let method: Val = get_table(mut vm, obj, key)?
+                    let method: Val = .Nil
+                    let done = false
+                    if obj is .Table(tid) && key is .Str(name) {
+                        let fh: u64 = pc & 1023
+                        if field_hint_get(vm, fh, tid, name) is .Some(hit) {
+                            method = hit
+                            done = true
+                        } else {
+                            if !field_miss_get(vm, fh, tid, name) {
+                                let (found, at) = table_rawget_name_slot(mut vm, tid, name)?
+                                if !(found is .Nil) {
+                                    field_hint_set(mut vm, fh, at)
+                                    method = found
+                                    done = true
+                                } else {
+                                    field_miss_set(mut vm, fh, tid, name)
+                                }
+                            }
+                            if !done {
+                                if vm.tables[tid.to_u64()].metatable.is_none() {
+                                    method = .Nil
+                                } else {
+                                    vm.frames[fi].pc = pc
+                                    method = vm.get_table_raw_missed(.Table(tid), key)?
+                                }
+                                done = true
+                            }
+                        }
+                    }
+                    if !done {
+                        vm.frames[fi].pc = pc
+                        method = get_table(mut vm, obj, key)?
+                    }
                     vm.record_nil_field(method, key)
                     vm.push_val(method)?
                     vm.push_val(obj)?
@@ -1207,7 +1328,17 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                     vm.truncate_stack(top)
                     let key: Val = vm.consts[consts + ci.to_u64()]
                     if obj is .Table(tid) && key is .Str(name) && vm.tables[tid.to_u64()].metatable.is_none() {
-                        table_rawset_name(mut vm, tid, name, val)?
+                        let fh: u64 = pc & 1023
+                        if field_hint_idx(vm, fh, tid, name) is .Some(idx) {
+                            if val is .Nil {
+                                table_revalue_name(mut vm, tid, idx, name, val)
+                            } else {
+                                vm.tables[tid.to_u64()].entries[idx].val = val
+                            }
+                            continue
+                        }
+                        let at = table_rawset_name_slot(mut vm, tid, name, val)?
+                        if !(val is .Nil) { field_hint_set(mut vm, fh, at) }
                         continue
                     }
                     vm.frames[fi].pc = pc
@@ -1628,12 +1759,25 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                             vm.push_val(hit)?
                             continue
                         }
-                        let (found, at) = table_rawget_name_slot(mut vm, tid, sid)?
-                        if !(found is .Nil) {
-                            field_hint_set(mut vm, fh, at)
-                            vm.push_val(found)?
+                        if !field_miss_get(vm, fh, tid, sid) {
+                            let (found, at) = table_rawget_name_slot(mut vm, tid, sid)?
+                            if !(found is .Nil) {
+                                field_hint_set(mut vm, fh, at)
+                                vm.push_val(found)?
+                                continue
+                            }
+                            field_miss_set(mut vm, fh, tid, sid)
+                        }
+                        if vm.tables[tid.to_u64()].metatable.is_none() {
+                            vm.record_nil_field(.Nil, name)
+                            vm.push_val(.Nil)?
                             continue
                         }
+                        vm.frames[fi].pc = pc
+                        let v: Val = vm.get_table_raw_missed(.Table(tid), name)?
+                        vm.record_nil_field(v, name)
+                        vm.push_val(v)?
+                        continue
                     }
                     vm.frames[fi].pc = pc
                     let v: Val = get_table(mut vm, obj, name)?
@@ -1655,12 +1799,25 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                             vm.push_val(hit)?
                             continue
                         }
-                        let (found, at) = table_rawget_name_slot(mut vm, tid, sid)?
-                        if !(found is .Nil) {
-                            field_hint_set(mut vm, fh, at)
-                            vm.push_val(found)?
+                        if !field_miss_get(vm, fh, tid, sid) {
+                            let (found, at) = table_rawget_name_slot(mut vm, tid, sid)?
+                            if !(found is .Nil) {
+                                field_hint_set(mut vm, fh, at)
+                                vm.push_val(found)?
+                                continue
+                            }
+                            field_miss_set(mut vm, fh, tid, sid)
+                        }
+                        if vm.tables[tid.to_u64()].metatable.is_none() {
+                            vm.record_nil_field(.Nil, name)
+                            vm.push_val(.Nil)?
                             continue
                         }
+                        vm.frames[fi].pc = pc
+                        let v: Val = vm.get_table_raw_missed(.Table(tid), name)?
+                        vm.record_nil_field(v, name)
+                        vm.push_val(v)?
+                        continue
                     }
                     vm.frames[fi].pc = pc
                     let v: Val = get_table(mut vm, obj, name)?
@@ -1670,22 +1827,35 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                 .GlobalField { global, key } => {
                     let gkey: Val = vm.consts[consts + global.to_u64()]
                     let gslot: u64 = pc & 1023
-                    let obj: Val = if gkey is .Str(gsid) {
+                    let obj: Val = .Nil
+                    if gkey is .Str(gsid) {
                         if field_hint_get(vm, gslot, vm.globals, gsid) is .Some(hit) {
-                            hit
+                            obj = hit
+                        } else if field_miss_get(vm, gslot, vm.globals, gsid) {
+                            if vm.tables[vm.globals.to_u64()].metatable.is_none() {
+                                obj = .Nil
+                            } else {
+                                vm.frames[fi].pc = pc
+                                obj = vm.get_table_raw_missed(.Table(vm.globals), gkey)?
+                            }
                         } else {
                             let (found, at) = table_rawget_name_slot(mut vm, vm.globals, gsid)?
                             if !(found is .Nil) {
                                 field_hint_set(mut vm, gslot, at)
-                                found
+                                obj = found
                             } else {
-                                vm.frames[fi].pc = pc
-                                get_table(mut vm, .Table(vm.globals), gkey)?
+                                field_miss_set(mut vm, gslot, vm.globals, gsid)
+                                if vm.tables[vm.globals.to_u64()].metatable.is_none() {
+                                    obj = .Nil
+                                } else {
+                                    vm.frames[fi].pc = pc
+                                    obj = vm.get_table_raw_missed(.Table(vm.globals), gkey)?
+                                }
                             }
                         }
                     } else {
                         vm.frames[fi].pc = pc
-                        get_table(mut vm, .Table(vm.globals), gkey)?
+                        obj = get_table(mut vm, .Table(vm.globals), gkey)?
                     }
                     pc += 1
                     budget_step(mut vm.budget)?
@@ -1696,12 +1866,25 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                             vm.push_val(hit)?
                             continue
                         }
-                        let (found, at) = table_rawget_name_slot(mut vm, tid, sid)?
-                        if !(found is .Nil) {
-                            field_hint_set(mut vm, fslot, at)
-                            vm.push_val(found)?
+                        if !field_miss_get(vm, fslot, tid, sid) {
+                            let (found, at) = table_rawget_name_slot(mut vm, tid, sid)?
+                            if !(found is .Nil) {
+                                field_hint_set(mut vm, fslot, at)
+                                vm.push_val(found)?
+                                continue
+                            }
+                            field_miss_set(mut vm, fslot, tid, sid)
+                        }
+                        if vm.tables[tid.to_u64()].metatable.is_none() {
+                            vm.record_nil_field(.Nil, name)
+                            vm.push_val(.Nil)?
                             continue
                         }
+                        vm.frames[fi].pc = pc
+                        let v: Val = vm.get_table_raw_missed(.Table(tid), name)?
+                        vm.record_nil_field(v, name)
+                        vm.push_val(v)?
+                        continue
                     }
                     vm.frames[fi].pc = pc
                     let v: Val = get_table(mut vm, obj, name)?
@@ -1717,6 +1900,10 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
                         let found: Val = table_rawget(mut vm, tid, k)?
                         if !(found is .Nil) {
                             vm.push_val(found)?
+                            continue
+                        }
+                        if vm.tables[tid.to_u64()].metatable.is_none() {
+                            vm.push_val(.Nil)?
                             continue
                         }
                     }
@@ -1757,7 +1944,7 @@ priv fn VmState.run_until(mut vm: VmState, target_depth: u64) needs { Host } fai
 // ============================================================================
 
 priv fn empty_table() -> Table {
-    Table { entries: [], buckets: [], metatable: .None, live_count: 0, len_hint: 0 }
+    Table { entries: [], buckets: [], metatable: .None, live_count: 0, version: 0, len_hint: 0 }
 }
 
 priv fn empty_closure() -> Closure {
@@ -1890,10 +2077,18 @@ priv struct GcRemap {
     pub proto: Vec<u32>
 }
 
-priv fn build_remap(mark: [bool]) -> (Vec<u32>, u64) {
+priv fn build_remap(mark: [bool], old_len: u64) -> (Vec<u32>, u64) {
     let n: u64 = mark.len()
-    let remap: Vec<u32> = Vec.with_capacity(n)
     let next_id: u32 = 0
+    for i in 0..n {
+        if mark[i] { next_id += 1 }
+    }
+    let moved: u64 = next_id.to_u64()
+    if moved == old_len {
+        return ([], old_len)
+    }
+    let remap: Vec<u32> = Vec.with_capacity(n)
+    next_id = 0
     for i in 0..n {
         if mark[i] {
             remap.push(next_id)
@@ -1902,23 +2097,23 @@ priv fn build_remap(mark: [bool]) -> (Vec<u32>, u64) {
             remap.push(EMPTY_SLOT)
         }
     }
-    (move remap, next_id.to_u64())
+    (move remap, moved)
 }
 
 priv fn GcRemap.value(r: GcRemap, v: Val) -> Val {
     match v {
-        .Table(t) => .Table(r.tbl[t.to_u64()]),
-        .Closure(c) => .Closure(r.cls[c.to_u64()]),
-        .Str(s) => .Str(r.str_r[s.to_u64()]),
+        .Table(t) => .Table(if r.tbl.is_empty() { t } else { r.tbl[t.to_u64()] }),
+        .Closure(c) => .Closure(if r.cls.is_empty() { c } else { r.cls[c.to_u64()] }),
+        .Str(s) => .Str(if r.str_r.is_empty() { s } else { r.str_r[s.to_u64()] }),
         _ => v,
     }
 }
 
 priv fn GcRemap.key(r: GcRemap, k: Key) -> Key {
     match k {
-        .Table(t) => .Table(r.tbl[t.to_u64()]),
-        .Closure(c) => .Closure(r.cls[c.to_u64()]),
-        .Str(s) => .Str(r.str_r[s.to_u64()]),
+        .Table(t) => .Table(if r.tbl.is_empty() { t } else { r.tbl[t.to_u64()] }),
+        .Closure(c) => .Closure(if r.cls.is_empty() { c } else { r.cls[c.to_u64()] }),
+        .Str(s) => .Str(if r.str_r.is_empty() { s } else { r.str_r[s.to_u64()] }),
         _ => k,
     }
 }
@@ -1971,11 +2166,11 @@ priv fn VmState.collect_gc(mut vm: VmState) -> u64 {
     for i in 0..NAMES.len() { marks.str_id(i.to_u32()) }
     marks.drain(vm)
 
-    let (tbl_remap, new_n_tbl) = build_remap(marks.tbl)
-    let (cls_remap, new_n_cls) = build_remap(marks.cls)
-    let (uv_remap, new_n_uv) = build_remap(marks.uv)
-    let (str_remap, new_n_str) = build_remap(marks.str_m)
-    let (proto_remap, new_n_proto) = build_remap(marks.proto)
+    let (tbl_remap, new_n_tbl) = build_remap(marks.tbl, n_tbl)
+    let (cls_remap, new_n_cls) = build_remap(marks.cls, n_cls)
+    let (uv_remap, new_n_uv) = build_remap(marks.uv, n_uv)
+    let (str_remap, new_n_str) = build_remap(marks.str_m, n_str)
+    let (proto_remap, new_n_proto) = build_remap(marks.proto, n_proto)
 
     let any_tbl_moved: bool = new_n_tbl != n_tbl
     let any_cls_moved: bool = new_n_cls != n_cls
@@ -1999,10 +2194,43 @@ priv fn VmState.collect_gc(mut vm: VmState) -> u64 {
 
     // Keep the hash key stable between collections: re-SipHashing every live string and
     // rebuilding every bucket on each GC costs more than the probe clusters it breaks.
-    vm.gc_epoch = std.u64.saturating_add(vm.gc_epoch, 1)
     let target_str_buckets: u64 = min_buckets(vm.strings.len())
-    if any_str_moved || vm.str_buckets.len() != target_str_buckets {
+    let str_cap: u64 = vm.str_buckets.len()
+    let need_str_rehash: bool = str_cap != target_str_buckets
+    if any_str_moved && !need_str_rehash {
+        let dead: u64 = n_str - new_n_str
+        let affordable: u64 = std.num.max(str_cap / 8, 16)
+        if str_cap > 0 && vm.str_tombstones.saturating_add(dead) <= affordable {
+            // Ids only: the hashes of the live strings did not change, so remap buckets in place.
+            let tombstones: u64 = vm.str_tombstones
+            for i in 0..str_cap {
+                let id: u32 = vm.str_buckets[i]
+                if id == EMPTY_SLOT || id == TOMBSTONE { continue }
+                let next: u32 = remap.str_r[id.to_u64()]
+                if next == EMPTY_SLOT {
+                    vm.str_buckets[i] = TOMBSTONE
+                    tombstones = std.u64.saturating_add(tombstones, 1)
+                } else {
+                    vm.str_buckets[i] = next
+                }
+            }
+            vm.str_tombstones = tombstones
+        } else {
+            need_str_rehash = true
+        }
+    } else if any_str_moved {
+        need_str_rehash = true
+    }
+    if !need_str_rehash && vm.str_tombstones > 0 && str_cap > 0
+        && vm.str_tombstones > std.num.max(str_cap / 8, 16) {
+        need_str_rehash = true
+    }
+    if need_str_rehash {
         let _ = rehash_strings(mut vm, target_str_buckets, .Unmetered)
+    }
+    if any_tbl_moved || any_str_moved {
+        let blank = FieldMiss { tid: EMPTY_SLOT, name: 0, version: 0 }
+        for i in 0..vm.field_miss.len() { vm.field_miss[i] = blank }
     }
     if any_proto_moved {
         vm.last_chunk_len = 0
@@ -2161,10 +2389,9 @@ priv fn VmState.empty(limits: Limits, root_key: std.crypto.SipKey) -> VmState {
         lines: [],
         strings: [],
         str_buckets: [],
-        root_hash_key: root_key,
+        str_tombstones: 0,
         hash_key: derive_epoch_key(root_key, 0),
         key_mix: derive_key_mix(derive_epoch_key(root_key, 0)),
-        gc_epoch: 0,
         stack: [],
         frames: [],
         tables: [],
@@ -2185,12 +2412,14 @@ priv fn VmState.empty(limits: Limits, root_key: std.crypto.SipKey) -> VmState {
         },
         max_depth: limits.max_depth,
         max_tables: limits.max_tables,
+        next_table_serial: 1,
         rng: std.rand.seeded(0),
         error_val: .None,
         last_nil: NilFieldHint { frame: 0, field: 0 },
         nil_slot: 0,
         next_at: 0,
         field_hint: Vec.filled<u16>(1024, 0),
+        field_miss: Vec.filled<FieldMiss>(1024, FieldMiss { tid: EMPTY_SLOT, name: 0, version: 0 }),
         output: [],
         output_bytes: 0,
         last_chunk_hash: 0,

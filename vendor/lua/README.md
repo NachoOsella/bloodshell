@@ -72,9 +72,8 @@ let key = std.crypto.SipKey.random()?
 let vm = lua.Vm.with_hash_key(key, lua.Limits { max_steps: 100_000 })?
 ```
 
-`Vm.collect()` derives each new GC epoch key from the stored root key via SipHash-1-3 without
-discarding host-supplied entropy. Per-probe step charging bounds CPU in both deterministic and
-randomized modes.
+The hash key stays the same between collections, so GC never re-SipHashes every live string;
+per-probe step charging bounds CPU in both deterministic and randomized modes.
 
 ### Host functions
 
@@ -116,7 +115,7 @@ results; `Vm.run_all` and `Vm.run_all_with_host` convert every result.
 
 - Lua 5.1 core syntax and semantics: lexer (long brackets, binary-safe strings, shebang), parser,
   stack bytecode VM, SipHash-1-3 keyed interned strings and tables (with per-probe step charging,
-  tombstone compaction on rehash, and GC-epoch rekeying), closures and sorted mutable upvalues,
+  tombstone compaction on rehash, and bucket remapping between GCs), closures and sorted mutable upvalues,
   proper tail calls, varargs and multiple returns, metamethods (except `__gc` and `__mode`),
   `pcall`, and `xpcall`.
 - Standard libraries: base (`type`, `tostring`, `tonumber`, `next`, `pairs`, `ipairs`, `select`,

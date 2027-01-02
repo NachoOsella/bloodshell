@@ -76,6 +76,14 @@ pub fn into_items(move v: lua.Value) -> Vec<lua.Value> {
     if v is .Table(entries) { for e in move entries { out.push(e.value) } }
     out
 }
+test "partial news of one service are merged by key" {
+    let news = News.new()
+    news.set("n", [("a", .Num(1.0)), ("b", .Num(2.0))])
+    news.set("n", [("b", .Num(3.0)), ("c", .Num(4.0))])
+    assert news.values.len() == 1 && news.values[0].1.len() == 3
+    let got = bs.value.obj(news.values[0].1.clone())
+    assert bs.convert.field_num(got, "a", 0.0) == 1.0 && bs.convert.field_num(got, "b", 0.0) == 3.0 && bs.convert.field_num(got, "c", 0.0) == 4.0
+}
 test "the items are the same with and without a copy" {
     let a = list([s("x"), .Num(2.0)])
     assert into_items(a.clone()) == items(a)
@@ -99,7 +107,21 @@ pub fn News.new() -> News { News { values: [], events: [], calls: [], images: []
 pub fn News.is_empty(x: News) -> bool { x.values.len() == 0 && x.events.len() == 0 && x.calls.len() == 0 && x.images.len() == 0 && x.wrong.len() == 0 }
 
 /// Publishes values of a service. Lua only runs again what reads something different.
+/// Partial sets of the same service in one turn are merged by key, so a service that
+/// publishes a few fields never loses the ones it published just before.
 pub fn News.set(mut x: News, service: str, move fields: Vec<(str, lua.Value)>) {
+    for i in 0..x.values.len() {
+        if x.values[i].0 != service { continue }
+        for f in move fields {
+            let (name, value) = f
+            let at: Option<u64> = .None
+            for k in 0..x.values[i].1.len() {
+                if x.values[i].1[k].0 == name { at = .Some(k); break }
+            }
+            if at is .Some(k) { x.values[i].1[k].1 = move value } else { x.values[i].1.push((name, move value)) }
+        }
+        return
+    }
     x.values.push((service.clone(), move fields))
 }
 pub fn News.emit(mut x: News, service: str, event: str, move args: Vec<lua.Value>) {
