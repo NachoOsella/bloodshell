@@ -231,9 +231,9 @@ pub fn App.key(mut a: App, ev: bs.native.Event, text: str) needs { bs.native.Typ
     a.press(ev, text)
 }
 
-pub fn App.repeat_key(mut a: App) needs { bs.native.Type, bs.native.Wl, bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
-    if a.input.repeat is .Some((ev, text)) && std.sys.Clock.now() >= a.input.repeat_at {
-        a.input.repeat_at = std.sys.Clock.now() + 1_000_000_000 / std.num.max(a.input.rate, 1)
+pub fn App.repeat_key(mut a: App, now: u64) needs { bs.native.Type, bs.native.Wl, bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    if a.input.repeat is .Some((ev, text)) && now >= a.input.repeat_at {
+        a.input.repeat_at = now + 1_000_000_000 / std.num.max(a.input.rate, 1)
         if a.lock.on { a.lock_press(ev) } else { a.press(ev, text.clone()) }
     }
 }
@@ -294,12 +294,15 @@ pub fn App.dismiss(mut a: App, i: u64) needs { bs.native.Wl, std.sys.Clock, std.
 
 /// The compositor closed a menu, or there was a click outside.
 pub fn App.closed(mut a: App, surface: u32) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    a.grab_dirty = true
+    a.live_dirty = true
     let .Some(i) = a.at_surface(surface) else { return }
     if a.windows[i].popup || a.windows[i].app { a.dismiss(i) } else { a.windows[i].w = 0 }
 }
 
 /// A click outside the keyboard menus.
 pub fn App.closed_popup(mut a: App, surface: u32) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    a.grab_dirty = true
     if a.at_surface(surface) is .Some(i) && a.windows[i].popup { a.dismiss(i) }
 }
 

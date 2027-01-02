@@ -19,6 +19,8 @@ pub fn App.show(mut a: App, spec: lua.Value) needs { bs.native.Wl } {
         let fresh = bs.window.Window.new(id, spec)
         let opacity = fresh.opacity
         w.reopen(move fresh)
+        a.grab_dirty = true
+        a.live_dirty = true
         w.fade(opacity)
         if w.app {
             bs.native.Wl.surf_app_text(w.surface, 0, bs.convert.field_text(spec, "title"))
@@ -28,6 +30,8 @@ pub fn App.show(mut a: App, spec: lua.Value) needs { bs.native.Wl } {
     if locks { return }
     let w = bs.window.Window.new(id, spec)
     w.scale = a.scale_for(w.monitor)
+    a.grab_dirty = true
+    a.live_dirty = true
     a.windows.push(w)
 }
 
@@ -46,6 +50,8 @@ pub fn App.scale_for(a: App, monitor: str) -> i32 {
 /// Closes a window. If its tree has `exit`, that animation runs first.
 pub fn App.hide(mut a: App, id: str) needs { bs.native.Wl, std.sys.Clock } {
     let now = std.sys.Clock.now().to_f64() / 1.0e6
+    a.grab_dirty = true
+    a.live_dirty = true
     for w in mut a.windows {
         // Without a config view it stays locked, with the engine's view.
         if w.id == id && w.typed.is_some() {
@@ -94,6 +100,8 @@ pub fn App.sweep(mut a: App) needs { bs.native.Wl } {
         bs.native.Wl.surf_free(w.surface)
     }
     a.windows.retain { w => !gone.contains(w.id) }
+    a.grab_dirty = true
+    a.live_dirty = true
     if a.awake { a.keep_awake() }
     let used: Vec<u64> = []
     for w in a.windows { w.uses(mut used) }
@@ -305,6 +313,7 @@ pub fn App.app_ask(mut a: App, e: lua.Value) needs { bs.native.Wl } {
 pub fn App.app_configured(mut a: App, ev: bs.native.Event) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let .Some(i) = a.windows.find_index({ w => w.app && w.surface == ev.id }) else { return }
     a.windows[i].state = ev.c
+    a.grab_dirty = true
     a.tell_app(i)
 }
 pub fn App.tell_app(mut a: App, i: u64) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
@@ -378,6 +387,10 @@ priv fn App.release_held(mut a: App) needs { bs.native.Wl, std.sys.Clock } {
     for h in move std.mem.replace(mut a.held, []) {
         let .Some(i) = a.windows.find_index({ w => w.surface == h.surface && w.id == h.id }) else { continue }
         let w = a.windows[i]
+        if a.lock.on && !w.is_lock() {
+            left.push(move h)
+            continue
+        }
         if w.resizing || w.ask_h > w.h { continue }
         if w.waiting || w.closing {
             left.push(move h)
@@ -402,34 +415,41 @@ priv fn App.release_held(mut a: App) needs { bs.native.Wl, std.sys.Clock } {
 /// When the next one is due. One that waits for its frame is woken up by it.
 pub fn App.held_due(a: App) -> u64 {
     let first = std.u64.MAX
-    for h in a.held { if a.windows.any({ w => w.surface == h.surface && !w.waiting && !w.closing }) { first = std.num.min(first, h.due) } }
+    for h in a.held { if a.windows.any({ w => w.surface == h.surface && !w.waiting && !w.closing && !(a.lock.on && !w.is_lock()) }) { first = std.num.min(first, h.due) } }
     first
 }
 
-/// Measures what changed and creates or resizes the surfaces that are needed.
-pub fn App.arrange(mut a: App, now_ms: f64) needs { bs.native.Wl, bs.native.Type, std.sys.Fs, std.sys.Clock } {
+/// Measures what changed and creates or resizes the surfaces that are needed. Returns whether a surface was made.
+pub fn App.arrange(mut a: App, now_ms: f64) -> bool needs { bs.native.Wl, bs.native.Type, std.sys.Fs, std.sys.Clock } {
+    let opened = false
     for i in 0..a.windows.len() {
+        if a.lock.on && !a.windows[i].is_lock() { continue }
         // A menu checks where its button ended up: the bar is laid out first.
         if a.windows[i].popup && a.windows[i].dirty {
-            for w in mut a.windows { if !w.popup { w.settle(mut a.fonts, now_ms) } }
+            for w in mut a.windows { if !w.popup && !(a.lock.on && !w.is_lock()) { w.settle(mut a.fonts, now_ms) } }
         }
         let need = a.windows[i].prepare(mut a.rt.ctx, mut a.fonts, mut a.pictures, now_ms)
         match need {
             .Nothing => {},
-            .Open => if a.windows[i].typed.is_some() {
-                a.windows[i].surface = bs.native.Wl.surf_lock(a.output_id(a.windows[i].monitor))
-            } else if a.windows[i].app {
-                a.open_app(i)
-            } else if a.windows[i].popup {
-                let .Some((up, spec)) = popup_spec(a.windows, a.windows[i]) else { continue }
-                hold(mut a.windows[i], spec)
-                a.windows[i].surface = bs.native.Wl.surf_popup(a.windows[up].surface, spec)
-            } else {
-                let ns = bs.convert.field_text(a.windows[i].spec, "namespace")
-                let spec = layer_spec(a.outputs, a.windows[i])
-                if spec.keyboard != 0 { bs.native.Wl.keyboard_enable() }
-                a.windows[i].surface = bs.native.Wl.surf_layer(spec, if ns.len() > 0 { ns } else { "bloodshell" })
-                if a.awake { a.keep_awake() }
+            .Open => {
+                if a.windows[i].typed.is_some() {
+                    a.windows[i].surface = bs.native.Wl.surf_lock(a.output_id(a.windows[i].monitor))
+                } else if a.windows[i].app {
+                    a.open_app(i)
+                } else if a.windows[i].popup {
+                    let .Some((up, spec)) = popup_spec(a.windows, a.windows[i]) else { continue }
+                    hold(mut a.windows[i], spec)
+                    a.windows[i].surface = bs.native.Wl.surf_popup(a.windows[up].surface, spec)
+                } else {
+                    let ns = bs.convert.field_text(a.windows[i].spec, "namespace")
+                    let spec = layer_spec(a.outputs, a.windows[i])
+                    if spec.keyboard != 0 { bs.native.Wl.keyboard_enable() }
+                    a.windows[i].surface = bs.native.Wl.surf_layer(spec, if ns.len() > 0 { ns } else { "bloodshell" })
+                    if a.awake { a.keep_awake() }
+                }
+                opened = true
+                a.grab_dirty = true
+                a.live_dirty = true
             },
             .Resize => if a.windows[i].popup {
                 let .Some((up, spec)) = popup_spec(a.windows, a.windows[i]) else { continue }
@@ -440,6 +460,9 @@ pub fn App.arrange(mut a: App, now_ms: f64) needs { bs.native.Wl, bs.native.Type
                     a.windows[i].detach()
                     a.windows[i].surface = bs.native.Wl.surf_popup(parent, spec)
                     bs.native.Wl.surf_free(old)
+                    opened = true
+                    a.grab_dirty = true
+                    a.live_dirty = true
                 }
             } else if slack(a.windows[i]) {
                 let w = a.windows[i]
@@ -451,4 +474,5 @@ pub fn App.arrange(mut a: App, now_ms: f64) needs { bs.native.Wl, bs.native.Type
         }
     }
     a.release_held()
+    opened
 }

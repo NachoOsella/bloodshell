@@ -34,7 +34,7 @@ test "what a preview shows" {
 }
 
 /// Opens what the windows show now, closes the rest and asks for what is due.
-pub fn App.sync_live(mut a: App) needs { bs.native.Wl, std.sys.Clock } {
+pub fn App.sync_live(mut a: App, now: u64) needs { bs.native.Wl } {
     if a.lives.len() == 0 && !a.windows.any({ w => w.shots.len() > 0 }) { return }
     let want: Vec<Shot> = []
     for w in a.windows {
@@ -49,7 +49,6 @@ pub fn App.sync_live(mut a: App) needs { bs.native.Wl, std.sys.Clock } {
     }
     a.lives.retain { l => want.contains(l.shot) }
     for s in want { if !a.lives.any({ l => l.shot == s }) { a.lives.push(Live { shot: s.clone() }) } }
-    let now = std.sys.Clock.now()
     for i in 0..a.lives.len() {
         if a.lives[i].asked || a.lives[i].due > now { continue }
         let what = aim(a.lives[i].shot.src)
@@ -70,6 +69,7 @@ pub fn Shot.key(s: Shot) -> u64 { bs.pictures.key(s.src, s.w, s.h, s.cover, s.ra
 
 /// A copy arrived, or it can no longer be made.
 pub fn App.live_ready(mut a: App, job: u32, ok: bool) needs { bs.native.Wl, std.sys.Clock } {
+    a.live_dirty = true
     let .Some(i) = a.lives.find_index({ l => l.job == job }) else { return }
     a.lives[i].asked = false
     if !ok {

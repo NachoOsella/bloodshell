@@ -69,6 +69,12 @@ pub struct Window {
     /// It cannot be drawn until the driver is loaded.
     pub stuck: bool = false
     past: Vec<Vec<bs.paint.Rect>> = []
+    /// Next slot of `past`, which is a ring of `PAST` slots.
+    past_at: u64 = 0
+    /// Reused while drawing: what a buffer misses, or the rectangles of a card frame.
+    scratch: Vec<bs.paint.Rect> = []
+    /// Reused while drawing: damage as flat numbers for the graphics card.
+    changed: Vec<i32> = []
     buffers: Vec<Buffer> = []
     /// The tree changed: it has to be converted again.
     pub rebuild: bool = false
@@ -78,6 +84,10 @@ pub struct Window {
     pub waiting: bool = false
     /// Frames in a row of an animation that did not change any pixel.
     still: u32 = 0
+    /// The last commit on this surface, in milliseconds.
+    last_commit_ms: f64 = -1.0e12
+    /// It is blocked waiting for a shared buffer to be released.
+    pub blocked: bool = false
     /// The millisecond at which it is drawn again, or 0. A very slow animation is not checked on every frame, and an
     /// animated image says when its next one goes.
     pub resume_at: f64 = 0.0
@@ -127,6 +137,7 @@ pub fn Window.label(w: Window) -> str {
     if name.len() == 0 { w.id.clone() } else if w.app { name } else { "$name@${w.monitor}" }
 }
 pub fn Window.factor(w: Window) -> f32 { w.scale.to_f32() / 120.0 }
+pub fn Window.is_lock(w: Window) -> bool { w.typed.is_some() }
 
 pub fn Window.set_root(mut w: Window, move root: lua.Value) {
     w.root = move root
@@ -158,7 +169,7 @@ priv fn device(v: i32, scale: i32) -> i32 { (v * scale + 60) / 120 }
 pub fn Window.configure(mut w: Window, cw: i32, ch: i32) needs { bs.native.Wl } {
     w.resizing = false
     if w.w == cw && w.h == ch { return }
-    w.release()
+    w.free_for_size()
     w.w = cw
     w.h = ch
     w.touch()
@@ -166,7 +177,7 @@ pub fn Window.configure(mut w: Window, cw: i32, ch: i32) needs { bs.native.Wl } 
 
 pub fn Window.rescale(mut w: Window, scale: i32) needs { bs.native.Wl } {
     if w.scale == scale { return }
-    w.release()
+    w.free_for_size()
     w.scale = scale
     w.touch()
     w.waiting = false
@@ -174,11 +185,27 @@ pub fn Window.rescale(mut w: Window, scale: i32) needs { bs.native.Wl } {
 
 /// Frees all buffers. Used when hiding the window or changing its size.
 pub fn Window.release(mut w: Window) needs { bs.native.Wl } {
-    w.drop_buffers()
+    w.reset_buffers()
     if w.carded { bs.native.Wl.gpu_drop(w.surface) }
     w.carded = false
+}
+
+/// Frees the buffers of a surface that was resized or rescaled, keeping it on the card.
+priv fn Window.free_for_size(mut w: Window) needs { bs.native.Wl } {
+    w.reset_buffers()
+    if w.carded && w.surface != 0 { bs.native.Wl.gpu_resize(w.surface) }
+    w.carded = false
+}
+
+priv fn Window.reset_buffers(mut w: Window) needs { bs.native.Wl } {
+    w.drop_buffers()
     w.past = []
+    w.past_at = 0
     w.items = []
+    w.resume_at = 0.0
+    w.waiting = false
+    w.still = 0
+    w.blocked = false
 }
 
 /// Drops the surface it had: the next one starts from scratch.
@@ -232,13 +259,14 @@ pub fn Window.slim(mut w: Window) needs { bs.native.Wl } {
             if w.items.len() > 0 {
                 w.items = []
                 w.past = []
+                w.past_at = 0
                 w.look.rebuild_scene = true
             }
         }
         w.tree.shrink()
         w.look.rest()
         if w.items.len() == 0 { w.items = [] }
-        if !w.carded && w.past.len() > 0 { w.past = [] }
+        if !w.carded && w.past.len() > 0 { w.past = []; w.past_at = 0 }
     }
     let .Some(last) = w.last else { return }
     if w.buffers.len() < 2 || w.waiting || w.dirty { return }
@@ -466,20 +494,33 @@ pub fn Window.fit(mut w: Window, cw: i32, ch: i32) {
 }
 
 /// Draws what changed and hands it over. Does nothing if nothing visible changed.
-pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pictures.Pictures, mut painter: bs.gpu.Painter, mut sheet: bs.paint.Canvas, now_ms: f64) needs { bs.native.Wl, bs.native.Type, std.sys.Fs } {
-    if w.surface == 0 || w.w <= 0 || w.h <= 0 || w.waiting || w.resizing || !w.dirty || !w.has_root { return }
+pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pictures.Pictures, mut painter: bs.gpu.Painter, mut sheet: bs.paint.Canvas, now_ms: f64) -> bool needs { bs.native.Wl, bs.native.Type, std.sys.Fs } {
+    if w.resume_at > 0.0 && now_ms >= w.resume_at { w.resume_at = 0.0 }
+    if w.surface == 0 || w.w <= 0 || w.h <= 0 || w.waiting || w.resizing || !w.dirty || !w.has_root {
+        w.blocked = false
+        return false
+    }
     let cw = device(w.w, w.scale)
     let ch = device(w.h, w.scale)
     let gl = painter.wanted && !(w.is_background() && !painter.force_sw && !w.playing && !w.carded)
     let slot = 0u64
-    if !gl {
+    if gl {
+        w.blocked = false
+    } else {
         let found = w.free_buffer(cw, ch)
         // With all slots in use EV_RELEASE will wake us.
-        if found is .Some(i) { slot = i } else { return }
+        if found is .Some(i) {
+            slot = i
+            w.blocked = false
+        } else {
+            w.blocked = true
+            bs.native.Wl.want_release(1)
+            return false
+        }
     }
     if gl && !painter.on {
         w.stuck = true
-        return
+        return false
     }
     w.dirty = false
     w.resume_at = 0.0
@@ -535,32 +576,34 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     }
     if damage.len() == 0 && !other {
         w.stats.empty += 1
-        if !moving { return }
+        if !moving { return false }
         let next = w.look.next_pixel(w.tree, w.factor(), now_ms)
         if next > now_ms + 16.0 && !w.closing && !w.sieve() {
             w.resume_at = if w.resume_at > 0.0 { std.num.min(w.resume_at, next) } else { next }
-            return
+            return false
         }
         w.still += 1
         if w.still > STILL && !w.closing {
             let next = now_ms + std.num.min(16.0 * (w.still - STILL).to_f64(), 100.0)
             w.resume_at = if w.resume_at > 0.0 { std.num.min(w.resume_at, next) } else { next }
-            return
+            return false
         }
     } else { w.still = if w.still > STILL { STILL } else { 0 } }
     if first {
         bs.native.Wl.surf_dest(w.surface, w.w, w.h)
         if w.opacity < 1.0 { bs.native.Wl.surf_opacity(w.surface, w.opacity.to_f64()) }
     }
+    let active = moving || w.playing || w.closing || w.look.pending || w.look.wake > 0.0
+    let frame = active || now_ms - w.last_commit_ms < 1000.0
     if gl {
-        w.send_card(mut fonts, pictures, mut painter, damage, whole)
+        w.send_card(mut fonts, pictures, mut painter, damage, whole, frame, now_ms)
     } else {
-        w.send_shared(mut fonts, pictures, mut sheet, damage, slot)
+        w.send_shared(mut fonts, pictures, mut sheet, damage, slot, frame, now_ms)
     }
-    w.waiting = true
     w.stats.frames += 1
     // With something moving, the compositor's notice triggers the next frame.
     w.dirty = moving
+    true
 }
 
 priv fn Window.drop_buffers(mut w: Window) needs { bs.native.Wl } {
@@ -570,15 +613,17 @@ priv fn Window.drop_buffers(mut w: Window) needs { bs.native.Wl } {
 }
 
 /// Draws on the CPU and hands over a shared buffer.
-priv fn Window.send_shared(mut w: Window, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, mut sheet: bs.paint.Canvas, damage: [bs.paint.Rect], slot: u64) needs { bs.native.Wl, bs.native.Type } {
+priv fn Window.send_shared(mut w: Window, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, mut sheet: bs.paint.Canvas, damage: [bs.paint.Rect], slot: u64, frame: bool, now_ms: f64) needs { bs.native.Wl, bs.native.Type } {
     let id = w.buffers[slot].id
     // What this buffer is missing is copied from the last one or, if that one cannot be read, drawn again.
-    let todo: Vec<bs.paint.Rect> = damage.to_vec()
+    w.scratch.clear()
+    for r in damage { w.scratch.push(r) }
     if w.last is .Some(k) && k != slot {
-        for r in w.buffers[slot].stale { if bs.native.Wl.buf_copy(id, w.buffers[k].id, r.x, r.y, r.w, r.h) < 0 { bs.scene.add(mut todo, r) } }
+        for r in w.buffers[slot].stale { if bs.native.Wl.buf_copy(id, w.buffers[k].id, r.x, r.y, r.w, r.h) < 0 { bs.scene.add(mut w.scratch, r) } }
     }
     w.buffers[slot].stale.clear()
-    for r in todo {
+    for i in 0..w.scratch.len() {
+        let r = w.scratch[i]
         let rows = std.num.max(SHEET / r.w, 1)
         let y = r.y
         while y < r.bottom() {
@@ -596,19 +641,23 @@ priv fn Window.send_shared(mut w: Window, mut fonts: bs.text.Cache, pictures: bs
     }
     // Without damage there was nothing to draw, but what was missing is there now.
     w.last = .Some(slot)
-    bs.native.Wl.surf_frame(w.surface)
+    if frame { bs.native.Wl.surf_frame(w.surface) }
     bs.native.Wl.surf_commit(w.surface, id)
+    w.waiting = frame
+    w.last_commit_ms = now_ms
 }
 
 /// How many frames back a buffer of the driver may come from. An older one is drawn whole.
 priv const PAST: u64 = 4
 
 /// Draws with the graphics card, which has buffers of its own.
-priv fn Window.send_card(mut w: Window, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, mut painter: bs.gpu.Painter, damage: [bs.paint.Rect], whole: bs.paint.Rect) needs { bs.native.Wl, bs.native.Type } {
-    bs.native.Wl.surf_frame(w.surface)
+priv fn Window.send_card(mut w: Window, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, mut painter: bs.gpu.Painter, damage: [bs.paint.Rect], whole: bs.paint.Rect, frame: bool, now_ms: f64) needs { bs.native.Wl, bs.native.Type } {
+    if frame { bs.native.Wl.surf_frame(w.surface) }
     if damage.len() == 0 {
         // Only what takes clicks or is blurred changed.
         bs.native.Wl.surf_commit(w.surface, 0)
+        w.waiting = frame
+        w.last_commit_ms = now_ms
         return
     }
     let age = bs.native.Wl.gpu_begin(w.surface, whole.w, whole.h)
@@ -619,16 +668,25 @@ priv fn Window.send_card(mut w: Window, mut fonts: bs.text.Cache, pictures: bs.p
     w.carded = true
     // The buffer has what was drawn `age` frames ago: it also misses what changed since.
     let missing = age.to_u64() - (if age > 0 { 1u64 } else { 0u64 })
-    let rects: Vec<bs.paint.Rect> = []
-    if age == 0 || missing > w.past.len() { rects.push(whole) } else {
-        for r in damage { bs.scene.add(mut rects, r) }
-        for i in w.past.len() - missing..w.past.len() { for r in w.past[i] { bs.scene.add(mut rects, r) } }
+    w.scratch.clear()
+    if age == 0 || missing > w.past.len() { w.scratch.push(whole) } else {
+        for r in damage { bs.scene.add(mut w.scratch, r) }
+        let start = (w.past_at + PAST - missing) % PAST
+        for j in 0..missing {
+            let at = (start + j) % PAST
+            if at < w.past.len() { for r in w.past[at] { bs.scene.add(mut w.scratch, r) } }
+        }
     }
-    painter.draw(w.items, mut fonts, pictures, rects)
-    for r in rects { w.stats.pixels += r.area().to_u64() }
-    let changed: Vec<i32> = []
-    for r in damage { for v in [r.x, r.y, r.w, r.h] { changed.push(v) } }
-    if bs.native.Wl.gpu_end(w.surface, changed) < 0 { painter.broken = true }
-    w.past.push(damage.to_vec())
-    if w.past.len() > PAST { w.past = w.past.view_of()[1..w.past.len()].to_vec() }
+    painter.draw(w.items, mut fonts, pictures, w.scratch.view_of())
+    for r in w.scratch { w.stats.pixels += r.area().to_u64() }
+    w.changed.clear()
+    for r in damage { w.changed.push(r.x); w.changed.push(r.y); w.changed.push(r.w); w.changed.push(r.h) }
+    if bs.native.Wl.gpu_end(w.surface, w.changed.view_of()) < 0 { painter.broken = true }
+    let slot = w.past_at % PAST
+    if w.past.len() <= slot { w.past.push([]) }
+    w.past[slot].clear()
+    for r in damage { w.past[slot].push(r) }
+    w.past_at += 1
+    w.waiting = frame
+    w.last_commit_ms = now_ms
 }

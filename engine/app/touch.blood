@@ -103,8 +103,8 @@ priv fn App.finger_up(mut a: App, whole: bool) needs { bs.native.Wl, std.sys.Clo
 priv fn App.unhover(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } { if a.at_surface(a.input.over) is .Some(i) { a.set_hover(i, []) } }
 
 /// A finger that stays still is a right click, where there is one.
-pub fn App.hold(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
-    if a.input.hold_at == 0 || std.sys.Clock.now() < a.input.hold_at { return }
+pub fn App.hold(mut a: App, now: u64) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    if a.input.hold_at == 0 || now < a.input.hold_at { return }
     a.input.hold_at = 0
     let .Some(i) = a.at_surface(a.input.over) else { return }
     if !a.windows[i].tree.under(a.input.x, a.input.y).any({ k => a.windows[i].tree.nodes[k].on.right != 0 }) { return }
