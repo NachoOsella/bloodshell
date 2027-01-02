@@ -138,7 +138,7 @@ The password goes through a pipe and is cleared as soon as it is sent. It is not
 arguments or variables, and it does not reach Lua.
 
 `session_lock()` / `bloodshell lock` does not lock, and it says so in `lock.error` and in the log, if the compositor
-lacks `ext-session-lock-v1` or fractional scaling, if `libpam.so.0` or the PAM service is missing, if `pam_dir` is not
+lacks `ext-session-lock-v1` or `wp-viewporter`, if `libpam.so.0` or the PAM service is missing, if `pam_dir` is not
 an absolute directory or its service file is missing, unreadable, not a regular file, writable by group or others, or
 owned by another user, if `pam_start_confdir` is missing for a custom directory, or if another program is already
 locking.
