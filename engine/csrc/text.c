@@ -101,6 +101,12 @@ static uint32_t font_wakes;
 
 uint32_t bs_font_wakes(void) { return font_wakes; }
 
+// Slots stay valid for the lifetime of the process because Blood caches ids; deal with bad or missing ids safely.
+static Font *font_at(int32_t id) {
+    if (id < 0 || id >= MAX_FONTS) return NULL;
+    return &fonts[id];
+}
+
 // Opens the file again if `bs_fonts_rest` closed it. A slot of the list is taken if it has a path.
 static int awake(Font *f) {
     if (f->face) return 1;
@@ -207,8 +213,8 @@ static int set_size(Font *f, int32_t size) {
 
 typedef struct { int32_t ascent, descent, height; } Metrics;  // 26.6
 int32_t bs_font_metrics(int32_t id, int32_t size, Metrics *m) {
-    Font *f = &fonts[id];
-    if (!awake(f) || set_size(f, size)) return -1;
+    Font *f = font_at(id);
+    if (!f || !awake(f) || set_size(f, size)) return -1;
     // `size->metrics` comes rounded to whole pixels; with small text that makes the line taller.
     if (FT_IS_SCALABLE(f->face)) {
         m->ascent = (int32_t)FT_MulFix(f->face->ascender, f->face->size->metrics.y_scale);
@@ -220,12 +226,15 @@ int32_t bs_font_metrics(int32_t id, int32_t size, Metrics *m) {
     m->height = (int32_t)f->face->size->metrics.height;
     return 0;
 }
-int32_t bs_font_has(int32_t id, uint32_t cp) { return awake(&fonts[id]) && FT_Get_Char_Index(fonts[id].face, cp) != 0; }
+int32_t bs_font_has(int32_t id, uint32_t cp) {
+    Font *f = font_at(id);
+    return f && awake(f) && FT_Get_Char_Index(f->face, cp) != 0;
+}
 
 // Writes 5 integers per glyph: id, byte position, advance, dx, dy (26.6). Returns how many.
 int32_t bs_shape(int32_t id, int32_t size, const uint8_t *text, size_t n, int32_t tnum, int32_t *out, size_t cap) {
-    Font *f = &fonts[id];
-    if (!awake(f) || set_size(f, size)) return -1;
+    Font *f = font_at(id);
+    if (!f || !awake(f) || set_size(f, size)) return -1;
     if (!f->hb) {
         f->hb = hb_ft_font_create_referenced(f->face);
         hb_ft_font_set_load_flags(f->hb, FT_LOAD_TARGET_LIGHT);
@@ -254,8 +263,8 @@ int32_t bs_shape(int32_t id, int32_t size, const uint8_t *text, size_t n, int32_
 typedef struct { int32_t w, h, left, top, color; } GlyphBox;
 // Rasterizes and leaves the bitmap in FreeType; bs_glyph_copy hands it over. `sub` is the x fraction in 1/64.
 int32_t bs_glyph(int32_t id, int32_t size, uint32_t gid, int32_t sub, GlyphBox *g) {
-    Font *f = &fonts[id];
-    if (!awake(f) || set_size(f, size)) return -1;
+    Font *f = font_at(id);
+    if (!f || !awake(f) || set_size(f, size)) return -1;
     if (FT_Load_Glyph(f->face, gid, FT_LOAD_TARGET_LIGHT | FT_LOAD_COLOR)) return -1;
     FT_GlyphSlot s = f->face->glyph;
     if (s->format == FT_GLYPH_FORMAT_OUTLINE) {
@@ -292,10 +301,16 @@ static int32_t copy_small(const FT_Bitmap *b, float k, uint8_t *out, size_t cap)
 }
 
 int32_t bs_glyph_copy(int32_t id, uint8_t *out, size_t cap) {
-    FT_Bitmap *b = &fonts[id].face->glyph->bitmap;
-    if (fonts[id].shrink > 0 && b->pixel_mode == FT_PIXEL_MODE_BGRA) return copy_small(b, fonts[id].shrink, out, cap);
-    size_t row = b->width * (b->pixel_mode == FT_PIXEL_MODE_BGRA ? 4u : 1u);
-    if (cap < row * b->rows) return -1;
-    for (unsigned y = 0; y < b->rows; y++) memcpy(out + y * row, b->buffer + (long)y * b->pitch, row);
+    Font *f = font_at(id);
+    if (!f || !f->face) return -1;
+    FT_Bitmap *b = &f->face->glyph->bitmap;
+    if (f->shrink > 0 && b->pixel_mode == FT_PIXEL_MODE_BGRA) return copy_small(b, f->shrink, out, cap);
+    size_t row = (size_t)b->width * (b->pixel_mode == FT_PIXEL_MODE_BGRA ? 4u : 1u);
+    size_t bytes = row * (size_t)b->rows;
+    if (cap < bytes) return -1;
+    if (bytes > 0) {
+        if ((size_t)b->pitch == row) memcpy(out, b->buffer, bytes);
+        else for (unsigned y = 0; y < b->rows; y++) memcpy(out + y * row, b->buffer + (long)y * b->pitch, row);
+    }
     return 0;
 }
