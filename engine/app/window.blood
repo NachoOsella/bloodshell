@@ -60,6 +60,20 @@ pub struct Window {
     pub shots: Vec<bs.app.Shot> = []
     /// With `click_through = "background"`, the boxes that take clicks.
     solid: Vec<i32> = []
+    /// Options of the spec, read once when the window is made.
+    priv sieve_on: bool = false
+    priv background: bool = false
+    priv anchor_bits: i32 = 0
+    /// The tree was already placed and only has to be listed again.
+    priv shaped: bool = false
+    /// The compositor blur and click boxes are known for the current tree boxes.
+    priv tree_cache: bool = false
+    /// Whether the whole window is opaque is known for the current colors.
+    priv covered_cache: bool = false
+    /// Scratch for diffing draw lists between frames.
+    priv diff_place: Map<u64, u64> = Map.new()
+    priv diff_out: Vec<bs.paint.Rect> = []
+    priv diff_ready: bool = false
     /// The buffer with the last picture, whole. The others copy from it what they are missing.
     last: Option<u64> = .None
     /// It is drawn with the graphics card, and what changed in its last frames.
@@ -126,9 +140,15 @@ priv fn size(spec: lua.Value, name: str) -> f32 {
 }
 
 pub fn Window.new(id: str, spec: lua.Value) -> Window {
+    let kind = bs.convert.field_text(spec, "kind")
+    let popup = kind == "popup"
+    let app = kind == "app"
     Window {
-        id: id.clone(), spec: spec.clone(), monitor: bs.convert.field_text(spec, "monitor"), popup: bs.convert.field_text(spec, "kind") == "popup", app: bs.convert.field_text(spec, "kind") == "app",
+        id: id.clone(), spec: spec.clone(), monitor: bs.convert.field_text(spec, "monitor"), popup, app,
         want_w: size(spec, "width"), want_h: size(spec, "height"), opacity: bs.convert.field_num(spec, "opacity", 1.0), dirty: true, pin: (0.5, 0.0),
+        sieve_on: bs.convert.field_text(spec, "click_through") == "background",
+        background: !popup && !app && bs.convert.field_text(spec, "layer") == "background",
+        anchor_bits: bs.convert.anchors(spec),
     }
 }
 /// Readable name: "bar@eDP-1".
@@ -153,6 +173,9 @@ pub fn Window.reopen(mut w: Window, move fresh: Window) {
     w.spec = fresh.spec
     w.want_w = fresh.want_w
     w.want_h = fresh.want_h
+    w.sieve_on = fresh.sieve_on
+    w.background = fresh.background
+    w.anchor_bits = fresh.anchor_bits
     w.rebuild = true
     w.touch()
 }
@@ -161,6 +184,9 @@ pub fn Window.reopen(mut w: Window, move fresh: Window) {
 pub fn Window.touch(mut w: Window) {
     w.dirty = true
     w.laid = false
+    w.shaped = false
+    w.tree_cache = false
+    w.covered_cache = false
 }
 
 /// Buffer size: the protocol asks to round the logical size by the scale.
@@ -202,6 +228,7 @@ priv fn Window.reset_buffers(mut w: Window) needs { bs.native.Wl } {
     w.past = []
     w.past_at = 0
     w.items = []
+    w.diff_out.clear()
     w.resume_at = 0.0
     w.waiting = false
     w.still = 0
@@ -223,11 +250,31 @@ pub fn Window.detach(mut w: Window) needs { bs.native.Wl } {
 }
 
 /// Clicks land only on what is drawn; between one thing and the next they pass through.
-pub fn Window.sieve(w: Window) -> bool { bs.convert.field_text(w.spec, "click_through") == "background" }
+pub fn Window.sieve(w: Window) -> bool { w.sieve_on }
 
 /// A background layer (such as a wallpaper) paints once and stays still; using a single shared buffer avoids
 /// pinning a fullscreen Vulkan swapchain and GPU texture for a static surface.
-pub fn Window.is_background(w: Window) -> bool { !w.popup && !w.app && bs.convert.field_text(w.spec, "layer") == "background" }
+pub fn Window.is_background(w: Window) -> bool { w.background }
+
+/// The edges the window sticks to.
+pub fn Window.anchors(w: Window) -> i32 { w.anchor_bits }
+
+/// Moves a scroll without laying out the window again: only its contents shift and the scene is rebuilt.
+pub fn Window.scroll(mut w: Window, k: u64, to: f32) {
+    if k >= w.tree.nodes.len() { return }
+    if !w.laid || w.rebuild {
+        w.tree.nodes[k].scroll_y = to
+        w.touch()
+        return
+    }
+    if w.tree.scroll_to(k, to) {
+        w.dirty = true
+        w.look.rebuild_scene = true
+        w.settled = true
+        w.tree_cache = false
+        w.covered_cache = false
+    }
+}
 
 /// Adds the images this window has on screen.
 pub fn Window.uses(w: Window, mut out: Vec<u64>) { for it in w.items { it.images(mut out) } }
@@ -304,15 +351,20 @@ pub fn Window.busy(w: Window) -> bool { w.dirty || w.look.pending }
 pub fn Window.settle(mut w: Window, mut fonts: bs.text.Cache, now_ms: f64) needs { bs.native.Type } {
     if !w.dirty || w.w == 0 || w.fading() { return }
     let _ = w.look.resolve(mut w.tree, now_ms)
+    w.look.boxes_changed = false
+    w.look.alpha_changed = false
     w.look.rebuild_scene = true
     w.tree.layout(mut fonts, bs.tree.Ctx { scale: w.factor() }, w.w.to_f32(), w.h.to_f32())
+    w.tree_cache = false
+    w.covered_cache = false
+    w.settled = true
 }
 
 /// The part of the window that stays in its place on the screen when its size changes.
 priv fn Window.fixed(w: Window) -> (f32, f32) {
     if w.popup { return w.pin }
     if w.app { return (0.0, 0.0) }
-    let bits = bs.convert.anchors(w.spec)
+    let bits = w.anchor_bits
     let side: fn(i32, i32) -> f32 = { near, far => if near != 0 { 0.0 } else if far != 0 { 1.0 } else { 0.5 } }
     (side(bits & 4, bits & 8), side(bits & 1, bits & 2))
 }
@@ -333,6 +385,8 @@ pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text
     if !w.has_root || !w.dirty || w.waiting { return .Nothing }
     if w.rebuild {
         w.rebuild = false
+        w.tree_cache = false
+        w.covered_cache = false
         let old = std.mem.replace(mut w.tree, bs.tree.Tree.new())
         w.tree = bs.convert.tree(mut ctx, w.root, mut old, old.nodes.len(), w.spec)
         w.tree.inherit(old)
@@ -392,7 +446,7 @@ pub fn Window.prepare(mut w: Window, mut ctx: bs.convert.Ctx, mut fonts: bs.text
 }
 
 /// The window spans edge to edge in that direction: the compositor sets the size.
-priv fn Window.spans(w: Window, edges: i32) -> bool { !w.popup && bs.convert.anchors(w.spec) & edges == edges }
+priv fn Window.spans(w: Window, edges: i32) -> bool { !w.popup && w.anchor_bits & edges == edges }
 
 /// A fade does not stay still for more than three frames; a progress bar stays still for almost all of them.
 priv const STILL: u32 = 3
@@ -410,8 +464,13 @@ pub fn Window.fade(mut w: Window, to: f32) needs { bs.native.Wl } {
 priv fn Window.place(mut w: Window, mut fonts: bs.text.Cache, now_ms: f64) -> bool needs { bs.native.Type } {
     let scale = w.factor()
     let moving = w.look.resolve(mut w.tree, now_ms)
+    let boxes = w.look.boxes_changed
+    let alphas = w.look.alpha_changed
+    w.look.boxes_changed = false
+    w.look.alpha_changed = false
     let folded = w.laid && w.look.fold(mut w.tree, now_ms)
-    if !w.laid || w.look.reshaped || folded {
+    let relaid = !w.laid || w.look.reshaped || folded
+    if relaid {
         w.look.rebuild_scene = true
         w.stats.layouts += 1
         if w.typed is .Some(n) { w.tree.mask(n) } else { w.edit.show(mut w.tree, mut fonts, scale) }
@@ -442,11 +501,18 @@ priv fn Window.place(mut w: Window, mut fonts: bs.text.Cache, now_ms: f64) -> bo
         w.look.reshaped = false
     }
     if w.look.folding { moving = true }
-    if w.look.follow(mut w.tree, now_ms) { moving = true }
-    if w.tree.ghosts.len() > 0 { let _ = w.look.bury(mut w.tree) }
+    let followed = w.look.follow(mut w.tree, now_ms)
+    if followed { moving = true }
+    let buried = if w.tree.ghosts.len() > 0 { w.look.bury(mut w.tree) } else { false }
     // Now it can shrink.
     if w.held && !w.look.folding && !w.look.sliding && w.tree.ghosts.len() == 0 { moving = true }
-    w.settled = true
+    if relaid || followed || buried || boxes {
+        w.tree_cache = false
+        w.covered_cache = false
+    } else if alphas {
+        w.covered_cache = false
+    }
+    w.settled = w.settled || relaid || followed || buried || boxes
     moving
 }
 
@@ -477,10 +543,28 @@ priv fn Window.list(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pi
     bs.scene.build(w.tree, mut fonts, scale, whole)
 }
 
+/// Places the tree without making its draw list: `check` never decodes images it will not draw.
+pub fn Window.shape(mut w: Window, mut fonts: bs.text.Cache, now_ms: f64) needs { bs.native.Type } {
+    w.dirty = w.place(mut fonts, now_ms)
+    w.shaped = true
+}
+
+/// Places it and keeps its draw list, for each moment of a strip: images that play advance each turn.
+pub fn Window.show(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pictures.Pictures, now_ms: f64) needs { bs.native.Type, std.sys.Fs } {
+    let films: Vec<(u64, f64)> = []
+    if !w.shaped { w.dirty = w.place(mut fonts, now_ms) }
+    w.shaped = false
+    w.items = w.list(mut fonts, mut pictures, mut films, now_ms)
+}
+
+/// Its draw list after `show`.
+pub fn Window.shown(w: Window) -> [bs.scene.Item] { w.items.view_of() }
+
 /// What the window shows now, without a compositor.
 pub fn Window.compose(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pictures.Pictures, now_ms: f64) -> Vec<bs.scene.Item> needs { bs.native.Type, std.sys.Fs } {
     let films: Vec<(u64, f64)> = []
-    w.dirty = w.place(mut fonts, now_ms)
+    if !w.shaped { w.dirty = w.place(mut fonts, now_ms) }
+    w.shaped = false
     w.list(mut fonts, mut pictures, mut films, now_ms)
 }
 /// The size it has without a compositor to say it.
@@ -527,14 +611,36 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     let whole = bs.paint.Rect { w: cw, h: ch }
     let first = if gl { !w.carded } else { w.last.is_none() }
     let fast = !first && w.fading()
-    let moving = if fast { w.look.step(mut w.tree, now_ms) } else { w.place(mut fonts, now_ms) }
+    let moving = if fast {
+        let m = w.look.step(mut w.tree, now_ms)
+        if w.look.boxes_changed {
+            w.tree_cache = false
+            w.covered_cache = false
+            w.settled = true
+            w.look.boxes_changed = false
+            w.look.alpha_changed = false
+        } else if w.look.alpha_changed {
+            w.covered_cache = false
+            w.look.alpha_changed = false
+        }
+        m
+    } else { w.place(mut fonts, now_ms) }
     // An image that plays changes its picture without anything else moving.
-    let damage: Vec<bs.paint.Rect> = if fast || !first && !w.look.rebuild_scene && !w.playing {
-        bs.scene.recolor(mut w.items, w.tree)
+    let damage: Vec<bs.paint.Rect> = std.mem.replace(mut w.diff_out, [])
+    damage.clear()
+    if fast || !first && !w.look.rebuild_scene && !w.playing {
+        damage = bs.scene.recolor(mut w.items, w.tree)
     } else {
         let films: Vec<(u64, f64)> = []
         let items = w.list(mut fonts, mut pictures, mut films, now_ms)
-        let changed: Vec<bs.paint.Rect> = if first { [whole] } else { bs.scene.changes(w.items, items) }
+        if first { damage.push(whole) } else if !w.diff_ready {
+            damage = bs.scene.changes(w.items, items)
+            w.diff_ready = true
+        } else {
+            let place = std.mem.replace(mut w.diff_place, Map.new())
+            bs.scene.changes_into(w.items, items, mut place, mut damage)
+            w.diff_place = place
+        }
         w.items = items
         w.look.rebuild_scene = false
         w.playing = films.len() > 0
@@ -544,11 +650,10 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
             w.uses(mut seen)
             for f in films { if (w.resume_at == 0.0 || f.1 < w.resume_at) && seen.contains(f.0) { w.resume_at = f.1 } }
         }
-        changed
     }
     if w.look.wake > 0.0 && (w.resume_at == 0.0 || w.look.wake < w.resume_at) { w.resume_at = w.look.wake }
     let other = false
-    if !fast {
+    if !w.tree_cache {
         if w.tree.blurs || w.blur.len() > 0 {
             let blur = bs.scene.blurred(w.tree)
             if !blur.view_of().eq(w.blur.view_of()) {
@@ -556,14 +661,6 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
                 w.blur = blur
                 other = true
             }
-        }
-        // A fully covered buffer stays opaque under source-over blending. The region belongs
-        // to the surface and uses logical coordinates, even when the buffer is scaled.
-        let opaque = bs.scene.covered(w.items, whole)
-        if w.opaque != opaque || first && opaque {
-            bs.native.Wl.surf_opaque(w.surface, if opaque { w.w } else { 0 }, if opaque { w.h } else { 0 })
-            w.opaque = opaque
-            other = true
         }
         if w.sieve() {
             let solid = bs.scene.solid(w.tree)
@@ -573,19 +670,33 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
                 other = true
             }
         }
+        w.tree_cache = true
+    }
+    // A fully covered buffer stays opaque under source-over blending. The region belongs
+    // to the surface and uses logical coordinates, even when the buffer is scaled.
+    if !w.covered_cache {
+        let opaque = bs.scene.covered(w.items, whole)
+        if w.opaque != opaque || first && opaque {
+            bs.native.Wl.surf_opaque(w.surface, if opaque { w.w } else { 0 }, if opaque { w.h } else { 0 })
+            w.opaque = opaque
+            other = true
+        }
+        w.covered_cache = true
     }
     if damage.len() == 0 && !other {
         w.stats.empty += 1
-        if !moving { return false }
+        if !moving { w.diff_out = damage; return false }
         let next = w.look.next_pixel(w.tree, w.factor(), now_ms)
         if next > now_ms + 16.0 && !w.closing && !w.sieve() {
             w.resume_at = if w.resume_at > 0.0 { std.num.min(w.resume_at, next) } else { next }
+            w.diff_out = damage
             return false
         }
         w.still += 1
         if w.still > STILL && !w.closing {
             let next = now_ms + std.num.min(16.0 * (w.still - STILL).to_f64(), 100.0)
             w.resume_at = if w.resume_at > 0.0 { std.num.min(w.resume_at, next) } else { next }
+            w.diff_out = damage
             return false
         }
     } else { w.still = if w.still > STILL { STILL } else { 0 } }
@@ -603,6 +714,7 @@ pub fn Window.draw(mut w: Window, mut fonts: bs.text.Cache, mut pictures: bs.pic
     w.stats.frames += 1
     // With something moving, the compositor's notice triggers the next frame.
     w.dirty = moving
+    w.diff_out = damage
     true
 }
 

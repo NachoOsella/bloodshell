@@ -35,6 +35,17 @@ pub fn Rect.contains(a: Rect, b: Rect) -> bool {
     b.x >= a.x && b.y >= a.y && b.right() <= a.right() && b.bottom() <= a.bottom()
 }
 
+/// Buffers that a blur reuses between calls.
+pub struct BlurBuffers {
+    pub a: Vec<u32> = []
+    pub b: Vec<u32> = []
+    pub sum: Vec<u32> = []
+}
+/// One blurred shadow tile kept by a canvas.
+pub struct TileEntry { pub key: u64, pub w: i32, pub h: i32, pub px: Vec<u32>, pub seen: u64 = 0 }
+/// A bounded cache of shadow tiles: the same tile is used by every shadow of its size.
+pub struct ShadowCache { pub items: Vec<TileEntry> = [], pub bytes: u64 = 0, pub turn: u64 = 0 }
+
 pub struct Canvas {
     /// Where its first pixel is. Not 0 only on the layers of an effect, which cover a piece.
     pub x: i32 = 0
@@ -42,6 +53,10 @@ pub struct Canvas {
     pub w: i32
     pub h: i32
     pub px: Vec<u32>
+    /// Reused by blurs drawn on it.
+    pub work: BlurBuffers = BlurBuffers {}
+    /// Shadow tiles, for the shadows drawn on it.
+    pub shadows: ShadowCache = ShadowCache {}
 }
 
 pub fn Canvas.new(w: i32, h: i32) -> Canvas {
@@ -321,6 +336,7 @@ pub fn mask(mut c: Canvas, clip: Rect, x: i32, y: i32, w: i32, h: i32, bits: [u8
 /// Premultiplied ARGB image, already at its final size. `alpha` goes from 0 to 255.
 @overflow(wrap)
 pub fn image(mut c: Canvas, clip: Rect, x: i32, y: i32, w: i32, h: i32, px: [u32], alpha: u32) {
+    if alpha == 0 { return }
     let q = (Rect { x, y, w, h }).intersect(clip).intersect(c.bounds())
     if q.is_empty() { return }
     let n = q.w.to_u64()
@@ -334,6 +350,7 @@ pub fn image(mut c: Canvas, clip: Rect, x: i32, y: i32, w: i32, h: i32, px: [u32
 /// A row on top of another of the same length, without deciding anything on each pixel.
 @overflow(wrap)
 priv fn lay(mut dst: [u32], src: [u32], alpha: u32) {
+    if alpha == 0 { return }
     let n = std.num.min(dst.len(), src.len())
     if alpha >= 255 {
         for i in 0..n { dst[i] = src[i] + scale(dst[i], 255 - (src[i] >> 24)) }

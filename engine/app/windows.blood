@@ -140,7 +140,7 @@ priv fn margin(spec: lua.Value, side: str) -> i32 {
 pub fn layer_spec(outputs: [Output], w: bs.window.Window) -> bs.native.LayerSpec {
     let out: i32 = 0
     for o in outputs { if o.name == w.monitor { out = o.id.to_i32() } }
-    let bits = bs.convert.anchors(w.spec)
+    let bits = w.anchors()
     let zone = bs.convert.field(w.spec, "reserve")
     bs.native.LayerSpec {
         output: out,
@@ -164,7 +164,7 @@ priv fn side_of(w: bs.window.Window, parent: bs.window.Window) -> str {
     let side = bs.convert.field_text(w.spec, "side")
     if side.len() > 0 { return side }
     if parent.popup { return "right" }
-    let bits = bs.convert.anchors(parent.spec)
+    let bits = parent.anchors()
     if bits == 7 { return "right" }
     if bits == 11 { return "left" }
     if bits & 1 == 0 && bits & 2 != 0 { return "top" }
@@ -336,7 +336,7 @@ priv const HOLD_WAIT: u64 = 300_000_000
 /// fills it, neither shows nor pushes anything down.
 priv fn slack(w: bs.window.Window) -> bool {
     if !w.on_card() || w.popup || w.app || w.closing || w.typed.is_some() || w.want_h >= 0.0 || w.ask_h >= w.h { return false }
-    let bits = bs.convert.anchors(w.spec)
+    let bits = w.anchors()
     if bits & 3 != 1 || w.ask_w != w.w && bits & 12 != 12 || bs.convert.field(w.spec, "reserve").is_some() { return false }
     w.tree.nodes.len() > 0 && top_only(w.tree, 0)
 }
@@ -422,12 +422,12 @@ pub fn App.held_due(a: App) -> u64 {
 /// Measures what changed and creates or resizes the surfaces that are needed. Returns whether a surface was made.
 pub fn App.arrange(mut a: App, now_ms: f64) -> bool needs { bs.native.Wl, bs.native.Type, std.sys.Fs, std.sys.Clock } {
     let opened = false
+    // A menu checks where its button ended up: its parent is laid out first, once for all menus.
+    if a.windows.any({ w => w.popup && w.dirty }) {
+        for w in mut a.windows { if !w.popup && !(a.lock.on && !w.is_lock()) { w.settle(mut a.fonts, now_ms) } }
+    }
     for i in 0..a.windows.len() {
         if a.lock.on && !a.windows[i].is_lock() { continue }
-        // A menu checks where its button ended up: the bar is laid out first.
-        if a.windows[i].popup && a.windows[i].dirty {
-            for w in mut a.windows { if !w.popup && !(a.lock.on && !w.is_lock()) { w.settle(mut a.fonts, now_ms) } }
-        }
         let need = a.windows[i].prepare(mut a.rt.ctx, mut a.fonts, mut a.pictures, now_ms)
         match need {
             .Nothing => {},

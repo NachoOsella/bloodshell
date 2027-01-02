@@ -230,6 +230,8 @@ pub struct Node {
     pub away: bool = false
 
     // What is seen in this frame: the style with hover, pressed and animation already applied.
+    /// `look.resolve` has filled the `now_*` fields at least once. A node rebuilt from Lua starts fresh.
+    pub resolved: bool = false
     pub now_w: f32 = AUTO
     pub now_frac: f32 = AUTO
     pub now_bg: u32 = 0
@@ -323,6 +325,13 @@ pub struct Tree {
     pub leaves: bool = false
     /// Some node has `resize`.
     pub resizes: bool = false
+    /// The first node with each key, for `find`.
+    pub by_key: Map<str, u32> = Map.new()
+    /// Scrolled measures of the old tree, reused by `inherit`.
+    pub old_scrolls: Map<u64, (f32, f32, bool)> = Map.new()
+    /// Scratch of `mourn`, reused between rebuilds.
+    pub mourn_ids: Map<u64, u32> = Map.new()
+    pub mourn_gone: Vec<Ghost> = []
 }
 
 /// With room for `size` nodes.
@@ -368,6 +377,7 @@ priv fn Tree.note(mut t: Tree, n: Node) {
 priv fn Tree.link(mut t: Tree, parent: u32, last: u32, move n: Node) -> u32 {
     let at = t.nodes.len().to_u32()
     t.note(n)
+    if n.key.len() > 0 && t.by_key.get_view(n.key) is .None { t.by_key.insert(n.key.clone(), at) }
     t.nodes.push(move n)
     if last != NONE {
         t.nodes[last.to_u64()].next = at
@@ -395,6 +405,8 @@ pub fn Tree.take(mut t: Tree, parent: u32, last: u32, mut old: Tree, i: u64) -> 
             n.parent = n.parent - s.from + at
             n.next = if n.next == NONE { NONE } else { n.next - s.from + at }
             t.note(n)
+            let here = t.nodes.len().to_u32()
+            if n.key.len() > 0 && t.by_key.get_view(n.key) is .None { t.by_key.insert(n.key.clone(), here) }
             t.nodes.push(move n)
         } else {
             n.parent = parent
@@ -506,13 +518,18 @@ pub fn Node.live(n: Node) -> bool {
 /// is a box the pointer does not care about.
 pub fn Tree.under(t: Tree, x: f32, y: f32) -> Vec<u64> {
     let out: Vec<u64> = []
-    if t.nodes.len() == 0 { return out }
+    t.under_into(x, y, mut out)
+    out
+}
+/// The same, into a vector that is reused: no allocation when its capacity is already enough.
+pub fn Tree.under_into(t: Tree, x: f32, y: f32, mut out: Vec<u64>) {
+    out.clear()
+    if t.nodes.len() == 0 { return }
     let (at, _) = t.seek(0, x, y, View {}, Clip {})
     while at != NONE {
         out.push(at.to_u64())
         at = t.nodes[at.to_u64()].parent
     }
-    out
 }
 
 /// Keep just the winning leaf while walking in paint order. The last live branch wins,
@@ -608,20 +625,69 @@ test "a wipe takes the hidden part out of hit testing" {
 /// Where the first node with that key ended up.
 pub fn Tree.find(t: Tree, key: str) -> Option<Box> {
     if key.len() == 0 { return .None }
-    for n in t.nodes.view_of()[0..t.alive()] { if n.key == key { return .Some(Box { x: n.x, y: n.y, w: n.rw, h: n.rh }) } }
+    if t.by_key.get_cloned(key) is .Some(i) {
+        let at = i.to_u64()
+        if at < t.alive() {
+            let n = t.nodes[at]
+            if n.key == key { return .Some(Box { x: n.x, y: n.y, w: n.rw, h: n.rh }) }
+        }
+    }
     .None
 }
 
 /// Carries over to the new tree what does not come from Lua: how far each list was scrolled.
 pub fn Tree.inherit(mut t: Tree, old: Tree) {
+    let scrolls = std.mem.replace(mut t.old_scrolls, Map.new())
+    scrolls.clear()
+    for o in old.nodes {
+        if o.kind is .Scroll { scrolls.insert(o.id, (o.scroll_y, o.reveal_y, o.reveal)) }
+    }
     for n in mut t.nodes {
         if !(n.kind is .Scroll) { continue }
         n.reveal = n.reveal_y >= 0.0
-        for o in old.nodes {
-            if o.id != n.id { continue }
-            n.scroll_y = o.scroll_y
-            n.reveal = n.reveal && (n.reveal_y != o.reveal_y || o.reveal)
+        if scrolls.get_cloned(n.id) is .Some(o) {
+            n.scroll_y = o.0
+            n.reveal = n.reveal && (n.reveal_y != o.1 || o.2)
         }
+    }
+    t.old_scrolls = scrolls
+}
+
+/// Moves the contents of a `scroll` to another offset without measuring or arranging again.
+pub fn Tree.scroll_to(mut t: Tree, i: u64, to: f32) -> bool {
+    if i >= t.nodes.len() { return false }
+    let n = t.nodes[i]
+    if !(n.kind is .Scroll) { return false }
+    let offset = std.num.clamp(to, 0.0, n.room())
+    if offset == n.scroll_y { return false }
+    let dy = n.scroll_y - offset
+    t.nodes[i].scroll_y = offset
+    shift_children(mut t, i.to_u32(), dy)
+    // Ghosts hang outside the child lists but move with the content too.
+    for k in 0..t.ghosts.len() {
+        let g = t.ghosts[k]
+        let up = t.nodes[g.at.to_u64()].parent
+        if up == NONE { continue }
+        let at = up
+        let under = false
+        while at != NONE {
+            if at == i.to_u32() { under = true; break }
+            at = t.nodes[at.to_u64()].parent
+        }
+        if under {
+            let end = if k + 1 < t.ghosts.len() { t.ghosts[k + 1].at.to_u64() } else { t.nodes.len() }
+            for j in g.at.to_u64()..end { t.nodes[j].y += dy }
+        }
+    }
+    true
+}
+
+priv fn shift_children(mut t: Tree, i: u32, dy: f32) {
+    let c = t.nodes[i.to_u64()].first
+    while c != NONE {
+        t.nodes[c.to_u64()].y += dy
+        shift_children(mut t, c, dy)
+        c = t.nodes[c.to_u64()].next
     }
 }
 
@@ -669,9 +735,11 @@ pub fn Tree.alive(t: Tree) -> u64 { if t.ghosts.len() > 0 { t.ghosts[0].at.to_u6
 /// unless they came back.
 pub fn Tree.mourn(mut t: Tree, mut old: Tree) {
     if !old.leaves && old.ghosts.len() == 0 { return }
-    let ids: Map<u64, u32> = Map.new()
+    let ids = std.mem.replace(mut t.mourn_ids, Map.new())
+    ids.clear()
     for i in 0..t.nodes.len() { ids.insert(t.nodes[i].id, i.to_u32()) }
-    let gone: Vec<Ghost> = []
+    let gone = std.mem.replace(mut t.mourn_gone, [])
+    gone.clear()
     for g in old.ghosts { if !g.done { gone.push(g) } }
     if old.leaves {
         for i in 0..old.alive() {
@@ -691,6 +759,8 @@ pub fn Tree.mourn(mut t: Tree, mut old: Tree) {
         if ids.get_cloned(old.nodes[g.at.to_u64()].id) is .Some(_) { continue }
         t.ghosts.push(Ghost { at: t.adopt(mut old, g.at, up), ..g })
     }
+    t.mourn_ids = ids
+    t.mourn_gone = gone
 }
 /// Moves a node here with what it has inside, without anything that answers.
 priv fn Tree.adopt(mut t: Tree, mut old: Tree, i: u32, parent: u32) -> u32 {
@@ -1124,17 +1194,17 @@ priv fn Tree.arrange(mut t: Tree, mut fonts: bs.text.Cache, ctx: Ctx, i: u32, x:
     t.nodes[at].x = x
     t.nodes[at].y = y
     t.nodes[at].rw = w
-    let h = h
-    t.nodes[at].rh = h
+    let high = h
+    t.nodes[at].rh = high
     if t.nodes[at].fold >= 0.0 {
         t.nodes[at].rh = t.nodes[at].fold
-        h = t.nodes[at].full_h
+        high = t.nodes[at].full_h
     }
     if t.nodes[at].first == NONE { return }
     let ix = x + t.nodes[at].pad_l
     let iy = y + t.nodes[at].pad_t
     let iw = std.num.max(w - t.nodes[at].pad_l - t.nodes[at].pad_r, 0.0)
-    let ih = std.num.max(h - t.nodes[at].pad_t - t.nodes[at].pad_b, 0.0)
+    let ih = std.num.max(high - t.nodes[at].pad_t - t.nodes[at].pad_b, 0.0)
     let gap = t.nodes[at].gap
     match t.nodes[at].kind {
         .Row => if t.nodes[at].wrap {

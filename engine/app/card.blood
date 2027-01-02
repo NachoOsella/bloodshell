@@ -33,22 +33,6 @@ pub fn bs.gpu.Painter.load(mut p: bs.gpu.Painter) needs { bs.native.Wl, std.sys.
     }
 }
 
-/// Initializes the GPU painter according to the chosen `Drawing` mode.
-pub fn App.open_card(mut a: App, drawing: Drawing) needs { bs.native.Wl, std.sys.Fs, std.sys.Stdio } {
-    match drawing {
-        .Gpu => if has_card() {
-            a.painter.wanted = true
-            a.painter.load()
-        },
-        .GpuForce => {
-            a.painter.wanted = true
-            a.painter.force_sw = true
-            a.painter.load()
-        },
-        .Cpu => {},
-    }
-}
-
 /// The graphics card stopped answering: before the CPU, OpenGL ES is tried once. Everything is drawn again.
 pub fn App.leave_card(mut a: App) needs { bs.native.Wl, std.sys.Stdio } {
     a.card_state.drew_frame = a.card_state.drew_frame || a.painter.drew

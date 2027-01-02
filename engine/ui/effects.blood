@@ -117,19 +117,23 @@ priv fn half_window(blur: f32) -> i32 { (((blur * blur + 1.0).sqrt() - 1.0) * 0.
 pub fn reach(blur: f32) -> i32 { half_window(blur) * 3 }
 
 /// Turns what was drawn on `layer` into its shadow, of a single color. What is near the edges of the
-/// layer needs what is outside, so it comes out right only `reach` pixels inside.
+/// layer needs what is outside, so it comes out right only `reach` pixels inside. `work` is reused
+/// between calls so a shadow does not allocate its buffers every frame.
 @overflow(wrap)
-pub fn blur(mut layer: bs.paint.Canvas, amount: f32, color: u32) {
+pub fn blur_with(mut layer: bs.paint.Canvas, amount: f32, color: u32, mut work: bs.paint.BlurBuffers) {
     let k = half_window(amount)
     let w = layer.w.to_u64()
     let h = layer.h.to_u64()
     let src = bs.paint.premul(color)
     if k > 0 {
         // Coverage with 8 more bits, so that averaging three times leaves no visible bands.
-        let a: Vec<u32> = Vec.with_capacity(layer.px.len())
+        let a = std.mem.replace(mut work.a, [])
+        let b = std.mem.replace(mut work.b, [])
+        let sum = std.mem.replace(mut work.sum, [])
+        a.clear()
         for p in layer.px { a.push((p >> 24) << 8) }
-        let b = Vec.with_capacity<u32>(layer.px.len())
-        let sum = Vec.with_capacity<u32>(w)
+        b.clear()
+        sum.clear()
         let kk = k.to_u64()
         let share = share_of(kk)
         for _i in 0..3 {
@@ -137,6 +141,9 @@ pub fn blur(mut layer: bs.paint.Canvas, amount: f32, color: u32) {
             columns(b, mut a, mut sum, w, h, kk, share)
         }
         for i in 0..layer.px.len() { layer.px[i] = bs.paint.scale(src, (a[i] + 128) >> 8) }
+        work.a = a
+        work.b = b
+        work.sum = sum
     } else {
         for p in mut layer.px { p = bs.paint.scale(src, p >> 24) }
     }
@@ -194,30 +201,72 @@ pub fn shadow_tile(r: bs.paint.Rect, radius: f32, amount: f32) -> Tile {
     let edge = far + radius.ceil().to_i32() + 1
     Tile { w: std.num.min(r.w, edge * 2 + 1), h: std.num.min(r.h, edge * 2 + 1), far, radius, blur: amount }
 }
+/// The most memory the shadow tiles of a canvas may keep.
+priv const TILE_BYTES: u64 = 4 << 20
+priv const TILE_COUNT: u64 = 64
+
 /// It measures `far` more on each side.
 pub fn Tile.draw(t: Tile, color: u32) -> bs.paint.Canvas {
+    let work = bs.paint.BlurBuffers {}
+    tile_with(t, color, mut work)
+}
+priv fn tile_with(t: Tile, color: u32, mut work: bs.paint.BlurBuffers) -> bs.paint.Canvas {
     let box = bs.paint.Rect { w: t.w, h: t.h }
     let c = bs.paint.Canvas.layer(grow(box, t.far))
     let all = c.bounds()
     bs.paint.round(mut c, all, box, t.radius, 0.0, 0xffffffff)
-    blur(mut c, t.blur, color)
+    blur_with(mut c, t.blur, color, mut work)
     c
 }
 
 /// The shadow of a box: `r` is the shadow's own, already moved and grown, and `hole` is the box, under
 /// which it is not drawn so it does not darken a translucent background.
 pub fn box_shadow(mut c: bs.paint.Canvas, clip: bs.paint.Rect, r: bs.paint.Rect, radius: f32, amount: f32, hole: bs.paint.Rect, hole_radius: f32, color: u32) {
-    if r.is_empty() { return }
+    if r.is_empty() || color >> 24 == 0 { return }
     let t = shadow_tile(r, radius, amount)
     let q = grow(r, t.far).intersect(clip).intersect(c.bounds())
     if q.is_empty() { return }
-    let tile = t.draw(color)
+    let cache = std.mem.replace(mut c.shadows, bs.paint.ShadowCache {})
+    let work = std.mem.replace(mut c.work, bs.paint.BlurBuffers {})
+    cache.turn += 1
+    let now = cache.turn
+    let key: u64 = 5
+    for v in [t.w.to_u64(), t.h.to_u64(), t.radius.to_bits().to_u64(), t.blur.to_bits().to_u64(), color.to_u64()] { key = bs.text.hash_u64(key, v) }
+    let found = cache.items.len()
+    for i in 0..cache.items.len() {
+        if cache.items[i].key == key { found = i; break }
+    }
+    if found < cache.items.len() {
+        cache.items[found].seen = now
+        paint_shadow(mut c, q, r, t, cache.items[found].px.view_of(), cache.items[found].w, hole, hole_radius)
+    } else {
+        let tile = tile_with(t, color, mut work)
+        paint_shadow(mut c, q, r, t, tile.px.view_of(), tile.w, hole, hole_radius)
+        let bytes = tile.px.len() * 4
+        if bytes <= TILE_BYTES {
+            while cache.items.len() > 0 && (cache.bytes + bytes > TILE_BYTES || cache.items.len() >= TILE_COUNT) {
+                let old = 0u64
+                for i in 1..cache.items.len() { if cache.items[i].seen < cache.items[old].seen { old = i } }
+                let gone = cache.items.swap_remove(old) catch { std.NotFound {} => break }
+                cache.bytes -= gone.px.len() * 4
+            }
+            let w = tile.w
+            let px = tile.px
+            cache.items.push(bs.paint.TileEntry { key, w, h: tile.h, px, seen: now })
+            cache.bytes += bytes
+        }
+    }
+    c.shadows = cache
+    c.work = work
+}
+
+priv fn paint_shadow(mut c: bs.paint.Canvas, q: bs.paint.Rect, r: bs.paint.Rect, t: Tile, px: [u32], tile_w: i32, hole: bs.paint.Rect, hole_radius: f32) {
     // The stretch of each row that the box covers whole.
     let band = hole_radius.ceil().to_i32()
     let empty = hole.is_empty()
     for y in q.y..q.bottom() {
         let from = pick(y - r.y, r.h, t.h) + t.far
-        let row = from * tile.w + t.far
+        let row = from * tile_w + t.far
         let in_y = y >= hole.y && y < hole.bottom()
         let side = if y >= hole.y + band && y < hole.bottom() - band { 0 } else { band }
         let l = hole.x + side
@@ -229,7 +278,7 @@ pub fn box_shadow(mut c: bs.paint.Canvas, clip: bs.paint.Rect, r: bs.paint.Rect,
                 continue
             }
             let open = if empty || !in_y { 255 } else { 255 - bs.paint.round_cover(hole, hole_radius, x, y) }
-            if open > 0 { bs.paint.put(mut c, x, y, tile.px[(row + pick(x - r.x, r.w, t.w)).to_u64()], open) }
+            if open > 0 { bs.paint.put(mut c, x, y, px[(row + pick(x - r.x, r.w, t.w)).to_u64()], open) }
             x += 1
         }
     }
@@ -456,6 +505,7 @@ pub fn path_box(p: [f32], thick: f32) -> bs.paint.Rect {
 /// Fills a path or, with `thick`, traces it. `area` is where it can be seen: it is always computed whole,
 /// so the edges do not depend on which part is being repainted.
 pub fn path(mut c: bs.paint.Canvas, clip: bs.paint.Rect, area: bs.paint.Rect, p: [f32], thick: f32, color: u32) {
+    if color >> 24 == 0 { return }
     let q = area.intersect(clip).intersect(c.bounds())
     if q.is_empty() { return }
     let shape = svg.path_buf_new(p.len() / 3 + 1)
@@ -523,6 +573,7 @@ test "the shadow of a large box equals blurring it whole" {
     box_shadow(mut fast, all, r, 9.0, 14.0, bs.paint.Rect {}, 0.0, 0xff000000)
     let slow = bs.paint.Canvas.new(200, 170)
     bs.paint.round(mut slow, all, r, 9.0, 0.0, 0xffffffff)
-    blur(mut slow, 14.0, 0xff000000)
+    let work = bs.paint.BlurBuffers {}
+    blur_with(mut slow, 14.0, 0xff000000, mut work)
     assert fast.px.view_of().eq(slow.px.view_of())
 }

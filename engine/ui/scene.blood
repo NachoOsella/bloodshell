@@ -53,6 +53,9 @@ pub struct Item {
     /// What identifies the drawing without its clip or corner molds the shader can apply, so
     /// a moving wipe can reuse a cached texture.
     pub content: u64 = 0
+    /// The shaped line of a text, valid while the font cache is at `line_gen`.
+    pub line: u64 = 0
+    pub line_gen: u64 = 0
 }
 
 /// How far from what is seen a shadow still needs its drawing.
@@ -109,6 +112,10 @@ priv fn extent(it: Item) -> bs.paint.Rect {
 /// Leaves ready what it touches and what identifies it.
 priv fn seal(mut it: Item) {
     it.area = extent(it)
+    seal_into(mut it)
+}
+/// The same once `area` is already known.
+priv fn seal_into(mut it: Item) {
     let content: u64 = 7
     let r = it.rect
     let what: u64 = match it.what { .Fill => 1, .Frame => 2, .Text => 3, .Image => 4, .Area => 5, .Line => 6, .Segment => 7, .Arc => 8, .Path => 9, .BoxShadow => 10, .Group => 11 }
@@ -211,7 +218,7 @@ priv fn wipe_band(up: bs.paint.Rect, rect: bs.paint.Rect, share: f32, from: bs.t
 priv fn push(mut out: Vec<Item>, move it: Item) {
     it.area = extent(it)
     if it.area.intersect(it.clip).is_empty() { return }
-    seal(mut it)
+    seal_into(mut it)
     out.push(move it)
 }
 
@@ -253,7 +260,7 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
     }
     if gradient_of(n.effects, 0) is .Some(g) {
         // The gradient keeps spanning the whole box, so what is seen does not slide or squeeze.
-        push(mut out, Item { what: .Fill, rect: all, clip: own, color: fade(0xffffffff, opacity), radius, gradient: .Some(g), span: rect })
+        push(mut out, Item { what: .Fill, rect: all, clip: own, color: fade(0xffffffff, opacity), radius, gradient: .Some(g.to_owned()), span: rect })
     }
     // What fades from nothing or to nothing keeps its place in the list, so no other drawing moves.
     let fades = n.animate > 0.0 && n.effects.len() == 0 && !some && !(n.clip && radius >= 0.5 && n.border_w > 0.0)
@@ -263,13 +270,15 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
     if n.border_w > 0.0 && (n.now_border >> 24 != 0 || fades) {
         let b = std.num.max((n.border_w * scale + 0.25).floor(), 1.0)
         let it = Item { what: .Frame, rect: all, clip: up.clip, color: fade(n.now_border, opacity), radius, border: b, span: rect }
-        if n.now_border == n.border { it.gradient = gradient_of(n.effects, 2) }
+        if n.now_border == n.border {
+            if gradient_of(n.effects, 2) is .Some(g) { it.gradient = .Some(g.to_owned()) }
+        }
         if !some && it.gradient is .None {
             it.background = i
             it.color_kind = 3
             it.opacity = opacity
         }
-        if some { square(it, shown, all, b.to_i32(), mut out) } else { push(mut out, move it) }
+        if some { square(move it, shown, all, b.to_i32(), mut out) } else { push(mut out, move it) }
     }
     match n.kind {
         .Input => emit_input(n, mut fonts, scale, to_device(x + n.pad_l, y + n.pad_t, n.rw - n.pad_l - n.pad_r, n.rh - n.pad_t - n.pad_b, scale), band, opacity, mut out),
@@ -285,10 +294,14 @@ priv fn emit(t: bs.tree.Tree, mut fonts: bs.text.Cache, scale: f32, i: u32, up: 
         },
         .Graph => {
             if n.fill >> 24 != 0 {
-                push(mut out, Item { what: .Area, rect, clip: band, color: fade(n.fill, opacity), points: n.points.clone(), gradient: gradient_of(n.effects, 3), span: rect })
+                let area = Item { what: .Area, rect, clip: band, color: fade(n.fill, opacity), points: n.points.clone(), span: rect }
+                if gradient_of(n.effects, 3) is .Some(g) { area.gradient = .Some(g.to_owned()) }
+                push(mut out, move area)
             }
             let line = Item { what: .Line, rect, clip: band, color: fade(n.now_fg, opacity), points: n.points.clone(), border: scale * 1.5, span: rect }
-            if n.now_fg == n.fg { line.gradient = gradient_of(n.effects, 1) }
+            if n.now_fg == n.fg {
+                if gradient_of(n.effects, 1) is .Some(g) { line.gradient = .Some(g.to_owned()) }
+            }
             push(mut out, move line)
         },
         .Canvas => {
@@ -361,15 +374,14 @@ priv fn grown(r: bs.paint.Rect, corners: u8, radius: f32) -> bs.paint.Rect {
     out
 }
 priv fn straight(it: Item, r: bs.paint.Rect) -> Item {
-    let s = it.clone()
-    s.what = .Fill
-    s.rect = r
-    s.radius = 0.0
-    s.border = 0.0
-    s
+    Item {
+        what: .Fill, rect: r, clip: it.clip, color: it.color, span: it.span,
+        gradient: it.gradient.clone(), background: it.background, color_kind: it.color_kind, opacity: it.opacity,
+        molds: it.molds.clone(),
+    }
 }
 /// The border of a box with square corners: the sides that `grown` took out of sight are drawn straight.
-priv fn square(it: Item, r: bs.paint.Rect, all: bs.paint.Rect, b: i32, mut out: Vec<Item>) {
+priv fn square(move it: Item, r: bs.paint.Rect, all: bs.paint.Rect, b: i32, mut out: Vec<Item>) {
     let left = r
     if all.y < r.y {
         push(mut out, straight(it, bs.paint.Rect { h: b, ..left }))
@@ -389,9 +401,8 @@ priv fn square(it: Item, r: bs.paint.Rect, all: bs.paint.Rect, b: i32, mut out: 
         push(mut out, straight(it, bs.paint.Rect { x: r.right() - b, w: b, ..left }))
         left.w -= b
     }
-    let k = it.clone()
-    k.clip = k.clip.intersect(left)
-    push(mut out, move k)
+    it.clip = it.clip.intersect(left)
+    push(mut out, move it)
 }
 
 /// Cuts a drawing with a mold, only if it reaches one of its corners: the rest is up to `clip`.
@@ -464,7 +475,7 @@ priv fn emit_shape(s: bs.tree.Shape, mut fonts: bs.text.Cache, scale: f32, x: f3
             Item { what: .Path, rect: bs.effects.path_box(points, thick), clip, color, points, border: thick }
         },
     }
-    it.gradient = gradient_of(s.effects, 1)
+    if gradient_of(s.effects, 1) is .Some(g) { it.gradient = .Some(g.to_owned()) }
     it.span = it.rect
     if !moved && pose.turn != 0.0 {
         it.turn = pose.turn
@@ -477,12 +488,14 @@ priv fn emit_shape(s: bs.tree.Shape, mut fonts: bs.text.Cache, scale: f32, x: f3
 
 /// The shadow of a drawing: the same one, blurred, moved and of a single color.
 priv fn cast(it: Item, s: bs.effects.Shadow, scale: f32, opacity: f32, mut out: Vec<Item>) {
-    let k = it.clone()
-    k.gradient = .None
-    k.color = fade(s.color, opacity)
-    k.blur = std.num.max(s.blur * scale, 0.0)
-    k.ox = px(s.dx, scale)
-    k.oy = px(s.dy, scale)
+    let k = Item {
+        what: it.what, rect: it.rect, clip: it.clip, color: fade(s.color, opacity), radius: it.radius, border: it.border,
+        text: it.text.clone(), style: it.style.clone(), tx: it.tx, ty: it.ty, image: it.image, points: it.points.clone(),
+        area: it.area, span: it.span, turn: it.turn, cx: it.cx, cy: it.cy,
+        blur: std.num.max(s.blur * scale, 0.0), ox: px(s.dx, scale), oy: px(s.dy, scale),
+        hole: it.hole, hole_radius: it.hole_radius, molds: it.molds.clone(), background: it.background, color_kind: it.color_kind,
+        opacity: it.opacity, inside: it.inside.clone(), line: it.line, line_gen: it.line_gen,
+    }
     push(mut out, move k)
 }
 
@@ -491,13 +504,13 @@ priv fn shadow_of(list: [bs.effects.Effect]) -> Option<bs.effects.Shadow> {
     .None
 }
 /// The gradient of the background (0), the text or the shape (1), the border (2) or a graph's filling (3).
-priv fn gradient_of(list: [bs.effects.Effect], part: u32) -> Option<bs.effects.Gradient> {
+priv fn gradient_of(list: [bs.effects.Effect], part: u32) -> Option<view bs.effects.Gradient> {
     for e in list {
         match e {
-            .Bg(g) => if part == 0 { return .Some(g.clone()) },
-            .Color(g) => if part == 1 { return .Some(g.clone()) },
-            .Border(g) => if part == 2 { return .Some(g.clone()) },
-            .Fill(g) => if part == 3 { return .Some(g.clone()) },
+            .Bg(g) => if part == 0 { return .Some(g) },
+            .Color(g) => if part == 1 { return .Some(g) },
+            .Border(g) => if part == 2 { return .Some(g) },
+            .Fill(g) => if part == 3 { return .Some(g) },
             .Shadow(_) | .Loop(_) | .Tint => {},
         }
     }
@@ -541,8 +554,10 @@ priv fn emit_text(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner: 
         let pad = high / 3 + 1
         let rect = bs.paint.Rect { x: (tx >> 6) - pad, y: top - pad, w: (line.width >> 6) + 1 + pad * 2, h: high + pad * 2 }
         let ty = top + ((line.ascent + 32) >> 6)
-        let it = Item { what: .Text, rect, clip, color: fade(fg, opacity), text: n.shown[r].clone(), style: .Some(style.clone()), tx, ty, turn: n.turn + n.spin, cx, cy }
-        if fg == n.fg { it.gradient = gradient_of(n.effects, 1) }
+        let it = Item { what: .Text, rect, clip, color: fade(fg, opacity), text: n.shown[r].clone(), style: .Some(style.clone()), tx, ty, turn: n.turn + n.spin, cx, cy, line: id, line_gen: fonts.generation() }
+        if fg == n.fg {
+            if gradient_of(n.effects, 1) is .Some(g) { it.gradient = .Some(g.to_owned()) }
+        }
         if owner != bs.tree.NONE && it.gradient is .None {
             it.background = owner
             it.color_kind = 2
@@ -714,7 +729,7 @@ priv fn emit_input(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner:
         let color = if empty { if n.hint_fg != 0 { n.hint_fg } else { fade(n.now_fg, 0.5) } } else { n.now_fg }
         let pad = high / 3 + 1
         let rect = bs.paint.Rect { x: x - pad, y: top - pad, w: (width >> 6) + 1 + pad * 2, h: high + pad * 2 }
-        push(mut out, Item { what: .Text, rect, clip, color: fade(color, opacity), text: shown, style: .Some(style.clone()), tx: x * 64, ty: top + base })
+        push(mut out, Item { what: .Text, rect, clip, color: fade(color, opacity), text: shown, style: .Some(style.clone()), tx: x * 64, ty: top + base, line: id, line_gen: fonts.generation() })
     }
     if n.caret >= 0 {
         let thick = std.num.max((scale + 0.25).to_i32(), 1)
@@ -743,7 +758,7 @@ priv fn emit_lines(n: bs.tree.Node, mut fonts: bs.text.Cache, scale: f32, inner:
         if shown.len() > 0 {
             let pad = high / 3 + 1
             let rect = bs.paint.Rect { x: inner.x - pad, y: top - pad, w: width + pad * 2, h: high + pad * 2 }
-            push(mut out, Item { what: .Text, rect, clip, color: fade(color, opacity), text: shown.clone(), style: .Some(style.clone()), tx: inner.x * 64, ty: top + base })
+            push(mut out, Item { what: .Text, rect, clip, color: fade(color, opacity), text: shown.clone(), style: .Some(style.clone()), tx: inner.x * 64, ty: top + base, line: id, line_gen: fonts.generation() })
         }
         if i == marked {
             let k = fonts.line(style, if empty { "" } else { text[rows[i].0..n.caret.to_u64()].clone() })
@@ -767,7 +782,7 @@ pub fn recolor(mut items: Vec<Item>, t: bs.tree.Tree) -> Vec<bs.paint.Rect> {
         let color = fade(raw, it.opacity)
         if color == it.color { continue }
         it.color = color
-        seal(mut it)
+        seal_into(mut it)
         mark(mut out, it)
     }
     out
@@ -776,6 +791,13 @@ pub fn recolor(mut items: Vec<Item>, t: bs.tree.Tree) -> Vec<bs.paint.Rect> {
 /// Rectangles that must be repainted to go from `old` to `new`.
 pub fn changes(old: [Item], new: [Item]) -> Vec<bs.paint.Rect> {
     let out: Vec<bs.paint.Rect> = []
+    let place: Map<u64, u64> = Map.new()
+    changes_into(old, new, mut place, mut out)
+    out
+}
+/// The same, reusing the map and the vector between frames.
+pub fn changes_into(old: [Item], new: [Item], mut place: Map<u64, u64>, mut out: Vec<bs.paint.Rect>) {
+    out.clear()
     let a: u64 = 0
     let b: u64 = 0
     let a_end = old.len()
@@ -788,13 +810,13 @@ pub fn changes(old: [Item], new: [Item]) -> Vec<bs.paint.Rect> {
         a_end -= 1
         b_end -= 1
     }
-    if a == a_end && b == b_end { return out }
+    if a == a_end && b == b_end { return }
     if a_end - a <= 1 || b_end - b <= 1 {
         replace(mut out, old[a..a_end], new[b..b_end])
-        return out
+        return
     }
     // In the middle, advance to the first one that matches again in order. What is skipped has changed.
-    let place: Map<u64, u64> = Map.new()
+    place.clear()
     let k = b_end
     while k > b {
         k -= 1
@@ -811,7 +833,6 @@ pub fn changes(old: [Item], new: [Item]) -> Vec<bs.paint.Rect> {
         a += 1
     }
     replace(mut out, old[start..a_end], new[b..b_end])
-    out
 }
 
 /// What changes if `new` takes the place of `old`, between two drawings that stay.
@@ -968,7 +989,7 @@ pub fn band_end(items: [Item], r: bs.paint.Rect, y: i32, rows: i32) -> i32 {
     while moved && end < r.bottom() {
         moved = false
         for it in items {
-            if !it.drawn_apart() || it.what is .BoxShadow { continue }
+            if !it.drawn_apart() { continue }
             let q = it.area.intersect(it.clip).intersect(r)
             if !q.is_empty() && q.y < end && q.bottom() > end {
                 end = q.bottom()
@@ -1013,7 +1034,17 @@ pub fn draw(items: [Item], mut fonts: bs.text.Cache, pictures: bs.pictures.Pictu
 
 /// One drawing, with its effects, cut by its molds.
 pub fn draw_item(it: Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, mut cv: bs.paint.Canvas, clip: bs.paint.Rect) needs { bs.native.Type } {
-    if it.molds.len() == 0 || it.layered() && !(it.what is .BoxShadow) { draw_whole(it, mut fonts, pictures, mut cv, clip) } else { draw_cut(it, mut fonts, pictures, mut cv, clip.intersect(it.area), 0) }
+    if it.what is .BoxShadow && it.molds.len() > 0 {
+        // One layer for the whole shadow: splitting it into corners would compute it again.
+        let q = clip.intersect(it.area)
+        if q.is_empty() { return }
+        let layer = bs.paint.Canvas.layer(q)
+        draw_whole(it, mut fonts, pictures, mut layer, q)
+        shave(mut layer, it.molds)
+        bs.paint.image(mut cv, q, layer.x, layer.y, layer.w, layer.h, layer.px, 255)
+        return
+    }
+    if it.molds.len() == 0 || it.layered() { draw_whole(it, mut fonts, pictures, mut cv, clip) } else { draw_cut(it, mut fonts, pictures, mut cv, clip.intersect(it.area), 0) }
 }
 
 /// Only the corners need a layer. What is between them is drawn directly, which costs the same as without molds.
@@ -1056,7 +1087,7 @@ priv fn draw_whole(it: Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pic
         bs.effects.box_shadow(mut cv, clip, it.rect, it.radius, it.blur, it.hole, it.hole_radius, it.color)
     } else if it.layered() {
         let q = clip.intersect(it.area)
-        let layer = effect(it, mut fonts, pictures, q)
+        let layer = effect(it, mut fonts, pictures, q, mut cv.work)
         shave(mut layer, it.molds)
         bs.paint.image(mut cv, q, layer.x, layer.y, layer.w, layer.h, layer.px, if it.gradient is .Some(_) && it.blur < 0.0 { it.color >> 24 } else { 255 })
     } else {
@@ -1065,7 +1096,7 @@ priv fn draw_whole(it: Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pic
 }
 
 /// A drawing with its effects, on a layer that covers at least `q`.
-priv fn effect(it: Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, q: bs.paint.Rect) -> bs.paint.Canvas needs { bs.native.Type } {
+priv fn effect(it: Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures, q: bs.paint.Rect, mut work: bs.paint.BlurBuffers) -> bs.paint.Canvas needs { bs.native.Type } {
     let shadow = it.blur >= 0.0
     // A shadow is the same drawing, moved: it is drawn in its place and what moves is the layer.
     let around = if shadow { bs.effects.grow(bs.paint.Rect { x: q.x - it.ox, y: q.y - it.oy, ..q }, bs.effects.reach(it.blur)) } else { q }
@@ -1079,7 +1110,7 @@ priv fn effect(it: Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Picture
         plain(it, mut fonts, pictures, mut layer, around, color)
     }
     if shadow {
-        bs.effects.blur(mut layer, it.blur, it.color)
+        bs.effects.blur_with(mut layer, it.blur, it.color, mut work)
         layer.x += it.ox
         layer.y += it.oy
     } else if it.gradient is .Some(g) {
@@ -1103,7 +1134,7 @@ priv fn plain(it: Item, mut fonts: bs.text.Cache, pictures: bs.pictures.Pictures
         .Fill => bs.paint.round(mut cv, clip, it.rect, it.radius, 0.0, color),
         .Frame => bs.paint.round(mut cv, clip, it.rect, it.radius, it.border, color),
         .Text => if it.style is .Some(s) {
-            let id = fonts.line(s, it.text)
+            let id = if it.line_gen == fonts.generation() { it.line } else { fonts.line(s, it.text) }
             fonts.draw(mut cv, clip, id, it.tx, it.ty, color)
         },
         .Image => if pictures.get(it.image) is .Some(k) {

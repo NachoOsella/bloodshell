@@ -338,7 +338,7 @@ priv fn Painter.plain(mut p: Painter, it: bs.scene.Item, mut fonts: bs.text.Cach
         },
         .Text => if it.style is .Some(s) {
             let look = p.look(it)
-            let line = fonts.line(s, it.text)
+            let line = if it.line_gen == fonts.generation() { it.line } else { fonts.line(s, it.text) }
             for i in 0..fonts.at(line).glyphs.len() {
                 let g = fonts.at(line).glyphs[i]
                 let at = it.tx + g.x

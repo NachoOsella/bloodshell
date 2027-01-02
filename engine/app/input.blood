@@ -32,6 +32,8 @@ pub struct Input {
     hold_at: u64 = 0
     /// Where the pointer was left: surface 0 is nowhere.
     mouse: Spot = Spot {}
+    /// Reused path under the pointer.
+    path: Vec<u64> = []
 }
 
 pub fn Input.new() -> Input { Input {} }
@@ -70,10 +72,11 @@ pub fn App.rehover(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdi
     let .Some(i) = a.at_surface(a.input.over) else { return }
     // While dragging, the highlight stays where the drag started. A finger that scrolls lights nothing on its way.
     if a.input.drag != 0 || a.input.finger is .Scroll { return }
-    let path = a.windows[i].tree.under(a.input.x, a.input.y)
+    let path = std.mem.replace(mut a.input.path, [])
+    a.windows[i].tree.under_into(a.input.x, a.input.y, mut path)
     let shape: i32 = 1
-    for k in path {
-        let c = a.windows[i].tree.nodes[k].cursor
+    for j in 0..path.len() {
+        let c = a.windows[i].tree.nodes[path[j]].cursor
         if c != 0 {
             shape = c
             break
@@ -84,32 +87,56 @@ pub fn App.rehover(mut a: App) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdi
         bs.native.Wl.cursor(shape)
     }
     a.set_hover(i, path)
-    for k in path {
+    for j in 0..path.len() {
+        let k = path[j]
         let n = a.windows[i].tree.nodes[k]
         if n.on.move_ != 0 {
+            let handler = n.on.move_
             let at = a.windows[i].tree.within(k, a.input.x, a.input.y)
-            a.dispatch(n.on.move_, [.Num((at.0 / std.num.max(n.rw, 1.0)).to_f64()), .Num((at.1 / std.num.max(n.rh, 1.0)).to_f64())])
+            let fx = (at.0 / std.num.max(n.rw, 1.0)).to_f64()
+            let fy = (at.1 / std.num.max(n.rh, 1.0)).to_f64()
+            a.input.path = path
+            a.dispatch(handler, [.Num(fx), .Num(fy)])
             return
         }
     }
+    a.input.path = path
 }
 
 /// Changes the highlighted nodes of a window and notifies the `on_hover` handlers that were entered or left.
 pub fn App.set_hover(mut a: App, i: u64, path: [u64]) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
-    let ids: Vec<u64> = []
-    for k in path { ids.push(a.windows[i].tree.nodes[k].id) }
-    if ids == a.windows[i].look.hover { return }
-    let old = std.mem.replace(mut a.windows[i].look.hover, ids)
-    a.again = true
+    let same = a.windows[i].look.hover.len() == path.len() && for k in 0..path.len() {
+        if a.windows[i].look.hover[k] != a.windows[i].tree.nodes[path[k]].id { break false }
+    } else { true }
+    if same { return }
     let calls: Vec<(u32, bool)> = []
     let styled = false
-    for n in a.windows[i].tree.nodes {
-        let was = old.contains(n.id)
-        let now = a.windows[i].look.hover.contains(n.id)
-        if was == now { continue }
-        if n.on.hover != 0 { calls.push((n.on.hover, now)) }
+    // What left the pointer.
+    for j in 0..a.windows[i].look.hover.len() {
+        let id = a.windows[i].look.hover[j]
+        let still = for k in 0..path.len() {
+            if a.windows[i].tree.nodes[path[k]].id == id { break true }
+        } else { false }
+        if still { continue }
+        let alive = a.windows[i].tree.alive()
+        for k in 0..alive {
+            let n = a.windows[i].tree.nodes[k]
+            if n.id != id { continue }
+            if n.on.hover != 0 { calls.push((n.on.hover, false)) }
+            styled = true
+            break
+        }
+    }
+    // What entered it.
+    for k in 0..path.len() {
+        let n = a.windows[i].tree.nodes[path[k]]
+        if a.windows[i].look.hover.contains(n.id) { continue }
+        if n.on.hover != 0 { calls.push((n.on.hover, true)) }
         styled = true
     }
+    a.windows[i].look.hover.clear()
+    for k in 0..path.len() { a.windows[i].look.hover.push(a.windows[i].tree.nodes[path[k]].id) }
+    a.again = true
     if styled && a.windows[i].tree.hovers { a.windows[i].dirty = true }
     for c in calls { a.dispatch(c.0, [.Bool(c.1)]) }
 }
@@ -135,10 +162,14 @@ pub fn App.button(mut a: App, button: i32, down: bool) needs { bs.native.Wl, std
         if down {
             a.windows[i].look.pressed = id
             a.windows[i].look.pressed_button = button
-            a.windows[i].touch()
-            if n.kind is .Input && a.windows[i].typed.is_none() {
+            let editing = n.kind is .Input && a.windows[i].typed.is_none()
+            if editing {
+                a.windows[i].touch()
                 a.windows[i].edit.focus(n)
                 a.windows[i].edit.click(fx - n.pad_l, fy - n.pad_t)
+            } else {
+                a.windows[i].dirty = true
+                a.windows[i].look.rebuild_scene = true
             }
             if n.on.drag != 0 && button == LEFT {
                 a.input.drag = id
@@ -159,7 +190,8 @@ pub fn App.unpress(mut a: App, surface: u32) {
     for w in mut a.windows {
         if w.surface == surface && w.look.pressed != 0 {
             w.look.pressed = 0
-            w.touch()
+            w.dirty = true
+            w.look.rebuild_scene = true
         }
     }
 }
@@ -184,26 +216,36 @@ priv fn App.drag(mut a: App, stage: str) needs { bs.native.Wl, std.sys.Clock, st
 /// First the innermost `on_wheel`; if there is none, the innermost `scroll` that can move is scrolled.
 pub fn App.wheel(mut a: App, dx: f64, dy: f64) needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let .Some(i) = a.at_surface(a.input.over) else { return }
-    for k in a.windows[i].tree.under(a.input.x, a.input.y) {
+    let path = std.mem.replace(mut a.input.path, [])
+    a.windows[i].tree.under_into(a.input.x, a.input.y, mut path)
+    for j in 0..path.len() {
+        let k = path[j]
         let n = a.windows[i].tree.nodes[k]
         if n.on.wheel != 0 {
-            a.dispatch(n.on.wheel, [.Num(dy), .Num(dx)])
+            let handler = n.on.wheel
+            a.input.path = path
+            a.dispatch(handler, [.Num(dy), .Num(dx)])
             return
         }
-        if a.scroll_by(i, k, dy.to_f32() * 60.0) { return }
+        let moved = a.scroll_by(i, k, dy.to_f32() * 60.0)
+        if moved {
+            a.input.path = path
+            return
+        }
     }
+    a.input.path = path
 }
 
 /// Moves a `scroll` by those pixels. Returns `false` if it cannot go that way, or it is not one.
 pub fn App.scroll_by(mut a: App, i: u64, k: u64, by: f32) -> bool needs { bs.native.Wl, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let n = a.windows[i].tree.nodes[k]
+    if !(n.kind is .Scroll) { return false }
     let to = std.num.clamp(n.scroll_y + by, 0.0, n.room())
-    if !(n.kind is .Scroll) || to == n.scroll_y { return false }
+    if to == n.scroll_y { return false }
     let step = n.scroll_step
     let crossed = (to / step).floor() != (n.scroll_y / step).floor()
     let handler = n.on.scroll
-    a.windows[i].tree.nodes[k].scroll_y = to
-    a.windows[i].touch()
+    a.windows[i].scroll(k, to)
     if crossed { a.dispatch(handler, [.Num(to.to_f64())]) }
     true
 }

@@ -696,6 +696,22 @@ priv fn App.wake(mut a: App, w: bs.poll.Wake) needs { bs.native.Wl, bs.native.Sy
     }
 }
 
+/// Opens the painter before the config is loaded, so the Vulkan device starts while Lua runs.
+priv fn open_painter(mut p: bs.gpu.Painter, drawing: Drawing) needs { bs.native.Wl, std.sys.Fs, std.sys.Stdio } {
+    match drawing {
+        .Gpu => if has_card() {
+            p.wanted = true
+            p.load()
+        },
+        .GpuForce => {
+            p.wanted = true
+            p.force_sw = true
+            p.load()
+        },
+        .Cpu => {},
+    }
+}
+
 /// Runs until the compositor closes the connection.
 pub fn run(dir: str, drawing: Drawing) -> u8 needs { bs.native.Wl, bs.native.Type, bs.native.Sys, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Poll } fails { lua.Error, std.sys.IoError } {
     bs.native.Sys.setup()
@@ -718,6 +734,8 @@ pub fn run(dir: str, drawing: Drawing) -> u8 needs { bs.native.Wl, bs.native.Typ
     // Watch the config folders before loading it, so a save during startup is not missed.
     let files = bs.files.Files.new()
     for folder in config.dirs() { files.add(mut poll, folder, true, WATCH_A) }
+    let painter = bs.gpu.Painter.new()
+    open_painter(mut painter, drawing)
     // A broken config at startup does not close the program: it shows the error and waits for a fix.
     let broken = ""
     let started: bs.runtime.Runtime = start(config, .Nil) catch { e => {
@@ -728,9 +746,8 @@ pub fn run(dir: str, drawing: Drawing) -> u8 needs { bs.native.Wl, bs.native.Typ
     let a = App {
         rt: started, config, poll, ipc, fonts: bs.text.Cache.new(), windows: [], outputs: [],
         pictures: bs.pictures.Pictures.new(), hub: bs.hub.Hub.new(), procs: bs.procs.Procs.new(), files, news: bs.value.News.new(),
-        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, painter: bs.gpu.Painter.new(), grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], held: [], sockets: bs.sockets.Sockets.new(), insist: false, awake: false, framed: false, outputs_changed: false, reload_at: .None, try_at: .None, last_error: "", quit: false, lost: false, gone: [], grab_dirty: true, live_dirty: true, lua_dirty: true, release_on: false, wakes: [], config_watch: WATCH_A, sheet: bs.paint.Canvas { w: 0, h: 0, px: [] }, rest_state: RestState.new(), card_state: CardState.new(),
+        watched: [], input: bs.app.Input.new(), lock: bs.app.Lock.new(), again: false, painter, grabbed: [], timers: [], tweens: [], stepped: 0, captures: [], deaf: [], lives: [], held: [], sockets: bs.sockets.Sockets.new(), insist: false, awake: false, framed: false, outputs_changed: false, reload_at: .None, try_at: .None, last_error: "", quit: false, lost: false, gone: [], grab_dirty: true, live_dirty: true, lua_dirty: true, release_on: false, wakes: [], config_watch: WATCH_A, sheet: bs.paint.Canvas { w: 0, h: 0, px: [] }, rest_state: RestState.new(), card_state: CardState.new(),
     }
-    a.open_card(drawing)
     if broken.len() > 0 { a.report(broken) }
     bs.native.Sys.large_apart()
     a.rest_soon()
