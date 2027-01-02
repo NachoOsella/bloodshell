@@ -4,9 +4,9 @@ namespace bs.app
 /// Two seconds: whoever closes a menu may open another one.
 priv const REST_WAIT: u64 = 2_000_000_000
 
-/// After a large event the deep pass waits this long, and never repeats within a minute.
-priv const DEEP_WAIT: u64 = 5_000_000_000
-priv const DEEP_COOLDOWN: u64 = 60_000_000_000
+/// After a large event the deep pass waits this long, and never repeats faster than the cooldown.
+priv const DEEP_WAIT: u64 = 2_500_000_000
+priv const DEEP_COOLDOWN: u64 = 10_000_000_000
 
 /// A quiet keyboard is given back after a minute.
 priv const KBD_WAIT: u64 = 60_000_000_000
