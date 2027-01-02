@@ -5,8 +5,8 @@ namespace bs.app
 priv const REST_WAIT: u64 = 2_000_000_000
 
 /// After a large event the deep pass waits this long, and never repeats faster than the cooldown.
-priv const DEEP_WAIT: u64 = 2_500_000_000
-priv const DEEP_COOLDOWN: u64 = 10_000_000_000
+priv const DEEP_WAIT: u64 = 2_000_000_000
+priv const DEEP_COOLDOWN: u64 = 5_000_000_000
 
 /// A quiet keyboard is given back after a minute.
 priv const KBD_WAIT: u64 = 60_000_000_000
@@ -83,7 +83,7 @@ pub fn App.rest(mut a: App) needs { bs.native.Wl, bs.native.Type, bs.native.Sys,
             let ended = std.sys.Clock.now()
             a.rest_state.deep_runs += 1
             a.rest_state.rest_us += elapsed_us(started, ended)
-            a.rest_state.last_deep = ended
+            if a.rest_state.first_deep_done { a.rest_state.last_deep = ended }
             a.rest_state.first_deep_done = true
         }
     }
