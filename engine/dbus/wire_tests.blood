@@ -1,5 +1,10 @@
 namespace bs.dbus.tests
 
+priv fn parse(data: [u8]) -> bs.dbus.Msg fails { bs.dbus.Bad } {
+    let .Some(total) = bs.dbus.size(data)? else { fail bs.dbus.Bad { why: "message cut short" } }
+    bs.dbus.parse_known(data, total)?
+}
+
 priv fn sample() -> bs.dbus.Msg {
     let icon: bs.dbus.Val = .Struct([bs.dbus.i(-2), bs.dbus.b(true), .Bytes([1, 2, 3])])
     let nested: bs.dbus.Val = .Array { sig: "{ua{sv}}", items: [.Entry([bs.dbus.u(7), bs.dbus.dict([("a", .Num { code: 'd', bits: (-1.5f64).to_bits() }), ("b", bs.dbus.strings(["x", "Zoë"]))])])] }
@@ -17,7 +22,7 @@ test "a message with all the types comes back the same in both byte orders" {
     for big in [false, true] {
         let raw = bs.dbus.encode(m, big)
         assert bs.dbus.size(raw)? == .Some(raw.len())
-        let r = bs.dbus.parse(raw)?
+        let r = parse(raw)?
         assert r.body == m.body
         assert r.path == "/a/b" && r.iface == "x.y" && r.member == "Do" && r.dest == "org.x" && r.sender == ":1.2" && r.serial == 9
     }
@@ -39,7 +44,7 @@ test "the bytes are the ones the specification says" {
 test "a cut or changed message never stops the program" {
     let raw = bs.dbus.encode(sample(), false)
     for n in 0..raw.len() {
-        let r = try bs.dbus.parse(raw.view_of()[0..n])
+        let r = try parse(raw.view_of()[0..n])
         assert r is .Err(_)
     }
     // Each byte with several values: it can be read or fail, but it does not hang or ask for extra memory.
@@ -48,7 +53,7 @@ test "a cut or changed message never stops the program" {
         for v in [0u8, 1, 0x7f, 0x80, 0xff, 'a', '(', 'v', '{'] {
             let mad = raw.clone()
             mad[at] = v
-            if (try bs.dbus.parse(mad)) is .Ok(_) { fine += 1 }
+            if (try parse(mad)) is .Ok(_) { fine += 1 }
         }
     }
     assert fine > 0
@@ -61,19 +66,19 @@ test "lying lengths, broken signatures and endless nesting are rejected" {
     let head = bs.dbus.Msg { kind: bs.dbus.SIGNAL, serial: 1, path: "/", iface: "a.b", member: "C", body: [bs.dbus.variant(bs.dbus.b(true))] }
     let raw = bs.dbus.encode(head, false)
     let base = raw.view_of()[0..raw.len() - 8].to_vec()
-    assert bs.dbus.parse(raw)?.body[0].yes()
+    assert parse(raw)?.body[0].yes()
     base.push_bytes(deep)
     base[4] = deep.len().to_u8()
-    assert (try bs.dbus.parse(base)) is .Err(_)
+    assert (try parse(base)) is .Err(_)
 
     // A list that says it is 4 GiB long, and a text with a length past its end.
     let list = bs.dbus.encode(bs.dbus.Msg { kind: bs.dbus.SIGNAL, serial: 1, path: "/", iface: "a.b", member: "C", body: [bs.dbus.strings([])] }, false)
     let end = list.len()
     for k in end - 4..end { list[k] = 0xff }
-    assert (try bs.dbus.parse(list)) is .Err(_)
+    assert (try parse(list)) is .Err(_)
     let text = bs.dbus.encode(bs.dbus.Msg { kind: bs.dbus.SIGNAL, serial: 1, path: "/", iface: "a.b", member: "C", body: [bs.dbus.s("hiya")] }, false)
     text[text.len() - 9] = 250
-    assert (try bs.dbus.parse(text)) is .Err(_)
+    assert (try parse(text)) is .Err(_)
 
     // Impossible headers.
     let huge: [u8; 16] = ['l', 4, 0, 1, 0xff, 0xff, 0xff, 0x7f, 1, 0, 0, 0, 0, 0, 0, 0]

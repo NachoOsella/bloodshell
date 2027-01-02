@@ -36,6 +36,11 @@ pub struct Msg {
 }
 
 pub fn Msg.arg(m: Msg, i: u64) -> Val { at(m.body, i) }
+pub fn Msg.arg_view(m: Msg, i: u64) -> Option<view Val> { if i < m.body.len() { .Some(m.body[i]) } else { .None } }
+pub fn Msg.text(m: Msg, i: u64) -> str { if m.arg_view(i) is .Some(v) { v.str() } else { "" } }
+pub fn Msg.num(m: Msg, i: u64) -> f64 { if m.arg_view(i) is .Some(v) { v.num() } else { 0.0 } }
+pub fn Msg.id(m: Msg, i: u64) -> u32 { if m.arg_view(i) is .Some(v) { v.id() } else { 0 } }
+pub fn Msg.yes(m: Msg, i: u64) -> bool { if m.arg_view(i) is .Some(v) { v.yes() } else { false } }
 
 @derive(Copy)
 priv struct Cursor { at: u64, big: bool, left: u64 }
@@ -175,8 +180,11 @@ priv fn Cursor.values(mut c: Cursor, data: [u8], sig: [u8], depth: u32) -> Vec<V
     out
 }
 
-/// How long the message that starts at `data` is, or `None` if its header has not arrived yet.
-pub fn size(data: [u8]) -> Option<u64> fails { Bad } {
+/// The fixed part of a message header that tells its total length.
+@derive(Copy)
+priv struct Head { big: bool, total: u64 }
+
+priv fn head(data: [u8]) -> Option<Head> fails { Bad } {
     if data.len() < 16 { return .None }
     if data[0] != 'l' && data[0] != 'B' { fail Bad { why: "unknown byte order" } }
     if data[3] != 1 { fail Bad { why: "unknown protocol version" } }
@@ -185,14 +193,24 @@ pub fn size(data: [u8]) -> Option<u64> fails { Bad } {
     c.at = 12
     let fields = c.uint(data, 4)?
     if fields > MAX_FIELDS || body > MAX_MESSAGE { fail Bad { why: "message too large" } }
-    .Some(16 + (fields + 7) / 8 * 8 + body)
+    .Some(Head { big: data[0] == 'B', total: 16 + (fields + 7) / 8 * 8 + body })
 }
 
-/// Reads a whole message: `data` is exactly as long as `size` said.
-pub fn parse(data: [u8]) -> Msg fails { Bad } {
-    let .Some(total) = size(data)? else { fail Bad { why: "message cut short" } }
+/// How long the message that starts at `data` is, or `None` if its header has not arrived yet.
+pub fn size(data: [u8]) -> Option<u64> fails { Bad } {
+    let .Some(h) = head(data)? else { return .None }
+    .Some(h.total)
+}
+
+/// Reads a whole message: `data` is exactly as long as `size` just said.
+pub fn parse_known(data: [u8], total: u64) -> Msg fails { Bad } {
+    if data.len() < 16 || data.len() != total { fail Bad { why: "message cut short" } }
+    parse_of(data, data[0] == 'B', total)?
+}
+
+priv fn parse_of(data: [u8], big: bool, total: u64) -> Msg fails { Bad } {
     if data.len() != total { fail Bad { why: "message cut short" } }
-    let c = Cursor { at: 8, big: data[0] == 'B', left: MAX_VALUES }
+    let c = Cursor { at: 8, big, left: MAX_VALUES }
     let m = Msg { kind: data[1], flags: data[2], serial: c.uint(data, 4)?.to_u32() }
     if m.kind == 0 || m.serial == 0 { fail Bad { why: "invalid header" } }
     let fields = c.value(data, "a(yv)", 0)?

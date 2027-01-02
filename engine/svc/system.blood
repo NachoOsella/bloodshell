@@ -9,6 +9,8 @@ priv const TOP: u64 = 30
 priv const SLICE: u64 = 3_000_000
 /// The same while going through the processes, which happens when a menu opens and it is being drawn.
 priv const STEP: u64 = 1_000_000
+/// A short pause between slices, so the loop can handle input and drawing in between.
+priv const PAUSE: i32 = 2
 
 /// One temperature or fan of the machine. `slow` is a drive, that is asked to the drive itself.
 priv struct Sensor { kind: str, chip: str, label: str, path: str, fan: bool = false, slow: bool = false, first: bool = false, value: f64 = 0.0 }
@@ -32,7 +34,9 @@ pub struct System {
     priv fd: i32
     priv parts: Vec<Part>
     priv busy: Vec<Busy>
-    priv history: Vec<lua.Value>
+    priv history: Vec<f64>
+    /// The last CPU percentages published, rounded, so unchanged ticks do not rebuild the lists.
+    priv cpu_last: Vec<f64>,
     /// CPU ticks of each process in the previous measurement, and those of the whole machine.
     priv ticks: Map<u32, u64>
     priv ticks_total: u64
@@ -56,7 +60,7 @@ pub struct System {
 }
 
 pub fn System.new() -> System {
-    System { fd: -1, parts: [], busy: [], history: [], ticks: Map.new(), ticks_total: 0, sys: "", sensors: [], mhz: 0.0, warm: false, drive_fd: -1, drive_at: 0, cards: [], recalled: false, page: 0, walk_fd: -1, walk: Walk { pids: [], found: [], ticks: Map.new() }, scan_fd: -1, scan: Scan { pids: [], at: 0, sums: Map.new(), handlers: [] } }
+    System { fd: -1, parts: [], busy: [], history: [], cpu_last: [], ticks: Map.new(), ticks_total: 0, sys: "", sensors: [], mhz: 0.0, warm: false, drive_fd: -1, drive_at: 0, cards: [], recalled: false, page: 0, walk_fd: -1, walk: Walk { pids: [], found: [], ticks: Map.new() }, scan_fd: -1, scan: Scan { pids: [], at: 0, sums: Map.new(), handlers: [] } }
 }
 
 priv fn System.has(s: System, name: str) -> bool {
@@ -87,6 +91,7 @@ pub fn System.set(mut s: System, mut l: bs.poll.Loop, name: str, on: bool, mut n
         if name == "cpu" {
             s.busy.clear()
             s.history.clear()
+            s.cpu_last.clear()
         }
         if name == "processes" {
             s.walk_fd = drop_fd(mut l, s.walk_fd)
@@ -123,12 +128,25 @@ priv fn drop_fd(mut l: bs.poll.Loop, fd: i32) -> i32 needs { bs.native.Sys, std.
 /// `gpu` is a service of its own.
 priv fn service(name: str) -> str { if name == "gpu" { "gpu" } else { "system.$name" } }
 
-/// Publishes a part and remembers it for whoever reads it later.
+/// Publishes a part and remembers it for whoever reads it later. Only what changed goes to Lua.
 priv fn System.publish(mut s: System, name: str, move fields: Vec<(str, lua.Value)>, mut news: bs.value.News) {
     if fields.len() == 0 { return }
     let .Some(i) = s.parts.find_index { p => p.name == name } else { return }
-    s.parts[i].fields = fields.clone()
-    news.set(service(name), move fields)
+    let changed: Vec<(str, lua.Value)> = []
+    for f in move fields {
+        let (key, value) = f
+        let at: Option<u64> = .None
+        for k in 0..s.parts[i].fields.len() { if s.parts[i].fields[k].0 == key { at = .Some(k); break } }
+        if at is .Some(k) {
+            if s.parts[i].fields[k].1 == value { continue }
+            s.parts[i].fields[k].1 = value.clone()
+            changed.push((key, value))
+        } else {
+            s.parts[i].fields.push((key.clone(), value.clone()))
+            changed.push((key, value))
+        }
+    }
+    if changed.len() > 0 { news.set(service(name), move changed) }
 }
 
 /// Measures what is already due and schedules the next wakeup in round seconds, so that all the
@@ -198,6 +216,9 @@ priv fn kib(text: str, name: str) -> u64 {
 }
 
 priv fn size_of(text: str, name: str) -> f64 { (kib(text, name) * 1024).to_f64() }
+/// Rounds bytes to a whole MiB so values that barely moved are not published again.
+priv fn mib(bytes: f64) -> f64 { (bytes / 1048576.0).round() * 1048576.0 }
+priv fn one_decimal(v: f64) -> f64 { (v * 10.0).round() / 10.0 }
 
 /// Idle and total time of the machine and of each core, in ticks since boot.
 priv fn busy(stat: [u8]) -> Vec<Busy> {
@@ -224,17 +245,18 @@ priv fn System.read(mut s: System, mut l: bs.poll.Loop, name: str) -> Vec<(str, 
         "load" => {
             let words = line("/proc/loadavg").split(" ")
             let out: Vec<lua.Value> = []
-            for i in 0..std.num.min(words.len(), 3) { out.push(.Num(std.num.parse_f64(words[i]) ?? 0.0)) }
+            for i in 0..std.num.min(words.len(), 3) { out.push(.Num(one_decimal(std.num.parse_f64(words[i]) ?? 0.0))) }
             [("load", bs.value.list(out))]
         },
         "memory" => {
             let t = std.text.from_utf8_lossy(load("/proc/meminfo"))
             let total = size_of(t, "MemTotal")
-            let used = total - size_of(t, "MemAvailable")
+            let used = mib(total - size_of(t, "MemAvailable"))
             let swap = size_of(t, "SwapTotal")
+            let ratio = if total > 0.0 { ((used / total) * 1000.0).round() / 1000.0 } else { 0.0 }
             [("memory", bs.value.obj([
-                ("total", .Num(total)), ("used", .Num(used)), ("ratio", .Num(if total > 0.0 { used / total } else { 0.0 })),
-                ("swap_total", .Num(swap)), ("swap_used", .Num(swap - size_of(t, "SwapFree"))),
+                ("total", .Num(total)), ("used", .Num(used)), ("ratio", .Num(ratio)),
+                ("swap_total", .Num(swap)), ("swap_used", .Num(mib(swap - size_of(t, "SwapFree")))),
             ]))]
         },
         "uptime" => {
@@ -278,19 +300,38 @@ priv fn System.cpu(mut s: System) -> Vec<(str, lua.Value)> needs { std.sys.Fs } 
     let now = busy(load("/proc/stat"))
     let was = std.mem.replace(mut s.busy, now)
     if was.len() != s.busy.len() { return [] }
-    let use: Vec<lua.Value> = []
+    let percents: Vec<f64> = Vec.with_capacity(was.len())
     for i in 0..was.len() {
         // Idle time can go back one tick on some cores.
         let total = s.busy[i].total.to_f64() - was[i].total.to_f64()
         let idle = s.busy[i].idle.to_f64() - was[i].idle.to_f64()
-        use.push(.Num(if total > 0.0 { std.num.clamp((1.0 - idle / total) * 100.0, 0.0, 100.0) } else { 0.0 }))
+        let raw = if total > 0.0 { std.num.clamp((1.0 - idle / total) * 100.0, 0.0, 100.0) } else { 0.0 }
+        percents.push(raw.round())
     }
-    if use.len() == 0 { return [] }
-    let all = use[0].clone()
-    let _ = use.try_remove(0)
-    if s.history.len() >= HISTORY { s.history.drop_front(s.history.len() + 1 - HISTORY) }
-    s.history.push(all.clone())
-    [("cpu", all), ("cores", bs.value.list(use)), ("cpu_history", bs.value.list(s.history.clone()))]
+    if percents.len() == 0 { return [] }
+    let all = percents[0]
+    let cores_changed = !(percents.len() == s.cpu_last.len() && percents == s.cpu_last)
+    if cores_changed { s.cpu_last = percents.clone() }
+    // The history only stays equal when it is full and every reading is already the same.
+    let history_changed = if s.history.len() < HISTORY { true } else { s.history.any({ v => v != all }) }
+    if history_changed {
+        if s.history.len() >= HISTORY { s.history.drop_front(s.history.len() + 1 - HISTORY) }
+        s.history.push(all)
+    }
+    if !cores_changed && !history_changed { return [] }
+    let fields: Vec<(str, lua.Value)> = []
+    if cores_changed {
+        fields.push(("cpu", .Num(all)))
+        let use: Vec<lua.Value> = []
+        for i in 1..percents.len() { use.push(.Num(percents[i])) }
+        fields.push(("cores", bs.value.list(use)))
+    }
+    if history_changed {
+        let hist: Vec<lua.Value> = Vec.with_capacity(s.history.len())
+        for v in s.history { hist.push(.Num(v)) }
+        fields.push(("cpu_history", bs.value.list(hist)))
+    }
+    fields
 }
 
 priv struct Mount { device: str, path: str, kind: str }
@@ -316,7 +357,7 @@ priv fn plain(t: str) -> str { t.replace("\\040", " ").replace("\\011", "\t").re
 priv fn space(path: str) -> Vec<(str, lua.Value)> needs { bs.native.Sys } {
     let out: [i64; 3] = [0, 0, 0]
     let _ = bs.native.Sys.disk(path, mut out)
-    [("total", .Num(out[0].to_f64())), ("used", .Num(out[1].to_f64())), ("free", .Num(out[2].to_f64()))]
+    [("total", .Num(out[0].to_f64())), ("used", .Num(mib(out[1].to_f64()))), ("free", .Num(mib(out[2].to_f64())))]
 }
 
 test "the disks are the ones that hold files" {
@@ -394,7 +435,7 @@ priv fn System.temperatures(mut s: System, mut l: bs.poll.Loop, all: bool) -> Ve
 /// Millidegrees to °C, ignoring bogus readings like 0 K (-273.15 °C) from virtual drives.
 priv fn degrees(milli: f64) -> f64 {
     let c = milli / 1000.0
-    if c > -100.0 && c < 200.0 { c } else { 0.0 }
+    if c > -100.0 && c < 200.0 { one_decimal(c) } else { 0.0 }
 }
 
 /// Everything except the drives; without `all`, only the main one of each kind.
@@ -417,7 +458,7 @@ priv fn System.read_heat(mut s: System, all: bool) needs { std.sys.Fs } {
         sum += khz
         cores += 1
     }
-    s.mhz = if cores > 0 { sum / cores.to_f64() / 1000.0 } else { 0.0 }
+    s.mhz = if cores > 0 { ((sum / cores.to_f64() / 1000.0) / 10.0).round() * 10.0 } else { 0.0 }
     s.warm = true
     s.recalled = false
 }
@@ -567,6 +608,8 @@ priv fn System.walk_start(mut s: System, mut l: bs.poll.Loop) needs { bs.native.
 }
 
 priv fn System.walk_step(mut s: System, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Clock, std.sys.Fs, std.sys.Poll } {
+    let buf: [u8; 8] = [0u8; 8]
+    let _ = bs.native.Sys.read(s.walk_fd, mut buf)
     let start = std.sys.Clock.now()
     if !s.walk.listed {
         s.walk.listed = true
@@ -585,7 +628,10 @@ priv fn System.walk_step(mut s: System, mut l: bs.poll.Loop, mut news: bs.value.
         s.walk.ticks.insert(p.pid, p.ticks)
         s.walk.found.push(p)
     }
-    if s.walk.at < s.walk.pids.len() { return }
+    if s.walk.at < s.walk.pids.len() {
+        bs.native.Sys.clock_soon(s.walk_fd, PAUSE)
+        return
+    }
     s.walk_fd = drop_fd(mut l, s.walk_fd)
     let done = std.mem.replace(mut s.walk, Walk { pids: [], found: [], ticks: Map.new() })
     s.ticks = done.ticks
@@ -617,13 +663,14 @@ pub fn System.top_memory(mut s: System, mut l: bs.poll.Loop, handler: u32) needs
     let pids: Vec<str> = []
     for d in std.sys.Fs.list("/proc") ?? [] { if is_pid(d.name) { pids.push(d.name.clone()) } }
     s.scan = Scan { pids, at: 0, sums: Map.new(), handlers: [handler] }
-    // A clock that has already expired: it wakes on every turn until it is closed.
     s.scan_fd = bs.native.Sys.clock_fd()
-    bs.native.Sys.clock_set(s.scan_fd, 1)
+    bs.native.Sys.clock_soon(s.scan_fd, PAUSE)
     l.watch(s.scan_fd, .System, 1)
 }
 
 priv fn System.scan_step(mut s: System, mut l: bs.poll.Loop, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Clock, std.sys.Fs, std.sys.Poll } {
+    let buf: [u8; 8] = [0u8; 8]
+    let _ = bs.native.Sys.read(s.scan_fd, mut buf)
     let start = std.sys.Clock.now()
     while s.scan.at < s.scan.pids.len() && std.sys.Clock.now() - start < SLICE {
         let pid = s.scan.pids[s.scan.at]
@@ -634,7 +681,10 @@ priv fn System.scan_step(mut s: System, mut l: bs.poll.Loop, mut news: bs.value.
         let sum = (s.scan.sums.lookup(name) ?? 0) + pss
         s.scan.sums.insert(name, sum)
     }
-    if s.scan.at < s.scan.pids.len() { return }
+    if s.scan.at < s.scan.pids.len() {
+        bs.native.Sys.clock_soon(s.scan_fd, PAUSE)
+        return
+    }
     let all: Vec<(str, u64)> = []
     for e in s.scan.sums.entries() { all.push((e.0.clone(), e.1)) }
     all.sort_by { a, b => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { .Equal } }

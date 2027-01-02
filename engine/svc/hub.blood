@@ -105,7 +105,7 @@ pub fn Hub.ready(mut h: Hub, mut l: bs.poll.Loop, w: bs.poll.Wake, mut news: bs.
 }
 
 /// Notices from the compositor that are not about our own windows.
-pub fn Hub.event(mut h: Hub, mut l: bs.poll.Loop, ev: bs.native.Event, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
+pub fn Hub.event(mut h: Hub, mut l: bs.poll.Loop, ev: bs.native.Event, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
     match ev.kind {
         bs.native.EV_CLIPBOARD => h.clipboard.changed(mut l, ev.a, mut news),
         bs.native.EV_CLIPBOARD_SEND => h.clipboard.send(mut l, ev.a),
@@ -177,7 +177,7 @@ pub fn Hub.snapshot(mut h: Hub, mut news: bs.value.News) needs { bs.native.Sys, 
     if h.on.contains("brightness") || h.on.contains("brightness.list") { h.brightness.publish(mut news) }
     h.desk.snapshot(mut news)
     if h.on.contains("network.traffic") { h.traffic.publish(mut news) }
-    if h.on.contains("minute") || h.on.contains("second") { h.clock.publish(mut news) }
+    if h.on.contains("minute") || h.on.contains("second") { h.clock.publish_all(mut news) }
 }
 
 /// The program is closing.

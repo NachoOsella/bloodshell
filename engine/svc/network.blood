@@ -27,8 +27,10 @@ pub struct Network {
     priv wired: str
     priv speed: f64
     priv nm: bs.nm.Nm
+    /// What was last published, so unchanged state is not sent to Lua again.
+    priv sent: Vec<(str, lua.Value)>
 }
-pub fn Network.new() -> Network { Network { store: bs.dbus.Store.new(), owner: "", seen: [], asking: false, again: false, busy: false, secret: ("", ""), fd: -1, wired: "", speed: 0.0, nm: bs.nm.Nm.new() } }
+pub fn Network.new() -> Network { Network { store: bs.dbus.Store.new(), owner: "", seen: [], asking: false, again: false, busy: false, secret: ("", ""), fd: -1, wired: "", speed: 0.0, nm: bs.nm.Nm.new(), sent: [] } }
 
 pub fn Network.reset(mut x: Network) {
     x.forget_iwd()
@@ -80,15 +82,16 @@ pub fn Network.down(mut x: Network, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) nee
     x.nm.down(mut b, mut l)
     x.forget_secret(mut b, mut l)
     x.reset()
+    x.sent.clear()
 }
 
 /// The Wi-Fi card: the connected one if there are several. iwd removes the Station interface while the card is off.
 priv fn Network.device(x: Network) -> str {
     let first = ""
     for p in x.store.paths(DEVICE) {
-        let mode = x.store.get(p, DEVICE, "Mode").str()
+        let mode = x.store.text(p, DEVICE, "Mode")
         if mode.len() > 0 && mode != "station" { continue }
-        if x.store.get(p, STATION, "State").str() == "connected" { return p.clone() }
+        if x.store.text(p, STATION, "State") == "connected" { return p.clone() }
         if first.len() == 0 { first = p.clone() }
     }
     first
@@ -116,18 +119,19 @@ pub fn Network.reply(mut x: Network, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a:
     }
     let failed = m.kind == bs.dbus.ERROR
     match a.what {
-        "owner" => if !failed { x.owner = m.arg(0).str() },
+        "owner" => if !failed { x.owner = m.text(0) },
         "objects" => if !failed {
-            x.store.load(m.arg(0))
+            if m.arg_view(0) is .Some(v) { x.store.load(v) }
             x.order(mut b, mut l)
         },
         "order" => {
             x.asking = false
             x.seen.clear()
             if !failed {
-                for e in m.arg(0).items() {
-                    let kv = e.items()
-                    if kv.len() == 2 { x.seen.push((kv[0].str(), kv[1].num())) }
+                if m.arg_view(0) is .Some(v) && v.items_view() is .Some(xs) {
+                    for e in xs {
+                        if e.items_view() is .Some(kv) && kv.len() == 2 { x.seen.push((kv[0].str(), kv[1].num())) }
+                    }
                 }
             }
             if x.again {
@@ -140,7 +144,7 @@ pub fn Network.reply(mut x: Network, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a:
             x.busy = false
             x.forget_secret(mut b, mut l)
             if failed {
-                let why = m.arg(0).str()
+                let why = m.text(0)
                 news.emit("network", "error", [bs.value.s(if why.len() > 0 { why } else { m.error.clone() })])
             }
             x.order(mut b, mut l)
@@ -186,7 +190,7 @@ pub fn Network.method(mut x: Network, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m
         return true
     }
     match m.member {
-        "RequestPassphrase" => if x.secret.0.len() > 0 && m.arg(0).str() == x.secret.0 { b.reply(mut l, m, [bs.dbus.s(x.secret.1)]) } else { b.refuse(mut l, m, CANCELED, "No passphrase supplied for this network") },
+        "RequestPassphrase" => if x.secret.0.len() > 0 && m.text(0) == x.secret.0 { b.reply(mut l, m, [bs.dbus.s(x.secret.1)]) } else { b.refuse(mut l, m, CANCELED, "No passphrase supplied for this network") },
         "Cancel" | "Release" => b.reply(mut l, m, []),
         _ => b.refuse(mut l, m, CANCELED, "Unsupported credentials"),
     }
@@ -209,7 +213,7 @@ pub fn Network.call(mut x: Network, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, met
         "scan" => b.call(mut l, at(d, STATION, "Scan"), [], ask("done"), bs.dbus.TIMEOUT),
         "disconnect" => b.call(mut l, at(d, STATION, "Disconnect"), [], ask("done"), bs.dbus.TIMEOUT),
         "connect" => {
-            if x.store.get(target, NETWORK, "Device").str() != d { return news.emit("network", "error", [bs.value.s("The selected Wi-Fi network is no longer available")]) }
+            if x.store.text(target, NETWORK, "Device") != d { return news.emit("network", "error", [bs.value.s("The selected Wi-Fi network is no longer available")]) }
             let password = bs.convert.text_at(args, 1)
             if password.len() > 0 {
                 x.secret = (target.clone(), password)
@@ -218,7 +222,7 @@ pub fn Network.call(mut x: Network, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, met
             b.call(mut l, at(target, NETWORK, "Connect"), [], ask("done"), CONNECT_TIMEOUT)
         },
         "forget" => {
-            let known = x.store.get(target, NETWORK, "KnownNetwork").str()
+            let known = x.store.text(target, NETWORK, "KnownNetwork")
             if known.len() == 0 { return }
             b.call(mut l, at(known, KNOWN, "Forget"), [], ask("done"), bs.dbus.TIMEOUT)
         },
@@ -231,15 +235,10 @@ pub fn Network.call(mut x: Network, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, met
 /// iwd gives hundredths of a dBm: from -100 to -50 dBm goes from 0 to 1.
 priv fn level(raw: f64) -> f64 { std.num.clamp((raw / 100.0 + 100.0) / 50.0, 0.0, 1.0) }
 
-pub fn Network.publish(x: Network, mut news: bs.value.News) needs { bs.native.Sys } {
-    if x.nm.leads() {
-        let (card, wifi) = x.nm.fields()
-        news.set("network", wifi)
-        return x.place(card, mut news)
-    }
+priv fn Network.wifi_fields(x: Network) -> Vec<(str, lua.Value)> {
     let d = x.device()
-    let current = x.store.get(d, STATION, "ConnectedNetwork").str()
-    let state = x.store.get(d, STATION, "State").str()
+    let current = x.store.text(d, STATION, "ConnectedNetwork")
+    let state = x.store.text(d, STATION, "State")
     let strength: f64 = 0.0
     let list: Vec<lua.Value> = []
     for n in x.seen {
@@ -247,23 +246,56 @@ pub fn Network.publish(x: Network, mut news: bs.value.News) needs { bs.native.Sy
         let here = n.0 == current
         if here { strength = level(n.1) }
         list.push(bs.value.obj([
-            ("path", bs.value.s(n.0)), ("name", bs.value.s(x.store.get(n.0, NETWORK, "Name").str())), ("type", bs.value.s(x.store.get(n.0, NETWORK, "Type").str())),
+            ("path", bs.value.s(n.0)), ("name", bs.value.s(x.store.text(n.0, NETWORK, "Name"))), ("type", bs.value.s(x.store.text(n.0, NETWORK, "Type"))),
             ("known", .Bool(x.store.knows(n.0, NETWORK, "KnownNetwork"))), ("connected", .Bool(here)), ("strength", .Num(level(n.1))),
         ]))
     }
-    news.set("network", [
-        ("available", .Bool(d.len() > 0)), ("enabled", .Bool(x.store.get(d, DEVICE, "Powered").yes())), ("wifi_connected", .Bool(state == "connected" || state == "roaming")),
-        ("ssid", bs.value.s(x.store.get(current, NETWORK, "Name").str())), ("strength", .Num(strength)),
-        ("networks", bs.value.list(list)), ("busy", .Bool(x.busy)), ("scanning", .Bool(x.store.get(d, STATION, "Scanning").yes())), ("state", bs.value.s(state)),
-    ])
-    x.place(x.store.get(d, DEVICE, "Name").str(), mut news)
+    return [
+        ("available", .Bool(d.len() > 0)), ("enabled", .Bool(x.store.yes(d, DEVICE, "Powered"))), ("wifi_connected", .Bool(state == "connected" || state == "roaming")),
+        ("ssid", bs.value.s(x.store.text(current, NETWORK, "Name"))), ("strength", .Num(strength)),
+        ("networks", bs.value.list(list)), ("busy", .Bool(x.busy)), ("scanning", .Bool(x.store.yes(d, STATION, "Scanning"))), ("state", bs.value.s(state)),
+    ]
 }
 
 /// What does not depend on who handles the Wi-Fi.
-priv fn Network.place(x: Network, card: str, mut news: bs.value.News) needs { bs.native.Sys } {
+priv fn Network.place_fields(x: Network, card: str) -> Vec<(str, lua.Value)> needs { bs.native.Sys } {
     let name = if x.wired.len() > 0 { x.wired.clone() } else { card.clone() }
-    news.set("network", [
+    return [
         ("wired_connected", .Bool(x.wired.len() > 0)), ("speed", .Num(x.speed)), ("interface", bs.value.s(name)), ("address", bs.value.s(if name.len() > 0 { bs.links.address(name) } else { "" })),
         ("connectivity", bs.value.s(x.nm.connectivity())),
-    ])
+    ]
+}
+
+priv fn Network.send(mut x: Network, move fields: Vec<(str, lua.Value)>, mut news: bs.value.News) {
+    let changed: Vec<(str, lua.Value)> = []
+    for f in fields {
+        let same = for old in x.sent {
+            if old.0 == f.0 && old.1 == f.1 { break true }
+        } else { false }
+        if !same { changed.push((f.0.clone(), f.1.clone())) }
+    }
+    x.sent = fields
+    if changed.len() > 0 { news.set("network", move changed) }
+}
+
+pub fn Network.publish(mut x: Network, mut news: bs.value.News) needs { bs.native.Sys } {
+    let fields: Vec<(str, lua.Value)> = []
+    if x.nm.leads() {
+        let (card, wifi) = x.nm.fields()
+        for f in move wifi { fields.push(f) }
+        let rest = x.place_fields(card)
+        for f in move rest { fields.push(f) }
+    } else {
+        let wifi = x.wifi_fields()
+        for f in move wifi { fields.push(f) }
+        let card = x.store.text(x.device(), DEVICE, "Name")
+        let rest = x.place_fields(card)
+        for f in move rest { fields.push(f) }
+    }
+    x.send(move fields, mut news)
+}
+
+/// For a config that was just loaded: all fields are sent again.
+pub fn Network.snapshot(x: Network, mut news: bs.value.News) {
+    if x.sent.len() > 0 { news.set("network", x.sent.clone()) }
 }

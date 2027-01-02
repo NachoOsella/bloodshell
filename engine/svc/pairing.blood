@@ -59,7 +59,7 @@ pub fn Pairing.reset(mut x: Pairing) {
 pub fn Pairing.reply(mut x: Pairing, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a: bs.dbus.Ask, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll } {
     if a.what == "name" {
         if m.kind == bs.dbus.ERROR { return }
-        if x.now.len() > 0 && x.now[0].device == a.arg { x.now[0].name = m.arg(0).at("Alias").str() }
+        if x.now.len() > 0 && x.now[0].device == a.arg { x.now[0].name = if m.arg_view(0) is .Some(v) { v.field_str("Alias") } else { "" } }
         return x.publish(mut news)
     }
     x.asking = false
@@ -69,7 +69,7 @@ pub fn Pairing.reply(mut x: Pairing, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a:
         return b.tell(mut l, manager("RequestDefaultAgent"), [bs.dbus.o(AGENT)])
     }
     // Without BlueZ there is nothing to say: it registers when BlueZ appears.
-    if m.error.starts_with("org.bluez.") { news.emit("bluetooth", "error", [bs.value.s(m.arg(0).str()), bs.value.s("")]) }
+    if m.error.starts_with("org.bluez.") { news.emit("bluetooth", "error", [bs.value.s(m.text(0)), bs.value.s("")]) }
 }
 
 pub fn Pairing.signal(mut x: Pairing, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
@@ -81,7 +81,7 @@ pub fn Pairing.signal(mut x: Pairing, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m
         return x.publish(mut news)
     }
     // A code stops being needed when the device is paired.
-    if m.member == "PropertiesChanged" && m.arg(0).str() == DEVICE && m.arg(1).at("Paired").yes() { x.over(m.path, mut news) }
+    if m.member == "PropertiesChanged" && m.text(0) == DEVICE && m.arg_view(1) is .Some(v) && v.field_yes("Paired") { x.over(m.path, mut news) }
 }
 
 /// Pairing with that device ended, well or not.
@@ -115,13 +115,13 @@ pub fn Pairing.method(mut x: Pairing, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m
         },
         _ => return false,
     }
-    let device = m.arg(0).str()
+    let device = m.text(0)
     let code = match m.member {
-        "DisplayPinCode" => m.arg(1).str(),
-        "DisplayPasskey" | "RequestConfirmation" => six(m.arg(1).id()),
+        "DisplayPinCode" => m.text(1),
+        "DisplayPasskey" | "RequestConfirmation" => six(m.id(1)),
         _ => "",
     }
-    let entered = if m.member == "DisplayPasskey" { m.arg(2).num() } else { 0.0 }
+    let entered = if m.member == "DisplayPasskey" { m.num(2) } else { 0.0 }
     // The same code comes again with each key that is pressed on the device.
     if kind == "show" && x.now.any({ r => r.kind == kind && r.device == device && r.code == code }) {
         x.now[0].entered = entered
@@ -132,7 +132,7 @@ pub fn Pairing.method(mut x: Pairing, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m
     x.refuse(mut b, mut l, CANCELED)
     let r = Request { id: x.next, kind: kind.clone(), device: device.clone(), code, entered }
     x.next += 1.0
-    if kind == "service" { r.service = m.arg(1).str() }
+    if kind == "service" { r.service = m.text(1) }
     if kind == "show" { b.reply(mut l, m, []) } else { r.msg = .Some(m.clone()) }
     x.now.push(r)
     b.get_all(mut l, NAME, device, DEVICE, ask("name", device))

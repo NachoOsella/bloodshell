@@ -682,14 +682,24 @@ function app_methods:move() ask_app(self, "move") end
 function app_methods:resize(edge) ask_app(self, "resize", edge) end
 function __app(id, values) for k, v in pairs(values) do app_states[id][k] = v end end
 
--- Width and height of an image file, or 0, 0 if it cannot be read.
-local sizes = {}
+-- Width and height of an image file, or 0, 0 if it cannot be read. Bounded, oldest forgotten first.
+local sizes, size_keys, size_next = {}, {}, 1
+local SIZE_LIMIT = 256
 function image_size(path)
   local s = sizes[path]
   if not s then
     local w, h = __image_size(path)
     s = { w, h }
-    if w > 0 then sizes[path] = s end
+    if w > 0 then
+      if #size_keys < SIZE_LIMIT then
+        size_keys[#size_keys + 1] = path
+      else
+        sizes[size_keys[size_next]] = nil
+        size_keys[size_next] = path
+        size_next = size_next % SIZE_LIMIT + 1
+      end
+      sizes[path] = s
+    end
   end
   return s[1], s[2]
 end
@@ -1194,13 +1204,17 @@ end
 
 -- socket { path, on_open = f(self), on_line = f(line, self), on_close = f(self) }
 local Socket, next_socket, sockets = {}, 1, {}
-function Socket:write(bytes) effect { op = "socket_write", id = sockets[self].id, bytes = bytes } end
+function Socket:write(bytes)
+  local me = sockets[self]
+  if me and me.handler then effect { op = "socket_write", id = me.id, bytes = bytes } end
+end
 function Socket:close()
   local me = sockets[self]
-  if not me.handler then return end
+  if not me or not me.handler then return end
   effect { op = "socket_close", id = me.id }
   release(me.handler)
   me.handler, me.now.connected = nil, false
+  sockets[self] = nil
 end
 local function connection(id, spec)
   local me = { id = id, now = state { connected = false } }
@@ -1215,6 +1229,7 @@ local function connection(id, spec)
     else
       me.now.connected = false
       release(me.handler)
+      sockets[self] = nil
       if spec.on_close then spec.on_close(self) end
       effect { op = "socket_close", id = id }
       me.id, me.handler = 0, nil

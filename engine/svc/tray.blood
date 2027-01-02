@@ -10,8 +10,9 @@ priv const RULE: str = "type='signal',interface='org.kde.StatusNotifierItem'"
 priv const MENU_RULE: str = "type='signal',interface='com.canonical.dbusmenu'"
 priv const MAX_ITEMS: u64 = 64
 
-/// `image` is the "mem:..." with its pixels, and `file` the icon found in the program's own folder.
-priv struct Item { id: str, name: str, path: str, owner: str, asking: bool, again: bool, image: str, file: str }
+/// `image` is the "mem:..." with its pixels, `file` the icon found in the program's own folder, and
+/// `icon_hash` what was last drawn so an unchanged pixmap is not decoded or uploaded again.
+priv struct Item { id: str, name: str, path: str, owner: str, asking: bool, again: bool, image: str, file: str, icon_hash: u64 }
 /// An open menu. `images` are its icons, to release them when it closes.
 priv struct Menu { id: str, asking: bool, again: bool, tree: lua.Value, images: Vec<str> }
 
@@ -23,8 +24,10 @@ pub struct Tray {
     /// We are the watcher.
     priv watching: bool
     priv images: u32
+    /// The open menus changed and have to be sent to Lua again.
+    priv menus_dirty: bool
 }
-pub fn Tray.new() -> Tray { Tray { store: bs.dbus.Store.new(), items: [], menus: [], watching: false, images: 0 } }
+pub fn Tray.new() -> Tray { Tray { store: bs.dbus.Store.new(), items: [], menus: [], watching: false, images: 0, menus_dirty: false } }
 
 priv const INTROSPECT: str = "<node><interface name=\"org.kde.StatusNotifierWatcher\"><method name=\"RegisterStatusNotifierItem\"><arg type=\"s\" direction=\"in\"/></method><method name=\"RegisterStatusNotifierHost\"><arg type=\"s\" direction=\"in\"/></method><property name=\"RegisteredStatusNotifierItems\" type=\"as\" access=\"read\"/><property name=\"IsStatusNotifierHostRegistered\" type=\"b\" access=\"read\"/><property name=\"ProtocolVersion\" type=\"i\" access=\"read\"/><signal name=\"StatusNotifierItemRegistered\"><arg type=\"s\"/></signal><signal name=\"StatusNotifierItemUnregistered\"><arg type=\"s\"/></signal><signal name=\"StatusNotifierHostRegistered\"/></interface></node>"
 
@@ -56,6 +59,7 @@ pub fn Tray.reset(mut x: Tray, mut news: bs.value.News) {
     x.menus.clear()
     x.store.clear()
     x.watching = false
+    x.menus_dirty = true
 }
 
 /// A registration can be "name", "name/path" or just a path from whoever sends it.
@@ -72,7 +76,7 @@ priv fn Tray.add(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, service: 
     if x.items.any({ i => i.id == id }) { return x.refresh(mut b, mut l, id) }
     b.listen(mut l, owner_rule(name), true)
     let unique = name.starts_with(":")
-    x.items.push(Item { id: id.clone(), name: name.clone(), path, owner: if unique { name.clone() } else { "" }, asking: false, again: false, image: "", file: "" })
+    x.items.push(Item { id: id.clone(), name: name.clone(), path, owner: if unique { name.clone() } else { "" }, asking: false, again: false, image: "", file: "", icon_hash: 0 })
     if !unique { b.ask_bus(mut l, "GetNameOwner", [bs.dbus.s(name)], ask("owner", id)) }
     x.refresh(mut b, mut l, id)
     if x.watching { b.signal(mut l, from_us("StatusNotifierItemRegistered"), [bs.dbus.s(id)]) }
@@ -107,13 +111,17 @@ priv fn Tray.refresh(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, id: s
 pub fn Tray.reply(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, a: bs.dbus.Ask, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock, std.sys.Fs } {
     let failed = m.kind == bs.dbus.ERROR
     match a.what {
-        "name" => if !failed && m.arg(0).id() != 1 { x.join(mut b, mut l) },
+        "name" => if !failed && m.id(0) != 1 { x.join(mut b, mut l) },
         // The ones that were already registered with someone else's watcher.
-        "items" => if !failed { for s in m.arg(0).items() { x.add(mut b, mut l, s.str(), "") } },
-        "owner" => if !failed { for i in mut x.items { if i.id == a.arg { i.owner = m.arg(0).str() } } },
+        "items" => if !failed {
+            if m.arg_view(0) is .Some(v) && v.items_view() is .Some(xs) {
+                for s in xs { x.add(mut b, mut l, s.str(), "") }
+            }
+        },
+        "owner" => if !failed { for i in mut x.items { if i.id == a.arg { i.owner = m.text(0) } } },
         "item" => {
             if failed { return x.gone(mut b, mut l, a.arg, mut news) }
-            x.store.merge(a.arg, ITEM, m.arg(0), true)
+            if m.arg_view(0) is .Some(v) { x.store.merge(a.arg, ITEM, v, true) }
             x.dress(a.arg, mut news)
             let again = false
             for i in mut x.items {
@@ -143,31 +151,54 @@ priv fn Tray.join(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop) needs { 
 }
 
 /// Looks for the icon in the folder that the program ships with, or converts to RGBA the pixels it sent.
+/// The same pixels as last time keep their image: only a real change allocates and uploads one.
 priv fn Tray.dress(mut x: Tray, id: str, mut news: bs.value.News) needs { std.sys.Fs } {
-    let alert = x.store.get(id, ITEM, "Status").str() == "NeedsAttention"
+    let alert = x.store.text(id, ITEM, "Status") == "NeedsAttention"
     let name = x.icon_name(id)
-    let theme = x.store.get(id, ITEM, "IconThemePath").str()
-    let pixels = x.store.get(id, ITEM, if alert { "AttentionIconPixmap" } else { "IconPixmap" })
-    if alert && pixels.items().len() == 0 { pixels = x.store.get(id, ITEM, "IconPixmap") }
+    let theme = x.store.text(id, ITEM, "IconThemePath")
+    let alert_hash = if alert {
+        if x.store.get_view(id, ITEM, "AttentionIconPixmap") is .Some(v) { bs.pixels.icons_hash(v) } else { 0 }
+    } else { 0 }
+    let hash = if alert_hash != 0 { alert_hash } else {
+        if x.store.get_view(id, ITEM, "IconPixmap") is .Some(v) { bs.pixels.icons_hash(v) } else { 0 }
+    }
+    let old = 0
+    for i in x.items { if i.id == id && i.image.len() > 0 { old = i.icon_hash } }
+    let px: Option<bs.pixels.Img> = .None
+    if hash != 0 && hash != old {
+        if alert_hash != 0 {
+            if x.store.get_view(id, ITEM, "AttentionIconPixmap") is .Some(v) { px = bs.pixels.from_icons(v) }
+        } else {
+            if x.store.get_view(id, ITEM, "IconPixmap") is .Some(v) { px = bs.pixels.from_icons(v) }
+        }
+    }
     // Already converted: no need to keep the originals as well.
     x.store.forget(id, ITEM, "IconPixmap")
     x.store.forget(id, ITEM, "AttentionIconPixmap")
     x.store.forget(id, ITEM, "OverlayIconPixmap")
-    for i in mut x.items {
-        if i.id != id { continue }
-        if i.image.len() > 0 { news.drop_image(i.image) }
-        i.image = ""
-        i.file = if theme.starts_with("/") && name.len() > 0 { find_icon(theme, name) } else { "" }
-        if move bs.pixels.from_icons(pixels) is .Some(px) {
-            x.images = x.images.wrapping_add(1)
-            i.image = "mem:tray-${x.images}"
-            news.image(i.image, move px)
-        }
+    let .Some(k) = x.items.find_index({ i => i.id == id }) else { return }
+    x.items[k].file = if theme.starts_with("/") && name.len() > 0 { find_icon(theme, name) } else { "" }
+    if hash == 0 {
+        if x.items[k].image.len() > 0 { news.drop_image(x.items[k].image) }
+        x.items[k].image = ""
+        x.items[k].icon_hash = 0
+        return
+    }
+    if hash == old && x.items[k].image.len() > 0 { return }
+    if x.items[k].image.len() > 0 { news.drop_image(x.items[k].image) }
+    x.items[k].image = ""
+    x.items[k].icon_hash = 0
+    if move px is .Some(im) {
+        x.images = x.images.wrapping_add(1)
+        let image = "mem:tray-${x.images}"
+        x.items[k].image = image.clone()
+        x.items[k].icon_hash = hash
+        news.image(image, move im)
     }
 }
 priv fn Tray.icon_name(x: Tray, id: str) -> str {
-    let alert = if x.store.get(id, ITEM, "Status").str() == "NeedsAttention" { x.store.get(id, ITEM, "AttentionIconName").str() } else { "" }
-    if alert.len() > 0 { alert } else { x.store.get(id, ITEM, "IconName").str() }
+    let alert = if x.store.text(id, ITEM, "Status") == "NeedsAttention" { x.store.text(id, ITEM, "AttentionIconName") } else { "" }
+    if alert.len() > 0 { alert } else { x.store.text(id, ITEM, "IconName") }
 }
 
 /// Looks for `name` in a folder of other icons, without going through more than a few subfolders.
@@ -193,9 +224,9 @@ pub fn Tray.signal(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.d
         return
     }
     if m.iface == WATCHER && !x.watching {
-        if m.member == "StatusNotifierItemRegistered" { x.add(mut b, mut l, m.arg(0).str(), "") }
+        if m.member == "StatusNotifierItemRegistered" { x.add(mut b, mut l, m.text(0), "") }
         if m.member == "StatusNotifierItemUnregistered" {
-            let (name, path) = place(m.arg(0).str(), "")
+            let (name, path) = place(m.text(0), "")
             x.remove(mut b, mut l, "$name$path", mut news)
             x.publish(mut news)
         }
@@ -204,7 +235,7 @@ pub fn Tray.signal(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.d
     let hits: Vec<str> = []
     for i in x.items {
         if i.owner != m.sender { continue }
-        let path = if m.iface == ITEM { i.path.clone() } else { x.store.get(i.id, ITEM, "Menu").str() }
+        let path = if m.iface == ITEM { i.path.clone() } else { x.store.text(i.id, ITEM, "Menu") }
         if path == m.path { hits.push(i.id.clone()) }
     }
     for id in hits {
@@ -214,7 +245,7 @@ pub fn Tray.signal(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.d
 
 /// Owner changes: the watcher's and those of each icon.
 priv fn Tray.names(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
-    let name = m.arg(0).str()
+    let name = m.text(0)
     if m.member == "NameAcquired" && name == WATCHER {
         x.watching = true
         return b.signal(mut l, from_us("StatusNotifierHostRegistered"), [])
@@ -244,7 +275,7 @@ pub fn Tray.method(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.d
     match m.member {
         "RegisterStatusNotifierItem" => {
             b.reply(mut l, m, [])
-            x.add(mut b, mut l, m.arg(0).str(), m.sender)
+            x.add(mut b, mut l, m.text(0), m.sender)
         },
         "RegisterStatusNotifierHost" => {
             b.reply(mut l, m, [])
@@ -252,7 +283,7 @@ pub fn Tray.method(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, m: bs.d
         },
         "GetAll" => b.reply(mut l, m, [bs.dbus.dict([("RegisteredStatusNotifierItems", x.property("RegisteredStatusNotifierItems")), ("IsStatusNotifierHostRegistered", bs.dbus.b(true)), ("ProtocolVersion", bs.dbus.i(0))])]),
         "Get" => {
-            let v = x.property(m.arg(1).str())
+            let v = x.property(m.text(1))
             if v.str() == "?" { b.refuse(mut l, m, "org.freedesktop.DBus.Error.UnknownProperty", "that property does not exist") } else { b.reply(mut l, m, [bs.dbus.variant(v)]) }
         },
         "Introspect" => b.reply(mut l, m, [bs.dbus.s(INTROSPECT)]),
@@ -280,7 +311,7 @@ pub fn Tray.call(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, method: s
     let id = bs.convert.text_at(args, 0)
     let .Some(k) = x.items.find_index({ i => i.id == id }) else { return }
     let to = bs.dbus.To { dest: x.items[k].name.clone(), path: x.items[k].path.clone(), iface: ITEM, member: "" }
-    let menu = bs.dbus.To { dest: to.dest.clone(), path: x.store.get(id, ITEM, "Menu").str(), iface: MENU, member: "" }
+    let menu = bs.dbus.To { dest: to.dest.clone(), path: x.store.text(id, ITEM, "Menu"), iface: MENU, member: "" }
     match method {
         "activate" | "secondary" | "context_menu" => {
             to.member = match method { "activate" => "Activate", "secondary" => "SecondaryActivate", _ => "ContextMenu" }
@@ -296,6 +327,7 @@ pub fn Tray.call(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, method: s
         "open_menu" => {
             if !bs.dbus.is_path(menu.path) || x.menus.any({ o => o.id == id }) { return }
             x.menus.push(Menu { id: id.clone(), asking: false, again: false, tree: .Nil, images: [] })
+            x.menus_dirty = true
             x.prepare(mut b, mut l, menu, 0)
             x.ask_layout(mut b, mut l, id)
         },
@@ -324,7 +356,7 @@ priv fn Tray.prepare(_x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, menu: bs
     event(mut b, mut l, menu, item, "opened")
 }
 priv fn Tray.ask_layout(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, id: str) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
-    let path = x.store.get(id, ITEM, "Menu").str()
+    let path = x.store.text(id, ITEM, "Menu")
     let name = ""
     for i in x.items { if i.id == id { name = i.name.clone() } }
     for m in mut x.menus {
@@ -339,8 +371,10 @@ priv fn Tray.ask_layout(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, id
     }
 }
 priv fn Tray.drop_menu(mut x: Tray, id: str, mut news: bs.value.News) {
+    let had = x.menus.any({ m => m.id == id })
     for m in x.menus { if m.id == id { for i in m.images { news.drop_image(i) } } }
     x.menus.retain { m => m.id != id }
+    if had { x.menus_dirty = true }
 }
 
 priv fn Tray.layout(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, id: str, m: bs.dbus.Msg, mut news: bs.value.News) needs { bs.native.Sys, std.sys.Poll, std.sys.Clock } {
@@ -350,8 +384,9 @@ priv fn Tray.layout(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, id: st
         for i in x.menus[k].images { news.drop_image(i) }
         x.menus[k].images.clear()
         let images: Vec<str> = []
-        x.menus[k].tree = x.branch(m.arg(1), mut images, mut news)
+        if m.arg_view(1) is .Some(v) { x.menus[k].tree = x.branch(v, mut images, mut news) } else { x.menus[k].tree = .Nil }
         x.menus[k].images = images
+        x.menus_dirty = true
     }
     if x.menus[k].again {
         x.menus[k].again = false
@@ -361,18 +396,20 @@ priv fn Tray.layout(mut x: Tray, mut b: bs.dbus.Bus, mut l: bs.poll.Loop, id: st
 
 /// `(ia{sv}av)`: number, properties and children.
 priv fn Tray.branch(mut x: Tray, v: bs.dbus.Val, mut images: Vec<str>, mut news: bs.value.News) -> lua.Value {
-    let f = v.items()
+    let .Some(f) = v.items_view() else { return .Nil }
     if f.len() != 3 { return .Nil }
-    let p = f[1].clone()
+    let p = f[1]
     let children: Vec<lua.Value> = []
-    for c in f[2].items() {
-        let one = x.branch(c, mut images, mut news)
-        if !(one is .Nil) { children.push(one) }
+    if f[2].items_view() is .Some(cs) {
+        for c in cs {
+            let one = x.branch(c, mut images, mut news)
+            if !(one is .Nil) { children.push(one) }
+        }
     }
-    let icon = p.at("icon-name").str()
-    let png = p.at("icon-data")
-    if png.bytes().len() > 0 {
-        let pic: Option<image.Image> = try image.decode(png.bytes(), image.Caps.default())
+    let icon = p.field_str("icon-name")
+    let png = p.field_bytes("icon-data")
+    if png.len() > 0 {
+        let pic: Option<image.Image> = try image.decode(png, image.Caps.default())
         if move pic is .Some(i) && i.w <= 256 && i.h <= 256 {
             x.images = x.images.wrapping_add(1)
             icon = "mem:tray-${x.images}"
@@ -381,10 +418,10 @@ priv fn Tray.branch(mut x: Tray, v: bs.dbus.Val, mut images: Vec<str>, mut news:
         }
     }
     bs.value.obj([
-        ("id", .Num(f[0].num())), ("label", bs.value.s(plain(p.at("label").str()))), ("enabled", .Bool(p.field("enabled") is .None || p.at("enabled").yes())),
-        ("visible", .Bool(p.field("visible") is .None || p.at("visible").yes())), ("separator", .Bool(p.at("type").str() == "separator")),
-        ("toggle", bs.value.s(p.at("toggle-type").str())), ("checked", .Bool(p.at("toggle-state").num() == 1.0)), ("icon", bs.value.s(icon)),
-        ("submenu", .Bool(p.at("children-display").str() == "submenu")), ("children", bs.value.list(children)),
+        ("id", .Num(f[0].num())), ("label", bs.value.s(plain(p.field_str("label")))), ("enabled", .Bool(p.field_view("enabled") is .None || p.field_yes("enabled"))),
+        ("visible", .Bool(p.field_view("visible") is .None || p.field_yes("visible"))), ("separator", .Bool(p.field_str("type") == "separator")),
+        ("toggle", bs.value.s(p.field_str("toggle-type"))), ("checked", .Bool(p.field_num("toggle-state") == 1.0)), ("icon", bs.value.s(icon)),
+        ("submenu", .Bool(p.field_str("children-display") == "submenu")), ("children", bs.value.list(children)),
     ])
 }
 /// In labels, "_" marks the quick-access letter, and "__" is an underscore.
@@ -399,25 +436,34 @@ pub fn plain(label: str) -> str {
     std.text.from_utf8_lossy(out)
 }
 
-pub fn Tray.publish(x: Tray, mut news: bs.value.News) {
+priv fn Tray.publish_with(mut x: Tray, force_menus: bool, mut news: bs.value.News) {
     let list: Vec<lua.Value> = []
     for i in x.items {
         if !x.store.has(i.id, ITEM) { continue }
-        let title = x.store.get(i.id, ITEM, "Title").str()
-        let name = x.store.get(i.id, ITEM, "Id").str()
-        let tip = x.store.get(i.id, ITEM, "ToolTip").items()
+        let title = x.store.text(i.id, ITEM, "Title")
+        let name = x.store.text(i.id, ITEM, "Id")
+        let tip = x.store.items_view(i.id, ITEM, "ToolTip")
+        let tooltip = if tip is .Some(xs) && xs.len() == 4 { xs[2].str() } else { "" }
         let icon = if i.file.len() > 0 { i.file.clone() } else { x.icon_name(i.id) }
         list.push(bs.value.obj([
             ("id", bs.value.s(i.id)), ("name", bs.value.s(name)), ("title", bs.value.s(if title.len() > 0 { title } else { name.clone() })),
-            ("tooltip", bs.value.s(if tip.len() == 4 { tip[2].str() } else { "" })), ("icon", bs.value.s(if icon.len() > 0 { icon } else { i.image.clone() })),
-            ("pixmap", bs.value.s(i.image)), ("status", bs.value.s(x.store.get(i.id, ITEM, "Status").str())),
-            ("menu", .Bool(bs.dbus.is_path(x.store.get(i.id, ITEM, "Menu").str()))), ("only_menu", .Bool(x.store.get(i.id, ITEM, "ItemIsMenu").yes())),
+            ("tooltip", bs.value.s(tooltip)), ("icon", bs.value.s(if icon.len() > 0 { icon } else { i.image.clone() })),
+            ("pixmap", bs.value.s(i.image)), ("status", bs.value.s(x.store.text(i.id, ITEM, "Status"))),
+            ("menu", .Bool(bs.dbus.is_path(x.store.text(i.id, ITEM, "Menu")))), ("only_menu", .Bool(x.store.yes(i.id, ITEM, "ItemIsMenu"))),
         ]))
     }
-    let menus: Vec<(str, lua.Value)> = []
-    for m in x.menus { if !(m.tree is .Nil) { menus.push((m.id.clone(), m.tree.clone())) } }
-    news.set("tray", [("items", bs.value.list(list)), ("menus", bs.value.obj(menus))])
+    let fields: Vec<(str, lua.Value)> = [("items", bs.value.list(list))]
+    if force_menus || x.menus_dirty || x.menus.len() == 0 {
+        let menus: Vec<(str, lua.Value)> = []
+        for m in x.menus { if !(m.tree is .Nil) { menus.push((m.id.clone(), m.tree.clone())) } }
+        fields.push(("menus", bs.value.obj(menus)))
+        x.menus_dirty = false
+    }
+    news.set("tray", move fields)
 }
+pub fn Tray.publish(mut x: Tray, mut news: bs.value.News) { x.publish_with(false, mut news) }
+/// For a config that was just loaded: all the menus have to be sent again.
+pub fn Tray.snapshot(mut x: Tray, mut news: bs.value.News) { x.publish_with(true, mut news) }
 
 test "the three ways of registering in the tray" {
     assert place("/a/b", ":1.5") == (":1.5", "/a/b")
